@@ -70,6 +70,21 @@ describe("BarraDoHistorico", () => {
     expect((screen.getByRole("progressbar", { hidden: true }) as HTMLProgressElement).value).toBe(5)
   })
 
+  it("stuck at 1 of 4 on a phone (25/11/2026): the bar follows each item that leaves, and ends with one line", () => {
+    const aMeio = { ...base, feitas: base.total }
+    const { rerender } = render(<BarraDoHistorico estado={{ ...aMeio, media: { feitas: 1, total: 4 } }} />)
+    expect(screen.getByRole("status").textContent).toContain(strings.sincronia.historicoMedia(1, 4))
+    // The large item waited its bound: it leaves as lost, and the next one starts.
+    rerender(<BarraDoHistorico estado={{ ...aMeio, media: { feitas: 2, total: 4, perdidas: 1 } }} />)
+    const texto = screen.getByRole("status").textContent ?? ""
+    expect(texto).toContain(strings.sincronia.historicoMedia(2, 4))
+    expect(texto).toContain(strings.sincronia.historicoFicheirosPerdidos(1))
+    expect((screen.getByRole("progressbar", { hidden: true }) as HTMLProgressElement).value).toBe(2)
+    rerender(<BarraDoHistorico estado={{ ...base, aTrazer: false, feitas: 0, total: 0, ficheirosPerdidos: 1, razao: "ilegiveis" }} />)
+    expect(screen.getByRole("status").textContent).toContain(strings.sincronia.historicoFicheirosPerdidos(1))
+    expect(screen.getByRole("status").querySelector("progress")).toBeNull()
+  })
+
   it("the transfer ended with files that did not come (1.3.27): one closable line", () => {
     render(<BarraDoHistorico estado={{ ...base, aTrazer: false, feitas: 0, total: 0, ficheirosPerdidos: 1, razao: "ilegiveis" }} />)
     expect(screen.getByRole("status").textContent).toContain(strings.sincronia.historicoFicheirosPerdidos(1))
@@ -103,6 +118,23 @@ describe("BarraDoHistorico", () => {
   it("um aparelho novo sem ninguém a responder: diz porquê, nunca um ecrã sem nada", () => {
     render(<BarraDoHistorico estado={{ ...base, aTrazer: false, feitas: 0, total: 0, razao: "sem-irmao" }} />)
     expect(screen.getByRole("status").textContent).toContain(strings.sincronia.historicoSemIrmao)
+  })
+
+  it("no other device answered (23/11/2026): the line says the messages come when the other device is online", () => {
+    render(<BarraDoHistorico estado={{ ...base, aTrazer: false, faltam: 18, razao: "sem-irmao" }} />)
+    expect(screen.getByRole("status").textContent).toContain(strings.sincronia.historyWaitingForDevice(18))
+    expect(screen.getByRole("status").querySelector("progress")).toBeNull()
+    render(<BarraDoHistorico estado={{ ...base, aTrazer: false, razao: "sem-irmao" }} />)
+    expect(screen.getAllByRole("status")[1]?.textContent).toContain(strings.sincronia.historyWaitingForDeviceNoNumber)
+  })
+
+  it("no connection on this device (23/11/2026): the bar stays, still, and says why; no close button", () => {
+    render(<BarraDoHistorico estado={{ ...base, aTrazer: false, feitas: 340, total: 1200, razao: "sem-ligacao" }} />)
+    const barra = screen.getByRole("status")
+    expect(barra.textContent).toContain(strings.sincronia.historyOffline)
+    expect(barra.textContent).not.toContain(strings.sincronia.historico(340, 1200))
+    expect(barra.querySelector("progress")?.getAttribute("value")).toBe("340")
+    expect(screen.queryByRole("button")).toBeNull()
   })
 
   it("acabou inteiro: nada", () => {

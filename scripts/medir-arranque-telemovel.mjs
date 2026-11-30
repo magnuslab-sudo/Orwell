@@ -44,6 +44,7 @@ import { irParaEmparelhar } from "./fase7-comum.mjs"
 import { levantarServidor } from "./frente-lenta.mjs"
 import { appAberta, escolherComunidade, nomesDasComunidades, profundidade } from "./separadores.mjs"
 import { juntarComPalavras } from "./juntar-aparelho.mjs"
+import { SONDA_DE_LAG, lerLag, orcamentoDoTelemovel } from "./sonda-de-lag.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const argumento = (nome, omissao) => {
@@ -170,6 +171,8 @@ const SONDA = () => {
 }
 
 const resultado = { rotulo: ROTULO, motor: MOTOR, semPc: SEM_PC, reduzido: REDUZIDO, rede: REDE, cpu: MOTOR === "chromium" ? 4 : 1, corridas: [] }
+/** WebKit runs at laptop speed: each open is checked against a phone budget instead (A-097). */
+const foraDoOrcamento = []
 let browserPc
 let browserTel
 async function arrumar(codigo) {
@@ -254,6 +257,12 @@ async function medirAbertura(ctx, rotulo, { frase = null, alvo } = {}) {
   console.log("   tramas:", JSON.stringify(Object.fromEntries(Object.entries(corrida.frames).filter(([k]) => /ws:|hello|auth|subscribe|backfill|welcome|keypackage|pronto|cofre|estado/.test(k)))))
   console.log("   contagens:", JSON.stringify(corrida.contagens), "marcas:", JSON.stringify(corrida.marcas))
   console.log(`   cofre: ${(notas.cofreBytes / 1_048_576).toFixed(2)} MB; recuperação por canal: ${JSON.stringify(notas.recuperacoes)}`)
+  if (MOTOR === "webkit") {
+    corrida.telemovel = orcamentoDoTelemovel(await lerLag(page))
+    const t = corrida.telemovel
+    console.log(`   num telemóvel (x5): tarefa mais longa ${t.maiorNoTelemovelMs} ms, bloqueio ${t.totalNoTelemovelMs} ms, ${t.tarefas} tarefas longas${t.ok ? "" : ` — FORA DO ORÇAMENTO: ${t.motivos.join("; ")}`}`)
+    if (!t.ok) foraDoOrcamento.push(`${rotulo}: ${t.motivos.join("; ")}`)
+  }
   await page.close()
   return corrida
 }
@@ -300,6 +309,7 @@ try {
   browserTel = await motorTel.launch({ headless: true })
   const ctxTel = await browserTel.newContext({ ...(REDUZIDO ? { reducedMotion: "reduce" } : {}), locale: "pt-PT", viewport: { width: 390, height: 844 }, deviceScaleFactor: MOTOR === "webkit" ? 3 : 2, isMobile: MOTOR !== "firefox", hasTouch: true })
   await ctxTel.addInitScript(SONDA)
+  if (MOTOR === "webkit") await ctxTel.addInitScript(SONDA_DE_LAG)
   const tel = await ctxTel.newPage()
   await tel.goto(APP, { waitUntil: "domcontentloaded" })
   await irParaEmparelhar(tel)
@@ -368,4 +378,5 @@ try {
   await arrumar(1)
 }
 if (SAIDA) writeFileSync(SAIDA, JSON.stringify(resultado, null, 2))
-await arrumar(0)
+if (foraDoOrcamento.length > 0) console.error(`\nFora do orçamento do telemóvel (WebKit x5):\n  ${foraDoOrcamento.join("\n  ")}`)
+await arrumar(foraDoOrcamento.length > 0 ? 1 : 0)

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import type { AlvoDaDenuncia, DenunciaPreparada, EscolhaDaDenuncia as EscolhaDoNucleo, ItemPreparado } from "@enclave/client-core"
 import { MOTIVOS, NOTA_MAX, type Motivo } from "@enclave/protocol"
 import { useBridge } from "../../App.js"
+import type { Profile } from "../../bridge.js"
 import { Avatar } from "../../components/Avatar.js"
 import { Button } from "../../components/Button.js"
 import { Field } from "../../components/Field.js"
@@ -47,6 +48,7 @@ export function DenunciarSheet({
   nomeDe = nomeEmFalta,
   nomeDoCanal,
   nomeDaSala = (sala) => sala,
+  perfilDe,
   onClose,
 }: {
   alvo: AlvoDaDenuncia
@@ -58,6 +60,8 @@ export function DenunciarSheet({
   nomeDoCanal?: string | undefined
   /** The readable name of the report room. Without it, the identifier. */
   nomeDaSala?: ((sala: string) => string) | undefined
+  /** The directory profile of a person, for the portrait on the target card. Without it, the initial. */
+  perfilDe?: ((endereco: string) => Profile | undefined) | undefined
   onClose: () => void
 }): React.JSX.Element {
   const bridge = useBridge()
@@ -187,7 +191,7 @@ export function DenunciarSheet({
             <h3 className="sr-only" tabIndex={-1} ref={tituloDoPasso}>
               {t.passos.motivo}
             </h3>
-            <CartaoDoAlvo alvo={alvoFixo} nomeDoAlvo={nomeDoAlvo} preparada={preparada} nomeDe={nomeDe} />
+            <CartaoDoAlvo alvo={alvoFixo} nomeDoAlvo={nomeDoAlvo} preparada={preparada} nomeDe={nomeDe} perfilDe={perfilDe} />
             <fieldset className="denunciar-motivos">
               <legend>{t.motivoLegenda}</legend>
               {MOTIVOS.map((motivo) => (
@@ -371,11 +375,13 @@ function CartaoDoAlvo({
   nomeDoAlvo,
   preparada,
   nomeDe,
+  perfilDe,
 }: {
   alvo: AlvoDaDenuncia
   nomeDoAlvo: string
   preparada: DenunciaPreparada | null
   nomeDe: (endereco: string) => string
+  perfilDe: ((endereco: string) => Profile | undefined) | undefined
 }): React.JSX.Element {
   const t = strings.denunciar
   const caixa = strings.roomProperties.denuncias
@@ -384,7 +390,7 @@ function CartaoDoAlvo({
   const enderecoDoNome = item ? item.autor : alvo.pessoa
   return (
     <div className="denunciar-alvo" data-testid="denunciar-alvo">
-      <Avatar profile={undefined} fallback={inicial(nome)} />
+      <Avatar profile={perfilDe?.(enderecoDoNome)} fallback={inicial(nome)} />
       <div className="denunciar-alvo-texto">
         <p className="denunciar-alvo-cabecalho">
           <strong>

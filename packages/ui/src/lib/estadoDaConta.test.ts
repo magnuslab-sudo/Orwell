@@ -4,6 +4,7 @@ import { PREFS_KEY, readPrefs } from "../hooks/usePrefs.js"
 import { CHAVE_DA_LINGUA, definirLingua, linguaActual } from "../strings.js"
 import { DM_CLOSED_KEY } from "./directs.js"
 import {
+  aoMudarEstadoDaConta,
   arquivar,
   desarquivar,
   desligarEstadoDaConta,
@@ -252,6 +253,20 @@ describe("o estado da conta no modo conta", () => {
     marcarLido("!a:s", 90)
     sessao.doIrmao.lidas({ "!b:s": 70 })
     expect(lerEstadoDaConta().lidas).toEqual({ "!a:s": 90, "!b:s": 70 })
+  })
+
+  it("read marks from a sibling that move nothing keep the same state, so nothing redraws (A-030)", async () => {
+    const sessao = sessaoFalsa({ lidas: { "!a:s": 90 } })
+    await ligarEstadoDaConta(sessao.bridge, () => {})
+    const antes = lerEstadoDaConta()
+    const avisos = vi.fn()
+    const largar = aoMudarEstadoDaConta(avisos)
+    // Our own mark coming back, and an older one: neither moves a mark here.
+    sessao.doIrmao.lidas({ "!a:s": 90 })
+    sessao.doIrmao.lidas({ "!a:s": 40 })
+    largar()
+    expect(lerEstadoDaConta()).toBe(antes)
+    expect(avisos).not.toHaveBeenCalled()
   })
 
   it("arquivar e desarquivar vão à sessão; um irmão a desarquivar tira-a daqui", async () => {

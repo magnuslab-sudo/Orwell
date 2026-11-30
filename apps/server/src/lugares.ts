@@ -19,6 +19,13 @@
  * The events:
  *  - `pedidos`: `channel.rejoin.request` that the server carried to the channel.
  *  - `pedidosSemOuvintes`: of those, the ones no connected member heard (`ouviram: 0`).
+ *  - `pedidosSemChaves` (30/11/2026): requests NOT carried because the asking device
+ *    had no key package of its own on the server. Not in `pedidos`.
+ *  - `reclamacoesDepoisDeRecusa` (30/11/2026): claims answered empty, without touching
+ *    the store, because the claiming device had a commit refused for its epoch and no
+ *    commit accepted since (`Gateway.RECUSA_POR_EPOCA_MS`).
+ *  - `pedidosEmRecuo` (30/11/2026): requests NOT carried because the device asked
+ *    too often in that channel (`Gateway.PEDIDO_EM_RECUO_MS`). Not in `pedidos`.
  *  - `respondidos`: a Welcome to an account that asked for a seat in that
  *    channel in the last `JANELA_DO_PEDIDO_MS`. The server cannot see more than
  *    that: the seat is in the Welcome, and the Welcome is opaque.
@@ -36,6 +43,11 @@
  *    channel of the same account in the same 30 s count here too.
  *  - `avisosDeChaves`: `keypackage.low` frames sent, at login and after claims.
  *  - `recusasPorEpoca`: commits refused with `stale-epoch`.
+ *  - `avisosSemPublicacao` (24/11/2026): `keypackage.low` frames the connection did not
+ *    answer with a `keypackage.publish` within `Gateway.ESPERA_PELA_PUBLICACAO_MS`.
+ *  - `aparelhosLigadosSemChaves` (24/11/2026), outside `contagens` because it is a
+ *    level, not an event: connected devices whose own pool has been at 0 for longer
+ *    than `Gateway.SEM_CHAVES_LIGADO_MS`.
  */
 import type { FastifyInstance } from "fastify"
 import { currentMinute } from "./db.js"
@@ -50,6 +62,10 @@ export const ACONTECIMENTOS_DOS_LUGARES = [
   "recusasPorEpoca",
   "pacotesServidos",
   "recusasDepoisDeReclamar",
+  "avisosSemPublicacao",
+  "pedidosSemChaves",
+  "reclamacoesDepoisDeRecusa",
+  "pedidosEmRecuo",
 ] as const
 export type AcontecimentoDosLugares = (typeof ACONTECIMENTOS_DOS_LUGARES)[number]
 
@@ -67,6 +83,8 @@ export interface ContagemDosLugares {
   /** The minute these counters started (the process start): before it, nothing was counted. */
   desde: number
   contagens: Record<AcontecimentoDosLugares, ContagemDeUmAcontecimento>
+  /** Now, not a count of events: connected devices whose own pool has been at 0 for over 2 min (24/11/2026). */
+  aparelhosLigadosSemChaves: number
 }
 
 const MINUTOS_GUARDADOS = 24 * 60
@@ -94,6 +112,8 @@ export class ContadoresDosLugares {
   readonly #desde: number
   readonly #escrever: Escrever
   #linhasNoMinuto = { minuto: -1, escritas: 0, caladas: 0 }
+  /** Set by the gateway: how many connected devices are at 0 keys for a while (`aparelhosLigadosSemChaves`). */
+  medirAparelhosSemChaves: (() => number) | null = null
 
   /** How long a seat request waits for its Welcome to count as answered. Like `Gateway.PENDENTE_MS`. */
   static JANELA_DO_PEDIDO_MS = 10 * 60_000
@@ -242,7 +262,8 @@ export class ContadoresDosLugares {
         if (naHora) contagens[a].ultimaHora += doMinuto[a]
       }
     }
-    return { v: 1, minuto: agora, desde: this.#desde, contagens }
+    const aparelhosLigadosSemChaves = this.medirAparelhosSemChaves?.() ?? 0
+    return { v: 1, minuto: agora, desde: this.#desde, contagens, aparelhosLigadosSemChaves }
   }
 }
 

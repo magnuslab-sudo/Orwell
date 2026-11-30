@@ -40,8 +40,12 @@ describe("perfilPorReenviar", () => {
     expect(perfilPorReenviar({ ...base, folhas: base.folhas.slice(0, 1) })).toBe(false)
   })
 
-  it("a device of ours counts by key: one that joined since gets the resend", () => {
-    expect(perfilPorReenviar({ ...base, folhas: [...base.folhas, { conta: "@eu:s", aparelho: "portatil", pedeOsPerfis: true }] })).toBe(true)
+  it("a new own device triggers no whole-profile resend (A-122)", () => {
+    expect(perfilPorReenviar({ ...base, folhas: [...base.folhas, { conta: "@eu:s", aparelho: "portatil", pedeOsPerfis: true }] })).toBe(false)
+    expect(perfilPorReenviar({ ...base, folhas: [...base.folhas, { conta: "@eu:s", aparelho: "portatil", pedeOsPerfis: false }] })).toBe(false)
+    // Leaves not known yet (a device paired from a snapshot): only a newcomer that will not ask.
+    expect(perfilPorReenviar({ ...base, aparelhosDitos: [] })).toBe(true)
+    expect(perfilPorReenviar({ ...base, aparelhosDitos: [], folhas: base.folhas.filter((folha) => folha.pedeOsPerfis) })).toBe(false)
     // A leaf that left is not a reason.
     expect(perfilPorReenviar({ ...base, folhas: [] })).toBe(false)
   })

@@ -216,6 +216,66 @@ describe("welcomes pendentes", () => {
     store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([9]), recipient: "@outro:teste" }, { refundavel: false })
     expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(0)
   })
+
+  /**
+   * A-007: the cut came after `ORDER BY channel`, so the channels with the highest
+   * ids never got any Welcome once an account had more than the limit stored.
+   */
+  it("pendingWelcomes ranks the newest Welcome of every channel before the cut", () => {
+    const novos = new Map<string, number>()
+    for (let c = 0; c < 150; c++) {
+      const canal = `!sala${String(c).padStart(3, "0")}:teste`
+      for (let w = 0; w < 3; w++) {
+        const guardado = store.appendEvent({ channel: canal, kind: "welcome", ciphertext: new Uint8Array([c % 256, w]), recipient: QUEM }, { refundavel: false })
+        if (!guardado.ok) throw new Error("welcome not stored")
+        novos.set(canal, guardado.event.seq)
+      }
+    }
+    const pendentes = store.pendingWelcomes(QUEM, 200)
+    expect(pendentes).toHaveLength(200)
+    const porCanal = new Map<string, number[]>()
+    for (const e of pendentes) porCanal.set(e.channel, [...(porCanal.get(e.channel) ?? []), e.seq])
+    expect(porCanal.size).toBe(150)
+    for (const [canal, seqs] of porCanal) {
+      expect(seqs).toContain(novos.get(canal))
+      expect(seqs.length).toBeLessThanOrEqual(2)
+    }
+  })
+
+  /**
+   * A-103: the shape of a production account, 310 pending Welcomes over 70
+   * channels, up to 5 for each channel, sent in rounds so the newest come last.
+   * One resync returns 200 with the newest of each channel; the next one, which
+   * skips those 200, returns the other 110. Nothing is lost past the limit.
+   */
+  it("welcome.resync keeps each channel's newest above 200, and the next resync gets the rest", () => {
+    const canais = Array.from({ length: 70 }, (_, c) => `!conta${String(c).padStart(2, "0")}:teste`)
+    const quantos = (c: number): number => (c < 50 ? 5 : 3) // 50 x 5 + 20 x 3 = 310
+    const novos = new Map<string, number>()
+    const todos = new Set<string>()
+    for (let w = 0; w < 5; w++) {
+      canais.forEach((canal, c) => {
+        if (w >= quantos(c)) return
+        const guardado = store.appendEvent({ channel: canal, kind: "welcome", ciphertext: new Uint8Array(64).fill(w), recipient: QUEM }, { refundavel: false })
+        if (!guardado.ok) throw new Error("welcome not stored")
+        novos.set(canal, guardado.event.seq)
+        todos.add(`${canal}|${guardado.event.seq}`)
+      })
+    }
+    expect(todos.size).toBe(310)
+
+    const primeira = store.pendingWelcomes(QUEM, 200)
+    expect(primeira).toHaveLength(200)
+    const naPrimeira = new Set(primeira.map((e) => `${e.channel}|${e.seq}`))
+    for (const [canal, seq] of novos) expect(naPrimeira.has(`${canal}|${seq}`)).toBe(true)
+    // Each row is one Welcome: the reply is bounded by the row limit, not by the account.
+    expect(primeira.reduce((soma, e) => soma + e.ciphertext.length, 0)).toBe(200 * 86) // 64 bytes are 86 base64 characters, without padding
+
+    const segunda = store.pendingWelcomes(QUEM, 200, primeira.map((e) => ({ channel: e.channel, seq: e.seq })))
+    expect(segunda).toHaveLength(110)
+    const juntas = new Set([...naPrimeira, ...segunda.map((e) => `${e.channel}|${e.seq}`)])
+    expect(juntas).toEqual(todos)
+  })
 })
 
 /**
@@ -701,5 +761,63 @@ describe("key packages por aparelho", () => {
       expect(outro.fallback).toBeUndefined()
       expect(porReclamar()).toEqual([3])
     })
+  })
+})
+
+/**
+ * A catch-up or history page is capped in bytes, not only in rows.
+ *
+ * 200 rows was the only bound, and one page of a channel full of images
+ * reached 11 MiB on the wire. A phone waits 10 s per page, with four pages
+ * in flight, so the page arrived late and the channel was dropped from
+ * catch-up. The page now stops once it passes `Store.BYTES_POR_PAGINA`, it
+ * always carries at least one event, and the caller learns that it was cut.
+ */
+describe("o tecto de bytes por página", () => {
+  const CANAL_PESADO = "!pesado:localhost:8448"
+  const QUEM = "@ana:localhost:8448"
+  const anexar = (bytes: number): void => {
+    store.appendEvent({ channel: CANAL_PESADO, kind: "application", ciphertext: new Uint8Array(bytes) }, { refundavel: false })
+  }
+  const naFio = (eventos: { ciphertext: string }[]): number => eventos.reduce((soma, evento) => soma + evento.ciphertext.length, 0)
+
+  it("catchUp caps a page by bytes and says it was cut", () => {
+    for (let i = 0; i < 200; i++) anexar(20_000)
+    const corte = { cortada: false }
+    const pagina = store.catchUp(CANAL_PESADO, -1, 200, QUEM, corte)
+    expect(pagina.length).toBeGreaterThan(0)
+    expect(pagina.length).toBeLessThan(200)
+    expect(naFio(pagina)).toBeLessThanOrEqual(Store.BYTES_POR_PAGINA)
+    expect(corte.cortada).toBe(true)
+    // The next page starts where this one stopped: nothing is skipped.
+    const ultimo = pagina[pagina.length - 1]?.seq ?? -1
+    const seguinte = store.catchUp(CANAL_PESADO, ultimo, 200, QUEM)
+    expect(seguinte[0]?.seq).toBe(ultimo + 1)
+  })
+
+  it("backfill (history) caps a page by bytes and keeps the newest events", () => {
+    for (let i = 0; i < 200; i++) anexar(20_000)
+    const corte = { cortada: false }
+    const pagina = store.backfill(CANAL_PESADO, undefined, 200, QUEM, corte)
+    expect(pagina.length).toBeLessThan(200)
+    expect(naFio(pagina)).toBeLessThanOrEqual(Store.BYTES_POR_PAGINA)
+    expect(pagina[pagina.length - 1]?.seq).toBe(199)
+    expect(corte.cortada).toBe(true)
+  })
+
+  it("one event above the cap still goes out, alone", () => {
+    anexar(Store.BYTES_POR_PAGINA)
+    anexar(10)
+    const corte = { cortada: false }
+    const pagina = store.catchUp(CANAL_PESADO, -1, 200, QUEM, corte)
+    expect(pagina.map((evento) => evento.seq)).toEqual([0])
+    expect(corte.cortada).toBe(true)
+  })
+
+  it("a page under the cap is not cut", () => {
+    for (let i = 0; i < 5; i++) anexar(100)
+    const corte = { cortada: false }
+    expect(store.catchUp(CANAL_PESADO, -1, 200, QUEM, corte)).toHaveLength(5)
+    expect(corte.cortada).toBe(false)
   })
 })

@@ -156,13 +156,20 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
             )}
           </button>
         )}
+        {/*
+          No `accept`, on purpose. Safari (iOS and macOS) turns `accept` into
+          system file types, and `.enclave` is not one: with ".enclave,application/json"
+          only JSON files could be chosen, and the account file was greyed out
+          (WebKit bug 34442). A download can also arrive with another extension
+          (`conta.enclave.json`). The file is checked by its content
+          (`formaDoFicheiro`), never by its name.
+        */}
         <input
           ref={escolha}
           type="file"
           className="sr-only"
           tabIndex={-1}
           aria-hidden="true"
-          accept=".enclave,application/json"
           onChange={(event) => {
             ler(event.target.files?.[0])
             event.target.value = ""

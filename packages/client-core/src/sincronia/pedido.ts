@@ -6,10 +6,10 @@ import {
   levaAutoria,
   toBase64,
   verify,
-  type Payload,
+  Payload,
   ItemRelatado,
   type RelatosNoFio,
-  verificarAutoria,
+  verificarAutoriaNativa,
 } from "@enclave/protocol"
 import { cederAVez, entradasDoCanal, type StoredPayload, type VaultContents } from "../vault.js"
 import { MAGIA_DOS_MEMBROS, salaDoItem, salasPorId } from "../historico/membros.js"
@@ -229,6 +229,10 @@ export interface PortaDaAntiEntropia {
   aoPerfisRelatados?(canal: string, perfis: { autor: string; versao: unknown; leve: boolean }[]): void
   /** Someone is typing in this channel (`ty`), with the room and the deadline they sent. */
   aoEscrever?(canal: string, de: string, sala: string, ate: number): void
+  /** A voice presence beat (`vz`): the `voice.join`, from an account the device signature proved. */
+  aoVoz?(canal: string, de: string, payload: Extract<Payload, { t: "voice.join" }>): void
+  /** An admin device claims the join cascade of this channel (`ar`): account and device, the device signature proved. */
+  aoArrumacao?(canal: string, de: string, aparelho: string): void
   /**
    * Whether the account `quem` may read this room, by the roles and categories
    * THIS device knows: the D2 rule (`leSala`). For poll items (see
@@ -387,7 +391,29 @@ interface TY {
   r?: string
   u: number
 }
-type Corpo = R0 | P1 | N1 | P2 | N2 | PI | RI | PT | PA | PP | TY
+/**
+ * A voice presence beat (catch-up chatter, 25/11/2026): `p` is the `voice.join`
+ * the call would have stored, whole. It was 72 stored MLS messages an hour per
+ * person in a call, kept 30 days and decrypted by every device that came back.
+ * Only `voice.join`: the rest of the signalling stays stored. An old client
+ * reads an unknown `k` as an illegible signal and drops it, and the call still
+ * stores one beat in two for it (`PRESENCA_GUARDADA_MS` in `call.ts`).
+ */
+interface VZ {
+  k: "vz"
+  p: Extract<Payload, { t: "voice.join" }>
+}
+/**
+ * "I am saying the join cascade now" (one cascade, 25/11/2026). Sent by the
+ * admin device whose turn came in `#arrumarParaQuemEntrou`, before the cascade,
+ * then it listens for `ARRUMACAO_ESCUTA_MS`: the other admin devices that heard
+ * it stay quiet, and of two that claim at once only the one first in the fixed
+ * order speaks. Live only, never stored. An old client drops it as illegible.
+ */
+interface AR {
+  k: "ar"
+}
+type Corpo = R0 | P1 | N1 | P2 | N2 | PI | RI | PT | PA | PP | TY | VZ | AR
 
 /** The prefix of the `q` of a report of requested profiles (`PP`). */
 const Q_DOS_PERFIS = "pf."
@@ -483,6 +509,14 @@ function lerCorpo(bruto: unknown): Corpo | null {
         : null
     case "ty":
       return inteiro(c["u"]) && (c["r"] === undefined || textoCurto(c["r"], 128)) ? (c as unknown as TY) : null
+    case "ar":
+      return c as unknown as AR
+    case "vz": {
+      // The same schema the stored path decodes with: what does not parse there does not pass here.
+      // The raw body is kept: the device signature covers it as it came, not as parsed.
+      const lido = Payload.safeParse(c["p"])
+      return lido.success && lido.data.t === "voice.join" ? (c as unknown as VZ) : null
+    }
     case "pp":
       return textoCurto(id) &&
         Array.isArray(c["c"]) &&
@@ -1429,11 +1463,103 @@ export class AntiEntropia {
   /** The refs of the typing signals sent lately. Memory only. See `escrever`. */
   readonly #refsDaEscrita = new Set<string>()
 
+  /**
+   * A voice presence beat as an ephemeral signal (catch-up chatter, 25/11/2026).
+   *
+   * Not gated by anti-entropy (`elegivel`): presence is not sync. Its own byte
+   * budget and backoff (`vz|<canal>`), like typing, so it never spends what the
+   * sync needs. Says whether it went out; `false` and the call stores the beat.
+   */
+  async voz(canal: string, payload: Extract<Payload, { t: "voice.join" }>): Promise<boolean> {
+    if (!this.#porta.podeSinalizar()) return false
+    const agora = this.#porta.agora()
+    if (this.#recuo.bloqueado(`vz|${canal}`, agora)) return false
+    const chave = await this.#chave(canal)
+    if (!chave) return false
+    const corpo: VZ = { k: "vz", p: payload }
+    const eu = this.#porta.eu
+    const envelope: Envelope = {
+      ap: toBase64(eu.aparelho),
+      as: toBase64(eu.assinar(mensagemDoSinal(canal, eu.address, chave.epoca, corpo))),
+      c: corpo,
+    }
+    const sinal = toBase64(selarSinal(chave, canal, new TextEncoder().encode(JSON.stringify(envelope))))
+    const custo = sinal.length * this.#copias(canal)
+    if (!this.#tectos.gastar(`bytes-vz|${canal}`, custo, TECTOS_DA_SINCRONIA.bytesDeEscritaPorCanalPorMinuto, agora)) return false
+    const ref = novoId()
+    this.#refsDaVoz.add(ref)
+    while (this.#refsDaVoz.size > REFS_DA_ESCRITA_MAX) {
+      const [antiga] = this.#refsDaVoz
+      if (antiga === undefined) break
+      this.#refsDaVoz.delete(antiga)
+    }
+    try {
+      this.#porta.enviarSinal(canal, sinal, ref)
+    } catch {
+      this.#refsDaVoz.delete(ref)
+      return false
+    }
+    return true
+  }
+
+  /** The refs of the voice beats sent lately. Memory only. See `voz`. */
+  readonly #refsDaVoz = new Set<string>()
+
+  /**
+   * The claim of the join cascade (`ar`, one cascade, 25/11/2026). Its own byte
+   * budget and backoff, like the voice beat. Says whether it went out: `false`
+   * and the caller speaks without listening first, as before.
+   */
+  async arrumar(canal: string): Promise<boolean> {
+    if (!this.#porta.podeSinalizar()) return false
+    const agora = this.#porta.agora()
+    if (this.#recuo.bloqueado(`ar|${canal}`, agora)) return false
+    const chave = await this.#chave(canal)
+    if (!chave) return false
+    const corpo: AR = { k: "ar" }
+    const eu = this.#porta.eu
+    const envelope: Envelope = {
+      ap: toBase64(eu.aparelho),
+      as: toBase64(eu.assinar(mensagemDoSinal(canal, eu.address, chave.epoca, corpo))),
+      c: corpo,
+    }
+    const sinal = toBase64(selarSinal(chave, canal, new TextEncoder().encode(JSON.stringify(envelope))))
+    const custo = sinal.length * this.#copias(canal)
+    if (!this.#tectos.gastar(`bytes-ar|${canal}`, custo, TECTOS_DA_SINCRONIA.bytesDeEscritaPorCanalPorMinuto, agora)) return false
+    const ref = novoId()
+    this.#refsDaArrumacao.add(ref)
+    while (this.#refsDaArrumacao.size > REFS_DA_ESCRITA_MAX) {
+      const [antiga] = this.#refsDaArrumacao
+      if (antiga === undefined) break
+      this.#refsDaArrumacao.delete(antiga)
+    }
+    try {
+      this.#porta.enviarSinal(canal, sinal, ref)
+    } catch {
+      this.#refsDaArrumacao.delete(ref)
+      return false
+    }
+    return true
+  }
+
+  /** The refs of the cascade claims sent lately. Memory only. See `arrumar`. */
+  readonly #refsDaArrumacao = new Set<string>()
+
   /** A server refusal: back off (§4.4). */
   aoRecusa(frame: { channel: string; code: string; retryAfterMs?: number | undefined; ref?: string | undefined }): void {
     // A refused typing signal backs off typing only. See `escrever`.
     if (frame.ref !== undefined && this.#refsDaEscrita.delete(frame.ref)) {
       this.#recuo.recusado(`ty|${frame.channel}`, this.#porta.agora(), frame.retryAfterMs ?? TECTOS_DA_SINCRONIA.recuoMaximoMs)
+      return
+    }
+    // A refused cascade claim backs off claims only; the next turn speaks without one.
+    if (frame.ref !== undefined && this.#refsDaArrumacao.delete(frame.ref)) {
+      this.#recuo.recusado(`ar|${frame.channel}`, this.#porta.agora(), frame.retryAfterMs ?? TECTOS_DA_SINCRONIA.recuoMaximoMs)
+      return
+    }
+    // A refused voice beat backs off voice beats only; the next stored one covers it.
+    if (frame.ref !== undefined && this.#refsDaVoz.delete(frame.ref)) {
+      this.#recuo.recusado(`vz|${frame.channel}`, this.#porta.agora(), frame.retryAfterMs ?? TECTOS_DA_SINCRONIA.recuoMaximoMs)
       return
     }
     this.estatisticas.recusasDoServidor += 1
@@ -1525,6 +1651,14 @@ export class AntiEntropia {
       case "ty":
         // Capped at one typing window ahead: a sender's clock cannot keep the line on all afternoon.
         this.#porta.aoEscrever?.(canal, frame.from, corpo.r ?? "", Math.min(corpo.u, this.#porta.agora() + ESCRITA_MAX_A_FRENTE_MS))
+        return
+      case "vz": {
+        const lido = Payload.safeParse(corpo.p)
+        if (lido.success && lido.data.t === "voice.join") this.#porta.aoVoz?.(canal, frame.from, lido.data)
+        return
+      }
+      case "ar":
+        this.#porta.aoArrumacao?.(canal, frame.from, folha.aparelho)
         return
       case "n1":
       case "n2":
@@ -2771,7 +2905,7 @@ export class AntiEntropia {
       const anexo = anexoEm(normal, i)
       if (!anexoConfere(anexo, resumo)) continue
       if (confiavel === null) {
-        const autoria = verificarAutoria(canal, item.a, normal)
+        const autoria = await verificarAutoriaNativa(canal, item.a, normal)
         const cadeia = { ...(item.k !== undefined ? { k: item.k } : {}), ...(item.x !== undefined ? { x: item.x } : {}) }
         confiavel = autoria.ok && (await this.#porta.aparelhoConfiavel(canal, item.a, autoria.aparelho, cadeia))
       }
@@ -2829,7 +2963,7 @@ export class AntiEntropia {
     if (item.a !== pedido.autor) return null
     const normal = normalizar(item.p)
     if (!normal) return null
-    const autoria = verificarAutoria(canal, item.a, normal)
+    const autoria = await verificarAutoriaNativa(canal, item.a, normal)
     if (!autoria.ok) return null
     const cadeia = { ...(item.k !== undefined ? { k: item.k } : {}), ...(item.x !== undefined ? { x: item.x } : {}) }
     if (!(await this.#porta.aparelhoConfiavel(canal, item.a, autoria.aparelho, cadeia))) return null
@@ -3307,7 +3441,7 @@ export class AntiEntropia {
       if (!p || p["t"] !== "profile" || typeof item.a !== "string") continue
       const normal = normalizar(p)
       if (!normal) continue
-      const autoria = verificarAutoria(canal, item.a, normal)
+      const autoria = await verificarAutoriaNativa(canal, item.a, normal)
       if (!autoria.ok) continue
       const cadeia = { ...(typeof item.k === "string" ? { k: item.k } : {}), ...(typeof item.x === "string" ? { x: item.x } : {}) }
       if (!(await this.#porta.aparelhoConfiavel(canal, item.a, autoria.aparelho, cadeia))) continue

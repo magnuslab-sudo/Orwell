@@ -89,7 +89,7 @@ class Rele {
       case "auth.begin":
         socket.address = frame.address as string
         socket.deviceKey = frame.accountKey !== undefined ? (frame.signingKey as string) : null
-        socket.entregar({ t: "auth.challenge", nonce: "AAAA" })
+        socket.entregar({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
         return
       case "auth.finish":
         socket.entregar({ t: "auth.ok", address: socket.address })
@@ -429,9 +429,9 @@ async function emparelhar(pc: Conta): Promise<Conta & { fases: string[]; perfisE
 function espiarPerfis(session: Session): { channel: string; displayName: string; updatedAt: number }[] {
   const enviados: { channel: string; displayName: string; updatedAt: number }[] = []
   const original = session.send.bind(session)
-  session.send = (channel, payload) => {
+  session.send = (channel, payload, options) => {
     if (payload.t === "profile") enviados.push({ channel, displayName: payload.displayName, updatedAt: payload.updatedAt })
-    return original(channel, payload)
+    return original(channel, payload, options)
   }
   return enviados
 }
@@ -489,7 +489,7 @@ describe("o perfil no emparelhamento (fase 1e, parte 1)", () => {
 })
 
 describe("o perfil pelo canal da conta (fase 1e, parte 2)", () => {
-  it("uma edição no telemóvel chega ao PC, que a adopta e a republica nos canais", async () => {
+  it("an edit on the phone reaches the PC, which adopts it; only the editor publishes it live (P3)", async () => {
     const ana = await conta("Ana")
     await ana.session.createSpaceChannel(moradaDeTeste("sala"))
     const telemovel = await emparelhar(ana)
@@ -505,10 +505,21 @@ describe("o perfil pelo canal da conta (fase 1e, parte 2)", () => {
     await ate(() => ana.session.profile.displayName === "Ana B", "o perfil novo chegar ao PC")
     expect(await perfilComRetrato(ana.session)).toEqual({ displayName: "Ana B", donations: [], avatarDataUrl: RETRATO, updatedAt: novo })
     expect(avisos).toEqual(["Ana B"])
-    // And the PC republishes it on its channels, with the same version.
+    /*
+      The PC does not republish it live (Release 1, P3): one edit cost devices
+      times channels. A room where it did not hear the phone publish still gets
+      the edit from the PC at its next connection, by `publishedProfileAt`.
+    */
+    const sala = moradaDeTeste("sala")
+    await esperar(1_500)
+    expect(perfisDoPc.filter((enviado) => enviado.channel === sala)).toEqual([])
+    ana.session.disconnect()
+    await ana.session.connect()
     await ate(
-      () => perfisDoPc.some((enviado) => enviado.channel === moradaDeTeste("sala") && enviado.updatedAt === novo),
-      "o PC republicar o perfil na sala",
+      () =>
+        ana.vault.contents.publishedProfileAt[sala] === novo ||
+        perfisDoPc.some((enviado) => enviado.channel === sala && enviado.updatedAt === novo),
+      "the room has the edit, heard from the phone or sent by the PC",
     )
   }, 90_000)
 

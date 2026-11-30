@@ -90,7 +90,7 @@ class FakeSocket {
 /** A healthy server that announces exactly what `FakeSocket.capacidades` says. */
 function resposta(frame: Sent): unknown[] | undefined {
   if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: FakeSocket.capacidades }]
-  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
   if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
   return undefined
 }

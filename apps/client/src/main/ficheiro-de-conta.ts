@@ -1,4 +1,5 @@
 import { open, rename, rm, stat, type FileHandle } from "node:fs/promises"
+import type { OpenDialogOptions } from "electron"
 import { formaDoFicheiroDeConta, type FonteDeBytes } from "@enclave/client-core"
 
 /**
@@ -76,5 +77,26 @@ export async function formaDoFicheiroNoDisco(caminho: string): Promise<"conta" |
     return await formaDoFicheiroDeConta(aberto.fonte)
   } finally {
     await aberto.fechar().catch(() => {})
+  }
+}
+
+/**
+ * The options of the system dialog that chooses the account file.
+ *
+ * On macOS there is no filter. With filters, `NSOpenPanel` can open on the
+ * first one ("Orwell") and grey out every file that does not end in
+ * `.enclave`: a file saved as `conta.enclave.json` could not be chosen without
+ * changing the format menu first. Elsewhere
+ * the "Orwell" filter helps, and "*" still shows every file. The shape check
+ * (`formaDoFicheiroNoDisco`) reads the content, so any file can be offered.
+ */
+export function accountFileDialogOptions(platform: NodeJS.Platform): OpenDialogOptions {
+  if (platform === "darwin") return { properties: ["openFile"] }
+  return {
+    properties: ["openFile"],
+    filters: [
+      { name: "Orwell", extensions: ["enclave"] },
+      { name: "*", extensions: ["*"] },
+    ],
   }
 }

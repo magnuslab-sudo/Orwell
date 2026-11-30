@@ -1,7 +1,7 @@
 import type { FichaDoCanal } from "./tipoDoCanal.js"
 import { darFicha, moradaNova } from "../testes/moradas.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { Session } from "./session.js"
+import { REJOIN_TURN_MS, Session, vezDeResponder } from "./session.js"
 import { Vault, type VaultBackend } from "./vault.js"
 
 /**
@@ -97,7 +97,7 @@ function respostaBase(sala: string | undefined): Reply {
     if (frame.t === "hello") {
       return [{ t: "hello.ok", version: 1, capabilities: [], ...(sala ? { commonRoom: sala } : {}) }]
     }
-    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
     if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
     return undefined
   }
@@ -193,6 +193,32 @@ describe("a guarda que a sala comum relaxa", () => {
   }, 60_000)
 })
 
+// A-038: the turn counted every leaf of the tree, online or not.
+describe("the turn to answer a seat request comes from the server", () => {
+  it("member with ordem 0 answers first even when its leaf is past position 20", () => {
+    const eu = "@zz:localhost:8448"
+    const membros = [...Array.from({ length: 25 }, (_, i) => `@a${String(i).padStart(2, "0")}:localhost:8448`), eu]
+    expect(vezDeResponder(undefined, membros, "@novo:localhost:8448", eu)).toBe(25)
+    expect(vezDeResponder(0, membros, "@novo:localhost:8448", eu)).toBe(0)
+  })
+
+  it("the session waits the server's turn, not the tree's", async () => {
+    const session = await sessaoLigada(SALA)
+    await session.createSpaceChannel(SALA).catch(() => {})
+    await settle()
+
+    // Alone in the tree, the tree's turn is 0: it would claim at once.
+    const antes = enviados("keypackage.claim").length
+    FakeSocket.last?.deliver({ t: "channel.rejoin", channel: SALA, address: "@recemchegado:localhost:8448", ordem: 2 })
+    await settle()
+    expect(enviados("keypackage.claim").length).toBe(antes)
+    await new Promise((resolve) => setTimeout(resolve, 2 * REJOIN_TURN_MS + 500))
+    await settle()
+    expect(enviados("keypackage.claim").length).toBeGreaterThan(antes)
+    session.disconnect()
+  }, 60_000)
+})
+
 describe("entrar na sala comum", () => {
   it("não recria o grupo quando a sala já existe, mesmo sendo nosso o direito de a criar", async () => {
     // The real case: whoever created the room lost the group state, reinstalled the
@@ -283,7 +309,7 @@ describe("o cartão de uso único não se gasta em vão", () => {
       if (frame.t === "hello") {
         return [{ t: "hello.ok", version: 1, capabilities: ["common-room-groupinfo"], commonRoom: SALA }]
       }
-      if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+      if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
       if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
       if (frame.t === "channel.claim") {
         return [{ t: "channel.claim.result", channel: SALA, owner: "@outro:localhost", mine: false, empty: false }]

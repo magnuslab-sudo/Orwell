@@ -91,7 +91,9 @@ self.addEventListener("notificationclick", (event) => {
   A push from the homeserver (Web Push), with the app closed or the screen locked.
 
   It carries only the device language, encrypted for this device; the browser
-  has already decrypted it. The notice is one of two fixed sentences, the same
+  has already decrypted it. Only private conversations send one (1.3.38): a
+  message or a call ring, which the server cannot tell apart, so the sentence
+  names both. The notice is one of two fixed sentences, the same
   as `settings.pushCorpo` in the catalogs (the test holds them equal): no name,
   no text, no channel. It is ALWAYS shown: Safari drops a subscription that
   pushes without a notice, and Chrome shows its own. The tag folds repeats into
@@ -100,6 +102,6 @@ self.addEventListener("notificationclick", (event) => {
 */
 self.addEventListener("push", (event) => {
   const lingua = event.data ? event.data.text() : ""
-  const corpo = lingua === "pt" ? "Nova mensagem no Orwell" : "New message in Orwell"
+  const corpo = lingua === "pt" ? "Nova mensagem ou chamada privada" : "New private message or call"
   event.waitUntil(self.registration.showNotification("Orwell", { body: corpo, tag: "orwell-push" }))
 })

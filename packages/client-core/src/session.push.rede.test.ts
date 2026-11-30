@@ -48,6 +48,7 @@ function dados(extra: Partial<DadosDoPush> = {}): DadosDoPush {
     p256dh: toBase64(aparelho.p256dh),
     auth: toBase64(aparelho.auth),
     lingua: "pt",
+    privados: [],
     silenciados: [],
     calarAte: 0,
     ...extra,

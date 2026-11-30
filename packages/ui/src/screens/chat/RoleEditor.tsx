@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react"
 import { compararCargos, PODERES_CUMPRIDOS, type Power } from "@enclave/protocol"
-import type { ChannelRole } from "../../bridge.js"
+import type { ChannelRole, Profile } from "../../bridge.js"
 import { Avatar } from "../../components/Avatar.js"
 import { Button } from "../../components/Button.js"
 import { degrausDe, gruposDePermissoes, POWERS, RolePowers } from "../../components/RolePowers.js"
@@ -43,6 +43,8 @@ export interface MembroDoCanal {
   name: string
   /** The identifiers of the roles this person has in this channel. */
   roles: readonly string[]
+  /** The person's profile from the directory, for the portrait. Without it, the initial. */
+  profile?: Profile | undefined
 }
 
 type Separador = "aparencia" | "permissoes" | "membros"
@@ -838,7 +840,7 @@ function LinhaDoMembro({
 }): React.JSX.Element {
   return (
     <li className="cargos-membro">
-      <Avatar profile={undefined} fallback={membro.name[0] ?? "?"} />
+      <Avatar profile={membro.profile} fallback={membro.name[0] ?? "?"} />
       <span className="cargos-membro-nome" title={membro.address}>
         {membro.name}
       </span>

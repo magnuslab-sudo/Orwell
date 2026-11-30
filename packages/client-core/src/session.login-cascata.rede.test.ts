@@ -180,7 +180,9 @@ describe("a cascata da sala comum no login de um administrador", () => {
     await esperar(1_500)
 
     // Both come back; Bruno's turn is in the same window as Ana's wait.
+    // Counted from here: Ana already said one cascade, rightly, when Bruno joined live with her the only admin.
     const cascataDaAna = vigiarCascata(ana!, comum)
+    const cascatasAntes = ana!.session.estatisticasDaArrumacao.cascatas
     await ana!.session.connect()
     await ate(() => !ana!.session.aRecuperar(comum), "a Ana recupera", 30_000)
     await bruno!.session.connect()
@@ -190,6 +192,6 @@ describe("a cascata da sala comum no login de um administrador", () => {
     await bruno!.session.republishRooms(comum)
     await esperar(Session.ARRUMACAO_DEPOIS_DO_ARRANQUE_MS + Session.ARRUMACAO_OCIOSA_TECTO_MS + 2_000)
     expect(cascataDaAna).toEqual([])
-    expect(ana!.session.estatisticasDaArrumacao.cascatas).toBe(0)
+    expect(ana!.session.estatisticasDaArrumacao.cascatas - cascatasAntes).toBe(0)
   }, 180_000)
 })

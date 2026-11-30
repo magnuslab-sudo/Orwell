@@ -618,7 +618,8 @@ export interface FluxoRecebido {
 export interface DependenciasDoMotorSfu {
   sinalizacao: SinalizacaoSfu
   cifra: CifraDeMedia
-  criarDispositivo: () => DispositivoDeMedia
+  /** May load the media library on demand: it is its own chunk in the web build (1.3.31). */
+  criarDispositivo: () => DispositivoDeMedia | Promise<DispositivoDeMedia>
   /** Local recording mechanics. Never keys, never anything decrypted. */
   aoDiagnosticar: (code: string, detail?: string) => void
   /** Something changed in the audio mix: time for the interface to redraw. */
@@ -892,7 +893,8 @@ export class MotorSfu {
     // Nothing built yet: leaving here just drops the request and nothing else.
     if (!aindaNesta()) return
 
-    const dispositivo = this.deps.criarDispositivo()
+    const dispositivo = await this.deps.criarDispositivo()
+    if (!aindaNesta()) return
     await dispositivo.load({ routerRtpCapabilities: rtpCapabilities })
     this.#dispositivo = dispositivo
 

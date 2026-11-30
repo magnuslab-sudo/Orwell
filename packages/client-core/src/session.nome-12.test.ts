@@ -76,7 +76,7 @@ class FakeSocket {
     if (frame.t === "hello") {
       this.answer({ t: "hello.ok", version: 1, capabilities: [] })
     } else if (frame.t === "auth.begin") {
-      this.answer({ t: "auth.challenge", nonce: "AAAA" })
+      this.answer({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
     } else if (frame.t === "auth.finish") {
       if (FakeSocket.segurarAuth) FakeSocket.largarAuth = () => this.answer({ t: "auth.ok", address: "@x:localhost" })
       else this.answer({ t: "auth.ok", address: "@x:localhost" })

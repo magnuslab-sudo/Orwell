@@ -374,6 +374,13 @@
   font-size: var(--font-sm);
 }
 
+/* The phone header stacks the community under the room name. The desktop
+   divider before `.topbar-contexto` (pele.css) is not drawn here: it pushed the
+   community 13 px right of the room name, behind a 1 px bar. */
+:root .app.telemovel .topbar-empurrada > .topbar-contexto::before {
+  display: none;
+}
+
 :root .app.telemovel .topbar-empurrada > .topbar-contexto > * {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -625,52 +632,3 @@
   max-width: none;
 }
 
-/* ---------------------------------------------------- the mobile notice */
-
-/* A row of its own above the list, never a layer: the list gets shorter and
-   the tabs stay where they are. It exists only while the tabs do. */
-:root .app.telemovel:has(> .mobile-notice) {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  --screen-row: 2;
-}
-
-:root .app.telemovel:has(> .mobile-notice) > .separadores {
-  grid-row: 3;
-}
-
-:root .app.telemovel:has(> .mobile-notice) > .mobile-notice {
-  grid-row: 1;
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding-left: var(--space-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-rail);
-  color: var(--secundario);
-  font-size: var(--font-sm);
-}
-
-:root .app.telemovel .mobile-notice p {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: var(--space-2) 0;
-}
-
-:root .app.telemovel .mobile-notice strong {
-  color: var(--titulo);
-}
-
-:root .app.telemovel .mobile-notice button {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}

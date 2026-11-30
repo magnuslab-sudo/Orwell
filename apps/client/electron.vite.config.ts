@@ -1,6 +1,8 @@
 import react from "@vitejs/plugin-react"
 import { defineConfig, externalizeDepsPlugin } from "electron-vite"
 import { resolve } from "node:path"
+// One helper for both builds: the same rule strips and checks the map URLs.
+import { stripMapUrlsPlugin } from "../web/maps-outside-dist.js"
 
 export default defineConfig({
   main: {
@@ -43,7 +45,9 @@ export default defineConfig({
 
   renderer: {
     root: resolve("src/renderer"),
-    plugins: [react()],
+    // The voice worklet is the core's tsc output imported with `?url`, copied with
+    // the `sourceMappingURL` tsc wrote: no shipped JS file names a source map.
+    plugins: [react(), stripMapUrlsPlugin()],
     build: {
       // Without this the output lands relative to `root` and escapes the app.
       outDir: resolve("out/renderer"),

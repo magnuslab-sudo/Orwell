@@ -34,10 +34,13 @@ export const MANTER_SESSAO_POR_OMISSAO = false
  */
 export function Unlock({
   onDone,
+  onLigado,
   onLigacaoFalhou,
 }: {
   /** The vault is open: enter. Called before the connection ends (see `attempt`). */
   onDone: (address: string) => void
+  /** The connection started on entry ended, catch-up included, after `onDone`: the opening may leave. */
+  onLigado?: () => void
   /** The connection started on entry failed, after `onDone`: the app is already open. */
   onLigacaoFalhou?: (erro: Error) => void
 }): React.JSX.Element {
@@ -88,10 +91,13 @@ export function Unlock({
         */
         const ligacao = bridge.session.connect()
         onDone(address)
-        await ligacao.catch((caught: Error) => onLigacaoFalhou?.(caught))
+        await ligacao.then(
+          () => onLigado?.(),
+          (caught: Error) => onLigacaoFalhou?.(caught),
+        )
       })()
     },
-    [onDone, onLigacaoFalhou],
+    [onDone, onLigado, onLigacaoFalhou],
   )
 
   // Exactly one silent attempt, even under StrictMode's double-mounted effects.

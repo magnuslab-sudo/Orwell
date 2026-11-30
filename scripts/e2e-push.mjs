@@ -120,7 +120,7 @@ async function ligarAvisos(conta) {
   const { page } = conta
   await irParaAvisos(page)
   await page.getByRole("heading", { name: "Notificações", exact: true }).waitFor({ timeout: 20_000 })
-  const fechada = interruptor(page, "Avisos com a app fechada")
+  const fechada = interruptor(page, "Avisos com a app fechada: mensagens e chamadas privadas")
   const sistema = interruptor(page, "Notificações do sistema")
   // A browser without `Notification` (Playwright's WebKit) has no system toggle at all.
   if (!(await sistema.waitFor({ timeout: 5_000 }).then(() => true, () => false))) {
@@ -170,7 +170,7 @@ try {
 
     // Off: push.unsubscribe, and the row goes.
     await irParaAvisos(page)
-    const deNovo = interruptor(page, "Avisos com a app fechada")
+    const deNovo = interruptor(page, "Avisos com a app fechada: mensagens e chamadas privadas")
     await deNovo.waitFor({ timeout: 20_000 })
     await deNovo.click()
     const apagou = await ate(async () => linhas(address).length === 0, 10_000, 300).then(() => true, () => false)
@@ -183,7 +183,7 @@ try {
   const { apareceu: naCarla, semSistema } = await ligarAvisos(carla)
   // Wait for the push state to settle before saying the toggle is not there.
   await carla.page.waitForTimeout(1500)
-  check("Carla (WebKit sem PushManager): o interruptor não aparece", !naCarla && !(await interruptor(carla.page, "Avisos com a app fechada").isVisible()), semSistema ? "e este WebKit nem tem Notification" : "")
+  check("Carla (WebKit sem PushManager): o interruptor não aparece", !naCarla && !(await interruptor(carla.page, "Avisos com a app fechada: mensagens e chamadas privadas").isVisible()), semSistema ? "e este WebKit nem tem Notification" : "")
   check("Carla: nenhuma trama push.* saiu", carla.tramas.length === 0, carla.tramas.join(","))
   await foto(carla.page, "Carla-sem-push")
 
@@ -197,7 +197,7 @@ try {
   const { apareceu: naDora, semSistema: doraSemSistema } = await ligarAvisos(dora)
   await dora.page.waitForTimeout(1500)
   check("Dora (servidor por omissão, sem ENCLAVE_PUSH): \"Notificações do sistema\" existe", !doraSemSistema)
-  check("Dora: sem a capacidade do servidor, o interruptor não aparece", !naDora && !(await interruptor(dora.page, "Avisos com a app fechada").isVisible()))
+  check("Dora: sem a capacidade do servidor, o interruptor não aparece", !naDora && !(await interruptor(dora.page, "Avisos com a app fechada: mensagens e chamadas privadas").isVisible()))
   check("Dora: nenhuma trama push.* saiu", dora.tramas.length === 0, dora.tramas.join(","))
   check("Dora: o servidor não criou push.key.json", !existsSync(join(srvSemPush.dados, "push.key.json")))
   await foto(dora.page, "Dora-servidor-sem-push")

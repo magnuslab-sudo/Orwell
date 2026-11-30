@@ -5,6 +5,7 @@ const POWERS = PODERES_CUMPRIDOS
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import type { Profile } from "../../bridge.js"
 import { strings } from "../../strings.js"
 import { RoleEditor } from "./RoleEditor.js"
 
@@ -531,6 +532,20 @@ describe("RoleEditor — os membros de um cargo", () => {
 
     await user.click(screen.getByTitle(strings.cargos.removeMemberTitle("Ana")))
     expect(onSetMemberRole).toHaveBeenCalledWith("@ana:x", "moderador", false)
+  })
+
+  it("row shows the portrait when known", async () => {
+    const user = userEvent.setup()
+    const comCara = [
+      { ...membros[0]!, profile: { displayName: "Ana", donations: [], avatarDataUrl: "data:image/png;base64,QU5B" } as Profile },
+      membros[1]!,
+    ]
+    render(editor({ roles: papeis, membros: comCara, onSetMemberRole: noop }))
+    await user.click(screen.getByTitle(strings.roles.editTitle("Moderador")))
+    await irPara(user, "Membros")
+    const painel = screen.getByRole("tabpanel")
+    const linha = within(painel).getByText("Ana").closest("li")!
+    expect(linha.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QU5B")
   })
 
   it("adicionar membros mostra quem ainda não o tem, e dá o cargo", async () => {

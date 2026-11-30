@@ -51,9 +51,19 @@ vi.mock("@enclave/client-core", async (original) => ({
       registo.push("retomar-escrita")
       return retoma.escrita
     }
+    sincronizarAgora(): Promise<void> {
+      return Promise.resolve()
+    }
   },
-  Vault: class {},
+  Vault: class {
+    semFundo = false
+    constructor() {
+      cofres.push(this)
+    }
+  },
 }))
+/** Every vault the bridge creates, to read `semFundo`. */
+const cofres: { semFundo: boolean }[] = []
 
 vi.mock("@enclave/crypto", () => ({ kindOf: () => "application" }))
 // The media store is born with the bridge; like the vault, without IndexedDB here.
@@ -141,6 +151,19 @@ describe("pararDeEscrever", () => {
   })
 })
 
+describe("hidden during a call (no suspend)", () => {
+  it("after hide during a call, visible restores worker sealing", () => {
+    createBrowserBridge()
+    const cofre = cofres[cofres.length - 1]!
+    // pagehide with a call open: the host keeps writing, and iOS may never send pageshow.
+    window.dispatchEvent(new Event("pagehide"))
+    expect(cofre.semFundo).toBe(true)
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(cofre.semFundo).toBe(false)
+  })
+})
+
 describe("retomarEscrita (resumed from the back-forward cache)", () => {
   async function parada() {
     registo.length = 0
@@ -209,5 +232,47 @@ describe("retomarEscrita overtaken by a new stop", () => {
     expect(registo).not.toContain("connect")
     expect(registo).not.toContain("retomar-escrita")
     await expect(ponte.session.connect()).rejects.toThrow("this tab no longer writes")
+  })
+})
+
+/*
+  A-093. The interface treated a suspended page (every iOS screen lock) as a dead
+  tab: waiting messages turned failed, with the "this tab no longer connects"
+  toast. The bridge now says why the writer stopped.
+*/
+describe("suspended or stopped for good", () => {
+  async function parar(ponte: ReturnType<typeof createBrowserBridge>, modo: { gravar: boolean; suspender?: boolean }) {
+    const parado = ponte.pararDeEscrever(modo)
+    await vi.waitFor(() => expect(registo).toContain("a-esperar-escritas"))
+    terminarEscrita()
+    await parado
+  }
+
+  it("a suspend is not a stop for good, and the resume clears it", async () => {
+    retoma.posse = true
+    retoma.escrita = true
+    registo.length = 0
+    const ponte = createBrowserBridge()
+    expect(ponte.session.suspensa?.()).toBe(false)
+    await parar(ponte, { gravar: true, suspender: true })
+    expect(ponte.session.escreve?.()).toBe(false)
+    expect(ponte.session.suspensa?.()).toBe(true)
+    expect(await ponte.retomarEscrita("a")).toBe(true)
+    expect(ponte.session.suspensa?.()).toBe(false)
+  })
+
+  it("a stop for good is not a suspend, even after one", async () => {
+    registo.length = 0
+    const ponte = createBrowserBridge()
+    await parar(ponte, { gravar: true })
+    expect(ponte.session.suspensa?.()).toBe(false)
+    registo.length = 0
+    const outra = createBrowserBridge()
+    await parar(outra, { gravar: true, suspender: true })
+    // The vault went to another tab while suspended: stopped for good now.
+    const deVez = outra.pararDeEscrever({ gravar: false })
+    expect(outra.session.suspensa?.()).toBe(false)
+    terminarEscrita()
+    await deVez
   })
 })

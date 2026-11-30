@@ -39,3 +39,62 @@ index 34b1f43..dd774e0 100644
          return {
              tree: mutatedTree,
              pskSecret: updatedPskSecret,
+diff --git a/node_modules/ts-mls/dist/src/crypto/implementation/default/makeNobleSignatureImpl.js b/node_modules/ts-mls/dist/src/crypto/implementation/default/makeNobleSignatureImpl.js
+index 1dd4413..97cf31f 100644
+--- a/node_modules/ts-mls/dist/src/crypto/implementation/default/makeNobleSignatureImpl.js
++++ b/node_modules/ts-mls/dist/src/crypto/implementation/default/makeNobleSignatureImpl.js
+@@ -9,11 +9,34 @@ function rawEd25519ToPKCS8(rawKey) {
+     const content = new Uint8Array([...version, ...algorithmSeq, ...privateKeyField]);
+     return new Uint8Array([0x30, content.length, ...content]);
+ }
++// Remendo Orwell (25/11/2026): the original used WebCrypto Ed25519 whenever
++// `crypto.subtle` existed, with no support test. Chrome and Edge before 137, Safari
++// before 17 and Firefox before 129 have `subtle` without Ed25519: every sign and verify
++// threw NotSupportedError, so the device could not mint key packages nor read MLS.
++// Probe once (import a fixed key, sign, verify) and fall back to noble when it fails.
++// Ed25519 is deterministic: the bytes are the same either way. See patches/README.md.
++let ed25519NativoOrwell;
++function temEd25519NativoOrwell(subtle) {
++    if (ed25519NativoOrwell === undefined) {
++        ed25519NativoOrwell = (async () => {
++            try {
++                const semente = new Uint8Array(32).fill(7);
++                const privada = await subtle.importKey("pkcs8", toBufferSource(rawEd25519ToPKCS8(semente)), "Ed25519", false, ["sign"]);
++                const assinatura = await subtle.sign("Ed25519", privada, new Uint8Array([1]));
++                return new Uint8Array(assinatura).length === 64;
++            }
++            catch {
++                return false;
++            }
++        })();
++    }
++    return ed25519NativoOrwell;
++}
+ export async function makeNobleSignatureImpl(alg) {
+     switch (alg) {
+         case "Ed25519": {
+             const subtle = globalThis.crypto?.subtle;
+-            if (subtle !== undefined) {
++            if (subtle !== undefined && (await temEd25519NativoOrwell(subtle))) {
+                 return {
+                     async sign(signKey, message) {
+                         const keyData = signKey.length === 32 ? rawEd25519ToPKCS8(signKey) : signKey;
+@@ -39,10 +62,16 @@ export async function makeNobleSignatureImpl(alg) {
+                 const { ed25519 } = await import("@noble/curves/ed25519.js");
+                 return {
+                     async sign(signKey, message) {
+-                        return ed25519.sign(message, signKey);
++                        // A PKCS#8 key (48 bytes) minted by WebCrypto keygen: the seed is the last 32.
++                        return ed25519.sign(message, signKey.length === 48 ? signKey.subarray(16) : signKey);
+                     },
+                     async verify(publicKey, message, signature) {
+-                        return ed25519.verify(signature, message, publicKey);
++                        try {
++                            return ed25519.verify(signature, message, publicKey);
++                        }
++                        catch {
++                            return false;
++                        }
+                     },
+                     async keygen() {
+                         const signKey = ed25519.utils.randomSecretKey();

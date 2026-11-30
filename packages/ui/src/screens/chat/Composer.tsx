@@ -318,7 +318,8 @@ export function Composer({
   const bridge = useBridge()
   // Read on every draw, no memory: stopping the write closes the session, and
   // the `connection` change that brings is the draw that reads it again.
-  const parado = bridge.session?.escreve?.() === false
+  // A suspend (iOS screen lock) is not a stop: the page resumes, and the box stays open (A-093).
+  const parado = bridge.session?.escreve?.() === false && bridge.session.suspensa?.() !== true
   /** The person tapped `+` with no connection: show the reason. */
   const [pediuAnexoOffline, setPediuAnexoOffline] = useState(false)
   useEffect(() => {
@@ -621,8 +622,15 @@ export function Composer({
     // An animated GIF can weigh five photos: each one keeps its cap only if it
     // still fits in the message. See `orcamentosDaMensagem`.
     const orcamentos = orcamentosDaMensagem(escolhidas, ocupado + FOLGA_DO_TEXTO_E_CARTAO, IMAGE_BUDGETS.chat)
-    void Promise.all(
-      escolhidas.map(async (file, indice) => {
+    // One photo at a time, as the feed does (A-151): each decode holds the
+    // whole bitmap, and four camera photos at once can kill the tab on a phone.
+    const umaAUma = async <T,>(fazer: (file: File, indice: number) => Promise<T>): Promise<T[]> => {
+      const feitos: T[] = []
+      for (const [indice, file] of escolhidas.entries()) feitos.push(await fazer(file, indice))
+      return feitos
+    }
+    void umaAUma(
+      async (file, indice) => {
         const orcamento = orcamentos[indice] ?? IMAGE_BUDGETS.chat
         const imagem = await compressImage(file, orcamento)
         // The type of the bytes that go out, read from the data URL: a GIF
@@ -637,7 +645,7 @@ export function Composer({
           bytes: imagem.bytes,
         }
         return { novaImagem, aviso: avisoDeAnimacaoPerdida(file, imagem, orcamento, "mensagem") }
-      }),
+      },
     )
       .then((resultados) => {
         const novas = resultados.map((resultado) => resultado.novaImagem)

@@ -221,11 +221,11 @@ describe("a ponte entrega o caminho para o SFU", () => {
     ])
   })
 
-  it("entrega o mediasoup-client do host, porque o núcleo não o pode importar", () => {
+  it("entrega o mediasoup-client do host, porque o núcleo não o pode importar", async () => {
     // The call runs in the Electron renderer, where the session doesn't live; this
     // object crosses the boundary. The `criarDispositivo` is the only meaty piece
-    // of the entire path.
-    const dispositivo = (caminhoSfu()["criarDispositivo"] as () => unknown)()
+    // of the entire path. Since 1.3.31 it loads the library on demand (its own chunk).
+    const dispositivo = await (caminhoSfu()["criarDispositivo"] as () => Promise<unknown>)()
     expect(dispositivo).toBeTruthy()
     expect(typeof (dispositivo as { load?: unknown }).load).toBe("function")
   })

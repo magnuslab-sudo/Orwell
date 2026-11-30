@@ -5,6 +5,7 @@ import type { ConnectionState, EnclaveBridge } from "../bridge.js"
 import type { ChatMessage } from "../types.js"
 import type { SessionStatus } from "../lib/statusPolicy.js"
 import { vigiarContextoDeAudio } from "../lib/contextoDeAudio.js"
+import { registarLigacao } from "../lib/ultimaLigacao.js"
 
 export interface SessionEventHandlers {
   onMessage: (message: ChatMessage) => void
@@ -95,6 +96,7 @@ export function useSessionEvents(bridge: EnclaveBridge, handlers: SessionEventHa
       bridge.on.epoch((raw) => handlers.onEpoch((raw as { channel?: string }).channel ?? "")),
       bridge.on.connection((raw) => {
         const event = raw as { state: ConnectionState; detail?: string }
+        registarLigacao(event.state)
         handlers.onConnection(event.state, event.detail ?? null)
       }),
       bridge.on.channels((raw) => handlers.onChannels((raw as { channels: string[] }).channels)),

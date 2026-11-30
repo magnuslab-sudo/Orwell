@@ -32,7 +32,7 @@ function meuBundle(): string | null {
   }
 }
 
-async function bundleDoServidor(): Promise<string | null> {
+async function bundleDoServidor(sinal?: AbortSignal): Promise<string | null> {
   try {
     /*
       `BASE_URL` and not `"/"`.
@@ -44,7 +44,7 @@ async function bundleDoServidor(): Promise<string | null> {
       fix from this side; it is one reason the change goes in the restart
       window, where everyone reloads.
     */
-    const html = await fetch(import.meta.env.BASE_URL, { cache: "no-store" }).then((r) => (r.ok ? r.text() : ""))
+    const html = await fetch(import.meta.env.BASE_URL, { cache: "no-store", signal: sinal ?? null }).then((r) => (r.ok ? r.text() : ""))
     return html.match(/index-[A-Za-z0-9_-]+\.js/)?.[0] ?? null
   } catch {
     // Offline, or the server restarting. Not news; try again later.
@@ -55,8 +55,11 @@ async function bundleDoServidor(): Promise<string | null> {
 /** The sources of the comparison, for tests to swap them. */
 export interface FontesDaVersao {
   meu: () => string | null
-  doServidor: () => Promise<string | null>
+  doServidor: (sinal?: AbortSignal) => Promise<string | null>
 }
+
+/** How long a return from the background waits for the version answer. */
+export const PRAZO_AO_RETOMAR_MS = 2_500
 
 const FONTES_REAIS: FontesDaVersao = { meu: meuBundle, doServidor: bundleDoServidor }
 
@@ -76,6 +79,37 @@ export async function versaoMudou(fontes: FontesDaVersao = FONTES_REAIS): Promis
   if (!meu) return false
   const servidor = await fontes.doServidor()
   return Boolean(servidor && servidor !== meu)
+}
+
+/**
+ * `versaoMudou` with a deadline, for a return from the background.
+ *
+ * The tab stays stopped until this answers, so a request that stalls (a network
+ * still coming back after a screen lock) kept the app offline until the
+ * browser's own timeout. After the deadline the request is cancelled and the
+ * answer is "not changed", the same as offline: the 3-minute check and the
+ * focus check still stop an old page.
+ */
+export async function versaoMudouAoRetomar(
+  fontes: FontesDaVersao = FONTES_REAIS,
+  prazoMs: number = PRAZO_AO_RETOMAR_MS,
+): Promise<boolean> {
+  const meu = fontes.meu()
+  if (!meu) return false
+  const corte = new AbortController()
+  let temporizador: ReturnType<typeof setTimeout> | undefined
+  const prazo = new Promise<null>((resolver) => {
+    temporizador = setTimeout(() => {
+      corte.abort()
+      resolver(null)
+    }, prazoMs)
+  })
+  try {
+    const servidor = await Promise.race([fontes.doServidor(corte.signal).catch(() => null), prazo])
+    return Boolean(servidor && servidor !== meu)
+  } finally {
+    clearTimeout(temporizador)
+  }
 }
 
 /**

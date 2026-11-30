@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { AlvoDaDenuncia, DenunciaPreparada, ItemPreparado } from "@enclave/client-core"
 import type { ItemRelatado } from "@enclave/protocol"
 import { BridgeContext } from "../../App.js"
-import type { EnclaveBridge } from "../../bridge.js"
+import type { EnclaveBridge, Profile } from "../../bridge.js"
 import { VERSAO_DA_APP } from "../../lib/versao.js"
 import { DenunciarSheet } from "./DenunciarSheet.js"
 
@@ -129,6 +129,23 @@ describe("DenunciarSheet", () => {
     fireEvent.change(screen.getByLabelText(/Nota/), { target: { value: "Vende contas." } })
     fireEvent.click(screen.getByRole("button", { name: "Continuar" }))
     expect(screen.getByRole("alert").textContent).toContain("Erro 362")
+  })
+
+  it("the target card shows the reported person's portrait when known", async () => {
+    const bridge = { denuncias: { preparar: vi.fn(async () => preparada(true)), enviar: vi.fn(), lista: vi.fn(async () => []) } } as unknown as EnclaveBridge
+    render(
+      <BridgeContext.Provider value={bridge}>
+        <DenunciarSheet
+          alvo={ALVO}
+          nomeDoAlvo="Bruno"
+          nomeDe={nomeDe}
+          perfilDe={() => ({ displayName: "Bruno", donations: [], avatarDataUrl: "data:image/png;base64,QlJV" }) as Profile}
+          onClose={vi.fn()}
+        />
+      </BridgeContext.Provider>,
+    )
+    const alvo = await screen.findByTestId("denunciar-alvo")
+    await vi.waitFor(() => expect(alvo.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QlJV"))
   })
 
   it("o passo do motivo mostra a mensagem denunciada no topo, com a pílula", async () => {

@@ -6,6 +6,7 @@ import { soInlineOuEvicted } from "../armazem/referencias.js"
 import { caracteresDaRef } from "../medidaDeMedia.js"
 import { registarFicha, type FichaDoCanal } from "../tipoDoCanal.js"
 import { resumosDosVideos } from "../videos.js"
+import { peloEsquema } from "../sincronia/relato.js"
 import {
   aplicarAtribuicao,
   bytesParaBase64,
@@ -582,8 +583,10 @@ export function faltaAqui(contents: VaultContents, item: MediaNoIrmao, presente:
   if ("c" in item) return faltaMediaDaEntrada(contents, item.c, item.e, item.b, presente)
   if ("v" in item) return videoNoCofre(contents, item.v) === null && !(contents.media?.[item.v] && presente(item.v))
   const aqui = contents.directory[item.a]
-  if (!aqui || aqui.parcial || aqui.at < item.at) return true
-  return aqui.at === item.at && retratoDe(aqui.payload, contents, presente) === 0
+  // A newer entry here is never asked for, partial or not (A-110): the older copy would roll it back.
+  if (!aqui || aqui.at < item.at) return true
+  if (aqui.at > item.at) return false
+  return aqui.parcial === true || retratoDe(aqui.payload, contents, presente) === 0
 }
 
 /** The caller's request for an item from the sibling's list, without the size. */
@@ -701,4 +704,36 @@ export function entradaValida(valor: unknown): valor is StoredChatMessage {
     e["payload"] !== null &&
     typeof (e["payload"] as Record<string, unknown>)["t"] === "string"
   )
+}
+
+/**
+ * A sibling's entry has the shape of the payload schema (UI-2). Live frames,
+ * the catch-up and the past served by other members are parsed; the transfer
+ * between the devices of one account was not, and an entry with
+ * `mentions: "x"` or `body: 5` went straight to the screen, which threw while
+ * drawing it, again after every reload.
+ *
+ * The check is on TYPES, not on limits: a field of the wrong kind (a text
+ * where a list goes, a number where a text goes) drops the entry, and the page
+ * counts it as not received. A value outside a limit of today's schema (an id
+ * shorter than today's minimum, written by an older version) is the account's
+ * own history and stays. A type this version does not know stays too, opaque,
+ * as it would from a newer sibling: the core and the screen skip it.
+ */
+export function entradaDoIrmaoNoEsquema(entrada: StoredChatMessage): boolean {
+  const payload = entrada.payload as Record<string, unknown>
+  const { lido } = peloEsquema(payload)
+  if (lido.success) return true
+  // A field that is absent is not a wrong kind: the screen fills it in
+  // (`toChatMessage`), and an older version may not have written it.
+  return !lido.error.issues.some((issue) => issue.code === "invalid_type" && valorEm(payload, issue.path) !== undefined)
+}
+
+function valorEm(raiz: unknown, caminho: readonly PropertyKey[]): unknown {
+  let aqui = raiz
+  for (const passo of caminho) {
+    if (typeof aqui !== "object" || aqui === null) return undefined
+    aqui = (aqui as Record<PropertyKey, unknown>)[passo]
+  }
+  return aqui
 }

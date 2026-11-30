@@ -42,6 +42,7 @@ import { irParaEmparelhar } from "./fase7-comum.mjs"
 import { appAberta, escolherComunidade, irParaDirectas, textoNoEcra } from "./separadores.mjs"
 import { levantarServidor } from "./frente-lenta.mjs"
 import { colarCodigo, confirmarEAbrir } from "./juntar-aparelho.mjs"
+import { SONDA_DE_LAG, lerLag, orcamentoDoTelemovel } from "./sonda-de-lag.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const argumento = (nome, omissao) => {
@@ -310,6 +311,8 @@ try {
   tel = await ctxTel.newPage()
   tel.on("pageerror", (e) => erros.push(`telemóvel: ${e.message}`))
   if (MOTOR === "chromium") await (await ctxTel.newCDPSession(tel)).send("Emulation.setCPUThrottlingRate", { rate: 4 })
+  // WebKit has no CDP: the page notes its long tasks, scaled to a phone below (A-097).
+  if (MOTOR === "webkit") await ctxTel.addInitScript(SONDA_DE_LAG)
   const tAbre = Date.now()
   await tel.goto(APP, { waitUntil: "commit" })
   await appAberta(tel, 120_000)
@@ -328,6 +331,10 @@ try {
   const resposta = `resposta do Bruno ${Date.now().toString(36)}`
   await bruno.session.send(dm, mensagem(resposta))
   check("o Bruno responde e o telemóvel lê", (await ate(async () => (await tel.locator("body").innerText()).includes(resposta), 60_000)) >= 0)
+  if (MOTOR === "webkit") {
+    const t = orcamentoDoTelemovel(await lerLag(tel))
+    check("a abertura e a recuperação cabem no orçamento de um telemóvel (WebKit x5)", t.ok, `tarefa mais longa ${t.maiorNoTelemovelMs} ms, bloqueio ${t.totalNoTelemovelMs} ms, ${t.tarefas} tarefas longas${t.ok ? "" : `: ${t.motivos.join("; ")}`}`)
+  }
 
   // ---------------------------------------------------------------------------
   // 5. Reload: still the same.

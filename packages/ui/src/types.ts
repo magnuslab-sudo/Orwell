@@ -32,6 +32,11 @@ export interface MediaItem {
   b?: number
   /** The original is not on this device (it left through the ceiling, or never arrived). The thumbnail stays. */
   falta?: boolean
+  /**
+   * In an `evicted` marker: the sender's thumbnail. A data URL as it comes on
+   * the wire, or `{ ref }` once the vault stored it as class "mini".
+   */
+  miniInline?: string | { ref: string }
 }
 
 export interface ChatMessage {

@@ -13,7 +13,7 @@ import {
   type ServidorDeTeste,
 } from "../../../apps/server/testes/cliente-de-teste.js"
 // From `dist`, like the harness sessions.
-import { dobrarVotos, entradasDoCanal, TECTOS_DO_ESTADO, type VaultContents } from "@enclave/client-core"
+import { dobrarVotos, entradasDoCanal, TECTOS_DO_ESTADO, type StoredChatMessage, type VaultContents } from "@enclave/client-core"
 
 /**
  * Poll votes stay remembered, between real clients (17/11/2026).
@@ -92,9 +92,15 @@ describe("os votos ficam memorizados, entre clientes reais", () => {
     for (let i = 0; i < reaccoes; i++) {
       await bruno!.session.reactToMessage(canal, `alvo-mensagem-${i % ALVOS}`, "👍", Math.floor(i / ALVOS) % 2 === 1)
     }
-    const naAna = (): number => entradasDoCanal(ana!.vault.contents, canal).filter((e) => e.payload.t === "reaction").length
-    await ate(() => naAna() >= TECTOS_DO_ESTADO.gosto - 100, "a Ana recebe as reacções", 600_000, 500)
-    await ate(() => entradasDoCanal(ana!.vault.contents, canal).length > 0 && naAna() >= TECTOS_DO_ESTADO.gosto - 2, "o livro da Ana enche", 120_000, 500)
+    const reaccoesDaAna = (): StoredChatMessage[] => entradasDoCanal(ana!.vault.contents, canal).filter((e) => e.payload.t === "reaction")
+    const naAna = (): number => reaccoesDaAna().length
+    const primeiraSeq = (): number => Math.min(...reaccoesDaAna().map((e) => e.seq))
+    await ate(() => naAna() > 0, "a Ana recebe as reacções", 600_000, 500)
+    // The reactions came right after the last target message: past the cap, the first of them left.
+    const inicio = entradasDoCanal(ana!.vault.contents, canal).find((e) => e.payload["id"] === `alvo-mensagem-${ALVOS - 1}`)?.seq ?? Number.POSITIVE_INFINITY
+    // Past the cap the bucket goes down to 90 % of it (A-078): the oldest reactions left, and the rest arrived.
+    const reaccoesQueFicam = reaccoes - (TECTOS_DO_ESTADO.gosto + 1) + Math.floor(TECTOS_DO_ESTADO.gosto * 0.9)
+    await ate(() => primeiraSeq() > inicio + 1 && naAna() >= reaccoesQueFicam - 2, "o livro da Ana enche", 120_000, 500)
     // The poll is still in the conversation: only reactions and 40 messages came after it.
     expect(entradasDoCanal(ana!.vault.contents, canal).some((e) => e.payload["id"] === VOTACAO)).toBe(true)
 

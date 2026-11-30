@@ -89,7 +89,8 @@ vi.mock("@enclave/client-core", () => ({
   },
 }))
 vi.mock("@enclave/crypto", () => ({ kindOf: () => "application" }))
-vi.mock("@enclave/ui", () => ({ registerSystemNoticeHost: () => {} }))
+// `guardChannelReads` as the identity: the guard keeps every key of `channels` (UX-6).
+vi.mock("@enclave/ui", () => ({ registerSystemNoticeHost: () => {}, guardChannelReads: <T,>(channels: T): T => channels, aoFalharUmOuvinte: () => {} }))
 vi.mock("mediasoup-client", () => ({
   Device: class {
     readonly rtpCapabilities = {}
@@ -259,10 +260,14 @@ const SO_NA_SECRETARIA_NO_CALL: Record<string, string> = {
 
 /** What only the browser has, each entry with the reason in writing. */
 const SO_NO_BROWSER: Record<string, string> = {
+  "session.profileSendStats":
+    "the crash signal's profile counts (`lib/crashSignal.ts`): a synchronous read of the session, which in the installed app lives in the main process behind IPC; the signal goes without them there",
   pararDeEscrever:
     "a posse entre separadores (`posse-do-separador.ts`): o browser tem vários separadores sobre o mesmo cofre e só um escreve; a aplicação instalada tem uma janela só e o cofre é dela",
   push: "avisos com a app fechada (Web Push): a aplicação instalada fecha a janela para a bandeja com o socket vivo, e os avisos saem do processo principal; não há serviço de push no Electron",
   "push.estado": "idem",
+  "session.suspensa":
+    "a stop for a suspend (iOS back-forward cache, `posse-do-separador.ts`): only the browser suspends a tab and resumes it; in the installed app every stop is for good, which is what an absent `suspensa` means",
   "push.ligar": "idem",
   "push.renovar": "idem",
   "push.desligar": "idem",

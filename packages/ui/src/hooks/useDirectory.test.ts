@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 import { renderHook } from "@testing-library/react"
 import type { Profile } from "../bridge.js"
 import { profileFromPayload, useDirectory } from "./useDirectory.js"
+import { presenceKindOf } from "../lib/format.js"
+import type { ChatMessage } from "../types.js"
 
 describe("profileFromPayload", () => {
   it("traduz o avatar do formato de rede (avatar.inline) para avatarDataUrl", () => {
@@ -21,6 +23,26 @@ describe("profileFromPayload", () => {
     expect(profileFromPayload({ displayName: "Rui", avatarDataUrl: "data:image/png;base64,BBBB" }).avatarDataUrl).toBe(
       "data:image/png;base64,BBBB",
     )
+  })
+
+  it("profile with activity ocupado gives presenceFor busy (A-092)", () => {
+    const ocupado = profileFromPayload({ t: "profile", displayName: "Ana", activity: "ocupado", statusText: "in a meeting", donations: [], updatedAt: 1 })
+    expect(ocupado.activity).toBe("ocupado")
+    expect(presenceKindOf(true, ocupado.activity)).toBe("busy")
+    const ausente = profileFromPayload({ t: "profile", displayName: "Ana", activity: "ausente", donations: [], updatedAt: 2 })
+    expect(presenceKindOf(true, ausente.activity)).toBe("away")
+    // An unknown or local-only state does not enter: "invisivel" is never shown to others.
+    expect("activity" in profileFromPayload({ displayName: "Ana", activity: "invisivel" })).toBe(false)
+    expect("activity" in profileFromPayload({ displayName: "Ana" })).toBe(false)
+  })
+
+  it("a peer's published activity reaches the directory from a profile message (A-092)", () => {
+    const mensagem = {
+      sender: "@ana:s",
+      payload: { t: "profile", displayName: "Ana", activity: "ausente", donations: [], updatedAt: 3 },
+    } as unknown as ChatMessage
+    const { result } = renderHook(() => useDirectory([mensagem], new Map()))
+    expect(presenceKindOf(true, result.current.directory.get("@ana:s")?.activity)).toBe("away")
   })
 
   it("sem imagem nenhuma, o campo simplesmente não existe", () => {

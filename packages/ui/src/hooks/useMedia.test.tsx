@@ -104,6 +104,25 @@ describe("useMedia", () => {
     expect(saida.atual).toEqual({ src: null, estado: "a-carregar" })
   })
 
+  it("a revoked URL on screen is asked for again, and draws", async () => {
+    const sha = novoSha()
+    const { bridge, media } = ponte(() => new Uint8Array([5]))
+    const saida = { atual: null as Resultado | null }
+    const item: MediaItem = { ref: sha }
+    const { rerender } = montar(bridge, <Sonda item={item} visivel tamanho="original" saida={saida} />)
+    await waitFor(() => expect(saida.atual?.estado).toBe("pronto"))
+    expect(media.bytes).toHaveBeenCalledTimes(1)
+    cacheDeMedia.esvaziar()
+    rerender(
+      <BridgeContext.Provider value={bridge}>
+        <Sonda item={item} visivel tamanho="original" saida={saida} />
+      </BridgeContext.Provider>,
+    )
+    await waitFor(() => expect(media.bytes).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(saida.atual?.estado).toBe("pronto"))
+    expect(cacheDeMedia.ainda(sha, saida.atual?.src as string)).toBe(true)
+  })
+
   it("a miniatura pede-se pelo sha dela", async () => {
     const sha = novoSha()
     const mini = novoSha()

@@ -155,4 +155,24 @@ describe("a ponte do browser e a sessão memorizada", () => {
     expect(persist).toHaveBeenCalledTimes(1)
     agente.mockRestore()
   })
+
+  it("persist requested after unlock on Android UA (A-105)", async () => {
+    const persist = vi.fn(async () => true)
+    Object.defineProperty(navigator, "storage", { value: { persist }, configurable: true })
+    const agente = vi.spyOn(navigator, "userAgent", "get")
+    const ponte = createBrowserBridge()
+
+    agente.mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
+    memorizada = true
+    await ponte.vault.unlock(null)
+    expect(persist).toHaveBeenCalledTimes(1)
+    await ponte.vault.unlock("frase")
+    expect(persist).toHaveBeenCalledTimes(2)
+
+    // Firefox on the desktop answers with a prompt: it is not asked.
+    agente.mockReturnValue("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
+    await ponte.vault.unlock("frase")
+    expect(persist).toHaveBeenCalledTimes(2)
+    agente.mockRestore()
+  })
 })

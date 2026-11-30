@@ -1,0 +1,117 @@
+# Builds the Windows installer as a release does, and proves on a real Windows
+# machine that updating or uninstalling never deletes files Orwell did not
+# install (.github/scripts/test-windows-installer.ps1).
+#
+# The "old version" is the real published installer, checked against its
+# published SHA-256. NEW is this commit at a fixed test version, NEXT is the same
+# build one version higher (to test NEW's own uninstaller on an update). Both
+# versions exist only here: nothing is published and nothing is signed.
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix-nsis-wipe
+      - "release-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEW_VERSION: 1.3.38
+  NEXT_VERSION: 1.3.39
+  # No certificate: electron-builder must not look for one.
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the packages and the app
+        # docs/PUBLICAR-A-APP.md, steps 0 and 1.
+        run: |
+          npx tsc -b
+          npm run build -w @enclave/client
+
+      - name: Build the installers (NEW and NEXT)
+        # docs/PUBLICAR-A-APP.md, step 2, Windows only. The version is set
+        # through extraMetadata so that no file of the commit changes.
+        working-directory: apps/client
+        run: |
+          npx electron-builder --config electron-builder.yml --win --publish never "-c.extraMetadata.version=$env:NEW_VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $out = Resolve-Path ../../.verify-data/instaladores
+          Get-ChildItem "$out/win-unpacked" | ForEach-Object Name | Set-Content "$env:RUNNER_TEMP/app-entries.txt" -Encoding utf8
+          Copy-Item "$out/win-unpacked" "$env:RUNNER_TEMP/win-unpacked-new" -Recurse
+          npx electron-builder --config electron-builder.yml --win --publish never "-c.extraMetadata.version=$env:NEXT_VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem $out -Filter *.exe | Format-Table Name, Length
+
+      - name: Check the entry list against the build
+        # instalador-windows.test.ts compares orwellAppEntries with win-unpacked.
+        env:
+          ORWELL_WIN_UNPACKED: ${{ runner.temp }}/win-unpacked-new
+        run: npx vitest run --root apps/client src/main/instalador-windows.test.ts
+
+      - name: Download the published old installers
+        run: |
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/old"
+          foreach ($v in '1.3.36', '1.3.29') {
+            $name = "Orwell-$v-windows-x64.exe"
+            Invoke-WebRequest "https://orwell.pt/transferencias/$name" -OutFile "$dir/$name"
+            $expected = ((Invoke-WebRequest "https://orwell.pt/transferencias/$name.sha256").Content.ToString() -split '\s+')[0].ToUpper()
+            $actual = (Get-FileHash "$dir/$name" -Algorithm SHA256).Hash
+            if ($actual -ne $expected) { throw "$name SHA-256 is $actual, published $expected" }
+            Write-Host "$name SHA-256 OK: $actual"
+          }
+
+      - name: Update and uninstall scenarios
+        run: |
+          $out = Resolve-Path .verify-data/instaladores
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/logs" | Out-Null
+          Start-Transcript "$env:RUNNER_TEMP/logs/scenarios.log"
+          try {
+            & ./.github/scripts/test-windows-installer.ps1 `
+              -Old136 "$env:RUNNER_TEMP/old/Orwell-1.3.36-windows-x64.exe" `
+              -Old129 "$env:RUNNER_TEMP/old/Orwell-1.3.29-windows-x64.exe" `
+              -New "$out/Orwell-$env:NEW_VERSION-windows-x64.exe" `
+              -Next "$out/Orwell-$env:NEXT_VERSION-windows-x64.exe" `
+              -NewVersion $env:NEW_VERSION `
+              -NextVersion $env:NEXT_VERSION `
+              -AppEntriesFile "$env:RUNNER_TEMP/app-entries.txt" `
+              -RepoRoot (Get-Location).Path
+            $code = $LASTEXITCODE
+          } finally {
+            Stop-Transcript
+          }
+          Copy-Item "$env:RUNNER_TEMP/installer-test-results.json" "$env:RUNNER_TEMP/logs/" -ErrorAction SilentlyContinue
+          exit $code
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-logs
+          path: |
+            ${{ runner.temp }}/logs/
+            ${{ runner.temp }}/app-entries.txt
+          if-no-files-found: warn

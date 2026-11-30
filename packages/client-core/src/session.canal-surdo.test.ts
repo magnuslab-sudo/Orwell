@@ -110,7 +110,7 @@ function texto(corpo: string): Payload {
 /** Normal responses to a handshake, plus the echo from the writer. */
 function respostaBase(frame: Sent): unknown[] | undefined {
   if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: [] }]
-  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
   if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost:8448" }]
   if (frame.t === "channel.send") {
     // The relay returns what was given to it, with the reference of who wrote it: without

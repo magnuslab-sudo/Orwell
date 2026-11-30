@@ -541,10 +541,11 @@ describe("telemóvel, opção B: os outros separadores", () => {
     expect(menu.querySelector(".me-faixa")).not.toBeNull()
 
     await user.click(within(menu).getByRole("button", { name: strings.telemovel.definicoes }))
-    const barra = document.querySelector(".barra-do-telemovel") as HTMLElement
+    // Settings draws its own header with the way back: no second bar.
+    const barra = document.querySelector(".ecra-empurrado header") as HTMLElement
     expect(barra.textContent).toContain(strings.telemovel.definicoes)
     await user.click(within(barra).getByRole("button", { name: strings.telemovel.voltar }))
-    expect(document.querySelector(".barra-do-telemovel")).toBeNull()
+    expect(empurrado()).toBeNull()
     expect(document.querySelector(".menu-do-tu")).not.toBeNull()
   })
 
@@ -556,9 +557,9 @@ describe("telemóvel, opção B: os outros separadores", () => {
     await user.click(within(document.querySelector(".menu-do-tu-lista") as HTMLElement).getByRole("button", { name: strings.telemovel.definicoes }))
     await user.click(tab(strings.telemovel.comunidades))
     expect(app().dataset.separador).toBe("comunidades")
-    expect(document.querySelector(".barra-do-telemovel")).toBeNull()
+    expect(empurrado()).toBeNull()
     await user.click(tab(strings.telemovel.tu))
-    expect(document.querySelector(".barra-do-telemovel")?.textContent).toContain(strings.telemovel.definicoes)
+    expect(document.querySelector(".ecra-empurrado header")?.textContent).toContain(strings.telemovel.definicoes)
   })
 
   it("Messages shows the direct conversations full screen; Friends shows the tabs of Friends and the list", async () => {
@@ -586,5 +587,41 @@ describe("no computador nada muda", () => {
     expect(document.querySelector(".carril-comunidades")).toBeNull()
     expect(document.querySelector(".menu-do-tu")).toBeNull()
     expect(screen.queryByRole("button", { name: strings.telemovel.voltar })).toBeNull()
+  })
+})
+
+describe("telemóvel: one way back per level of the settings", () => {
+  /** The back buttons on the pushed screen, by name. */
+  const voltas = (): string[] =>
+    within(empurrado() as HTMLElement)
+      .getAllByRole("button")
+      .map((botao) => botao.getAttribute("aria-label") ?? "")
+      .filter((nome) => nome === strings.telemovel.voltar || nome === strings.settings.voltarAsSeccoes)
+  /** The header lines that say Settings. */
+  const titulos = (): Element[] =>
+    [...(empurrado() as HTMLElement).querySelectorAll("header *")].filter(
+      (cada) => cada.children.length === 0 && cada.textContent === strings.settings.title,
+    )
+
+  it("the list and each section show one back control and one Settings title", async () => {
+    telemovel()
+    const user = await abrir()
+    await user.click(within(separadores() as HTMLElement).getByRole("button", { name: strings.telemovel.tu }))
+    await user.click(within(document.querySelector(".menu-do-tu-lista") as HTMLElement).getByRole("button", { name: strings.telemovel.definicoes }))
+    const lista = (): HTMLElement => screen.getByRole("navigation", { name: strings.settings.seccoesDoEcra })
+    expect(voltas()).toEqual([strings.telemovel.voltar])
+    expect(titulos()).toHaveLength(1)
+    const nomes = within(lista()).getAllByRole("button").map((botao) => botao.textContent ?? "")
+    expect(nomes.length).toBeGreaterThan(1)
+    for (const nome of nomes) {
+      await user.click(within(lista()).getByRole("button", { name: nome }))
+      expect(voltas(), nome).toEqual([strings.settings.voltarAsSeccoes])
+      expect(titulos(), nome).toHaveLength(1)
+      await user.click(within(empurrado() as HTMLElement).getByRole("button", { name: strings.settings.voltarAsSeccoes }))
+      expect(voltas(), nome).toEqual([strings.telemovel.voltar])
+    }
+    // The way back from the list leaves Settings.
+    await user.click(within(empurrado() as HTMLElement).getByRole("button", { name: strings.telemovel.voltar }))
+    expect(app().dataset.profundidade).toBe("0")
   })
 })

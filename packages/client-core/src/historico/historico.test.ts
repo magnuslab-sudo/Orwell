@@ -1279,6 +1279,34 @@ describe("irmãos com e sem armazém (Task 8)", () => {
       b.historico.aoDesligar()
     }
   }, 20_000)
+
+  it("older full sibling profile does not replace a newer partial one (A-110)", async () => {
+    const armazemA = await armazemAberto()
+    const armazemB = await armazemAberto()
+    const { a, b } = doisAparelhos(undefined, { a: armazemA, b: armazemB })
+    // A holds Bruno at version 5, full, with the portrait.
+    encher(a.contents)
+    absorverTudo(a.contents, armazemA)
+    // B already holds a newer version, partial: the new name without the portrait.
+    const novo = { at: 9, parcial: true as const, payload: { t: "profile", displayName: "Bruno Novo", bio: "new bio", donations: [], updatedAt: 9 } }
+    b.contents.directory["@b:x"] = structuredClone(novo)
+    expect(faltaAqui(b.contents, { a: "@b:x", at: 5, b: 1 }, () => true)).toBe(false)
+    b.contents.historico = { inicial: { desde: Date.now() } }
+    a.historico.aoLigar()
+    b.historico.aoLigar()
+    try {
+      await ate(() => acabou(b), "o histórico chega")
+      expect(b.contents.directory["@b:x"]).toEqual(novo)
+      // Asked for by hand: the older copy still does not roll the entry back.
+      await b.historico.trazerUm({ a: "@b:x" })
+      expect(b.contents.directory["@b:x"]?.at).toBe(9)
+      expect(b.contents.directory["@b:x"]?.payload["displayName"]).toBe("Bruno Novo")
+      expect(b.contents.directory["@b:x"]?.parcial).toBe(true)
+    } finally {
+      a.historico.aoDesligar()
+      b.historico.aoDesligar()
+    }
+  }, 20_000)
 })
 
 describe("um ref vindo de um irmão nunca se aceita (Ruling R14)", () => {

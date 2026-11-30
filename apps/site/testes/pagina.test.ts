@@ -800,3 +800,14 @@ describe("o tributo", () => {
     expect(() => desenharTributo({ nomes: ["Oficina", 7] })).toThrow(/nome 2/)
   })
 })
+
+describe("Mastodon", () => {
+  const MASTODON = "https://mastodon.social/@orwell_eu"
+  const ficheiros = ["index.html", "privacy.html", "terms.html", "ambassadors.html", "pt/index.html", "pt/privacidade.html", "pt/termos.html", "pt/embaixadores.html"]
+
+  it.each(ficheiros)("%s links to Mastodon in the footer, with rel=me", (nome) => {
+    const pagina = readFileSync(new URL(`../${nome}`, import.meta.url), "utf8")
+    const rodape = /<nav class="rodape-links">[\s\S]*?<\/nav>/.exec(pagina)?.[0] ?? ""
+    expect(rodape).toContain(`<a href="${MASTODON}" target="_blank" rel="me noopener noreferrer">Mastodon</a>`)
+  })
+})

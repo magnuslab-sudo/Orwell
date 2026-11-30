@@ -306,6 +306,41 @@ describe("useOutbox: um separador que deixou de escrever", () => {
     expect(notify).toHaveBeenCalledWith(strings.connection.separadorParado, "error")
     expect(notify).toHaveBeenCalledTimes(1)
   })
+
+  /*
+    A-093. iOS suspends the writer on every screen lock and app switch, and the
+    return resumes it. Waiting messages turned to failed with the "this tab no
+    longer connects" toast, and a held message sent at `pagehide` was born failed.
+  */
+  it("suspended writer keeps messages waiting", async () => {
+    const escreve = { valor: true }
+    const suspensa = { valor: false }
+    const send = vi.fn(async () => ({ ok: true }))
+    const ponte = { channels: { send }, session: { escreve: () => escreve.valor, suspensa: () => suspensa.valor } } as unknown as EnclaveBridge
+    const notify = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ connection }: { connection: ConnectionState }) => useOutbox(ponte, connection, notify),
+      { initialProps: { connection: "reconnecting" as ConnectionState } },
+    )
+    act(() => result.current.send("!geral:s", "à espera"))
+    // The screen locks: the writer stops for the suspend, and the session goes offline.
+    escreve.valor = false
+    suspensa.valor = true
+    rerender({ connection: "offline" })
+    // A held message that leaves at `pagehide`, after the suspend.
+    act(() => result.current.send("!geral:s", "retida"))
+    expect(result.current.entries.map((e) => e.state)).toEqual(["waiting", "waiting"])
+    expect(notify).not.toHaveBeenCalled()
+    // Back in view: the writer resumes and connects, and both leave in order.
+    escreve.valor = true
+    suspensa.valor = false
+    await act(async () => {
+      rerender({ connection: "online" })
+      await Promise.resolve()
+    })
+    expect(send.mock.calls.map((c) => (c as unknown[])[1])).toEqual(["à espera", "retida"])
+    expect(result.current.entries).toHaveLength(0)
+  })
 })
 
 /*

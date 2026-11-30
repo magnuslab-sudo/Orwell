@@ -36,9 +36,16 @@ export function useMedia(
     return ja ? { sha, src: ja, estado: "pronto" } : { sha, src: null, estado: "a-carregar" }
   }
   const [lido, setLido] = useState(inicial)
+  // Goes up when a cache URL on screen left: the effect runs again and asks for the bytes.
+  const [geracao, setGeracao] = useState(0)
   // Another item in the same place (the list changed): start over.
   const actual = lido.sha === sha && (directo === null || lido.src === directo) ? lido : inicial()
   if (actual !== lido) setLido(actual)
+  const perdido = sha !== null && !directo && actual.src !== null && !cacheDeMedia.ainda(sha, actual.src)
+  if (perdido && opcoes.visivel) {
+    setLido({ sha, src: null, estado: "a-carregar" })
+    setGeracao((antes) => antes + 1)
+  }
 
   useEffect(() => {
     if (directo || !sha || !media || !opcoes.visivel) return
@@ -61,10 +68,10 @@ export function useMedia(
       cacheDeMedia.soltar(sha)
       void media.soltar(sha).catch(() => {})
     }
-  }, [bridge, media, directo, sha, tipo, opcoes.visivel])
+  }, [bridge, media, directo, sha, tipo, opcoes.visivel, geracao])
 
-  // A cache URL that left meanwhile (the ceiling, or locking) is no longer drawn: it is asked for again on entering the screen.
-  if (sha && !directo && actual.src !== null && !cacheDeMedia.ainda(sha, actual.src)) return { src: null, estado: "a-carregar" }
+  // A cache URL that left meanwhile (the ceiling, or locking) is no longer drawn: on screen it is asked for again now, off screen on entering.
+  if (perdido) return { src: null, estado: "a-carregar" }
   return { src: actual.src, estado: actual.estado }
 }
 

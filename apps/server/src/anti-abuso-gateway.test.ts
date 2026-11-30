@@ -483,6 +483,12 @@ async function primeiroNaSala(cliente: Cliente): Promise<void> {
 
 const bytes = (n: number): string => toBase64(crypto.getRandomValues(new Uint8Array(n)))
 
+/** One key package of this device's own: a seat request from a device at 0 is not passed on (A-036). */
+async function comUmaChave(cliente: Cliente): Promise<void> {
+  cliente.enviar({ t: "keypackage.publish", packages: [bytes(32)], replace: false })
+  await cliente.ate()
+}
+
 describe("os limites da conta nova", () => {
   it("o auth.ok diz a uma conta nova até quando valem os limites; a uma conta antiga não diz nada", async () => {
     await levantar({ contaNova: LIMITES })
@@ -583,6 +589,7 @@ describe("os limites da conta nova", () => {
     const pedidos: string[] = []
     for (let i = 0; i < 2; i++) {
       const recem = await contaComIdade(200)
+      await comUmaChave(recem.cliente)
       recem.cliente.enviar({ t: "channel.rejoin.request", channel: servidor!.sala })
       await recem.cliente.proximoDe("channel.rejoin.sent")
       pedidos.push(recem.conta.address)
@@ -651,6 +658,7 @@ describe("o tecto de entradas na sala comum", () => {
     await primeiroNaSala(membro.cliente)
     const pedir = async (horas = 200) => {
       const recem = await contaComIdade(horas)
+      await comUmaChave(recem.cliente)
       recem.cliente.enviar({ t: "channel.rejoin.request", channel: servidor!.sala })
       return { recem, recibo: await recem.cliente.proximoDe("channel.rejoin.sent") }
     }

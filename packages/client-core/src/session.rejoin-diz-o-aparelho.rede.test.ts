@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite"
-import { Session as SessionDoHarness } from "@enclave/client-core"
+import { REJOIN_TURN_MS, Session as SessionDoHarness } from "@enclave/client-core"
 import { deviceKeyAtLeaf, leavesOf } from "@enclave/crypto"
 import { toBase64, type UserAddress } from "@enclave/protocol"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -105,6 +105,32 @@ describe("o pedido de lugar diz o aparelho", () => {
       120_000,
       500,
     )
+
+    /*
+      The seat requests of the pairing are still being answered: since 1.3.39 each
+      member waits the turn the server gives it (`ordem`, A-038), counted over every
+      connection that heard, so Eva may answer a request of the phone some turns
+      later and seat the tablet she does not see yet. That claim belongs to the
+      pairing, not to the repair measured below: wait until the tablet's claims
+      stay the same for four turns.
+    */
+    {
+      let visto = reclamadosDe(dono!.address, chaveDoTablet)
+      let desde = Date.now()
+      await ate(
+        () => {
+          const agora = reclamadosDe(dono!.address, chaveDoTablet)
+          if (agora !== visto) {
+            visto = agora
+            desde = Date.now()
+          }
+          return Date.now() - desde >= 4 * REJOIN_TURN_MS
+        },
+        "the pairing's seat answers settle",
+        90_000,
+        500,
+      )
+    }
 
     // The tablet reads and never writes. Then it goes offline.
     await tablet.session.flush()

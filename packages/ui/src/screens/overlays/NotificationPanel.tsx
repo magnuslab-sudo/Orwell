@@ -5,7 +5,7 @@ import { Button } from "../../components/Button.js"
 import { Modal } from "../../components/Modal.js"
 import type { Profile } from "../../bridge.js"
 import { ArrobaIcon, ChatIcon, CloseIcon, EnvelopeIcon, LockIcon, PersonIcon, TelefoneIcon } from "../../icons.js"
-import { formatStamp } from "../../lib/format.js"
+import { dataValida, formatStamp } from "../../lib/format.js"
 import { openRequestFrom, type Friendships } from "../../lib/friendship.js"
 import {
   agruparPorDia,
@@ -283,7 +283,7 @@ export function NotificationPanel({
                           <span className="notif-text">
                             {entry.kind === "role-given" ? <TextoDoCargo entry={entry} labelFor={labelFor} /> : texto}
                           </span>
-                          <time dateTime={new Date(entry.at).toISOString()} title={formatStamp(entry.at)}>
+                          <time dateTime={(dataValida(entry.at) ? new Date(entry.at).toISOString() : undefined)} title={formatStamp(entry.at)}>
                             {horaDe(entry.at)}
                           </time>
                           {!entry.read && (
@@ -351,11 +351,11 @@ const localDaLingua = (): string => (linguaActual() === "en" ? "en-GB" : "pt-PT"
 function rotuloDoDia(grupo: GrupoDoDia): string {
   if (grupo.dia === "hoje") return strings.notifCenter.hoje
   if (grupo.dia === "ontem") return strings.notifCenter.ontem
-  return new Date(grupo.em).toLocaleDateString(localDaLingua(), { weekday: "long", day: "numeric", month: "long" })
+  return (dataValida(grupo.em) ? new Date(grupo.em).toLocaleDateString(localDaLingua(), { weekday: "long", day: "numeric", month: "long" }) : "—")
 }
 
 function horaDe(at: number): string {
-  return new Date(at).toLocaleTimeString(localDaLingua(), { hour: "2-digit", minute: "2-digit" })
+  return (dataValida(at) ? new Date(at).toLocaleTimeString(localDaLingua(), { hour: "2-digit", minute: "2-digit" }) : "—")
 }
 
 /** One icon per type: at sign, person, phone, envelope, and the chat bubble. */

@@ -12,6 +12,11 @@ export interface DadosDoPush {
   p256dh: string
   auth: string
   lingua: "pt" | "en"
+  /**
+   * The account's direct conversations: the only channels that may wake this
+   * device (1.3.38). A community channel is never on it.
+   */
+  privados: string[]
   /** Whole channels only: a room is inside the ciphertext. */
   silenciados: string[]
   /** Epoch ms before which no push is sent: the pause, or `CALAR_PARA_SEMPRE` for Busy. */

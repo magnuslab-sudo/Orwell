@@ -46,6 +46,10 @@ class FakeSocket {
   static get last(): FakeSocket | undefined {
     return FakeSocket.todos[FakeSocket.todos.length - 1]
   }
+  /** New sockets stay CONNECTING: no `open`, no `error`, no `close`. A dead path after a network change. */
+  static nuncaAbre = false
+  /** New sockets hold every `channel.backfill.page`: a large page still in transit. */
+  static seguraPaginas = false
 
   readyState = 0
   /** Silent: accepts what it is sent and neither answers nor closes. The half-open connection. */
@@ -55,10 +59,13 @@ class FakeSocket {
   /** How long `sfu.scope.joined` takes. */
   atrasoDoSfu = 0
   readonly sent: Sent[] = []
+  /** The pages held back by `seguraPaginas`, in order. */
+  readonly paginasPresas: unknown[] = []
   readonly #listeners = new Map<string, ((event: unknown) => void)[]>()
 
   constructor(readonly url: string) {
     FakeSocket.todos.push(this)
+    if (FakeSocket.nuncaAbre) return
     setTimeout(() => {
       this.readyState = 1
       this.#fire("open", {})
@@ -86,6 +93,10 @@ class FakeSocket {
     if (this.mudo) return
     const atraso = frame.t === "ping" ? this.atrasoDoPong : frame.t === "sfu.scope.join" ? this.atrasoDoSfu : 0
     for (const reply of resposta(frame) ?? []) {
+      if (FakeSocket.seguraPaginas && frame.t === "channel.backfill") {
+        this.paginasPresas.push(reply)
+        continue
+      }
       setTimeout(() => this.entregar(reply), atraso)
     }
   }
@@ -109,7 +120,7 @@ class FakeSocket {
 
 function resposta(frame: Sent): unknown[] | undefined {
   if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: [] }]
-  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
   if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost:8448" }]
   if (frame.t === "ping") return [{ t: "pong" }]
   if (frame.t === "sfu.scope.join") return [{ t: "sfu.scope.joined", ref: frame.ref, rtpCapabilities: {}, producers: [] }]
@@ -151,6 +162,8 @@ async function sessaoLigada(): Promise<Session> {
 
 beforeEach(() => {
   FakeSocket.todos = []
+  FakeSocket.nuncaAbre = false
+  FakeSocket.seguraPaginas = false
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeSocket
 })
 
@@ -168,12 +181,18 @@ const ORIGEM = {
   antesDoPing: Session.SILENCIO_ANTES_DO_PING_MS,
   antesDeVerificar: Session.SILENCIO_ANTES_DE_VERIFICAR_MS,
   ausencia: Session.AUSENCIA_QUE_RELIGA_MS,
+  comPagina: Session.PRAZO_COM_PAGINA_EM_CURSO_MS,
+  abertura: Session.PRAZO_DE_ABERTURA_MS,
+  estavel: Session.LIGACAO_ESTAVEL_MS,
 }
 afterEach(() => {
   Session.PRAZO_DA_VERIFICACAO_MS = ORIGEM.prazo
   Session.SILENCIO_ANTES_DO_PING_MS = ORIGEM.antesDoPing
   Session.SILENCIO_ANTES_DE_VERIFICAR_MS = ORIGEM.antesDeVerificar
   Session.AUSENCIA_QUE_RELIGA_MS = ORIGEM.ausencia
+  Session.PRAZO_COM_PAGINA_EM_CURSO_MS = ORIGEM.comPagina
+  Session.PRAZO_DE_ABERTURA_MS = ORIGEM.abertura
+  Session.LIGACAO_ESTAVEL_MS = ORIGEM.estavel
 })
 
 describe("a ligação meio aberta", () => {
@@ -321,6 +340,19 @@ describe("a ligação meio aberta", () => {
     await esperar(() => FakeSocket.last!.sent.some((frame) => frame.t === "channel.send"))
   }, 60_000)
 
+  it("a send without echo survives a page hide and is resent on connect", async () => {
+    const session = await sessaoLigada()
+    const morto = FakeSocket.last!
+    morto.mudo = true
+    await session.send(GERAL, MENSAGEM("enviada-antes-de-esconder"))
+    expect(morto.sent.some((frame) => frame.t === "channel.send")).toBe(true)
+    // pagehide: the host closes on purpose. A browser fires `close` later, so `#onClose` does not run.
+    session.disconnect()
+    await session.connect()
+    await esperar(() => FakeSocket.last !== morto && session.connection === "online")
+    await esperar(() => FakeSocket.last!.sent.some((frame) => frame.t === "channel.send"), 5_000)
+  }, 30_000)
+
   it("sem ligação não há nada a verificar: responde false sem mandar nada", async () => {
     const session = await sessaoLigada()
     session.disconnect()
@@ -413,5 +445,156 @@ describe("a volta ao primeiro plano (retomar)", () => {
     await esperar(() => session.connection !== "online")
     expect(session.retomar()).toBe("ligar")
     await esperar(() => session.connection === "online")
+  }, 60_000)
+})
+
+/**
+ * A-064: the check only counts a COMPLETE frame. A large catch-up page or a
+ * Welcome burst can take more than the 15 s deadline to arrive on a slow phone
+ * link, and the `pong` waits behind it. The check must not drop that socket.
+ */
+describe("liveness with a large reply in transit (A-064)", () => {
+  /** A connection whose catch-up page is held back by the server: the page is still in transit. */
+  async function ligadaComPaginaEmCurso(): Promise<{ session: Session; socket: FakeSocket }> {
+    const session = await sessaoLigada()
+    FakeSocket.seguraPaginas = true
+    const primeiro = FakeSocket.last!
+    primeiro.close()
+    await esperar(() => FakeSocket.last !== primeiro && session.connection === "online")
+    const socket = FakeSocket.last!
+    await esperar(() => socket.paginasPresas.length > 0)
+    // Everything else waits behind the page on the TCP stream: nothing arrives.
+    socket.mudo = true
+    return { session, socket }
+  }
+
+  it("the production deadline with a page in transit is 60 s", () => {
+    expect(Session.PRAZO_COM_PAGINA_EM_CURSO_MS).toBe(60_000)
+  })
+
+  it("liveness check during a pending page does not reconnect", async () => {
+    const { session, socket } = await ligadaComPaginaEmCurso()
+    const antes = FakeSocket.todos.length
+    const verificacao = session.verificarLigacao({ silencioMinimoMs: 0, prazoMs: 300 })
+    // Past the normal deadline, the page still in transit.
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    expect(session.connection).toBe("online")
+    expect(FakeSocket.todos.length).toBe(antes)
+    // The page arrives, then the pong behind it.
+    socket.mudo = false
+    for (const pagina of socket.paginasPresas.splice(0)) socket.entregar(pagina)
+    socket.entregar({ t: "pong" })
+    expect(await verificacao).toBe(true)
+    expect(FakeSocket.todos.length).toBe(antes)
+    expect(socket.readyState).toBe(1)
+  }, 60_000)
+
+  it("a socket that stays silent past the longer deadline is still dropped", async () => {
+    Session.PRAZO_COM_PAGINA_EM_CURSO_MS = 900
+    const { session, socket } = await ligadaComPaginaEmCurso()
+    const partiu = Date.now()
+    expect(await session.verificarLigacao({ silencioMinimoMs: 0, prazoMs: 300 })).toBe(false)
+    expect(Date.now() - partiu).toBeGreaterThanOrEqual(850)
+    expect(socket.readyState).toBe(3)
+    await esperar(() => FakeSocket.last !== socket && session.connection === "online")
+  }, 60_000)
+
+  it("the backoff is not reset at auth.ok: a second death right after login waits longer", async () => {
+    const session = await sessaoLigada()
+    const esperaAteNovoSocket = async (): Promise<number> => {
+      const velho = FakeSocket.last!
+      const partiu = Date.now()
+      velho.close()
+      await esperar(() => FakeSocket.last !== velho)
+      const demorou = Date.now() - partiu
+      await esperar(() => session.connection === "online")
+      return demorou
+    }
+    const primeira = await esperaAteNovoSocket()
+    expect(primeira).toBeLessThan(1_200)
+    const segunda = await esperaAteNovoSocket()
+    expect(segunda).toBeGreaterThanOrEqual(950)
+  }, 60_000)
+
+  it("the backoff resets once the connection stayed up", async () => {
+    Session.LIGACAO_ESTAVEL_MS = 300
+    const session = await sessaoLigada()
+    const esperaAteNovoSocket = async (): Promise<number> => {
+      const velho = FakeSocket.last!
+      const partiu = Date.now()
+      velho.close()
+      await esperar(() => FakeSocket.last !== velho)
+      const demorou = Date.now() - partiu
+      await esperar(() => session.connection === "online")
+      return demorou
+    }
+    await esperaAteNovoSocket()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await esperaAteNovoSocket()).toBeLessThan(1_200)
+  }, 60_000)
+})
+
+/**
+ * A-126: a socket stuck in CONNECTING (a dead path after a network change)
+ * used to block every way back until the browser gave up, 60 to 240 s later.
+ */
+describe("the open deadline (A-126)", () => {
+  it("the production open deadline is 10 s", () => {
+    expect(Session.PRAZO_DE_ABERTURA_MS).toBe(10_000)
+  })
+
+  it("a socket stuck CONNECTING is dropped after the deadline and the session reconnects", async () => {
+    Session.PRAZO_DE_ABERTURA_MS = 300
+    const session = await sessaoLigada()
+    FakeSocket.nuncaAbre = true
+    const primeiro = FakeSocket.last!
+    primeiro.close()
+    await esperar(() => FakeSocket.last !== primeiro)
+    const preso = FakeSocket.last!
+    expect(session.connection).toBe("connecting")
+    // While it is CONNECTING, the return does nothing: the deadline is the way out.
+    expect(session.retomar()).toBe("nada")
+    FakeSocket.nuncaAbre = false
+    await esperar(() => FakeSocket.last !== preso, 5_000)
+    expect(preso.readyState).toBe(3)
+    await esperar(() => session.connection === "online")
+  }, 60_000)
+})
+
+/**
+ * A-069: every page load asked 100 events from before the oldest stored entry
+ * in every channel. The device cannot decrypt them, and catch-up from the
+ * persisted lastSeq already reads what raced the last shutdown.
+ */
+describe("no backward backfill on load (A-069)", () => {
+  it("a reload with a persisted lastSeq sends no backward backfill", async () => {
+    const backend = new MemoryBackend()
+    const vault = new Vault(backend)
+    await vault.create("frase-passe")
+    const primeira = new Session(vault)
+    abertas.push(primeira)
+    await primeira.createIdentity("localhost:8448")
+    await primeira.connect()
+    await assentar(30)
+    await primeira.createSpaceChannel(GERAL)
+    // The channel was read up to seq 50 before the reload.
+    await vault.update((contents) => {
+      contents.lastSeq[GERAL] = 50
+    })
+    await primeira.flush()
+    await assentar(30)
+    primeira.disconnect()
+
+    const reaberto = new Vault(backend)
+    await reaberto.unlock("frase-passe")
+    const session = new Session(reaberto)
+    abertas.push(session)
+    session.loadIdentity()
+    await session.connect()
+    const socket = FakeSocket.last!
+    await esperar(() => socket.sent.some((frame) => frame.t === "channel.backfill" && frame.channel === GERAL))
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const paraTras = socket.sent.filter((frame) => frame.t === "channel.backfill" && frame.beforeSeq !== undefined)
+    expect(paraTras).toEqual([])
   }, 60_000)
 })

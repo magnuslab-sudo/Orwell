@@ -69,7 +69,7 @@ export function stackMinificada(stack: string | undefined): string {
 }
 
 /** The first component names of React's component stack: where in the tree it threw. */
-function componentes(pilha: string | null | undefined): string {
+export function componentes(pilha: string | null | undefined): string {
   if (!pilha) return ""
   const nomes: string[] = []
   for (const linha of pilha.split("\n")) {
@@ -80,7 +80,10 @@ function componentes(pilha: string | null | undefined): string {
   return nomes.join(">")
 }
 
-export type OrigemDaFalha = "screen-crash" | "uncaught-error" | "unhandled-rejection"
+/** `componentes`, for the crash signal (`crashSignal.ts`). */
+export const componentNames = componentes
+
+export type OrigemDaFalha = "screen-crash" | "uncaught-error" | "unhandled-rejection" | "listener-error"
 
 /** The same error again within this time counts once: React and the window can report one throw twice. */
 const REPETIDA_MS = 2_000
@@ -108,15 +111,23 @@ function armazenamento(): Storage | null {
 }
 
 /** The log line for an error. Never throws: this runs while something else already failed. */
-export function registarFalha(origem: OrigemDaFalha, erro: unknown, pilhaDeComponentes?: string | null, agora = Date.now()): void {
+export function registarFalha(
+  origem: OrigemDaFalha,
+  erro: unknown,
+  pilhaDeComponentes?: string | null,
+  agora = Date.now(),
+  /** For "listener-error": the core event whose listener threw. */
+  evento?: string,
+): void {
   try {
     const comoErro = erro instanceof Error ? erro : null
     const nome = comoErro?.name ?? typeof erro
     const mensagem = semDadosPessoais(comoErro ? comoErro.message : typeof erro === "string" ? erro : "")
-    const chave = `${origem}|${nome}|${mensagem}`
+    const chave = `${origem}|${evento ?? ""}|${nome}|${mensagem}`
     if (ultima && ultima.chave === chave && agora - ultima.em < REPETIDA_MS) return
     ultima = { chave, em: agora }
     const partes = [`v=${VERSAO_DA_APP}`, `sync=${estadoDaSincronia()}`, `msg="${nome}: ${mensagem}"`]
+    if (evento && /^[\w.:-]{1,40}$/.test(evento)) partes.push(`event=${evento}`)
     const stack = stackMinificada(comoErro?.stack)
     if (stack) partes.push(`stack=${stack}`)
     const onde = componentes(pilhaDeComponentes)
@@ -129,6 +140,45 @@ export function registarFalha(origem: OrigemDaFalha, erro: unknown, pilhaDeCompo
   } catch {
     // The log is help, not a second failure.
   }
+}
+
+/**
+ * React error 185 ("Maximum update depth exceeded"), minified or not. Thrown by
+ * a `setState` that loops. Inside a core event listener, the core's emitter
+ * catches it, and no boundary sees it.
+ */
+export function eErroDeCicloDoReact(erro: unknown): boolean {
+  const mensagem = erro instanceof Error ? erro.message : typeof erro === "string" ? erro : ""
+  return /Minified React error #185\b/.test(mensagem) || mensagem.includes("Maximum update depth exceeded")
+}
+
+/** The crash cards that are on screen (`ErrorBoundary`), to show a crash that no render threw. */
+const cartoes = new Set<{ inner: boolean; mostrar: (erro: Error) => void }>()
+
+/** For `ErrorBoundary`. Returns how to stop. */
+export function ouvirFalhasForaDoEcra(inner: boolean, mostrar: (erro: Error) => void): () => void {
+  const cartao = { inner, mostrar }
+  cartoes.add(cartao)
+  return () => cartoes.delete(cartao)
+}
+
+/**
+ * The hook for `Emitter.onListenerError` (the web host wires the session to
+ * it). A listener of a core event threw: one line in the diagnostic log, with
+ * the event. React error 185 also shows the crash card (Error 901), on the
+ * inner boundary when it is there, like a crash of a render: the screen is
+ * stuck, and only a reload is honest. The card comes after the current task,
+ * so the update that shows it is not one more nested update.
+ */
+export function aoFalharUmOuvinte(evento: string, erro: unknown): void {
+  registarFalha("listener-error", erro, null, Date.now(), evento)
+  if (!eErroDeCicloDoReact(erro)) return
+  const comoErro = erro instanceof Error ? erro : new Error(String(erro))
+  setTimeout(() => {
+    const todos = [...cartoes]
+    const cartao = todos.find((c) => c.inner) ?? todos[0]
+    cartao?.mostrar(comoErro)
+  }, 0)
 }
 
 let instalada: (() => void) | null = null

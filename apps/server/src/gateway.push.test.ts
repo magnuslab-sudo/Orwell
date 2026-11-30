@@ -170,6 +170,8 @@ describe("push.subscribe", () => {
     expect(linhas.map((l) => [l.endpoint, l.lingua, toBase64(l.deviceKey)])).toEqual([
       [dois.endpoint, "en", toBase64(computador.deviceSigningPublicKey)],
     ])
+    // A client from before 1.3.38 sends no list: the row keeps an empty one.
+    expect(linhas[0]?.privados).toEqual([])
     a.fechar()
   })
 })
@@ -186,7 +188,7 @@ describe("quem acorda", () => {
     expect(await subscrever(computadorLigado, doComputador)).toMatchObject({ ok: true })
     computadorLigado.enviar({ t: "channel.subscribe", channels: [canal] })
     await computadorLigado.ateAoPong()
-    const doTelemovel = await telemovelFechado(telemovel)
+    const doTelemovel = await telemovelFechado(telemovel, { privados: [canal] })
 
     const antes = servico.recebidos.length
     await mensagem(a, canal)
@@ -202,7 +204,7 @@ describe("quem acorda", () => {
     const { computador, telemovel } = conta()
     const canal = canalNovo()
     sentar(canal, computador)
-    const doTelemovel = await telemovelFechado(telemovel)
+    const doTelemovel = await telemovelFechado(telemovel, { privados: [canal] })
     const a = await entrar(computador)
     await mensagem(a, canal)
     expect(servico.quantos(doTelemovel)).toBe(0)
@@ -215,7 +217,7 @@ describe("quem acorda", () => {
     const b = generateIdentity(servidor.casa)
     const canal = canalNovo()
     sentar(canal, ia, b)
-    const doTelemovel = await telemovelFechado(b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
     // A handshake that is not a commit is stored like any other frame.
     await mensagem(a, canal, "handshake").catch(() => {})
     expect(servico.quantos(doTelemovel)).toBe(0)
@@ -228,7 +230,7 @@ describe("quem acorda", () => {
     const b = generateIdentity(servidor.casa)
     const canal = canalNovo()
     sentar(canal, ia, b)
-    const doTelemovel = await telemovelFechado(b, { silenciados: [canal] })
+    const doTelemovel = await telemovelFechado(b, { privados: [canal], silenciados: [canal] })
     await mensagem(a, canal)
     expect(servico.quantos(doTelemovel)).toBe(0)
     a.fechar()
@@ -240,9 +242,9 @@ describe("quem acorda", () => {
     const [b, c, d] = [0, 1, 2].map(() => generateIdentity(servidor.casa)) as [Identity, Identity, Identity]
     const canal = canalNovo()
     sentar(canal, ia, b, c, d)
-    const pausado = await telemovelFechado(b, { calarAte: Date.now() + 3_600_000 })
-    const ocupado = await telemovelFechado(c, { calarAte: CALAR_PARA_SEMPRE })
-    const passou = await telemovelFechado(d, { calarAte: Date.now() - 60_000 })
+    const pausado = await telemovelFechado(b, { privados: [canal], calarAte: Date.now() + 3_600_000 })
+    const ocupado = await telemovelFechado(c, { privados: [canal], calarAte: CALAR_PARA_SEMPRE })
+    const passou = await telemovelFechado(d, { privados: [canal], calarAte: Date.now() - 60_000 })
     await mensagem(a, canal)
     expect([servico.quantos(pausado), servico.quantos(ocupado), servico.quantos(passou)]).toEqual([0, 0, 1])
     a.fechar()
@@ -254,11 +256,11 @@ describe("quem acorda", () => {
     const b = generateIdentity(servidor.casa)
     const canal = canalNovo()
     sentar(canal, ia, b)
-    const doTelemovel = await telemovelFechado(b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
     await mensagem(a, canal)
     // The phone opens, renews (the client sends push.subscribe on every connect), closes.
     const ligacao = await entrar(b)
-    expect(await subscrever(ligacao, doTelemovel)).toMatchObject({ ok: true })
+    expect(await subscrever(ligacao, doTelemovel, { privados: [canal] })).toMatchObject({ ok: true })
     await desligar(ligacao)
     await mensagem(a, canal)
     await mensagem(a, canal)
@@ -278,13 +280,122 @@ describe("quem acorda", () => {
     const b = generateIdentity(servidor.casa)
     const canal = canalNovo()
     sentar(canal, ia, b)
-    const doTelemovel = await telemovelFechado(b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
     const chave = b.deviceSigningPublicKey
     const hoje = Math.floor(currentMinute() / 1440)
     for (let i = 0; i < 200; i++) servidor.enclave.store.marcarPush(b.address, chave, currentMinute() - 2, hoje)
     expect(servidor.enclave.store.pushSubscriptionsDaConta(b.address)[0]?.pushesDia).toBe(200)
     await mensagem(a, canal)
     expect(servico.quantos(doTelemovel)).toBe(0)
+    a.fechar()
+  })
+})
+
+/**
+ * Private only (1.3.38): a closed device is woken only for the channels its
+ * client named as direct conversations (`privados`). A community channel is
+ * never named, and one the server knows is a community never wakes anyone.
+ */
+describe("private conversations only", () => {
+  it("a message in a community channel never sends a push; one in a direct conversation does", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const directa = canalNovo()
+    const comunidade = canalNovo()
+    sentar(directa, ia, b)
+    sentar(comunidade, ia, b)
+    const doTelemovel = await telemovelFechado(b, { privados: [directa] })
+
+    await mensagem(a, comunidade)
+    expect(servico.quantos(doTelemovel)).toBe(0)
+    await mensagem(a, directa)
+    expect(servico.quantos(doTelemovel)).toBe(1)
+    a.fechar()
+  })
+
+  it("a subscription with no list (a client from before 1.3.38) is never woken", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    const doTelemovel = await telemovelFechado(b)
+    await mensagem(a, canal)
+    expect(servico.quantos(doTelemovel)).toBe(0)
+    a.fechar()
+  })
+
+  it("a channel the server knows is a community never wakes, even when a client lists it", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    servidor.enclave.store.claimChannel(canal, ia.address, true)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
+    await mensagem(a, canal)
+    expect(servico.quantos(doTelemovel)).toBe(0)
+    a.fechar()
+  })
+
+  it("a call ring in a direct conversation wakes the device", async () => {
+    /*
+      The first `voice.join` of a call is a stored application event, the
+      same frame as a message (`call.presenca-sfu.test.ts` holds that the
+      ring never goes by the live-only path). Here: the encrypted ring, sent
+      as the caller's app sends it, reaches the closed phone of the callee.
+    */
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal], lingua: "en" })
+    const antes = servico.recebidos.length
+    await mensagem(a, canal)
+    const novos = servico.recebidos.slice(antes)
+    expect(novos.map((r) => r.id)).toEqual([doTelemovel.id])
+    // The push still carries only the language: no channel, no sender, no kind.
+    expect(novos[0]?.texto).toBe("en")
+    a.fechar()
+  })
+
+  it("the live-only signal (channel.sinal) never wakes anyone", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
+    a.enviar({ t: "channel.subscribe", channels: [canal] })
+    a.enviar({ t: "channel.sinal", channel: canal, sinal: toBase64(crypto.getRandomValues(new Uint8Array(40))), ref: "r1" })
+    await a.ateAoPong()
+    await servidor.enclave.push?.carteiro.ocioso()
+    expect(servico.quantos(doTelemovel)).toBe(0)
+    a.fechar()
+  })
+
+  it("the list is replaced on every subscribe: a conversation added later wakes, one removed does not", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const primeira = canalNovo()
+    const segunda = canalNovo()
+    sentar(primeira, ia, b)
+    sentar(segunda, ia, b)
+    const doTelemovel = await telemovelFechado(b, { privados: [primeira] })
+    await mensagem(a, segunda)
+    expect(servico.quantos(doTelemovel)).toBe(0)
+
+    const ligacao = await entrar(b)
+    expect(await subscrever(ligacao, doTelemovel, { privados: [segunda] })).toMatchObject({ ok: true })
+    await desligar(ligacao)
+    expect(servidor.enclave.store.pushSubscriptionsDaConta(b.address)[0]?.privados).toEqual([segunda])
+    await mensagem(a, primeira)
+    expect(servico.quantos(doTelemovel)).toBe(0)
+    await mensagem(a, segunda)
+    expect(servico.quantos(doTelemovel)).toBe(1)
     a.fechar()
   })
 })
@@ -296,7 +407,7 @@ describe("limpeza", () => {
     const { computador, telemovel } = conta()
     const canal = canalNovo()
     sentar(canal, ia, computador)
-    const doTelemovel = await telemovelFechado(telemovel)
+    const doTelemovel = await telemovelFechado(telemovel, { privados: [canal] })
     const pc = await entrar(computador)
     const manifesto = (versao: number, aparelhos: Identity[]) =>
       signDeviceManifest(computador.signingPrivateKey as Uint8Array, {
@@ -334,7 +445,7 @@ describe("limpeza", () => {
     const b = generateIdentity(servidor.casa)
     const canal = canalNovo()
     sentar(canal, ia, b)
-    const doTelemovel = await telemovelFechado(b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
     servico.respostas.set(doTelemovel.id, [410])
     await mensagem(a, canal)
     expect(servidor.enclave.store.pushSubscriptionsDaConta(b.address)).toHaveLength(0)
@@ -343,7 +454,7 @@ describe("limpeza", () => {
 
   it("o varrimento apaga o que expirou e o que não se renova há 90 dias", () => {
     const store = servidor.enclave.store
-    const base = { p256dh: servico.novoAparelho().p256dh, auth: new Uint8Array(16), lingua: "pt" as const, silenciados: [], calarAteMinute: 0 }
+    const base = { p256dh: servico.novoAparelho().p256dh, auth: new Uint8Array(16), lingua: "pt" as const, privados: [], silenciados: [], calarAteMinute: 0 }
     const [x, y, z] = [0, 1, 2].map(() => generateIdentity(servidor.casa)) as [Identity, Identity, Identity]
     const agora = currentMinute()
     store.putPushSubscription({ ...base, address: x.address, deviceKey: x.deviceSigningPublicKey, endpoint: "https://push.test/v1", expiresMinute: agora - 1 })

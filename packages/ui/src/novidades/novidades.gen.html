@@ -46,6 +46,140 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Carmelo 1.3</p>
   <section class="versao">
+    <h2><span class="numero">1.3.39</span> <time class="data" datetime="2026-11-30">November 30, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Video player: videos in the feed and in chat play in a new player with position, volume, captions and full screen controls, one video at a time.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Notifications with the app closed: your devices are woken only for private messages and calls, never for channel activity.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">iOS: returning to the app while it saves no longer reloads it, and messages written while the phone was locked are sent on return.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Connection: a large page of history in transit no longer causes a reconnect, and a connection that hangs while opening retries after 10 seconds.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Storage: a full device frees older media to make room, and suspending the app no longer rewrites your data when nothing changed.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Channel joins: seat requests are answered first by members who are online, and wait while a device has no keys ready.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Profiles: a profile edit reaches all your channels at once, and adding a device no longer resends your profile everywhere.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Read marks sync between your devices with less traffic.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Windows installer: updates keep every file in a custom install folder.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Tickets: every ticket keeps its full conversation after a reload.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Channels you left or deleted no longer reappear as joining.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Channel icons: a channel picture that was missing on a device comes back.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Calls: Show only stage fills the call with the shared screen.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Profiles: a newly linked device no longer removes your profile picture for other members.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Deletions, posts and comments made while a channel catches up are readable by every member.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Images: a temporary failure while opening an image no longer removes it from the device.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Start-up: repeated start-up failures on phones are detected and the recovery screen is shown.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.38</span> <time class="data" datetime="2026-11-30">November 30, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Read-only rooms: posting permissions are enforced again for every member.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Community founders keep their role after the update.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Videos: large videos upload and reach members in full again.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Messages are sent right away even when history download is paced by the server.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">New devices joining a busy room receive every change made around their join.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A reconnect during a channel join no longer leaves that channel waiting.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Invitations and seats are no longer lost when many arrive at once.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Locking the app clears unsent messages from memory.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Catch-up continues even when saving images to the device stalls.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Device sync: a newly linked device keeps its history transfer until it is admitted to the account.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Device sync: posts, reactions and deletions missing on one device are copied from the other.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Older history stays reachable in busy channels.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Network changes no longer interrupt a working connection.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Notifications from contacts with a wrong clock no longer hide later ones.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Moving someone to another room no longer reports a failure for a move that then happens.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.37</span> <time class="data" datetime="2026-11-27">November 27, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Crash reports include memory figures from catch-up, to help diagnose phone crashes.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">iOS: the app resumes faster after the phone wakes, and messages pending at suspend are sent again.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Connection: the app checks the connection as soon as the network changes.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Catch-up: retries after a busy server are spread out, and a dropped connection stops its catch-up cleanly.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Storage: Orwell asks the browser to keep its data persistent, and media writes during catch-up use less memory.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Feed and members: long feeds render progressively, and member lists update only when they change.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Device sync: profile pictures transfer before videos when you add a device.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Profiles: a newer profile is never replaced by an older copy, and Busy and Away are kept when profiles sync.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Calls: if the app hits an error during a call, it leaves the call cleanly.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.36</span> <time class="data" datetime="2026-11-27">November 27, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Notifications: opening the notification panel marks its notifications as read, synced across all your devices.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Faster reconnects: invitations this device has already handled are not downloaded again, and the rest arrive in small batches alongside your history.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Device sync: history between your own devices starts once catch-up finishes and skips conversations that are already complete.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Device sync: member history arrives alongside files, and large videos load from the post when you open them.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Less traffic: your profile and status are published only when they change.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Files: media received just before the app closes is kept safe and saved the next time you open it.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Voice: moving or disconnecting someone in a voice room reaches them even while they are catching up.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Communities: ownership is verified against the server record, so community founder rights cannot be claimed by other members.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Voice: members in the AFK room are no longer shown as in a call.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.35</span> <time class="data" datetime="2026-11-27">November 27, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Catch-up: history pages are capped at 1 MiB and retried on timeout, so slow connections no longer drop channels.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Catch-up in large accounts merges each batch per channel instead of rescanning every conversation.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">New devices start catch-up at the moment they were added instead of downloading 30 days of history they cannot read.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Read marks move only for new messages in the open conversation, and only while the window is visible.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Server: large uploads and history downloads are paced per account, keeping the service responsive under heavy load.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Feed: images synced from your other devices show their thumbnail at once and load as they come into view.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Stability: fixed a render loop that could reload the app during heavy catch-up (Error 901).</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Messages written during catch-up are sent in the current encryption epoch.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Catch-up: reconnecting in the middle of a history page no longer leaves a channel waiting.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.34</span> <time class="data" datetime="2026-11-26">November 26, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Report a bug now sits in the sidebar, above Settings.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Faster catch-up in large communities: live messages are no longer held behind the catch-up queue.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Community joins: rooms, categories and roles sync once per join instead of once per admin device.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Voice presence moves to ephemeral signals, which halves the call events stored per room.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">iOS and macOS: the account file can be selected from the file picker at sign-in.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Multiple tabs: handing the session to another tab no longer triggers the reload guard (Error 145).</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.33</span> <time class="data" datetime="2026-11-25">November 25, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Crash reports include the vault size and the startup step reached.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">No more false crash reports from tab handoffs or from tabs that are still open.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">People in the AFK room no longer show as in a call.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Phones use less memory while the vault opens: one copy of it at a time, and the key derivation waits for the start screen to settle.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.32</span> <time class="data" datetime="2026-11-25">November 25, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Moving to a new device no longer stays on &quot;Getting the files&quot;: each file has a time limit, a file that does not arrive is counted as lost, and the next one starts.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The &quot;New version&quot; bar fits a phone screen on one line, with the Reload button inside it.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.31</span> <time class="data" datetime="2026-11-24">November 24, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Move to in the member panel and in the author menus, when the person is in a voice room.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Report a bug button above the settings in the account card.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The app no longer crashes with Error 901 while it syncs: the ticket list stopped updating itself in a loop.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Phones use much less memory while the app opens and syncs. Friend repairs no longer write the whole vault for work that costs nothing, wait until the opening settles, and run at most three per connection.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Fewer empty key-package claims: when a device has no key packages, the server and the app wait before they ask again, instead of asking at every connection.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Devices that stopped refreshing their keys now refresh them (older browsers included).</span></li>
+    </ul>
+  </section>
+  <section class="versao">
+    <h2><span class="numero">1.3.30</span> <time class="data" datetime="2026-11-23">November 23, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Automatic crash signal: after the app stops because of an error, or closes while in use, the next start sends one short signal with no message text, names or addresses. You can see the last signal and turn it off in Settings.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">An account with many channels sends its profile only to the channels that do not have it yet, within one budget, instead of to every channel at each start.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Long messages with a lot of formatting no longer freeze the screen: the formatter runs in linear time.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Opening the app reads a bounded stretch of each channel's history, the open channel first, instead of all of it at once.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A browser that blocks site storage now says so with Error 144.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The history transfer between your devices always ends, and the history bar says when it waits for a connection or for your other device.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">If the app reloads by itself many times in a short time, it stops and shows Error 145 with a Reload button, instead of reloading again and again.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.3.29</span> <time class="data" datetime="2026-11-22">November 22, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Report a bug sends the session log with the technical details, and the crash screen fills in the error and its stack. You see all of it before you send it.</span></li>

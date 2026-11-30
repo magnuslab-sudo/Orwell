@@ -95,3 +95,35 @@ describe("um irmão 1.3 lê o histórico de um irmão novo", () => {
     expect((final["attachments"] as Record<string, unknown>[])[0]!["inline"]).toBe(anexo("g.png", TECTOS_DO_HISTORICO.mediaComOTexto + 400).inline)
   })
 })
+
+/**
+ * Feed thumbnails (fix-feed-thumbs, step 1): the `evicted` marker now carries
+ * `miniInline` (a data URL), `w` and `h`. A 1.3.33 sibling has the same media
+ * code as release 1.3.34 (no change in `referencias.ts`, `vault.ts` or
+ * `historico/` between them). This test ran green on that base before the
+ * change, so it states what a 1.3.33 reader does with the new marker: it
+ * ignores the fields, draws the usual marker, and the whole item still
+ * replaces it later.
+ */
+describe("a 1.3.33 sibling reads the marker with miniInline", () => {
+  const PREFIXO = "data:image/png;base64,"
+  const inline = `${PREFIXO}${"C".repeat(TECTOS_DO_HISTORICO.mediaComOTexto + 400)}`
+  const marcador = { evicted: true, name: "foto.png", mediaType: "image/png", w: 1600, h: 1200, miniInline: `data:image/webp;base64,${"D".repeat(800)}` }
+
+  it("the page entry is valid, merges, draws as the marker, and the whole item replaces it", () => {
+    const payload = { t: "message", id: "mensagem-foto", sentAt: 1, body: "foto", attachments: [marcador] } as StoredPayload
+    const entrada = { seq: 1, sender: "@a:x", at: 1, payload }
+    const pagina = JSON.parse(JSON.stringify([entrada])) as (typeof entrada)[]
+    const antigo: VaultContents = newVaultContents()
+    expect(pagina.every(entradaValida)).toBe(true)
+    expect(fundirEntradasDoIrmao(antigo, "!c", pagina)).toBe(1)
+    const guardado = (entradasDoCanal(antigo, "!c")[0]!.payload["attachments"] as Record<string, unknown>[])[0]!
+    expect(guardado["evicted"]).toBe(true)
+    expect("ref" in guardado).toBe(false)
+
+    const e = chaveDoEvento(entradasDoCanal(antigo, "!c")[0]!)!
+    const inteiro = { ...payload, attachments: [{ name: "foto.png", mediaType: "image/png", byteLength: inline.length, kind: "image", inline }] }
+    expect(juntarMediaDoIrmao(antigo, "!c", e, inteiro)).toBe(true)
+    expect((entradasDoCanal(antigo, "!c")[0]!.payload["attachments"] as Record<string, unknown>[])[0]!["inline"]).toBe(inline)
+  })
+})

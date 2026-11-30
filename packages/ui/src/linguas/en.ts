@@ -165,7 +165,9 @@ export const en: Traducao = {
     desconhecido: "The app does not know this error.",
     boot: "Could not open the local storage of this device.",
     crashTitle: "Something went wrong.",
+    crashCallEnded: "The call ended. Your microphone, camera and screen share are off.",
     reload: "Reload",
+    reloadLoopTitle: "The app stopped reloading.",
     membersFailed: "Could not load the members.",
   },
 
@@ -371,11 +373,6 @@ export const en: Traducao = {
       quantas === 1 ? "1 unread conversation" : `${quantas} unread conversations`,
   },
 
-  mobileNotice: {
-    title: "We are optimizing Orwell for mobile.",
-    body: "For the best experience, use Orwell on a computer.",
-    close: "Close the notice",
-  },
 
   sidebar: {
     aEsperaDeEntrada: "waiting for someone in the channel",
@@ -452,6 +449,9 @@ export const en: Traducao = {
     inCallOne: " is in a call",
     inCallMany: " are in a call",
     joinCall: "Join",
+    /** An open voice room with no call in it (26/11/2026): voice rooms have no text. */
+    voiceRoomNoText: "This is a voice room. It has no text.",
+    voiceRoomJoin: "Join the call",
     emptyTitle: "Start by creating a channel",
     emptyBody:
       "Only the members of a channel can read it. The server cannot read it.",
@@ -925,7 +925,6 @@ export const en: Traducao = {
     notificationVolume: "Notification volume…",
     audioSettings: "Audio settings…",
     leave: "Leave the call",
-    popOut: "Open in a window",
     self: "you",
     selfFallback: "You",
     connected: "connected",
@@ -958,7 +957,6 @@ export const en: Traducao = {
     pessoasNaChamada: "People in the call",
     controlos: "Call controls",
     soPalco: "Show only the stage",
-    conversaDaSala: "Room chat",
     focoAria: (nome: string): string => `${nome}, in focus`,
     /** The action on the notice of an incoming call in a direct conversation (21/11/2026): stops the ring on this device. */
     declineRing: "Decline",
@@ -1017,6 +1015,30 @@ export const en: Traducao = {
     videoNobody: "No member with this video is online now. Try again later.",
     videoFailed: "The video arrived with errors. Ask for it again.",
     videoCannotPlay: "This device cannot show this video.",
+    /** The video player's controls, in the feed and in chat. Short labels: they sit on buttons. */
+    playerPlay: "Play",
+    playerPause: "Pause",
+    playerMute: "Mute",
+    playerUnmute: "Unmute",
+    playerCaptions: "Captions",
+    playerFullScreen: "Full screen",
+    playerExitFullScreen: "Exit full screen",
+    playerPosition: "Position in the video",
+    playerVolume: "Volume",
+    playerVolumeValue: (percentagem: number): string => `${percentagem} %`,
+    /** For screen readers, on the position slider: "1 minute 12 seconds of 4 minutes 3 seconds". */
+    playerTime: (atual: number, total: number): string => {
+      const falar = (segundos: number): string => {
+        const t = Math.max(0, Math.round(segundos))
+        const m = Math.floor(t / 60)
+        const s = t % 60
+        const sg = `${s} ${s === 1 ? "second" : "seconds"}`
+        if (m === 0) return sg
+        const mn = `${m} ${m === 1 ? "minute" : "minutes"}`
+        return s === 0 ? mn : `${mn} ${sg}`
+      }
+      return `${falar(atual)} of ${falar(total)}`
+    },
     attachImage: "Attach image",
     addLink: "Add link",
     image: "Image",
@@ -1027,6 +1049,7 @@ export const en: Traducao = {
     emptyTitle: "No posts yet.",
     emptyBody: "Post something or add a friend. Posts from your friends appear here.",
     emptyCircleTitle: "There is nothing to read yet.",
+    olderPosts: "Show older posts",
     emptyCircleBody: (people: number): string =>
       `${people === 1 ? "You have 1 friend" : `You have ${people} friends`}. No post has arrived yet. New posts appear here.`,
     emptyTagTitle: (tag: string): string => `Nothing with #${tag}.`,
@@ -1246,6 +1269,14 @@ export const en: Traducao = {
     /* A page of history that failed three times (22/11/2026): its channel's rest is skipped, and the sync continues. */
     historyNotReceived: (n: number): string =>
       n === 1 ? "1 message did not come. The sync continued without it." : `${n} messages did not come. The sync continued without them.`,
+    /* A plan stopped because no other device of the account answered (23/11/2026). It resumes when one is online. */
+    historyWaitingForDevice: (n: number): string =>
+      n === 1
+        ? "1 message is missing on this device. It comes when your other device is online."
+        : `${n} messages are missing on this device. They come when your other device is online.`,
+    historyWaitingForDeviceNoNumber: "Some messages are missing on this device. They come when your other device is online.",
+    /* This device has no connection while the history comes (23/11/2026). The bar stops and says so. */
+    historyOffline: "No connection. The history continues when this device is online.",
     historicoFechar: "Close the history notice",
     /* On the gate, when the vault locked during a history sync (1.3.27). */
     historyLockedMidSync: "Locked. The history continues after you unlock.",
@@ -1669,11 +1700,11 @@ export const en: Traducao = {
     notifBlocked: "Blocked by the browser. To use them, allow notifications in the site settings.",
     notifUnsupported: "Notifications do not work here.",
     notifPreview: "Show names and text in notifications",
-    pushFechada: "Notifications when the app is closed",
+    pushFechada: "Notifications when the app is closed: private messages and calls",
     pushFechadaNota: "The notice has no name and no text. Open the app to read it.",
     pushIosNota: "To get notifications when the app is closed, add Orwell to the Home Screen.",
-    pushCorpo: "New message in Orwell",
-    pushSalaNota: "Muting a room does not stop this notice. Only muting a whole channel does.",
+    pushCorpo: "New private message or call",
+    pushPrivadasNota: "Only private conversations send this notice. Channels do not.",
     avisarAmigosOnline: "When a friend comes online",
     avisarAmigosOnlineNota: "A notice and a sound, at most once every 30 minutes per friend and per type.",
     avisosDeAmigos: "Friend notices",
@@ -1955,6 +1986,7 @@ export const en: Traducao = {
 
   tickets: {
     /** The act a message carries, said in the language of who reads (20/11/2026). */
+    actoAbriu: (assunto: string): string => `Opened a ticket: ${assunto}`,
     actoFechou: (assunto: string): string => (assunto ? `Closed the ticket "${assunto}".` : "Closed this ticket."),
     actoEmCurso: (assunto: string): string =>
       assunto ? `Moved the ticket "${assunto}" to in progress.` : "Moved this ticket to in progress.",
@@ -2207,6 +2239,8 @@ export const en: Traducao = {
     dropTitle: (sala: string): string => `Drop here to move them to ${sala}`,
     to: (sala: string): string => `Move to ${sala}`,
     sent: (nome: string, sala: string): string => `You moved ${nome} to ${sala}.`,
+    notMoved: (nome: string): string => `${nome} did not move. Their app can be busy catching up.`,
+    notDisconnected: (nome: string): string => `${nome} did not leave the call. Their app can be busy catching up.`,
     moved: (quem: string, sala: string): string => `${quem} moved you to ${sala}.`,
     outraSala: "another voice room",
   },
@@ -2402,6 +2436,13 @@ export const en: Traducao = {
     aEnviar: "Sending…",
     enviado: "We received the report. Thank you. We read all reports.",
     fechar: "Close",
+  },
+  crashSignal: {
+    titulo: "Automatic crash signal",
+    interruptor: "Send a signal after the app stops because of an error",
+    nota: "If the app stops because of an error, or closes while you use it, the next start sends one short signal. It contains the app version, the step where the app stopped, the kind of device (phone, computer or desktop app), and some counts. It contains no message text, no names and no addresses. This device sends three signals each day at most.",
+    ultimo: (quando: string): string => `Last signal, sent ${quando}:`,
+    nenhum: "This device did not send a signal.",
   },
   legal: {
     privacidade: "Privacy",
@@ -2995,6 +3036,10 @@ export const errosEn: Record<string, FraseDeErro> = {
   "this account is no longer valid on this server": "This account is no longer valid on this server. Create a new account.",
   "this vault already holds an account": "This vault already has an account. Only a device without an account can join one.",
   "local storage failed": "Could not open the storage of this device. Reload the page.",
+  "this browser blocks storage":
+    "This browser blocks site storage. Allow storage for this site, or use another browser.",
+  "the app reloaded too many times":
+    "The app reloaded many times in a short time, so it stopped. Your messages are safe on this device. Tap Reload to open the app again.",
   "this tab no longer writes": "This tab no longer connects to the server. Use the other tab, or reload this one.",
   "this tab no longer writes to the vault": "This tab no longer saves anything. Another tab uses the account now. Reload this one.",
   "could not leave every channel, account kept": (detalhe) => {
@@ -3344,6 +3389,7 @@ export const errosEn: Record<string, FraseDeErro> = {
   "media store failed": "Could not store the image on this device.",
   "media blob is damaged": "The image on this device is damaged. Use \"Fetch\" to get it again.",
   "conversation archive page is missing": "A page of older messages did not open on this device. Tap again to go on to the earlier ones.",
+  "media blob could not be opened now": "The image did not open now. It is still on this device. Try again.",
 
   /* Friends and feed. */
   "too many friend lists in a row":

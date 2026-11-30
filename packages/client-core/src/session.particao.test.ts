@@ -86,7 +86,7 @@ class Guiao {
         return
       case "auth.begin":
         socket.address = frame.address as string
-        socket.entregar({ t: "auth.challenge", nonce: "AAAA" })
+        socket.entregar({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
         return
       case "auth.finish":
         socket.entregar({ t: "auth.ok", address: socket.address })

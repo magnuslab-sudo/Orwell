@@ -120,9 +120,12 @@ describe('"Mudar de conta": cada conta com o seu cofre e a sua sessão', () => {
     await outroBruno.unlock("a frase do Bruno")
     expect(outroBruno.contents.profile.displayName).toBe("Bruno")
 
+    const lidosAntes = idb.bytesLidos
     expect(await doBruno.estadoDaConta("principal")).toEqual({ temCofre: true, memorizada: true })
     expect(await doBruno.estadoDaConta("b0b")).toEqual({ temCofre: true, memorizada: false })
     expect(await doBruno.estadoDaConta("nova")).toEqual({ temCofre: false, memorizada: false })
+    // Listing the accounts does not copy any vault out of the store (A-129).
+    expect(idb.bytesLidos).toBe(lidosAntes)
   })
 
   it("apagar uma conta não toca na outra", async () => {

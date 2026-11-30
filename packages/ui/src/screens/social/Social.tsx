@@ -94,6 +94,9 @@ const IMAGENS_MAX_POST = 4
  */
 const MOSTRAR_VOTACOES = false
 
+/** Posts drawn at first in the feed, and how many more each step adds (A-153). */
+const JANELA_DO_FEED = 30
+
 /**
  * What to clear from the draft after a post goes out.
  *
@@ -232,6 +235,23 @@ export function Social({
   const formatar = useAtalhosDeFormatacao(caption, (texto) => onDraft({ caption: texto }))
   const draftTags = extractTags(caption)
   const shown = filterByTag(feed, activeTag)
+  /*
+    A window over the feed (A-153): every post of every wall was drawn at once,
+    about 38 elements each, and each new message drew them all again. The
+    first JANELA_DO_FEED posts, and more when the end comes into view or on tap.
+  */
+  const [janela, setJanela] = useState(JANELA_DO_FEED)
+  const fimDoFeed = useRef<HTMLButtonElement | null>(null)
+  const haMais = shown.length > janela
+  useEffect(() => {
+    const fim = fimDoFeed.current
+    if (!haMais || !fim || typeof IntersectionObserver === "undefined") return
+    const vigia = new IntersectionObserver((entradas) => {
+      if (entradas.some((entrada) => entrada.isIntersecting)) setJanela((actual) => actual + JANELA_DO_FEED)
+    })
+    vigia.observe(fim)
+    return () => vigia.disconnect()
+  }, [haMais, janela])
   const engagement = useMemo(() => engagementOf(messages, me), [messages, me])
 
   /**
@@ -942,7 +962,7 @@ export function Social({
             <EmptyState title={strings.social.emptyTitle} body={strings.social.emptyBody} />
           ))}
 
-        {shown.map((post) => {
+        {shown.slice(0, janela).map((post) => {
           const author = directory.get(post.sender)
           const donations = donationsOf(author)
           return (
@@ -1045,6 +1065,11 @@ export function Social({
             </article>
           )
         })}
+        {haMais && (
+          <button ref={fimDoFeed} type="button" className="link-button" onClick={() => setJanela((actual) => actual + JANELA_DO_FEED)}>
+            {strings.social.olderPosts}
+          </button>
+        )}
       </div>
 
       <LinhaDoEstado connection={connection} />

@@ -58,6 +58,22 @@ li:has(> .room-row.sala-afk) .room-voice-members {
   font-size: var(--font-sm);
 }
 
+/* An open voice room out of the call (26/11/2026): one line and the way in, no text. */
+.sala-de-voz-vazia {
+  /* Where the conversation would be, so it gets the tall row of `.main`. */
+  grid-area: timeline;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-6, 2rem) var(--space-4);
+  text-align: center;
+  color: var(--text-faint);
+  font-size: var(--font-sm);
+}
+
 .seccao-sala-afk h3 {
   margin: 0;
   font-size: var(--font-base);

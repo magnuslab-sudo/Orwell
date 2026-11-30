@@ -254,9 +254,10 @@ export class BrowserVaultBackend implements VaultBackend {
   async estadoDaConta(conta: string): Promise<{ temCofre: boolean; memorizada: boolean }> {
     const chaves = chavesDaConta(conta)
     return this.#emTransacao("readonly", (store) => {
-      const cofre = store.get(chaves.cofre)
+      // A count, not a get: a get copied the whole vault out only to test that it exists (A-129).
+      const cofre = store.count(chaves.cofre)
       const sessao = store.get(chaves.sessao)
-      return () => ({ temCofre: cofre.result !== undefined, memorizada: ehRegistoDaSessao(sessao.result) })
+      return () => ({ temCofre: cofre.result > 0, memorizada: ehRegistoDaSessao(sessao.result) })
     })
   }
 

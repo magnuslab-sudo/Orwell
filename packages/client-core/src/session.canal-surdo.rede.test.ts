@@ -162,7 +162,9 @@ describe("um aparelho que perde um commit", () => {
       // P3: asks again and again while no one can seat him.
       const pedidos = (): number => enviadosPeloBento.filter((f) => f.t === "channel.rejoin.request" && f.channel === canal).length
       await ate(() => pedidos() >= 3, "o Bento pede lugar outra vez", 60_000, 250)
-      expect([...ana!.avisos, ...carla!.avisos]).toContain("reseat-failed")
+      // With no key package of his own, the server does not pass the requests on (A-036):
+      // the members spend no claim on him, and fail no reseat.
+      expect([...ana!.avisos, ...carla!.avisos]).not.toContain("reseat-failed")
 
       // The keys come back. The next request must be answered.
       perda.semChaves = false

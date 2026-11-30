@@ -1,5 +1,411 @@
 [
   {
+    "versao": "1.3.39",
+    "nome": "Carmelo",
+    "data": "2026-11-30",
+    "itens": [
+      {
+        "tipo": "nova",
+        "texto": "Video player: videos in the feed and in chat play in a new player with position, volume, captions and full screen controls, one video at a time."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Notifications with the app closed: your devices are woken only for private messages and calls, never for channel activity."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "iOS: returning to the app while it saves no longer reloads it, and messages written while the phone was locked are sent on return."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Connection: a large page of history in transit no longer causes a reconnect, and a connection that hangs while opening retries after 10 seconds."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Storage: a full device frees older media to make room, and suspending the app no longer rewrites your data when nothing changed."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Channel joins: seat requests are answered first by members who are online, and wait while a device has no keys ready."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Profiles: a profile edit reaches all your channels at once, and adding a device no longer resends your profile everywhere."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Read marks sync between your devices with less traffic."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Windows installer: updates keep every file in a custom install folder."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Tickets: every ticket keeps its full conversation after a reload."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Channels you left or deleted no longer reappear as joining."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Channel icons: a channel picture that was missing on a device comes back."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Calls: Show only stage fills the call with the shared screen."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Profiles: a newly linked device no longer removes your profile picture for other members."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Deletions, posts and comments made while a channel catches up are readable by every member."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Images: a temporary failure while opening an image no longer removes it from the device."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Start-up: repeated start-up failures on phones are detected and the recovery screen is shown."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.38",
+    "nome": "Carmelo",
+    "data": "2026-11-30",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "Read-only rooms: posting permissions are enforced again for every member."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Community founders keep their role after the update."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Videos: large videos upload and reach members in full again."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Messages are sent right away even when history download is paced by the server."
+      },
+      {
+        "tipo": "fix",
+        "texto": "New devices joining a busy room receive every change made around their join."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A reconnect during a channel join no longer leaves that channel waiting."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Invitations and seats are no longer lost when many arrive at once."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Locking the app clears unsent messages from memory."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Catch-up continues even when saving images to the device stalls."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Device sync: a newly linked device keeps its history transfer until it is admitted to the account."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Device sync: posts, reactions and deletions missing on one device are copied from the other."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Older history stays reachable in busy channels."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Network changes no longer interrupt a working connection."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Notifications from contacts with a wrong clock no longer hide later ones."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Moving someone to another room no longer reports a failure for a move that then happens."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.37",
+    "nome": "Carmelo",
+    "data": "2026-11-27",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "iOS: the app resumes faster after the phone wakes, and messages pending at suspend are sent again."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Connection: the app checks the connection as soon as the network changes."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Catch-up: retries after a busy server are spread out, and a dropped connection stops its catch-up cleanly."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Storage: Orwell asks the browser to keep its data persistent, and media writes during catch-up use less memory."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Feed and members: long feeds render progressively, and member lists update only when they change."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Device sync: profile pictures transfer before videos when you add a device."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Profiles: a newer profile is never replaced by an older copy, and Busy and Away are kept when profiles sync."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Calls: if the app hits an error during a call, it leaves the call cleanly."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Crash reports include memory figures from catch-up, to help diagnose phone crashes."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.36",
+    "nome": "Carmelo",
+    "data": "2026-11-27",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Notifications: opening the notification panel marks its notifications as read, synced across all your devices."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Faster reconnects: invitations this device has already handled are not downloaded again, and the rest arrive in small batches alongside your history."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Device sync: history between your own devices starts once catch-up finishes and skips conversations that are already complete."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Device sync: member history arrives alongside files, and large videos load from the post when you open them."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Less traffic: your profile and status are published only when they change."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Files: media received just before the app closes is kept safe and saved the next time you open it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Voice: moving or disconnecting someone in a voice room reaches them even while they are catching up."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Communities: ownership is verified against the server record, so community founder rights cannot be claimed by other members."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Voice: members in the AFK room are no longer shown as in a call."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.35",
+    "nome": "Carmelo",
+    "data": "2026-11-27",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Catch-up: history pages are capped at 1 MiB and retried on timeout, so slow connections no longer drop channels."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Catch-up in large accounts merges each batch per channel instead of rescanning every conversation."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "New devices start catch-up at the moment they were added instead of downloading 30 days of history they cannot read."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Read marks move only for new messages in the open conversation, and only while the window is visible."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Server: large uploads and history downloads are paced per account, keeping the service responsive under heavy load."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Feed: images synced from your other devices show their thumbnail at once and load as they come into view."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Stability: fixed a render loop that could reload the app during heavy catch-up (Error 901)."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Messages written during catch-up are sent in the current encryption epoch."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Catch-up: reconnecting in the middle of a history page no longer leaves a channel waiting."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.34",
+    "nome": "Carmelo",
+    "data": "2026-11-26",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Faster catch-up in large communities: live messages are no longer held behind the catch-up queue."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Community joins: rooms, categories and roles sync once per join instead of once per admin device."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Voice presence moves to ephemeral signals, which halves the call events stored per room."
+      },
+      {
+        "tipo": "fix",
+        "texto": "iOS and macOS: the account file can be selected from the file picker at sign-in."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Multiple tabs: handing the session to another tab no longer triggers the reload guard (Error 145)."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Report a bug now sits in the sidebar, above Settings."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.33",
+    "nome": "Carmelo",
+    "data": "2026-11-25",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "No more false crash reports from tab handoffs or from tabs that are still open."
+      },
+      {
+        "tipo": "fix",
+        "texto": "People in the AFK room no longer show as in a call."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Phones use less memory while the vault opens: one copy of it at a time, and the key derivation waits for the start screen to settle."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Crash reports include the vault size and the startup step reached."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.32",
+    "nome": "Carmelo",
+    "data": "2026-11-25",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "Moving to a new device no longer stays on \"Getting the files\": each file has a time limit, a file that does not arrive is counted as lost, and the next one starts."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The \"New version\" bar fits a phone screen on one line, with the Reload button inside it."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.31",
+    "nome": "Carmelo",
+    "data": "2026-11-24",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "The app no longer crashes with Error 901 while it syncs: the ticket list stopped updating itself in a loop."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Phones use much less memory while the app opens and syncs. Friend repairs no longer write the whole vault for work that costs nothing, wait until the opening settles, and run at most three per connection."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Fewer empty key-package claims: when a device has no key packages, the server and the app wait before they ask again, instead of asking at every connection."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Devices that stopped refreshing their keys now refresh them (older browsers included)."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Move to in the member panel and in the author menus, when the person is in a voice room."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Report a bug button above the settings in the account card."
+      }
+    ]
+  },
+  {
+    "versao": "1.3.30",
+    "nome": "Carmelo",
+    "data": "2026-11-23",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "An account with many channels sends its profile only to the channels that do not have it yet, within one budget, instead of to every channel at each start."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Long messages with a lot of formatting no longer freeze the screen: the formatter runs in linear time."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Opening the app reads a bounded stretch of each channel's history, the open channel first, instead of all of it at once."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A browser that blocks site storage now says so with Error 144."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The history transfer between your devices always ends, and the history bar says when it waits for a connection or for your other device."
+      },
+      {
+        "tipo": "fix",
+        "texto": "If the app reloads by itself many times in a short time, it stops and shows Error 145 with a Reload button, instead of reloading again and again."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Automatic crash signal: after the app stops because of an error, or closes while in use, the next start sends one short signal with no message text, names or addresses. You can see the last signal and turn it off in Settings."
+      }
+    ]
+  },
+  {
     "versao": "1.3.29",
     "nome": "Carmelo",
     "data": "2026-11-22",

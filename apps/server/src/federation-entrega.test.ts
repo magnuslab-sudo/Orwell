@@ -268,6 +268,8 @@ describe("Web Push e a federação", () => {
         p256dh: aparelho.p256dh,
         auth: aparelho.auth,
         lingua: "en",
+        // A direct conversation of the local account: only those wake a device (1.3.38).
+        privados: [CANAL],
         silenciados: [],
         calarAteMinute: 0,
         expiresMinute: currentMinute() + 60,

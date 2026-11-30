@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { BUGS_POR_DIA, CorpoDoBug, ROTA_DOS_BUGS } from "@enclave/protocol"
+import { BUGS_POR_DIA, CABECALHO_DO_SINAL, CorpoDoBug, ROTA_DOS_BUGS, SINAIS_POR_DIA } from "@enclave/protocol"
 import type { FastifyInstance } from "fastify"
 import type { ServerConfig } from "./config.js"
 import { verificarPedidoAssinado, type NoncesVistos } from "./pedido-assinado.js"
@@ -130,6 +130,12 @@ export class ArquivoDeBugs {
   }
 }
 
+/** The signed body's description starts with the signal heading. */
+function eSinal(pedido: unknown): boolean {
+  const descricao = (pedido as { corpo?: { descricao?: unknown } } | null)?.corpo?.descricao
+  return typeof descricao === "string" && descricao.split("\n", 1)[0] === CABECALHO_DO_SINAL
+}
+
 export function registarBugs(
   app: FastifyInstance,
   deps: { store: Store; config: ServerConfig; nonces: NoncesVistos },
@@ -137,13 +143,16 @@ export function registarBugs(
   const arquivo = new ArquivoDeBugs(join(deps.config.dataDir, "bugs"))
   const porConta = new JanelaDeUmaHora(BUGS_POR_DIA, DIA_MS)
   const porIp = new JanelaDeUmaHora(BUGS_POR_DIA_POR_IP, DIA_MS)
+  // Automatic crash signals have their own window: they never use the manual reports.
+  const sinaisPorConta = new JanelaDeUmaHora(SINAIS_POR_DIA, DIA_MS)
 
   app.post(ROTA_DOS_BUGS, { bodyLimit: BUG_MAX_BYTES + 4 * 1024 }, async (request, reply) => {
     const verificado = verificarPedidoAssinado(request.body, ROTA_DOS_BUGS, {
       store: deps.store,
       serverName: deps.config.serverName,
       nonces: deps.nonces,
-      tecto: (endereco) => porIp.tentar(request.ip) && porConta.tentar(endereco),
+      // Runs after the signature check, so the body is the one the account signed.
+      tecto: (endereco) => porIp.tentar(request.ip) && (eSinal(request.body) ? sinaisPorConta : porConta).tentar(endereco),
     })
     if (!verificado.ok) {
       return reply.code(401).send({ error: verificado.razao === "stale-request" ? "stale-request" : "unauthorized" })
@@ -170,6 +179,7 @@ export function registarBugs(
   varrer()
   const varrimento = setInterval(() => {
     porConta.limpar()
+    sinaisPorConta.limpar()
     porIp.limpar()
     varrer()
   }, 6 * 3_600_000)

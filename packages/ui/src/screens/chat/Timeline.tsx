@@ -20,7 +20,7 @@ import { chaveDe, usePorLer } from "../../hooks/usePorLer.js"
 import { useMencoesVistas } from "../../hooks/useMencoesVistas.js"
 import { useToqueLongo } from "../../hooks/useToqueLongo.js"
 import { useDeslizarParaResponder } from "../../hooks/useDeslizarParaResponder.js"
-import { chaveDoDia, formatarDataEHora, formatarDia, formatTime, nomeEmFalta } from "../../lib/format.js"
+import { dataValida, chaveDoDia, formatarDataEHora, formatarDia, formatTime, nomeEmFalta } from "../../lib/format.js"
 import { isNearBottom, janelaAFrente, prefersReducedMotion } from "../../lib/scroll.js"
 import { strings } from "../../strings.js"
 import { LinkPreview } from "../social/LinkPreview.js"
@@ -928,6 +928,7 @@ function TimelineInteira({
   apelidoDe,
   directory,
   hasStoredHistory = false,
+  aLerOCofre = false,
   canLoadOlder = false,
   inicioDoAparelho = false,
   onLoadOlder,
@@ -1035,6 +1036,12 @@ function TimelineInteira({
   directory: Map<string, Profile>
   /** The vault holds history for this channel; anything older is gone for good. */
   hasStoredHistory?: boolean
+  /**
+   * The stored history of this conversation is still being read at start
+   * (R2A-2). No empty state while it is: "nobody has written here" would be
+   * false on a conversation full of messages.
+   */
+  aLerOCofre?: boolean | undefined
   /** Stored messages older than the ones shown exist and can be paged in. */
   canLoadOlder?: boolean
   /**
@@ -1157,9 +1164,9 @@ function TimelineInteira({
   const marcaDoLugar = lugar && aSincronizar ? (
     <div className="timeline-lugar" role="note" data-lugar={lugar.seq}>
       <span className="timeline-lugar-texto">{strings.sincronia.lugar}</span>
-      <time className="timeline-lugar-data" dateTime={new Date(lugar.em).toISOString()}>
+      <time className="timeline-lugar-data" dateTime={(dataValida(lugar.em) ? new Date(lugar.em).toISOString() : undefined)}>
         {strings.sincronia.lugarData(
-          new Date(lugar.em).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }),
+          (dataValida(lugar.em) ? new Date(lugar.em).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "—"),
         )}
       </time>
     </div>
@@ -1841,6 +1848,7 @@ function TimelineInteira({
           this is. See `vazioDaConversa`. */}
 
       {semNada &&
+        !aLerOCofre &&
         (porque === "por-abrir" ? (
           <EmptyState
             title={strings.chat.timelineOlderTitle}

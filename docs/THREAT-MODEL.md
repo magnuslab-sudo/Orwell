@@ -79,10 +79,12 @@ adds a line here.
 | Pairing boxes, ephemeral signals, vault entries | See their sections | Memory only, or no author on disk |
 | Invite records, including short codes in the clear | It manages invites | See "Invites" |
 | The app version (`hello.versao`) | Minimum version check | Never written down |
-| Web Push subscriptions, per device that turned on "Notifications when the app is closed" (`push_subscriptions`): the push service endpoint (so which service), the two encryption keys, the device language, the whole channels that device muted, the end of its pause or Busy, expiry, last renewal, and the last push with the count for the day | To wake a closed app the server must know where to knock, and must not knock for a muted channel or a paused device | Opt-in per device, off by default, and off on the server unless `ENCLAVE_PUSH=on`. The push carries only the language, encrypted for that device (RFC 8291) and padded to one size. Rows go on revocation, on a 404 or 410 from the push service, at expiry, and after 90 days without renewal. See "Web Push" |
+| Web Push subscriptions, per device that turned on "Notifications when the app is closed" (`push_subscriptions`): the push service endpoint (so which service), the two encryption keys, the device language, the account's direct conversations (`privados`, from 1.3.39: the only channels that may wake the device), the whole channels that device muted, the end of its pause or Busy, expiry, last renewal, and the last push with the count for the day | To wake a closed app the server must know where to knock, and must not knock for a muted channel or a paused device | Opt-in per device, off by default, and off on the server unless `ENCLAVE_PUSH=on`. The push carries only the language, encrypted for that device (RFC 8291) and padded to one size. Rows go on revocation, on a 404 or 410 from the push service, at expiry, and after 90 days without renewal. The `privados` list (1.3.39) confirms which channels are direct conversations, which the server could only guess before. See "Web Push" |
 | IP addresses and connection times; in calls, who is with whom and who speaks | It is a server; the SFU forwards packets | Not logged by default. See "Calls" |
 | **A diagnostic log, when the person sends one** ("Send log" in Help and diagnostics; `POST /_enclave/relato`, `apps/server/src/relato.ts`): the app's event log for that session, the account address, the app version and the second it arrived, in `<data>/relatos/<day>-<address>.txt`, outside `enclave.sqlite` | The operator reads it when the person describes a problem; it saves pasting the log by hand | Sent only on a click, never on its own. The log holds events, not messages and not text the person wrote, and is capped at 64 kB, 10 per hour per address and 30 per hour per IP. **From the 1.3.15 server on, the request is signed** by a device of the account (the signed request below, the same as the report routes), the account must have logged in here, and a revoked device is refused: the address on the file is proven, not claimed. Before that the route was open and the address was what the caller declared. The IP is counted in memory for the cap and never written. Each file is **deleted after 30 days** (`RELATO_DIAS`), by a sweep every six hours |
-| **A bug report, when the person sends one** ("Report a bug"; `POST /_enclave/bug`, `apps/server/src/bugs.ts`): the description, the technical details the form shows (app version, platform, system and browser names, language, up to 20 error codes, connection and sync state) and the time it arrived, in `<data>/bugs/<number>.json`, outside `enclave.sqlite`. The account address only when the person ticks "Let us contact you" | The operator reads it to fix the bug, and writes back only when asked to | Sent only on a click. The schema is strict (`packages/protocol/src/bugs.ts`): short capped fields and no free list, so message content, channel names, other addresses and keys have nowhere to ride. With technical details on, the description ends with the session log as the form shows it, built from a closed list (`packages/ui/src/lib/reportLog.ts`): times, event kinds and codes, the number of channels, and the name, frames and components of errors, never the free text of a log line. A signed request, like the diagnostic log; without "Let us contact you" the address is used to count and then forgotten. Caps: 16 kB per report, 5 per day per account, 20 per day per IP (counted in memory, never written), 2 000 files in the folder. Each report is **deleted after 90 days** (`BUGS_DIAS`) |
+| **A bug report, when the person sends one** ("Report a bug"; `POST /_enclave/bug`, `apps/server/src/bugs.ts`): the description, the technical details the form shows (app version, platform, system and browser names, language, up to 20 error codes, connection and sync state) and the time it arrived, in `<data>/bugs/<number>.json`, outside `enclave.sqlite`. The account address only when the person ticks "Let us contact you" | The operator reads it to fix the bug, and writes back only when asked to | Sent on a click, or as the automatic crash signal in the next row. The schema is strict (`packages/protocol/src/bugs.ts`): short capped fields and no free list, so message content, channel names, other addresses and keys have nowhere to ride. With technical details on, the description ends with the session log as the form shows it, built from a closed list (`packages/ui/src/lib/reportLog.ts`): times, event kinds and codes, the number of channels, and the name, frames and components of errors, never the free text of a log line. A signed request, like the diagnostic log; without "Let us contact you" the address is used to count and then forgotten. Caps: 16 kB per report, 5 per day per account, 20 per day per IP (counted in memory, never written), 2 000 files in the folder. Each report is **deleted after 90 days** (`BUGS_DIAS`) |
+| The automatic crash signal (from 1.3.30; the same route and folder as a bug report, "Let us contact you" off): the app version, which kind of failure (crash card, page ended without a clean exit, or automatic reload with its reason from a fixed list), the device class (`phone`, `desktop` or `app`), the step the app was in, whether the page was on screen, the error name and boundary, up to six minified frames and four component names, counts (channels, entries in memory, profile sends, failed storage reads), `vaultMB` and the last startup step (`step`, from 1.3.33), the React error code (`reactCode`, from 1.3.35), and the time it arrived. No address | A crash on a phone leaves no card and no report, so without a signal the operator does not know it happened | A closed list (`packages/ui/src/lib/crashSignal.ts`): every field is rebuilt from fixed values, strict patterns and whole numbers; the error message goes only as a phrase from a fixed list (`ENGINE_PHRASES`). The user agent never leaves the device. Only with the vault open and the session online; at most three a day per device and one a day per crash. On by default; Help shows the last signal word for word and has the switch. Deleted after 90 days. It tells that some device of some account crashed, its channel and entry counts, and the rough size of its vault. See "The automatic crash signal" |
+| Empty key-package claims, in memory only (from 1.3.31): per empty answer, the claiming account, the target, the bundle flag, the devices named and when; per account, its last key-package publish; per connection, its last top-up nudge. Two counts on loopback (`/_interno/canais`): connected devices at 0 packages for over two minutes, and nudges not answered within 60 seconds | The same empty claims came back on every pass, each a store read and a nudge | Who asks for whom, which the server sees at every claim anyway, kept for 10 minutes (at most 10 000 entries) instead of none. A restart forgets it. The loopback counts are numbers only. See "Empty key-package claims" |
 
 **It never has:** message text, the author of a stored message, display names,
 avatars, topics, reactions, mentions, read receipts, typing, attachment names or
@@ -245,9 +247,11 @@ in; then the entry goes. At most 16 entries.
 
 ## Web Push
 
-With "Notifications when the app is closed" on, a device with no socket open
-gets an empty push when a message arrives in one of its account's channels. The
-phone shows "Orwell: New message in Orwell", and nothing more. Push is off
+With "Notifications when the app is closed: private messages and calls" on, a
+device with no socket open gets an empty push when a message or a call ring
+arrives in one of its account's **direct conversations**, never for a community
+channel (from 1.3.39). The phone shows "Orwell: New private message or call",
+and nothing more. Push is off
 unless the operator sets `ENCLAVE_PUSH=on`; off, there is no capability, no key
 and no table growth, and Apple and Google stay out of the path.
 
@@ -260,7 +264,22 @@ and no table growth, and Apple and Google stay out of the path.
   the content, the channel or the sender. **The rhythm is what is left:** in a
   direct conversation, counting pushes is knowing when two people talk. One
   push per device every two minutes, and 200 per day, lowers the resolution; it
-  does not remove it.
+  does not remove it. From 1.3.39 only direct conversations are pushed, so
+  this rhythm is always the rhythm of a direct conversation.
+- **How the server knows which channels are direct (from 1.3.39).** To the
+  server every channel is an opaque id; the type lives in the vault. So each
+  `push.subscribe` carries `privados`, the ids of the account's direct
+  conversations (sorted, at most 1024), sent again on every connect and when one
+  is added or left. The server wakes a device only for a channel on its list,
+  and never for a channel whose claim says it is a community
+  (`channel_claims.comunidade`). A subscription without the list (an older app)
+  wakes nothing. A modified client can list any channel it is in; it can only
+  wake its own devices with it. The list is the one new fact: a channel with two
+  subscribers was very likely a direct conversation before; now the list
+  confirms it, for the accounts that turn the notice on.
+- **Calls.** The ring is the first `voice.join` of a call, a stored event like
+  a message, so it wakes the phone by the same path; the server cannot tell a
+  ring from a message. Live-only call beats (`channel.sinal`) never wake anyone.
 - **What the homeserver learns in addition** is the `push_subscriptions` row
   above. A muted room and a mention in a muted channel cannot be honoured: both
   are inside the ciphertext. The settings say so.
@@ -270,7 +289,10 @@ and no table growth, and Apple and Google stay out of the path.
   service list (`ENCLAVE_PUSH_SERVICOS` extends it), through the same name guard
   as link previews.
 - **The VAPID key** (`push.key.json`, mode 0600, next to `server.key.json`) only
-  identifies the server to the push services. It reads nothing.
+  identifies the server to the push services. It reads nothing. It is created
+  on the first start with push on, in the data volume, and belongs in the
+  backups: with a new key the push services refuse the old subscriptions until
+  each device opens the app again.
 - **The desktop app has no push.** Closing the window hides it in the tray with
   the socket alive.
 
@@ -292,6 +314,15 @@ for. The server delivers it only to that device's connections and drops it when
 none is connected. Today only the channel's past served by members (D2) sets
 it. So, for that exchange, the server learns which device talks to which, where
 before it saw one connection send to all.
+
+**Two more kinds (from 1.3.34)**, with the same key, signature, padding and
+ceilings. The voice beat (`vz`): every second 50 s beat of a person in a voice
+room goes as a signal instead of a stored `voice.join`, so the server stores
+half as many beats and learns nothing new about who is in a call. The join
+cascade claim (`ar`): when a member joins a common room, the admin device whose
+turn comes claims the job and listens 1.5 s, so only one sends the room state;
+the server sees one small signal per admin device whose turn came, after a join
+it already saw, and fewer duplicate state frames. Older clients drop both.
 
 ## Encrypted vault on the server
 
@@ -580,7 +611,19 @@ is refused but counts against its origin.
 (`already-authenticated`), so one account cannot inherit another's seats.
 
 **Slow readers are cut** above 64 MiB queued (`Gateway.FILA_MAXIMA_BYTES`) and
-catch up by backfill.
+catch up by backfill. From 1.3.35 a history page stops before the event that
+would take it past 1 MiB of ciphertext (`Store.BYTES_POR_PAGINA`; one larger
+event still goes alone) and says `more`.
+
+**Byte budgets per account (from 1.3.35, in memory only).** A frame of 48 KiB
+or more also spends one of 60 large sends per account per minute and its bytes
+from 64 MiB per account per minute (from 1.3.38), and is refused past either.
+History pages count their bytes per account per hour; past 1 GiB a page is
+refused with `retryAfterMs` until the hour ends. Logins are counted in
+ten-minute windows and never refused. Each budget writes at most one line per
+account and window to stderr: the first 12 characters of the address, the count
+and the elapsed seconds. It says an account downloaded a lot or reconnected
+often, not which channels.
 
 **A removed member keeps its subscription.** The server does not learn of
 expulsions, by design. The removed member still receives ciphertext and can
@@ -703,6 +746,71 @@ login without the device chain gets no `device`, and an older server sends none.
   So a wrong name costs at most a key package and a rekey of a device that
   already looks dead. The same request without a name keeps the old rule, which
   the server could always cause.
+- **The server paces seat requests and names the turn to answer (from
+  1.3.39).** Delivery rules in gateway memory only; no check a member makes
+  changes. A device with no key packages on the server does not have its request
+  passed on: it gets `ouviram: 0`, `retryAfterMs` and `keypackage.low`, and the
+  request waits on that connection (at most 256 channels) until it publishes.
+  Per account, device and channel, three requests go out, then one per 10
+  minutes until the device stops asking there for 30 minutes. After a commit of
+  a device is refused as stale within 60 s of its last claim, its claims for
+  that account are answered empty for up to 10 minutes, or until a commit of it
+  is accepted. Each relayed `channel.rejoin` carries `ordem`, that connection's
+  turn among those that heard it, and the client waits its turn by it. A lying
+  server can delay or drop a request, answer a claim empty, or choose who
+  answers first; it could always drop a request or a claim, and whoever answers
+  still checks the request. Nothing new reaches the server.
+
+## The automatic crash signal (from 1.3.30)
+
+A crash on a phone often leaves nothing behind: the system ends the tab for
+memory and the page reloads with no card. So the app keeps a small mark in local
+storage while it runs and clears it on a clean exit. At the next start, a mark
+still there, a crash card that was shown, or an automatic reload becomes one
+signal, sent through the bug route with "Let us contact you" off.
+
+- **A closed list.** Each field is rebuilt from fixed values when the signal is
+  made and again when it is read back (`cleanSignal`). The error message is
+  never copied: only a phrase from `ENGINE_PHRASES` can go. No field can carry
+  message text, a channel, an address or a key.
+- **When it goes.** Once per start, with the vault open, the session online and
+  the bug route announced. At most three a day per device and one a day for the
+  same crash. Only a network failure keeps it for the next start.
+- **What the person controls.** The switch in Help is on by default; turning it
+  off also drops a waiting signal. Help shows the last signal word for word.
+- **What it reveals.** No address is stored. The server learns that a device of
+  an account that passed the signed request crashed, when, its class, its
+  channel and entry counts, where a start died (`step`, from 1.3.33) and the
+  vault size rounded to MB (`vaultMB`): roughly how much history that device
+  keeps, never what is in it.
+
+## Empty key-package claims (from 1.3.31)
+
+- **The server remembers empty answers** for 10 minutes, in memory, keyed by
+  claimer, target, bundle flag and devices named, and answers again without a
+  store read or a nudge. A publish by the target ends it at once.
+- **The answer says it is empty.** An empty bundle answer carries `semChaves`
+  and `retryAfterMs`; the client waits before it claims that device again (30
+  minutes, doubling up to 4 hours, or the server's wait if longer, capped at 24
+  hours). A lying server can say a device has no package or ask for a long
+  wait; it could always withhold packages. Delay, not exclusion, and it cannot
+  add or replace a device.
+- **Nudges stop when nobody answers.** A connection told its pool is low that
+  did not publish within 60 seconds is not told again for 10 minutes.
+- **A failed top-up** is written to the local diagnostic log
+  (`keypackages-failed`) and stays on the device unless the person sends it.
+- **An imported device** publishes `min(100, seats to ask + 10)` packages at
+  login, at least 20: roughly how many channels it needs a seat in, which its
+  subscriptions already give.
+
+## Ed25519 without WebCrypto (from 1.3.31)
+
+Some browsers have WebCrypto without Ed25519 (Chrome and Edge before 137,
+Safari before 17, Firefox before 129). The MLS library sent every Ed25519 call
+to WebCrypto when it existed, so those browsers could not make key packages,
+sign commits or verify messages. A patch (`patches/ts-mls+1.6.2.patch`) checks
+once and falls back to noble. Ed25519 is deterministic, so both paths give the
+same bytes (`group.sem-ed25519-nativo.test.ts`). Keys and suite do not change.
 
 ## Importing the account file (from 1.3.26)
 

@@ -138,6 +138,8 @@ export function cortarEstadoAteCaber(estado: EstadoDeConta): EstadoDeConta {
       ...(atual.perfis
         ? { perfis: maisRecentesDe(atual.perfis, Math.floor(Object.keys(atual.perfis).length * fracao), (perfil) => perfil.updatedAt) }
         : {}),
+      // The channels where the profile is out: the ones cut get it from the new device, as before (A-122).
+      ...(atual.profileOutIn ? { profileOutIn: atual.profileOutIn.slice(0, Math.floor(atual.profileOutIn.length * fracao)) } : {}),
     }
   }
   /*
@@ -150,7 +152,7 @@ export function cortarEstadoAteCaber(estado: EstadoDeConta): EstadoDeConta {
     */
   if (caracteresDoEstado(atual) > tecto && atual.perfil?.avatarDataUrl !== undefined) {
     const { avatarDataUrl: _foraDoInstantaneo, ...semRetrato } = atual.perfil
-    atual = { ...atual, perfil: semRetrato }
+    atual = { ...atual, perfil: { ...semRetrato, portraitLeftOut: true } }
   }
   return atual
 }

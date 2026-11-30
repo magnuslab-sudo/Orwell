@@ -576,7 +576,25 @@ export function connectionLabel(state: ConnectionState): string {
  * of every line (150 lines, 150 formatters, measured in `medir-fluidez.mjs`).
  * `formatadorDaLingua` keeps one per locale and shape.
  */
-function formatador(chave: string, opcoes: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+/**
+ * A time a clock can show (B2-6, audit of 22/11/2026). The wire takes any whole
+ * number and `Intl` throws `RangeError` past 8.64e15: one message with such a
+ * time took down every screen that drew it (Error 901, again after each reload).
+ */
+export const DATA_MAXIMA = 8.64e15
+export function dataValida(at: unknown): at is number {
+  return typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= DATA_MAXIMA
+}
+
+/** What a time no clock can show reads as. */
+export const DATA_IMPOSSIVEL = "—"
+
+type FormatadorDeDatas = { format(at: number | Date): string }
+function protegido(f: Intl.DateTimeFormat): FormatadorDeDatas {
+  return { format: (at) => (dataValida(at instanceof Date ? at.getTime() : at) ? f.format(at) : DATA_IMPOSSIVEL) }
+}
+
+function formatador(chave: string, opcoes: Intl.DateTimeFormatOptions): FormatadorDeDatas {
   return formatadorDaLingua(chave, opcoes)
 }
 const HORA: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" }
@@ -663,14 +681,14 @@ export function diasDeCalendario(desde: number, ate: number): number {
  * code. The language can change while the app runs, so the locale is in the key.
  */
 const formatadoresDaLingua = new Map<string, Intl.DateTimeFormat>()
-function formatadorDaLingua(forma: string, opcoes: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+function formatadorDaLingua(forma: string, opcoes: Intl.DateTimeFormatOptions): FormatadorDeDatas {
   const chave = `${localeDaLingua()} ${forma}`
   let f = formatadoresDaLingua.get(chave)
   if (!f) {
     f = new Intl.DateTimeFormat(localeDaLingua(), opcoes)
     formatadoresDaLingua.set(chave, f)
   }
-  return f
+  return protegido(f)
 }
 
 /** The day separator: "12 de novembro de 2026" / "November 12, 2026". */

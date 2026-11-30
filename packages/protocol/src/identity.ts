@@ -220,6 +220,20 @@ export function signWithDevice(identity: Identity, message: Uint8Array): Uint8Ar
   return ed25519.sign(message, identity.deviceSigningPrivateKey)
 }
 
+/** The bytes of a login challenge: what an honest server sends. */
+export const LOGIN_CHALLENGE_BYTES = 32
+
+/**
+ * The login signature (S-2, audit of 22/11/2026). The server picks what is
+ * signed, so any other length is refused: no certificate, key package or seat
+ * request is 32 bytes long, and a server cannot get one of those signed by
+ * passing it off as a challenge.
+ */
+export function signLoginChallenge(identity: Identity, nonce: Uint8Array): Uint8Array {
+  if (nonce.length !== LOGIN_CHALLENGE_BYTES) throw new Error("the server refused the login")
+  return signWithDevice(identity, nonce)
+}
+
 export function verify(signingPublicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   try {
     return ed25519.verify(signature, message, signingPublicKey)

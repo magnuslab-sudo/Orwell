@@ -17,7 +17,7 @@ definirLingua("pt")
 
 /*
   The opening hold after entering (`usePostLoginHold`) is off here: the fake
-  bridges of the App tests never go online, and each would sit on the opening
+  bridges of the App tests never catch up, and each would sit on the opening
   for the whole ceiling. `App.postLoginHold.test.tsx` turns it on and measures it.
 */
 postLoginHold.capMs = 0

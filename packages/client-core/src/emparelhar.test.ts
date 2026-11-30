@@ -1,6 +1,6 @@
 import { ESTADO_PARTE_CARACTERES, ESTADO_PARTES_MAX, EstadoDeConta, juntarEstado, partirEstado } from "@enclave/protocol"
 import { describe, expect, it } from "vitest"
-import { adoptarPerfil, aplicarEstadoDeConta, newVaultContents } from "./vault.js"
+import { adoptarPerfil, aplicarEstadoDeConta, newVaultContents, recoverOwnPortrait } from "./vault.js"
 
 /**
  * The profile in the pairing snapshot (phase 1e).
@@ -40,6 +40,31 @@ describe("o perfil no instantâneo", () => {
     const volta = juntarEstado(partes)
     expect(volta?.perfil?.displayName).toBe("Ana")
     expect(volta?.perfil?.avatarDataUrl).toBeUndefined()
+  })
+
+  it("paired device without picture adopts it from same-version copy (A-080)", () => {
+    // The snapshot over the cap: the portrait leaves, and the snapshot says it left.
+    const enorme = `data:image/gif;base64,${"B".repeat(ESTADO_PARTES_MAX * ESTADO_PARTE_CARACTERES)}`
+    const volta = juntarEstado(partirEstado(estadoCom({ displayName: "Ana", donations: [], avatarDataUrl: enorme, updatedAt: 5 })))
+    expect(volta?.perfil?.avatarDataUrl).toBeUndefined()
+    expect(volta?.perfil?.portraitLeftOut).toBe(true)
+    const cofre = newVaultContents()
+    aplicarEstadoDeConta(cofre, EU, volta!)
+    // The new device holds this version back: it has no portrait for it.
+    expect(cofre.profile.avatarDataUrl).toBeUndefined()
+    expect(cofre.ownPortraitPending).toBe(5)
+    // The whole state brings the same version with the portrait: it is taken, and the hold ends.
+    expect(recoverOwnPortrait(cofre, { displayName: "Ana", donations: [], avatarDataUrl: RETRATO, updatedAt: 5 }, () => false)).toBe(true)
+    expect(cofre.profile.avatarDataUrl).toBe(RETRATO)
+    expect(cofre.ownPortraitPending).toBeUndefined()
+    // Another version is not ours to fill: left alone.
+    const outro = newVaultContents()
+    outro.profile = { displayName: "Ana", donations: [], updatedAt: 6 }
+    expect(recoverOwnPortrait(outro, { displayName: "Ana", donations: [], avatarDataUrl: RETRATO, updatedAt: 5 }, () => false)).toBe(false)
+    // A snapshot that carried the portrait holds nothing.
+    const inteiro = newVaultContents()
+    aplicarEstadoDeConta(inteiro, EU, estadoCom({ displayName: "Ana", donations: [], avatarDataUrl: RETRATO, updatedAt: 5 }))
+    expect(inteiro.ownPortraitPending).toBeUndefined()
   })
 
   it("o aparelho novo nasce com o perfil do principal", () => {

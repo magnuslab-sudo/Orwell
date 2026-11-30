@@ -288,3 +288,166 @@ describe("o sino e a amizade aceite", () => {
     expect(within(pagina).getByRole("button", { name: strings.copiarId.de("Ana") })).toBeTruthy()
   })
 })
+
+/**
+ * Opening the bell marks what it shows as read.
+ *
+ * Before, only a tap on one entry or "Mark all as read" did it: the badge stayed
+ * lit after the person had seen the whole list. Now it works like an open channel:
+ * open the bell and the entries are read, the badge goes out at once, and the mark
+ * travels to the account's other devices as a synced preference (`sino.lido`).
+ */
+describe("abrir o sino marca o que lá está como lido", () => {
+  const ANA = "@ana:casa.pt"
+  const CONVERSA = moradaDeTeste("directa ana eu", "casa.pt")
+
+  type Estado = {
+    definirPreferencia: ReturnType<typeof vi.fn>
+    preferencias: Record<string, string>
+    aoMudar: { current: ((evento: { preferencias: Record<string, string> }) => void) | null }
+  }
+
+  function ponteComConta(list: () => Promise<unknown[]>, guardado: { current: unknown[] }, emitRef: { current: ((message: unknown) => void) | null }, estado: Estado): EnclaveBridge {
+    const base = ponte(list, emitRef)
+    return {
+      ...base,
+      notifications: {
+        list,
+        save: async (entries: unknown[]) => {
+          guardado.current = structuredClone(entries)
+          return { ok: true }
+        },
+      },
+      estado: {
+        lidas: async () => ({}),
+        marcarLido: async () => ({ ok: true }),
+        arquivo: async () => ({}),
+        arquivar: async () => ({ ok: true }),
+        desarquivar: async () => ({ ok: true }),
+        preferencias: async () => estado.preferencias,
+        definirPreferencia: estado.definirPreferencia,
+      },
+      on: {
+        ...base.on,
+        preferencias: (handler: (evento: { preferencias: Record<string, string> }) => void) => {
+          estado.aoMudar.current = handler
+          return () => {}
+        },
+      },
+    } as unknown as EnclaveBridge
+  }
+
+  function novoEstado(): Estado {
+    return { definirPreferencia: vi.fn(async () => ({ ok: true })), preferencias: {}, aoMudar: { current: null } }
+  }
+
+  const pedido = (seq: number, sentAt: number) => ({
+    channel: CONVERSA,
+    seq,
+    sender: ANA,
+    payload: { t: "friend.request", sentAt },
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, "visibilityState")
+  })
+
+  it("apaga o número, marca as linhas como lidas, e continua lido depois de recarregar", async () => {
+    const guardado: { current: unknown[] } = { current: [] }
+    const emitRef: { current: ((message: unknown) => void) | null } = { current: null }
+    const estado = novoEstado()
+    render(<App bridge={ponteComConta(async () => [], guardado, emitRef, estado)} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await act(async () => {
+      emitRef.current?.(pedido(1, 100))
+    })
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: strings.notifCenter.bellWithCount(1) }))
+    await vi.waitFor(() => expect(document.querySelectorAll(".notif-list .notif-row.unread")).toHaveLength(0))
+    expect(document.querySelectorAll(".notif-list li")).toHaveLength(1)
+    expect(screen.getByRole("button", { name: strings.notifCenter.bell })).toBeTruthy()
+    // The mark goes to the account, for the other devices.
+    await vi.waitFor(() => expect(estado.definirPreferencia).toHaveBeenCalledWith("sino.lido", expect.any(String)))
+    await vi.waitFor(() => expect((guardado.current as { read?: boolean }[]).every((entry) => entry.read)).toBe(true))
+    expect(guardado.current).toHaveLength(1)
+
+    // Reload: the vault brings back what was saved, still read.
+    cleanup()
+    render(<App bridge={ponteComConta(async () => structuredClone(guardado.current), guardado, emitRef, novoEstado())} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: strings.notifCenter.bell })).toBeTruthy())
+    await user.click(screen.getByRole("button", { name: strings.notifCenter.bell }))
+    expect(document.querySelectorAll(".notif-list li")).toHaveLength(1)
+    expect(document.querySelectorAll(".notif-list .notif-row.unread")).toHaveLength(0)
+  })
+
+  it("a sender clock in the future never pushes the synced mark past now (S6)", async () => {
+    const emitRef: { current: ((message: unknown) => void) | null } = { current: null }
+    const estado = novoEstado()
+    render(<App bridge={ponteComConta(async () => [], { current: [] }, emitRef, estado)} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    const futuro = Date.now() + 30 * 24 * 60 * 60 * 1000
+    await act(async () => {
+      emitRef.current?.(pedido(1, futuro))
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: strings.notifCenter.bellWithCount(1) }))
+    await vi.waitFor(() => expect(estado.definirPreferencia).toHaveBeenCalledWith("sino.lido", expect.any(String)))
+    const marcas = estado.definirPreferencia.mock.calls.filter(([chave]) => chave === "sino.lido").map(([, valor]) => Number(valor))
+    for (const marca of marcas) expect(marca).toBeLessThanOrEqual(Date.now())
+  })
+
+  it("o que chega com o sino aberto e a página visível fica lido", async () => {
+    const emitRef: { current: ((message: unknown) => void) | null } = { current: null }
+    render(<App bridge={ponteComConta(async () => [], { current: [] }, emitRef, novoEstado())} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: strings.notifCenter.bell }))
+    await act(async () => {
+      emitRef.current?.(pedido(1, 100))
+    })
+    expect(document.querySelectorAll(".notif-list li")).toHaveLength(1)
+    await vi.waitFor(() => expect(document.querySelectorAll(".notif-list .notif-row.unread")).toHaveLength(0))
+  })
+
+  it("com a página escondida, o que chega fica por ler até ela voltar", async () => {
+    const emitRef: { current: ((message: unknown) => void) | null } = { current: null }
+    render(<App bridge={ponteComConta(async () => [], { current: [] }, emitRef, novoEstado())} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: strings.notifCenter.bell }))
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" })
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+      emitRef.current?.(pedido(1, 100))
+    })
+    expect(document.querySelectorAll(".notif-list .notif-row.unread")).toHaveLength(1)
+
+    Reflect.deleteProperty(document, "visibilityState")
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+    await vi.waitFor(() => expect(document.querySelectorAll(".notif-list .notif-row.unread")).toHaveLength(0))
+  })
+
+  it("a marca de outro aparelho da conta apaga o número aqui", async () => {
+    const emitRef: { current: ((message: unknown) => void) | null } = { current: null }
+    const estado = novoEstado()
+    render(<App bridge={ponteComConta(async () => [], { current: [] }, emitRef, estado)} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await act(async () => {
+      emitRef.current?.(pedido(1, 100))
+    })
+    expect(screen.getByRole("button", { name: strings.notifCenter.bellWithCount(1) })).toBeTruthy()
+    const entrada = (await vi.waitFor(() => {
+      if (!estado.aoMudar.current) throw new Error("a conta ainda não ligou")
+      return estado.aoMudar.current
+    }))
+    // The sibling read the bell up to a time after this entry.
+    await act(async () => {
+      entrada({ preferencias: { "sino.lido": String(Date.now() + 60_000) } })
+    })
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: strings.notifCenter.bell })).toBeTruthy())
+  })
+})

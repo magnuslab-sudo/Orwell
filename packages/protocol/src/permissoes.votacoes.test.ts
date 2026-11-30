@@ -104,9 +104,9 @@ describe("o poder votacoes", () => {
     expect(cria(e, CARLA, "geral")).toBe(false)
   })
 
-  it("num canal sem fundação conhecida, toda a gente o tem, como em 1.3.20", () => {
-    // `permissoesEm` grants there everything that can be undone, and `votacoes` can.
-    expect(cria(estado({ fundador: null }), CARLA)).toBe(true)
+  it("num canal sem fundação conhecida, só o tem quem um cargo ou @todos lho dê (1.3.38)", () => {
+    // Fail closed: no known founder no longer grants everything that can be undone.
+    expect(cria(estado({ fundador: null }), CARLA)).toBe(false)
   })
 
   it("viaja num role.define e volta igual; uma 1.3.20 que não o conhece fica com o resto do cargo", () => {

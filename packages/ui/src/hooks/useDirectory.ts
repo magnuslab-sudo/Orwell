@@ -23,6 +23,7 @@ export function profileFromPayload(payload: unknown): Profile {
     email?: string
     donations?: Profile["donations"]
     updatedAt?: number
+    activity?: unknown
     avatarDataUrl?: string
     avatarRef?: string
     avatar?: { inline?: string; url?: string; ref?: string; mini?: string }
@@ -38,6 +39,8 @@ export function profileFromPayload(payload: unknown): Profile {
     ...(raw.bio !== undefined ? { bio: raw.bio } : {}),
     ...(raw.email !== undefined ? { email: raw.email } : {}),
     ...(raw.updatedAt !== undefined ? { updatedAt: raw.updatedAt } : {}),
+    // The published state (A-092): only Busy and Away travel; anything else means plain online.
+    ...(raw.activity === "ocupado" || raw.activity === "ausente" ? { activity: raw.activity } : {}),
     ...(avatarDataUrl !== undefined ? { avatarDataUrl } : {}),
     ...(avatarRef !== undefined ? { avatarRef } : {}),
     ...(avatarMini !== undefined ? { avatarMini } : {}),

@@ -22,6 +22,8 @@ import {
   CAPACIDADE_ENVIO_RECUSADO,
   CAPACIDADE_HISTORICO_RECUSADO,
   CAPACIDADE_ESTREIA_DA_DIRECTA,
+  CAPACIDADE_DONO_DO_CANAL,
+  CAPACIDADE_FIM_DO_RESYNC,
   CAPACIDADE_LIGACOES_CURTAS,
   CAPACIDADE_MEMBROS_DO_CANAL,
   CAPACIDADE_BUGS,
@@ -50,7 +52,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto"
 import type { WebSocket } from "ws"
 import { ehCommit, ehCommitExterno, lerCabecalhoMls } from "./cabecalho-mls.js"
 import { ehSalaComum, eVersaoAntiga, tectosDoCofre, tectosDoSinal, type ServerConfig } from "./config.js"
-import { currentMinute } from "./db.js"
+import { currentMinute, type StoredEvent } from "./db.js"
 import { endpointPermitido, type CarteiroDoPush } from "./push.js"
 import { validarP256dh } from "./push-cifra.js"
 import type { Store } from "./store.js"
@@ -159,6 +161,20 @@ interface Connection {
    */
   chavesAvisadasEm: number
   /**
+   * The first `keypackage.low` (login or claim) this connection has not answered with a
+   * publish, 0 when none: for `avisosSemPublicacao` (24/11/2026).
+   */
+  avisoPorResponderEm: number
+  /** No claim-triggered nudge before this instant: it ignored the last one (24/11/2026). */
+  avisosParadosAte: number
+  /** Since when this device's own pool was seen at 0 while connected, 0 when not. For `aparelhosLigadosSemChaves`. */
+  semChavesDesde: number
+  /**
+   * Seat requests held because this device had no key package (A-036), by channel, with
+   * the request's proof. Passed on, as if sent again, when the device publishes.
+   */
+  pedidosSemChaves: Map<string, Extract<ClientFrame, { t: "channel.rejoin.request" }>["prova"]>
+  /**
    * The channels whose presence this connection already exchanged on a `channel.subscribe`.
    * Not `channels`: the card's commit puts the common room there without presence, and the
    * client's subscribe after it is what brings the names (review of 1.3.19, I2).
@@ -204,6 +220,10 @@ interface Connection {
   envioRecusado: boolean
   /** Whether this connection announced `CAPACIDADE_HISTORICO_RECUSADO`: only these get the history refusal. */
   historicoRecusado: boolean
+  /** Whether this connection announced `CAPACIDADE_FIM_DO_RESYNC`: only these get `welcome.resync.done`. */
+  fimDoResync: boolean
+  /** The `welcome.resync` being sent on this connection, if any: one at a time. See `#enviarWelcomesPendentes`. */
+  resync: { cancelado: boolean; acordar?: () => void } | null
   /**
    * Whether this connection announced `CAPACIDADE_COFRE_CIFRADO` in `hello`. Only these
    * receive `cofre.*` frames (the versions after `auth.ok` and each
@@ -329,6 +349,7 @@ export class Gateway {
     private readonly store: Store,
     private readonly config: ServerConfig,
   ) {
+    this.lugares.medirAparelhosSemChaves = () => this.aparelhosLigadosSemChaves()
     if (config.provaDeTrabalho) {
       this.#provas = new EmissorDeProvas({
         ...config.provaDeTrabalho,
@@ -501,6 +522,10 @@ export class Gateway {
       // know whether to claim before creating. See
       // `CAPACIDADE_ESTREIA_DA_DIRECTA` and `channel.claim`.
       CAPACIDADE_ESTREIA_DA_DIRECTA,
+      // Answers `channel.owner`. See `CAPACIDADE_DONO_DO_CANAL`.
+      CAPACIDADE_DONO_DO_CANAL,
+      // Says when a `welcome.resync` ends. See `CAPACIDADE_FIM_DO_RESYNC`.
+      CAPACIDADE_FIM_DO_RESYNC,
       // Accepts opaque addresses and gives them to the first claimer. See
       // `CAPACIDADE_MORADAS_OPACAS` and `#formaFechada`.
       CAPACIDADE_MORADAS_OPACAS,
@@ -671,6 +696,10 @@ export class Gateway {
       challenge: null,
       channels: new Set(),
       chavesAvisadasEm: 0,
+      avisoPorResponderEm: 0,
+      avisosParadosAte: 0,
+      semChavesDesde: 0,
+      pedidosSemChaves: new Map(),
       presencaDada: new Set(),
       lugaresTemporarios: new Map(),
       visible: true,
@@ -679,6 +708,8 @@ export class Gateway {
       sinalEfemero: false,
       envioRecusado: false,
       historicoRecusado: false,
+      fimDoResync: false,
+      resync: null,
       cofreCifrado: false,
       manifestoAoVivo: false,
       cardMissing: false,
@@ -783,6 +814,8 @@ export class Gateway {
       connection.prazoDoLogin = null
     }
     this.#fecharJanela(connection)
+    // A nudge it never answered: closed, it cannot publish on this connection any more.
+    if (connection.avisoPorResponderEm !== 0) this.lugares.notar("avisosSemPublicacao")
     this.#connections.delete(connection)
     this.#porId.delete(connection.id)
     this.#baldesDoSinal.delete(`ligacao|${connection.id}`)
@@ -1256,6 +1289,7 @@ export class Gateway {
         connection.sinalEfemero = frame.capabilities?.includes(CAPACIDADE_SINAL_EFEMERO) ?? false
         connection.envioRecusado = frame.capabilities?.includes(CAPACIDADE_ENVIO_RECUSADO) ?? false
         connection.historicoRecusado = frame.capabilities?.includes(CAPACIDADE_HISTORICO_RECUSADO) ?? false
+        connection.fimDoResync = frame.capabilities?.includes(CAPACIDADE_FIM_DO_RESYNC) ?? false
         connection.cofreCifrado = frame.capabilities?.includes(CAPACIDADE_COFRE_CIFRADO) ?? false
         connection.manifestoAoVivo = frame.capabilities?.includes(CAPACIDADE_MANIFESTO_AO_VIVO) ?? false
         connection.cardMissing = frame.capabilities?.includes(CAPABILITY_CARD_MISSING) ?? false
@@ -1404,6 +1438,17 @@ export class Gateway {
           likes) filled the minute, and a removal that followed had to wait:
           a removed member kept reading until there was room.
         */
+        // Large frames first, in their own byte budget (A-005): a refusal here spends nothing of the frame cap.
+        if (frame.kind === "application") {
+          const bytes = Math.floor((frame.ciphertext.length * 3) / 4)
+          if (bytes >= Gateway.ENVIO_GRANDE_BYTES) {
+            const espera = this.#gastarEnvioGrande(connection.address as string, bytes)
+            if (espera > 0) {
+              this.#recusarEnvioPorRitmo(connection, frame, "envios-grandes", Gateway.ENVIOS_GRANDES_POR_MINUTO, espera)
+              return
+            }
+          }
+        }
         const balde = frame.kind === "application" ? "envios" : "envios-handshake"
         const tecto = frame.kind === "application" ? Gateway.ENVIOS_POR_MINUTO : Gateway.ENVIOS_HANDSHAKE_POR_MINUTO
         if (!this.#dentroDoTecto(balde, connection.address as string, tecto)) {
@@ -1423,15 +1468,50 @@ export class Gateway {
           if (!connection.historicoRecusado) return
           const recentes = this.#tectos.get(`backfills|${connection.address as string}`) ?? []
           const retryAfterMs = Math.min(Gateway.JANELA_DOS_TECTOS_MS, Math.max(1, (recentes[0] ?? Date.now()) + Gateway.JANELA_DOS_TECTOS_MS - Date.now()))
-          this.#send(connection, { t: "channel.backfill.page", channel: frame.channel, events: [], more: true, retryAfterMs })
+          this.#send(connection, {
+            t: "channel.backfill.page",
+            channel: frame.channel,
+            events: [],
+            more: true,
+            retryAfterMs,
+            ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+          })
           return
         }
+        // The account's history bytes this hour (A-006): past the budget, refused until the hour ends.
+        const agoraDoHistorico = Date.now()
+        const historico = this.#janelaDaConta(
+          `historico|${connection.address as string}`,
+          Gateway.JANELA_DO_HISTORICO_MS,
+          agoraDoHistorico,
+        )
+        if (historico.total >= Gateway.HISTORICO_BYTES_POR_HORA) {
+          if (!historico.avisado) {
+            historico.avisado = true
+            Gateway.registar(
+              `enclave: history over budget: account ${Gateway.#curta(connection.address as string)} took ${historico.total} bytes in ${Math.round((agoraDoHistorico - historico.inicio) / 1000)} s; pages refused until the hour ends`,
+            )
+          }
+          if (!connection.historicoRecusado) return
+          const retryAfterMs = Math.max(1, historico.inicio + Gateway.JANELA_DO_HISTORICO_MS - agoraDoHistorico)
+          this.#send(connection, {
+            t: "channel.backfill.page",
+            channel: frame.channel,
+            events: [],
+            more: true,
+            retryAfterMs,
+            ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+          })
+          return
+        }
+        // A page cut by bytes (`Store.BYTES_POR_PAGINA`) is short, and still has more behind it.
+        const corte = { cortada: false }
         const events =
           frame.afterSeq !== undefined
-            ? this.store.catchUp(frame.channel, frame.afterSeq, frame.limit, connection.address as string)
-            : this.store.backfill(frame.channel, frame.beforeSeq, frame.limit, connection.address as string)
+            ? this.store.catchUp(frame.channel, frame.afterSeq, frame.limit, connection.address as string, corte)
+            : this.store.backfill(frame.channel, frame.beforeSeq, frame.limit, connection.address as string, corte)
 
-        this.#send(connection, {
+        const pagina: ServerFrame = {
           t: "channel.backfill.page",
           channel: frame.channel,
           events: events.map((event) => ({
@@ -1443,8 +1523,14 @@ export class Gateway {
           // A full page probably means more behind it. The client keeps asking
           // until a short page arrives: dropping the tail would leave it on a
           // stale epoch, which is the failure this whole path exists to prevent.
-          more: events.length === frame.limit,
-        })
+          more: events.length === frame.limit || corte.cortada,
+          // Echoed, so the client pairs this page with its own request. See `wire.ts`.
+          ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+        }
+        // Serialized once here to count its bytes; `#send` would do the same.
+        const texto = JSON.stringify(pagina)
+        historico.total += texto.length
+        this.#enviarTexto(connection, texto)
         return
       }
 
@@ -1485,7 +1571,22 @@ export class Gateway {
           device,
         )
         // The device answered the last nudge: the next claim below the floor may nudge again at once.
+        this.#avisoSemResposta(connection, Date.now())
         connection.chavesAvisadasEm = 0
+        connection.avisoPorResponderEm = 0
+        connection.avisosParadosAte = 0
+        connection.semChavesDesde = 0
+        // Empty answers given for this account are no longer true (`#reclamacoesVazias`).
+        lembrarComTecto(this.#publicouEm, quem, Date.now())
+        // The seat requests held for want of keys (A-036) go out now, as if sent again.
+        if (connection.pedidosSemChaves.size > 0 && device !== null && this.store.availableKeyPackages(quem, device) > 0) {
+          const guardados = [...connection.pedidosSemChaves]
+          connection.pedidosSemChaves.clear()
+          for (const [channel, prova] of guardados) {
+            const pedido: ClientFrame = { t: "channel.rejoin.request", channel, ...(prova !== undefined ? { prova } : {}) }
+            await this.#dispatch(connection, Buffer.from(JSON.stringify(pedido)))
+          }
+        }
         return
       }
 
@@ -1502,6 +1603,31 @@ export class Gateway {
             ...(frame.bundle ? { keyPackages: [], manifest: null } : {}),
           })
           return
+        }
+        /*
+          A device whose commit was refused for its epoch, just after it claimed for this
+          account, claims nothing more for it (30/11/2026, A-039) until one of its commits
+          is accepted, or `RECUSA_POR_EPOCA_MS` passes. Production, 14.8 h: 226 packages
+          served, 401 refusals right after a claim, 16 Welcomes. The answer is an empty
+          pool with `retryAfterMs`, and the store is not touched. Claims for other
+          accounts (an invite, a new direct) go on.
+        */
+        {
+          const aparelho = this.#chaveDoAparelho(connection)
+          const recusadoEm = this.#recusasPorEpoca.get(aparelho)?.get(frame.address)
+          const agora = Date.now()
+          if (recusadoEm !== undefined && agora - recusadoEm < Gateway.RECUSA_POR_EPOCA_MS) {
+            this.#send(connection, {
+              t: "keypackage.claimed",
+              address: frame.address,
+              keyPackage: null,
+              ...(frame.bundle ? { keyPackages: [], manifest: null } : {}),
+              retryAfterMs: Math.max(1, recusadoEm + Gateway.RECUSA_POR_EPOCA_MS - agora),
+            })
+            this.lugares.notar("reclamacoesDepoisDeRecusa")
+            return
+          }
+          lembrarComTecto(this.#ultimaReclamacao, aparelho, { alvo: frame.address, em: agora })
         }
         // A new account adds a limited number of people a day (1.3.26). The pool answer, empty, with the reason.
         if (!this.#podeAdicionar(connection, frame.address)) {
@@ -1705,6 +1831,19 @@ export class Gateway {
         })
         return
 
+      case "channel.owner": {
+        // Read-only: who claimed this channel, so a client can check a founding (A-018).
+        const owner = this.#formaFechada(frame.channel) ? null : (this.store.claimantOf(frame.channel) ?? null)
+        this.#send(connection, {
+          t: "channel.owner.result",
+          channel: frame.channel,
+          owner,
+          // Whether that claim provably came before the channel's first use (1.3.38). Older clients ignore it.
+          ...(owner !== null ? { desdeOInicio: this.store.claimDesdeOInicio(frame.channel) } : {}),
+        })
+        return
+      }
+
       case "channel.claim": {
         // Arbitration, and nothing else: the server says who gets to create the
         // group, and neither creates it nor joins it. Without this, several users
@@ -1754,6 +1893,18 @@ export class Gateway {
             empty: true,
             ...(connection.sabeContaNova ? { recusa: RECUSA_DE_CONTA_NOVA } : {}),
           })
+          return
+        }
+        /*
+          A used channel takes no claim from anyone (1.3.38, security fix): for an
+          account with no seat there the answer is read-only, what `channel.owner`
+          already says to anyone (who claimed it, if anyone did), and nothing is
+          written. A device that forgot a direct and opens it again reads here
+          that the channel is used and whose it is, and waits for its seat.
+        */
+        if (!this.store.channelNeverUsed(frame.channel) && !this.#mayReach(connection, frame.channel)) {
+          const dono = this.store.claimantOf(frame.channel) ?? ""
+          this.#send(connection, { t: "channel.claim.result", channel: frame.channel, owner: dono, mine: dono === connection.address, empty: false })
           return
         }
         const comunidade = frame.comunidade === true && !this.#ehSalaComum(frame.channel)
@@ -2069,7 +2220,52 @@ export class Gateway {
             this.#send(connection, { t: "channel.rejoin.sent", channel: frame.channel, ouviram: 0, fila })
             return
           }
-          const ouviram = this.broadcast(frame.channel, {
+          /*
+            A device with no key package of its own (30/11/2026, A-036): every member's
+            claim for it comes back empty, so the request is not passed on now. The device
+            hears `keypackage.low` (under the usual brakes), and the request is held on this
+            connection and passed on when it publishes: a device asks for its seats at
+            login, before its top-up lands. Production, 24 h: 6,125 requests, 7 answered,
+            26 devices at 0.
+          */
+          if (connection.deviceKey !== null && this.store.availableKeyPackages(connection.address as string, connection.deviceKey) === 0) {
+            connection.pedidosSemChaves.delete(frame.channel)
+            connection.pedidosSemChaves.set(frame.channel, frame.prova)
+            while (connection.pedidosSemChaves.size > Gateway.PEDIDOS_SEM_CHAVES_GUARDADOS) {
+              const primeiro = connection.pedidosSemChaves.keys().next().value
+              if (primeiro === undefined) break
+              connection.pedidosSemChaves.delete(primeiro)
+            }
+            this.#avisarChavesBaixas(connection.address as string)
+            this.#send(connection, { t: "channel.rejoin.sent", channel: frame.channel, ouviram: 0, retryAfterMs: Gateway.ESPERA_PELA_PUBLICACAO_MS })
+            this.lugares.notar("pedidosSemChaves")
+            return
+          }
+          /*
+            A real back-off per device and channel (30/11/2026, A-076): `PEDIDOS_SEGUIDOS`
+            requests, then one per `PEDIDO_EM_RECUO_MS`, until the device stops asking there
+            for `PEDIDOS_EM_SOSSEGO_MS`. Each member coming online made every device without
+            a seat ask again, and the per-minute ceilings above never bound: 18,132 requests
+            in 14.8 h with about 22 connections online. The receipt says when to ask again.
+          */
+          {
+            const chave = `${this.#chaveDoAparelho(connection)}|${frame.channel}`
+            const agora = Date.now()
+            const antes = this.#pedidosEmRecuo.get(chave)
+            const serie = antes === undefined || agora - antes.ultimo >= Gateway.PEDIDOS_EM_SOSSEGO_MS ? { n: 0, ultimo: 0 } : antes
+            if (serie.n >= Gateway.PEDIDOS_SEGUIDOS && agora - serie.ultimo < Gateway.PEDIDO_EM_RECUO_MS) {
+              this.#send(connection, {
+                t: "channel.rejoin.sent",
+                channel: frame.channel,
+                ouviram: 0,
+                retryAfterMs: Math.max(1, serie.ultimo + Gateway.PEDIDO_EM_RECUO_MS - agora),
+              })
+              this.lugares.notar("pedidosEmRecuo")
+              return
+            }
+            lembrarComTecto(this.#pedidosEmRecuo, chave, { n: serie.n + 1, ultimo: agora })
+          }
+          const ouviram = this.#passarPedidoDeLugar(connection, frame.channel, {
             t: "channel.rejoin",
             channel: frame.channel,
             address: connection.address as string,
@@ -2096,18 +2292,12 @@ export class Gateway {
 
       case "welcome.resync":
         // A Welcome is a seat. See `JANELA_DE_EMPARELHAMENTO_MS`.
-        if (connection.janela !== null) return
-        if (!this.#dentroDoTecto("resyncs", connection.address as string, Gateway.RESYNCS_POR_MINUTO)) return
-        for (const event of this.store.pendingWelcomes(connection.address as string, 200)) {
-          this.#send(connection, {
-            t: "channel.event",
-            channel: event.channel,
-            seq: event.seq,
-            kind: event.kind as "application" | "handshake" | "welcome",
-            ciphertext: event.ciphertext,
-            receivedAtMinute: event.receivedAtMinute,
-          })
+        // Nothing sent is said too, to a client that waits for the end (`CAPACIDADE_FIM_DO_RESYNC`).
+        if (connection.janela !== null || !this.#dentroDoTecto("resyncs", connection.address as string, Gateway.RESYNCS_POR_MINUTO)) {
+          if (connection.fimDoResync) this.#send(connection, { t: "welcome.resync.done", count: 0 })
+          return
         }
+        await this.#enviarWelcomesPendentes(connection, this.store.pendingWelcomes(connection.address as string, 200, frame.skip ?? []))
         return
 
       case "presence.set": {
@@ -2252,6 +2442,8 @@ export class Gateway {
       p256dh,
       auth,
       lingua: frame.lingua,
+      // Absent (a client from before 1.3.38): an empty list, and nothing wakes this device.
+      privados: frame.privados ?? [],
       silenciados: frame.silenciados,
       calarAteMinute: Math.ceil(frame.calarAte / 60_000),
       expiresMinute: frame.expiresAt === undefined ? null : Math.floor(frame.expiresAt / 60_000),
@@ -2262,13 +2454,25 @@ export class Gateway {
   /**
    * Wake the closed devices of the members of `canal`: one empty push each.
    *
+   * **Private conversations only (1.3.38).** A device is woken only for a
+   * channel its client listed in `privados`: the account's direct
+   * conversations. The server cannot read a channel's type (it is in the
+   * vault), so it relies on that list, and adds one check of its own: a
+   * channel whose claim says it is a community (`channel_claims.comunidade`)
+   * never wakes anyone, listed or not.
+   *
+   * A call ring is a stored `voice.join`, an application event like a
+   * message, so it wakes the device by this same path. The beats of a call
+   * that go live-only (`channel.sinal`) never do.
+   *
    * Called after an `application` event is accepted, local (`#relay`) or
    * federated (`Federation.receive`). Never for a handshake or a Welcome. The
    * sender's own account is not woken (`remetente`; `null` from federation).
    *
    * Per DEVICE, not per account: a device with an open, authenticated socket
    * gets the message over the socket, and the other devices of the same
-   * account get a push. Then, in order: the channel muted on that device, the
+   * account get a push. First the channel must be on that device's
+   * `privados`. Then, in order: the channel muted on that device, the
    * pause or Busy, the 2-minute window, the daily cap, and the server cap. The
    * counters live in the row, so a restart does not reopen them.
    *
@@ -2277,6 +2481,7 @@ export class Gateway {
   acordarAparelhos(canal: string, remetente: string | null): number {
     const push = this.#push
     if (!push) return 0
+    if (this.store.claimComunidade(canal) === true) return 0
     const linhas = this.store.pushSubscriptionsDoCanal(canal, remetente)
     if (linhas.length === 0) return 0
     const ligados = new Set<string>()
@@ -2287,6 +2492,7 @@ export class Gateway {
     const dia = Math.floor(agora / 1440)
     let acordados = 0
     for (const linha of linhas) {
+      if (!linha.privados.includes(canal)) continue
       if (ligados.has(`${linha.address}|${toBase64(linha.deviceKey)}`)) continue
       if (linha.silenciados.includes(canal)) continue
       if (linha.calarAteMinute > agora) continue
@@ -3379,6 +3585,16 @@ export class Gateway {
     // The new-account limits (1.3.26): the age the server knows, read once per login.
     const contaNova = this.#contaNovaDe(connection, pending.address)
     this.#send(connection, { t: "auth.ok", address: pending.address, posse: geracao, ...(contaNova ? { contaNova } : {}) })
+    // Logins per account in ten minutes (A-006): one log line per window past the limit.
+    const agoraDoLogin = Date.now()
+    const logins = this.#janelaDaConta(`logins|${pending.address}`, Gateway.JANELA_DOS_LOGINS_MS, agoraDoLogin)
+    logins.total += 1
+    if (logins.total > Gateway.LOGINS_POR_DEZ_MINUTOS && !logins.avisado) {
+      logins.avisado = true
+      Gateway.registar(
+        `enclave: reconnect loop: account ${Gateway.#curta(pending.address)} made ${logins.total} logins in ${Math.round((agoraDoLogin - logins.inicio) / 1000)} s`,
+      )
+    }
     // The account's own vault version, right after `auth.ok`: it is the only
     // scope known before any subscription. See `cofre.versoes`.
     if (connection.cofreCifrado) {
@@ -3391,6 +3607,7 @@ export class Gateway {
     if (remaining < 10) {
       this.#send(connection, { t: "keypackage.low", remaining })
       this.lugares.notar("avisosDeChaves")
+      if (connection.avisoPorResponderEm === 0) connection.avisoPorResponderEm = Date.now()
     }
 
     // Invitations that arrived while this account was offline are NOT pushed
@@ -3514,6 +3731,48 @@ export class Gateway {
   static readonly ENVIOS_HANDSHAKE_POR_MINUTO = 120
 
   /**
+   * Large application frames per account per minute (A-005, 27/11/2026; sized
+   * again in 1.3.38). A large frame spends this count AND its bytes from
+   * `ENVIOS_GRANDES_BYTES_POR_MINUTO`; it is refused when either is spent.
+   *
+   * `ENVIOS_POR_MINUTO` counts frames, not bytes: 600 frames of up to
+   * `MAX_FRAME_BYTES` each. In the field, clients without the 1.3.30 profile
+   * budget (old desktop builds, tabs not reloaded) sent one 85.6 KB profile to
+   * about 100 channels in one minute, many times. Each copy stays in the log for
+   * 30 days and every member device downloads it at catch-up: these copies were
+   * 56 % of the catch-up bytes of a heavy account.
+   *
+   * The 1.3.35 cap was 12 frames. The server cannot see inside a frame, and
+   * normal media is large too: a video goes as one `typing` frame per 1 MiB
+   * part (`VIDEO_BYTES_POR_PARTE`, about 1.4 MB on the wire), up to 25 parts
+   * (`VIDEO_MAX_BYTES`), and the same parts go again when a member asks for a
+   * video (S5). With 12, parts 13 and up of a large video were refused, and an
+   * old client lost them for good.
+   *
+   * The numbers now, for the worst normal minute: one 25 MiB video (25 frames,
+   * about 35 MB) plus photos and profiles. Sixty frames leave 35 frames for
+   * photos and profiles on top of a full video; 64 MiB leave about 29 MB.
+   * Against the profile storm: 60 copies of an 85.6 KB profile per minute
+   * instead of 100+ (old clients repeated the storm, and every repeat is
+   * capped), and never more than 64 MiB of large frames per account per minute
+   * whatever the frame size. Text is padded to 512 bytes and stays far below
+   * `ENVIO_GRANDE_BYTES`, so it never spends this budget. Above it the frame is
+   * refused with `retryAfterMs` (when there is room again), and a client that
+   * announced `envio-recusado` queues it and sends it later.
+   *
+   * Not `readonly` only so tests can raise and restore it.
+   */
+  static ENVIOS_GRANDES_POR_MINUTO = 60
+  /**
+   * Bytes of large application frames per account per minute (1.3.38). See
+   * `ENVIOS_GRANDES_POR_MINUTO` for the numbers. Not `readonly` only so tests
+   * can change and restore it.
+   */
+  static ENVIOS_GRANDES_BYTES_POR_MINUTO = 64 * 1024 * 1024
+  /** From this many ciphertext bytes, an application frame is large. See `ENVIOS_GRANDES_POR_MINUTO`. */
+  static readonly ENVIO_GRANDE_BYTES = 48 * 1024
+
+  /**
    * Rate rejections per CONNECTION per minute before it is closed.
    *
    * A client that announces `envio-recusado` stops at the first rejection and
@@ -3542,6 +3801,37 @@ export class Gateway {
    * 17 % of the machine.
    */
   static readonly BACKFILLS_POR_MINUTO = 300
+
+  /**
+   * History bytes per account per hour (A-006, 27/11/2026).
+   *
+   * `BACKFILLS_POR_MINUTO` counts pages, not bytes. On 25/11 one account was in
+   * a loop for 11 hours: connect, download a median of 63 MB of history, lose
+   * the connection, reconnect 3 to 6 s later and download the same pages again.
+   * That was about 7.5 GiB per hour of egress for one account, with no log line.
+   *
+   * The catch-up of the heaviest account measured in the field is about 309 MB.
+   * One GiB an hour is three times that, so a real catch-up never meets it, and
+   * the loop meets it in less than ten minutes. Past it, the page is refused
+   * with `retryAfterMs` until the hour ends (silence for an old client, as for
+   * `BACKFILLS_POR_MINUTO`), and one line goes to the log.
+   *
+   * Not `readonly` only so tests can lower and restore it.
+   */
+  static HISTORICO_BYTES_POR_HORA = 1024 * 1024 * 1024
+  static readonly JANELA_DO_HISTORICO_MS = 60 * 60_000
+  /**
+   * Logins per account in ten minutes before one log line (A-006).
+   *
+   * The loop of 25/11 made about 17 logins in ten minutes, each one after
+   * `auth.ok`, so the client backoff never grew. A real account with a few
+   * devices on a weak network makes a few. This only logs: the bytes above
+   * are the limit. Not `readonly` only so tests can lower and restore it.
+   */
+  static LOGINS_POR_DEZ_MINUTOS = 12
+  static readonly JANELA_DOS_LOGINS_MS = 10 * 60_000
+  /** Where the guards of A-006 write their one line. Tests replace it. */
+  static registar: (linha: string) => void = (linha) => void process.stderr.write(`${linha}\n`)
 
   /**
    * The three frames that only READ, and so went unnoticed.
@@ -3583,6 +3873,19 @@ export class Gateway {
    */
   static readonly PEDIDOS_DE_LUGAR_POR_MINUTO = 120
   static readonly PEDIDOS_DE_LUGAR_POR_CANAL = 6
+  /**
+   * The back-off of the seat requests of one device in one channel (A-076): this many
+   * go out, then one per `PEDIDO_EM_RECUO_MS`; a device that did not ask there for
+   * `PEDIDOS_EM_SOSSEGO_MS` starts again. An honest deaf client is past its 5 min step
+   * by its fourth request. See `channel.rejoin.request`.
+   */
+  static PEDIDOS_SEGUIDOS = 3
+  /** Seat requests held per connection while its device has no key package (A-036). */
+  static readonly PEDIDOS_SEM_CHAVES_GUARDADOS = 256
+  static PEDIDO_EM_RECUO_MS = 10 * 60_000
+  static PEDIDOS_EM_SOSSEGO_MS = 30 * 60_000
+  /** By "account|device|channel": how many requests in the series, and the last. Memory only, bounded. */
+  readonly #pedidosEmRecuo = new Map<string, { n: number; ultimo: number }>()
   static readonly ICE_POR_MINUTO = 60
   static readonly DIRECTORIOS_POR_MINUTO = 60
   /**
@@ -3708,6 +4011,29 @@ export class Gateway {
 
   #tectos = new Map<string, number[]>()
 
+  /** The A-006 counters per account: history bytes per hour, logins per ten minutes. */
+  #janelasPorConta = new Map<string, { inicio: number; total: number; avisado: boolean }>()
+
+  /** The counter of `chave` in its current window, opening a new window when the last one ended. */
+  #janelaDaConta(chave: string, janelaMs: number, agora: number): { inicio: number; total: number; avisado: boolean } {
+    let janela = this.#janelasPorConta.get(chave)
+    if (janela && agora - janela.inicio < janelaMs) return janela
+    janela = { inicio: agora, total: 0, avisado: false }
+    this.#janelasPorConta.set(chave, janela)
+    // The same cleanup as `#tectos`: only when the map is already large.
+    if (this.#janelasPorConta.size > 4096) {
+      for (const [outra, antiga] of this.#janelasPorConta) {
+        if (agora - antiga.inicio >= Gateway.JANELA_DO_HISTORICO_MS) this.#janelasPorConta.delete(outra)
+      }
+    }
+    return janela
+  }
+
+  /** A short form of the address for the log: enough to find the account, not the whole key. */
+  static #curta(address: string): string {
+    return address.slice(0, 12)
+  }
+
   /**
    * A send over the cap: rejected, and the sender is told. Never silent.
    *
@@ -3727,13 +4053,15 @@ export class Gateway {
   #recusarEnvioPorRitmo(
     connection: Connection,
     frame: { channel: string; ref?: string | undefined },
-    balde: "envios" | "envios-handshake",
+    balde: "envios" | "envios-handshake" | "envios-grandes",
     tecto: number,
+    espera?: number,
   ): void {
     // Already closing: frames still in flight do not count again.
     if (connection.socket.readyState !== 1) return
     const agora = Date.now()
-    this.#metricasDosEnvios.recusa(agora, balde)
+    // The metrics keep two keys: a large frame refused is a message refused.
+    this.#metricasDosEnvios.recusa(agora, balde === "envios-grandes" ? "envios" : balde)
     // A client that does not back off: the connection is closed and counted (S6 review).
     if (!this.#dentroDoTecto("envio-recusas", connection.id, Gateway.ENVIO_RECUSAS_ATE_FECHAR)) {
       this.#metricasDosEnvios.fecho(agora)
@@ -3743,7 +4071,7 @@ export class Gateway {
     }
     const recentes = this.#tectos.get(`${balde}|${connection.address as string}`) ?? []
     const maisAntigo = recentes[0] ?? agora
-    const retryAfterMs = Math.max(1, maisAntigo + Gateway.JANELA_DOS_TECTOS_MS - agora)
+    const retryAfterMs = espera ?? Math.max(1, maisAntigo + Gateway.JANELA_DOS_TECTOS_MS - agora)
     if (connection.envioRecusado) {
       this.#send(connection, {
         t: "channel.rejected",
@@ -3757,9 +4085,31 @@ export class Gateway {
     this.#send(connection, {
       t: "error",
       code: "rate-limited",
-      message: `more than ${tecto} sends per minute; this one was not stored (retry in ${retryAfterMs} ms)`,
+      message:
+        balde === "envios-grandes"
+          ? `more than ${tecto} large sends or ${Gateway.ENVIOS_GRANDES_BYTES_POR_MINUTO} large-send bytes per minute; this one was not stored (retry in ${retryAfterMs} ms)`
+          : `more than ${tecto} sends per minute; this one was not stored (retry in ${retryAfterMs} ms)`,
       fatal: false,
     })
+  }
+
+  /**
+   * Spend one large frame of `bytes` from the account's large-frame count and
+   * byte budget, or say how long until both have room (ms). Zero means it was
+   * spent. A refusal spends nothing. See `ENVIOS_GRANDES_POR_MINUTO`.
+   */
+  #gastarEnvioGrande(quem: string, bytes: number): number {
+    const agora = Date.now()
+    const contagem = `envios-grandes|${quem}`
+    const orcamento = `envios-grandes-bytes|${quem}`
+    const espera = Math.max(
+      this.#esperaDoBalde(contagem, 1, Gateway.ENVIOS_GRANDES_POR_MINUTO, agora),
+      this.#esperaDoBalde(orcamento, bytes, Gateway.ENVIOS_GRANDES_BYTES_POR_MINUTO, agora),
+    )
+    if (espera > 0) return espera
+    this.#gastarDoBalde(contagem, 1, agora)
+    this.#gastarDoBalde(orcamento, bytes, agora)
+    return 0
   }
 
   /**
@@ -4128,7 +4478,22 @@ export class Gateway {
       return
     }
     if (!guardado.ok) {
-      if (guardado.reason === "stale-epoch") this.lugares.recusaPorEpoca(connection.id)
+      if (guardado.reason === "stale-epoch") {
+        this.lugares.recusaPorEpoca(connection.id)
+        const aparelho = this.#chaveDoAparelho(connection)
+        const ultima = this.#ultimaReclamacao.get(aparelho)
+        const agora = Date.now()
+        if (ultima !== undefined && agora - ultima.em <= ContadoresDosLugares.RECUSA_DEPOIS_DE_RECLAMAR_MS) {
+          const recusas = this.#recusasPorEpoca.get(aparelho) ?? new Map<string, number>()
+          recusas.set(ultima.alvo, agora)
+          while (recusas.size > 64) {
+            const primeiro = recusas.keys().next().value
+            if (primeiro === undefined) break
+            recusas.delete(primeiro)
+          }
+          lembrarComTecto(this.#recusasPorEpoca, aparelho, recusas)
+        }
+      }
       this.#send(connection, {
         t: "channel.rejected",
         channel: frame.channel,
@@ -4139,6 +4504,7 @@ export class Gateway {
       return
     }
     const stored = guardado.event
+    if (frame.kind === "handshake") this.#recusasPorEpoca.delete(this.#chaveDoAparelho(connection))
     // The addressed Welcome is the admission: that account's pending request is done.
     if (frame.kind === "welcome" && frame.recipient !== undefined) {
       this.#pendentes.delete(chaveDoPendente(frame.channel, frame.recipient))
@@ -4224,6 +4590,31 @@ export class Gateway {
    * a channel you are not yet part of, so requiring a prior subscription would
    * make it impossible to ever be invited to anything.
    */
+  /**
+   * A seat request, to every connection subscribed to the channel (30/11/2026, A-038).
+   *
+   * Each one but the asker's gets `ordem`: its turn to answer, in address and device
+   * order among the connections that hear it. The members used to count the leaves of
+   * the tree before them, online or not: in the common room (790 accounts) a member
+   * past position 20 waited over a minute per request and dropped the rest, and two
+   * devices of one account had the same turn.
+   *
+   * @returns how many connections received it, the asker's included. See `channel.rejoin.sent`.
+   */
+  #passarPedidoDeLugar(asker: Connection, channel: string, pedido: Extract<ServerFrame, { t: "channel.rejoin" }>): number {
+    const outros: { connection: Connection; chave: string }[] = []
+    let servidas = 0
+    for (const connection of this.#connections) {
+      if (!connection.address || !connection.channels.has(channel)) continue
+      servidas += 1
+      if (connection === asker) this.#send(connection, pedido)
+      else outros.push({ connection, chave: `${connection.address}|${connection.deviceKey !== null ? toBase64(connection.deviceKey) : ""}` })
+    }
+    outros.sort((a, b) => (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0))
+    outros.forEach(({ connection }, ordem) => this.#send(connection, { ...pedido, ordem }))
+    return servidas
+  }
+
   /** @returns how many connections received it. See `channel.rejoin.sent`. */
   /**
    * A card was taken: if its external commit never comes, the room is left without
@@ -4305,6 +4696,17 @@ export class Gateway {
         // A suspended account cannot be invited (reports, §8): the reply is that
         // of an empty pool, and nothing is spent.
         const suspensa = this.store.estaSuspensa(address)
+        /*
+          The same empty claim again (24/11/2026): the same answer, from memory. No store
+          read, no log line, no count, no nudge. Production had 2221 empty claims a day
+          against 146 packages served, mostly the same claims for dead devices.
+        */
+        const chaveVazia = `${connection.address ?? connection.id}|${address}|${bundle ? 1 : 0}|${[...(devices ?? [])].sort().join(",")}`
+        const vazia = suspensa ? undefined : this.#reclamacoesVazias.get(chaveVazia)
+        if (vazia !== undefined && Date.now() - vazia.em < Gateway.RECLAMACAO_VAZIA_MS && vazia.em > (this.#publicouEm.get(address) ?? 0)) {
+          this.#send(connection, vazia.resposta)
+          return
+        }
         if (suspensa) {
           resposta = { t: "keypackage.claimed", address, keyPackage: null, ...(bundle ? { keyPackages: [], manifest: null } : {}) }
         } else if (bundle) {
@@ -4337,7 +4739,16 @@ export class Gateway {
           322). The nudge has its own brake (`AVISO_DE_CHAVES_MS`, and the client's
           hourly cap), so an empty pool claimed in a loop does not make a key factory.
         */
-        if (!suspensa) this.#avisarChavesBaixas(address)
+        if (!suspensa) {
+          const servida = resposta.keyPackage !== null || (resposta.keyPackages?.length ?? 0) > 0
+          if (!servida) {
+            // Bundle only: the named devices, or the manifest's when none was named.
+            const semChaves = devices ?? resposta.manifest?.devices.map((d) => d.deviceKey) ?? []
+            resposta = { ...resposta, ...(bundle ? { semChaves } : {}), retryAfterMs: Gateway.RECLAMACAO_VAZIA_MS }
+            lembrarComTecto(this.#reclamacoesVazias, chaveVazia, { em: Date.now(), resposta })
+          }
+          this.#avisarChavesBaixas(address)
+        }
       } else if (this.#federation) {
         const remoto = await this.#federation.claimRemote(address, home, bundle ? { bundle, devices } : undefined)
         if (remoto) {
@@ -4359,6 +4770,63 @@ export class Gateway {
   }
 
   /**
+   * Empty claim answers by "claiming account|target|bundle|devices" (24/11/2026), with
+   * when they were given. Memory only, bounded. See `#claimKeyPackage`.
+   */
+  readonly #reclamacoesVazias = new Map<string, { em: number; resposta: Extract<ServerFrame, { t: "keypackage.claimed" }> }>()
+  /**
+   * Per device (`#chaveDoAparelho`), the accounts it claimed for just before a `stale-epoch`
+   * refusal, with when, until one of its commits is accepted (A-039). By device, not by
+   * connection: a reloading phone opens a new connection each time. Memory only, bounded.
+   */
+  readonly #recusasPorEpoca = new Map<string, Map<string, number>>()
+  /** The last claim of each device: for which account, and when. See `#recusasPorEpoca`. */
+  readonly #ultimaReclamacao = new Map<string, { alvo: string; em: number }>()
+  /** How long after a `stale-epoch` refusal the device's claims are answered empty. */
+  static RECUSA_POR_EPOCA_MS = 10 * 60_000
+
+  /** "account|device", or "account|connection id" for a login without the device chain. */
+  #chaveDoAparelho(connection: Connection): string {
+    return `${connection.address as string}|${connection.deviceKey !== null ? toBase64(connection.deviceKey) : `ligacao:${connection.id}`}`
+  }
+
+  /** When each account last published key packages: an empty answer older than that is stale. */
+  readonly #publicouEm = new Map<string, number>()
+  /** How long the same empty claim gets the same answer from memory, and the `retryAfterMs` it carries. */
+  static RECLAMACAO_VAZIA_MS = 10 * 60_000
+  /** A nudged connection that did not publish within this is nudged no more for `AVISOS_PARADOS_MS`. */
+  static ESPERA_PELA_PUBLICACAO_MS = 60_000
+  static AVISOS_PARADOS_MS = 10 * 60_000
+  /** A connected device whose own pool stays at 0 longer than this counts in `aparelhosLigadosSemChaves`. */
+  static SEM_CHAVES_LIGADO_MS = 2 * 60_000
+
+  /** A nudge left unanswered past `ESPERA_PELA_PUBLICACAO_MS` is counted once, as `avisosSemPublicacao`. */
+  #avisoSemResposta(connection: Connection, agora: number): void {
+    if (connection.avisoPorResponderEm === 0 || agora - connection.avisoPorResponderEm < Gateway.ESPERA_PELA_PUBLICACAO_MS) return
+    connection.avisoPorResponderEm = 0
+    this.lugares.notar("avisosSemPublicacao")
+  }
+
+  /**
+   * Connected devices whose own pool has been at 0 for more than `SEM_CHAVES_LIGADO_MS`.
+   * Read by `GET /_interno/canais`; it also counts the nudges left unanswered by now.
+   */
+  aparelhosLigadosSemChaves(agora = Date.now()): number {
+    let n = 0
+    for (const c of this.#connections) {
+      if (c.address === null || c.deviceKey === null) continue
+      this.#avisoSemResposta(c, agora)
+      if (this.store.availableKeyPackages(c.address, c.deviceKey) > 0) {
+        c.semChavesDesde = 0
+        continue
+      }
+      if (c.semChavesDesde === 0) c.semChavesDesde = agora
+      else if (agora - c.semChavesDesde > Gateway.SEM_CHAVES_LIGADO_MS) n++
+    }
+    return n
+  }
+
+  /**
    * Tell the connected devices of an account whose pool a claim left low (17/11/2026).
    *
    * `keypackage.low` used to go out only at login. A new device that the main
@@ -4375,10 +4843,24 @@ export class Gateway {
       // needs a few nudges, not one per claim. Never the window alone: a main device
       // seating a new one in 47 channels claims faster than one top-up, and the seats
       // past the pool failed for good (session.aparelho-novo-muitos-canais.rede).
+      this.#avisoSemResposta(outra, agora)
+      /*
+        A device that heard a nudge and did not publish within `ESPERA_PELA_PUBLICACAO_MS`
+        is not nudged again for `AVISOS_PARADOS_MS` (24/11/2026): in production nudges
+        went on and nothing was published for an hour. A publish lifts this at once.
+      */
+      if (agora < outra.avisosParadosAte) continue
+      if (outra.chavesAvisadasEm !== 0 && agora - outra.chavesAvisadasEm >= Gateway.ESPERA_PELA_PUBLICACAO_MS) {
+        outra.avisosParadosAte = agora + Gateway.AVISOS_PARADOS_MS
+        outra.chavesAvisadasEm = 0
+        continue
+      }
       if (agora - outra.chavesAvisadasEm < Gateway.AVISO_DE_CHAVES_MS) continue
       const remaining = this.store.availableKeyPackages(address, outra.deviceKey)
+      if (remaining === 0 && outra.semChavesDesde === 0) outra.semChavesDesde = agora
       if (remaining < Gateway.MINIMO_DE_CHAVES) {
         outra.chavesAvisadasEm = agora
+        if (outra.avisoPorResponderEm === 0) outra.avisoPorResponderEm = agora
         this.#send(outra, { t: "keypackage.low", remaining })
         this.lugares.notar("avisosDeChaves")
       }
@@ -4838,6 +5320,100 @@ export class Gateway {
     this.#enviarTexto(connection, JSON.stringify(frame))
   }
 
+  /** Welcomes per batch of `welcome.resync`. See `#enviarWelcomesPendentes`. */
+  static LOTE_DE_WELCOMES = 20
+  /** How often a paced `welcome.resync` looks at the socket queue again. Not `readonly` only so tests can slow it. */
+  static ESPERA_DO_LOTE_MS = 25
+  /**
+   * The longest a paced `welcome.resync` runs (1.3.38). Past it the rest is
+   * dropped: the client asks again at its next connection.
+   */
+  static PRAZO_DO_RESYNC_MS = 60_000
+  /**
+   * How long a paced `welcome.resync` waits for a socket queue that does not
+   * shrink at all before it ends (1.3.38): the client stopped reading.
+   */
+  static RESYNC_SEM_LEITURA_MS = 10_000
+
+  /**
+   * The Welcomes of `welcome.resync`, in batches of `LOTE_DE_WELCOMES` (A-003).
+   *
+   * They went out in one loop, up to 200 frames and tens of MiB, and the client
+   * sends the resync just before its catch-up. So the first catch-up pages
+   * waited behind the whole burst on the same socket. Between two batches this
+   * yields to the other frames of the connection and waits for an empty queue.
+   * Stops when the socket closes.
+   */
+  async #enviarWelcomesPendentes(connection: Connection, eventos: StoredEvent[]): Promise<void> {
+    /*
+      One resync at a time per connection (review of 1.3.36, security): each
+      request spawned its own loop holding up to 200 Welcome ciphertexts, so a
+      client that stopped reading and asked again (60 a minute) grew the
+      server's memory without bound, past the queue cap of INV-02. A new request
+      replaces the running one (it carries the newer `skip`); the loop has a
+      deadline, and ends when the socket queue stops shrinking.
+    */
+    if (connection.resync) {
+      connection.resync.cancelado = true
+      connection.resync.acordar?.()
+    }
+    const esta: { cancelado: boolean; acordar?: () => void } = { cancelado: false }
+    connection.resync = esta
+    this.#resyncsVivos += 1
+    try {
+      await this.#enviarWelcomesEmLotes(connection, eventos, esta, Date.now())
+    } finally {
+      this.#resyncsVivos -= 1
+      if (connection.resync === esta) connection.resync = null
+    }
+  }
+
+  /** Paced `welcome.resync` loops alive in this process: at most one per connection. */
+  #resyncsVivos = 0
+  get resyncsVivos(): number {
+    return this.#resyncsVivos
+  }
+
+  async #enviarWelcomesEmLotes(
+    connection: Connection,
+    eventos: StoredEvent[],
+    esta: { cancelado: boolean; acordar?: () => void },
+    inicio: number,
+  ): Promise<void> {
+    for (let i = 0; i < eventos.length; i++) {
+      if (i > 0 && i % Gateway.LOTE_DE_WELCOMES === 0) {
+        let fila = connection.socket.bufferedAmount
+        let semLeituraDesde = Date.now()
+        do {
+          // A newer request wakes this one at once, so a replaced loop lets go of its Welcomes now.
+          await new Promise<void>((resolver) => {
+            esta.acordar = resolver
+            setTimeout(resolver, Gateway.ESPERA_DO_LOTE_MS)
+          })
+          if (connection.socket.readyState !== 1 || esta.cancelado) return
+          const agora = Date.now()
+          if (agora - inicio > Gateway.PRAZO_DO_RESYNC_MS) return
+          const naFila = connection.socket.bufferedAmount
+          if (naFila < fila) semLeituraDesde = agora
+          else if (agora - semLeituraDesde > Gateway.RESYNC_SEM_LEITURA_MS) return
+          fila = naFila
+        } while (connection.socket.bufferedAmount > 0)
+      }
+      if (esta.cancelado || connection.socket.readyState !== 1) return
+      const event = eventos[i] as StoredEvent
+      this.#send(connection, {
+        t: "channel.event",
+        channel: event.channel,
+        seq: event.seq,
+        kind: event.kind as "application" | "handshake" | "welcome",
+        ciphertext: event.ciphertext,
+        receivedAtMinute: event.receivedAtMinute,
+      })
+    }
+    // The end, said (S3 of the review of 1.3.36). Only when every Welcome went out: a cut resync says nothing.
+    if (connection.fimDoResync) this.#send(connection, { t: "welcome.resync.done", count: eventos.length })
+  }
+
   /**
    * Write to the socket, with the queue cap (INV-02). See `FILA_MAXIMA_BYTES`.
    *
@@ -5145,4 +5721,15 @@ function mesmaRede(a: RedeIdentificada | null, b: RedeIdentificada | null): bool
   if (a === null || b === null) return false
   for (const [dia, chave] of a.chaves) if (b.chaves.get(dia) === chave) return true
   return false
+}
+
+/** Set `chave` as the newest entry of a bounded map; past 10 000 entries the oldest goes. */
+function lembrarComTecto<V>(mapa: Map<string, V>, chave: string, valor: V): void {
+  mapa.delete(chave)
+  mapa.set(chave, valor)
+  while (mapa.size > 10_000) {
+    const primeiro = mapa.keys().next().value
+    if (primeiro === undefined) break
+    mapa.delete(primeiro)
+  }
 }

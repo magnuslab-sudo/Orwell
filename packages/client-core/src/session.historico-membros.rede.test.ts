@@ -241,12 +241,14 @@ describe("o passado de um canal, servido pelos membros", () => {
     const [ana, bruno, carla] = await contas("Ana", "Bruno", "Carla")
     const { canal } = await canalComPassado(ana!, bruno!)
     // Ana answers nothing (like a client before D2), and is the one asked first.
+    // What she served before this (Bruno's own request when he got his seat) is not Carla's.
+    const servidasAntes = ana!.session.estatisticasDosMembros.sessoesServidas
     ana!.session.historicoDosMembrosLigado = false
     _membrosParaTestes.primeiro = ana!.address
     await entrar(ana!, carla!, canal)
     await ate(() => TODAS_ANTES.every((corpo) => corpos(carla!, canal).includes(corpo)), "o Bruno dá o passado", 90_000)
     expect(carla!.session.estatisticasDosMembros.semResposta).toBeGreaterThanOrEqual(1)
-    expect(ana!.session.estatisticasDosMembros.sessoesServidas).toBe(0)
+    expect(ana!.session.estatisticasDosMembros.sessoesServidas).toBe(servidasAntes)
     expect(bruno!.session.estatisticasDosMembros.paginasServidas).toBeGreaterThan(0)
   }, 180_000)
 })

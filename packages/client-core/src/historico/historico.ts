@@ -15,11 +15,13 @@ import { soInlineOuEvicted } from "../armazem/referencias.js"
 import { chaveDoEvento } from "../dobras.js"
 import {
   base64ParaBytes,
+  entradasDoCanal,
   fundirEntradasDoIrmao,
   juntarMediaDoIrmao,
   type EstadoDoHistorico,
   type ItemDeMediaDoIrmao,
   type PageFailureReason,
+  type PedidoCalado,
   type RazaoDoHistorico,
   type StoredChatMessage,
   type StoredPayload,
@@ -27,6 +29,7 @@ import {
 } from "../vault.js"
 import {
   chaveDoItem,
+  entradaDoIrmaoNoEsquema,
   entradaValida,
   faltaAqui,
   faltamDaConversa,
@@ -94,6 +97,9 @@ import {
  * - `hp`: a request (a page from a channel, the media list, some media).
  * - `hr`: the response, split into signals.
  * - `hx`: "I do not know that session" (the responder restarted): request another.
+ *   With the `id` of a request: "I cannot answer this request" (a real failure of
+ *   it). Since 23/11/2026 it can carry a reason code (`r`), for the diagnostic log;
+ *   an older requester ignores `r` and counts the failure the same way.
  *
  * ## Resumable
  *
@@ -180,6 +186,35 @@ export const TECTOS_DO_FIO_DO_HISTORICO = {
    * events a minute at most, however fast the parts come.
    */
   progressStepMs: 30_000,
+  /**
+   * The online time one media item can lead requests (25/11/2026), over every session
+   * and reload, before it leaves as lost and the next one starts. A sibling that forgets
+   * the session mid-item (a phone in the background, a reload, a memory kill) starts the
+   * item again from part 0, and that is not a failure: without this bound a large video
+   * was asked forever, and the bar stood at "1 of 4". 20 minutes: a 4 MB video needs
+   * about 12 at 40 signals a minute. A suspension of this device does not count.
+   */
+  mediaItemWaitMs: 20 * 60_000,
+  /**
+   * The largest video (plain bytes) the sibling history brings (A-009). At 40 signals a
+   * minute and 8 KiB parts, a 25 MiB video took about 80 minutes, and a reload started it
+   * again from part 0. A larger video is not asked here: it stays a post video, which comes
+   * in 1 MiB chunks from whoever has it (S5) when the person opens it. 512 KiB is about
+   * 64 parts, under two minutes.
+   */
+  videoPeloIrmaoMaxBytes: 512 * 1024,
+}
+
+/**
+ * The TEXT plan of the sibling history still runs (A-009): a channel without
+ * its last page, or the media list not asked yet. Only this holds the members'
+ * history (D2). The files phase, a single file (`trazerUm`) and a stopped plan
+ * do not.
+ */
+export function planoDeTextoACorrer(plano: EstadoDoHistorico["plano"]): boolean {
+  if (plano === undefined || plano.parado !== undefined) return false
+  if (Object.values(plano.canais).some((canal) => !canal.fim)) return true
+  return plano.media === undefined && Object.keys(plano.canais).length > 0
 }
 
 /** What the module needs from the session. */
@@ -195,6 +230,12 @@ export interface PortaDoHistorico {
   derivarChave(): Promise<ChaveDoSinal | null>
   /** Connected, and the server forwards signals. */
   podeSinalizar(): boolean
+  /**
+   * Server catch-up has no channel left to recover (A-010). A top-up between paired
+   * siblings waits for it: before, it started 15 s after connect, mid catch-up, and
+   * paged whole channels the server was about to deliver. Absent: no wait.
+   */
+  recuperacaoAcabou?(): boolean
   enviarSinal(sinal: string, ref: string): void
   /** A change to the vault, in the session's write batch. */
   gravar(mudar: (contents: VaultContents) => void): void
@@ -240,7 +281,7 @@ export interface EventoDoHistorico {
    * send. The interface says it in one line, and the progress notice closes.
    */
   perdidas?: number
-  razao?: RazaoDoHistorico
+  razao?: RazaoDoHistorico | "sem-ligacao"
   /**
    * A stopped plan (`razao` "sem-irmao" or "irmao-calado"), 20/11/2026: how many
    * conversation messages are missing on THIS device and will come when the
@@ -252,6 +293,11 @@ export interface EventoDoHistorico {
   faltam?: number
   /** History is arriving from a sibling. */
   aTrazer: boolean
+  /*
+    `razao` "sem-ligacao" (23/11/2026): a plan is running and THIS device has no
+    connection. Only in the event, never in the vault: it leaves with the connection
+    back. `aTrazer` is false then, so the bar stops moving and says why.
+  */
   /** Fetched entries and count of remaining entries. */
   feitas: number
   total: number
@@ -322,6 +368,8 @@ interface Cabecalho {
    * the missing parts, as before.
    */
   w?: number
+  /** On `hx` with an `id` (23/11/2026): why the responder cannot answer that request. A code, for the log. */
+  r?: "unreadable-request" | "bad-request" | "page-failed" | "too-large" | "locked"
 }
 
 type Pedido =
@@ -335,6 +383,10 @@ interface PedidoEmCurso {
   enviadoEm: number
   ultimaParte: number
   tentativas: number
+  /** When this request was first asked, kept across resends: a stopped plan's quiet retry ends from here. */
+  desde: number
+  /** The connection came back: the next step sends it again, and that send is not a try. */
+  reenviar?: true
 }
 
 interface Chegada {
@@ -355,6 +407,8 @@ interface SessaoDeQuemPede {
   /** The device that responded, in base64url. */
   com?: string
   inventario?: Chegada | undefined
+  /** When the last part of the inventory came: a slow inventory is waited for, a stopped one is not. */
+  inventarioEm?: number
   pedido?: PedidoEmCurso | undefined
   chegada?: Chegada | undefined
 }
@@ -523,15 +577,20 @@ export class HistoricoEntreAparelhos {
   #ficheirosPerdidosNoFim = 0
   /** The same for entries this device gave up on (22/11/2026): `notReceived`. */
   #notReceivedAtEnd = 0
+  /** Between `aoLigar` and `aoDesligar`. Without a connection, a running plan says so (`sem-ligacao`). */
+  #ligado = false
   /**
-   * A media request given up after `tentativasPorPedido` silences (1.3.27). It
-   * counts as a failure only if the sibling answers the next `hi` before
-   * `ate`: then it is there and did not deliver. A sibling that closed or
-   * slept does not answer it, and a reload or a dropped connection here clears
-   * this, so none of those count. In memory only.
+   * Online time with no progress before this connection (23/11/2026). A reconnection
+   * carries it on, and the vault keeps it for a reload (`EstadoDoHistorico.semProgressoMs`):
+   * a phone that changes network every minute meets the deadline like any other.
    */
-  #suspeita: { pedido: PedidoEmCurso; ate: number } | null = null
-  /** For tests: signal count sent and received. */
+  #caladoAntes = 0
+  /** The stall time went into the vault on this connection (`semProgressoAte`): the first write does not wait a step. */
+  #semProgressoMarcado = false
+  /** The last clock step on this connection, for `#chargeWait` (0: none yet). */
+  #lastStepAt = 0
+  /** Online time charged to media items and not yet in the vault (`media.waited`), by item key. */
+  readonly #waitedUnsaved = new Map<string, number>()
   /** Who is waiting for a `trazerUm` item, by item key. */
   readonly #aEspera = new Map<string, ((desfecho: DesfechoDoIrmao) => void)[]>()
   /** The `trazerUm` items that arrived while a plan had no media list yet: they join it when it comes. */
@@ -553,18 +612,29 @@ export class HistoricoEntreAparelhos {
   aoLigar(): void {
     this.aoDesligar()
     // A kept session asks again at the first step, for what is missing (see `aoDesligar`).
+    // That send is not a try: our connection dropped, not the sibling.
     const pedido = this.#pedinte?.pedido
     if (pedido) {
       pedido.enviadoEm = 0
       pedido.ultimaParte = 0
+      pedido.reenviar = true
     }
+    this.#ligado = true
     this.#ligadoEm = this.#porta.agora()
-    this.#progressoEm = this.#ligadoEm
+    // The deadline goes on from where it was: a reconnection is not progress (R2S-3).
+    // A page killed with no clean shutdown left `semProgressoAte`: its last moments count too.
+    const h = this.#porta.conteudo()?.historico
+    const perdido = h?.semProgressoAte === undefined ? 0 : Math.min(Math.max(0, this.#ligadoEm - h.semProgressoAte), TECTOS_DO_FIO_DO_HISTORICO.progressStepMs)
+    const guardado = (h?.semProgressoMs ?? 0) + perdido
+    this.#progressoEm = this.#ligadoEm - Math.max(this.#caladoAntes, guardado)
+    this.#semProgressoMarcado = false
     this.#irmaoRespondeu = false
     this.#reposicaoNestaLigacao = false
     this.#relogio = setInterval(() => void this.#passo(), TECTOS_DO_FIO_DO_HISTORICO.passoMs)
     ;(this.#relogio as { unref?: () => void }).unref?.()
     queueMicrotask(() => void this.#passo())
+    // A bar that said "no connection" moves again.
+    if (this.#porta.conteudo()?.historico?.plano) this.#dizer([])
   }
 
   /**
@@ -577,20 +647,26 @@ export class HistoricoEntreAparelhos {
    * `hx`, and a new session opens, as before.
    */
   aoDesligar(): void {
-    // Our own connection dropped: a silence before it says nothing about the item.
-    this.#suspeita = null
+    const enviava = this.#envioEmCurso() !== undefined
+    if (this.#ligado) {
+      this.#ligado = false
+      // The time online with no progress goes on at the next connection, and survives a reload.
+      this.#guardarSemProgresso(this.#porta.agora(), true)
+    }
+    this.#lastStepAt = 0
+    this.#saveWaited()
     if (this.#relogio !== undefined) clearInterval(this.#relogio)
     this.#relogio = undefined
     if (this.#bomba !== undefined) clearTimeout(this.#bomba)
     this.#bomba = undefined
     if (!this.#pedinte?.chave) this.#pedinte = null
-    const enviava = this.#envioEmCurso() !== undefined
     this.#respostas.clear()
     this.#guardadas.clear()
-    // "Keep this device on" closes with the connection: the new device cannot ask here now.
-    if (enviava || this.#envioDito !== "null") this.#dizer([])
     this.#fila.length = 0
     this.#noAr.clear()
+    // "Keep this device on" closes with the connection: the new device cannot ask here now.
+    // And a running plan says there is no connection, at once (`sem-ligacao`).
+    if (enviava || this.#envioDito !== "null" || this.#porta.conteudo()?.historico?.plano) this.#dizer([])
   }
 
   /** For the interface: the current state. */
@@ -701,10 +777,12 @@ export class HistoricoEntreAparelhos {
     if (!this.#porta.podeSinalizar()) return
     const contents = this.#porta.conteudo()
     if (!contents || !this.#porta.canalDaConta()) return
+    // The deadline needs no trusted account channel: an untrusted one must not keep the bar up forever.
+    this.#talvezDesistir(contents, this.#porta.agora())
     if (!(await this.#porta.contaPronta())) return
     const agora = this.#porta.agora()
     this.#esquecerVelhas(agora)
-    this.#talvezDesistir(contents, agora)
+    this.#chargeWait(agora)
     const pedinte = this.#pedinte
     if (!pedinte) {
       if (this.#querPedir(contents.historico, agora)) await this.#abrirSessao(agora)
@@ -716,12 +794,34 @@ export class HistoricoEntreAparelhos {
         this.#pedinte = null
         // This attempt found no sibling: a stopped plan says so from the next step (`#talvezDesistir`).
         this.#irmaoRespondeu = false
+        // Nobody there: the last silence was the sibling going away, not a failure of the item.
+        this.#largarSuspeita()
         this.#largarAvulsos("sem-irmao")
       }
       return
     }
-    if (pedinte.pedido) await this.#talvezRepetir(pedinte, agora)
-    else await this.#proximoPedido(pedinte)
+    if (pedinte.pedido && this.#waitIsOver(pedinte.pedido)) {
+      // The item that leads this request waited its whole bound: the request ends here.
+      const corpo = pedinte.pedido.corpo as { t: "media"; itens: ItemDeMediaDoIrmao[] }
+      pedinte.pedido = undefined
+      pedinte.chegada = undefined
+      // A request of several items: the lead goes on alone, with a fresh bound. Alone, it leaves as lost (`#proximoPedido`).
+      if (corpo.itens.length > 1 && corpo.itens[0]) this.#restartWait(chaveDoItem(corpo.itens[0]))
+      return this.#proximoPedido(pedinte)
+    }
+    if (pedinte.pedido) return this.#talvezRepetir(pedinte, agora)
+    if (pedinte.inventario) {
+      /*
+        The inventory is still coming, part by part, at the responder's signal budget
+        (23/11/2026). Wait for it: it is what counts a silence, and a fresh device has no
+        plan before it. Before, the step dropped such a session at once (no plan yet), a
+        new `hi` made the responder drop the inventory it was sending, and a large account
+        never got past it. An inventory with no new part for four waits ends the session.
+      */
+      if (agora - (pedinte.inventarioEm ?? pedinte.aberta) > 4 * TECTOS_DO_FIO_DO_HISTORICO.esperaDaRespostaMs) this.#pedinte = null
+      return
+    }
+    await this.#proximoPedido(pedinte)
   }
 
   /**
@@ -738,11 +838,30 @@ export class HistoricoEntreAparelhos {
     const h = contents.historico
     if (!h) return
     const parado = h.plano?.parado !== undefined || (!h.plano && h.inicial !== undefined && h.semIrmaoDesde !== undefined)
+    const prazo = this.#prazo()
     if (!parado) {
       if (!h.plano && !h.inicial) return
-      if (agora - this.#progressoEm < TECTOS_DO_FIO_DO_HISTORICO.desistirAposMs) return
+      if (agora - this.#progressoEm < prazo) {
+        this.#guardarSemProgresso(agora, false)
+        return
+      }
+    } else {
+      // A quiet retry has a deadline too (23/11/2026): a request that meets only silence ends, and counts.
+      const pedido = this.#pedinte?.pedido
+      if (pedido && agora - pedido.desde >= prazo) {
+        this.#guardarSuspeita(pedido)
+        this.#pedinte = null
+      }
     }
-    if (!this.#haFonte()) {
+    /*
+      No source at all wipes the plan, but only when the account group exists
+      and has no other leaf (review of 1.3.37). With no group yet (a newly linked
+      device not yet welcomed, or an account channel not trusted), there are no
+      leaves to count, and the wipe deleted `plano` and `inicial` for good: the
+      device never fetched its history once the Welcome came. That case stops
+      resumably below, like a silent sibling.
+    */
+    if (this.#porta.folhasDaConta().length > 0 && !this.#haFonte()) {
       this.#semFonte()
       return
     }
@@ -750,18 +869,124 @@ export class HistoricoEntreAparelhos {
       const razao: RazaoDoHistorico = this.#irmaoRespondeu ? "irmao-calado" : "sem-irmao"
       if (h.plano.parado?.razao === razao) return
       const desde = h.plano.parado?.em ?? agora
+      // The request in course when the deadline came met only silence: it counts at the sibling's next answer (R2S-4).
+      const calado = parado ? undefined : this.#pedinte?.chave ? this.#pedinte.pedido : undefined
       this.#porta.gravar((c) => {
-        if (c.historico?.plano) c.historico.plano.parado = { em: desde, razao }
+        const hc = c.historico
+        if (!hc?.plano) return
+        hc.plano.parado = { em: desde, razao }
+        delete hc.semProgressoMs
+        delete hc.semProgressoAte
       })
+      if (calado) this.#guardarSuspeita(calado)
       // Only when it first stops: a quiet retry in flight is not cut by a new reason.
       if (!parado) this.#pedinte = null
+      this.#caladoAntes = 0
       this.#dizer([])
     } else if (h.inicial && h.semIrmaoDesde === undefined) {
       this.#porta.gravar((c) => {
-        if (c.historico?.inicial && !c.historico.plano) c.historico.semIrmaoDesde = agora
+        if (c.historico?.inicial && !c.historico.plano) {
+          c.historico.semIrmaoDesde = agora
+          delete c.historico.semProgressoMs
+          delete c.historico.semProgressoAte
+        }
       })
+      this.#caladoAntes = 0
       this.#dizer([])
     }
+  }
+
+  /**
+   * The online time of this step, charged to the item that leads the media request in
+   * course (25/11/2026). A step that comes late (a suspension, a throttled tab) counts as
+   * two steps at most: only time online waiting counts. Into the vault every
+   * `progressStepMs`, and when the connection drops, so a reload keeps it.
+   */
+  #chargeWait(agora: number): void {
+    const antes = this.#lastStepAt
+    this.#lastStepAt = agora
+    const corpo = this.#pedinte?.pedido?.corpo
+    if (antes === 0 || corpo?.t !== "media" || !corpo.itens[0]) return
+    const dt = Math.min(Math.max(0, agora - antes), 2 * TECTOS_DO_FIO_DO_HISTORICO.passoMs)
+    const chave = chaveDoItem(corpo.itens[0])
+    const naoGuardado = (this.#waitedUnsaved.get(chave) ?? 0) + dt
+    this.#waitedUnsaved.set(chave, naoGuardado)
+    if (naoGuardado >= TECTOS_DO_FIO_DO_HISTORICO.progressStepMs) this.#saveWaited()
+  }
+
+  #saveWaited(): void {
+    if (this.#waitedUnsaved.size === 0) return
+    const pendentes = [...this.#waitedUnsaved]
+    this.#waitedUnsaved.clear()
+    this.#porta.gravar((c) => {
+      const m = c.historico?.plano?.media
+      if (!m) return
+      for (const [chave, ms] of pendentes) {
+        if (m.porTrazer.some((x) => chaveDoItem(x) === chave)) m.waited = { ...m.waited, [chave]: (m.waited?.[chave] ?? 0) + ms }
+      }
+    })
+  }
+
+  /** The online time this item has led requests, in the vault and not yet saved. */
+  #waitedFor(chave: string): number {
+    return (this.#porta.conteudo()?.historico?.plano?.media?.waited?.[chave] ?? 0) + (this.#waitedUnsaved.get(chave) ?? 0)
+  }
+
+  #waitIsOver(pedido: PedidoEmCurso): boolean {
+    const primeiro = pedido.corpo.t === "media" ? pedido.corpo.itens[0] : undefined
+    return primeiro !== undefined && this.#waitedFor(chaveDoItem(primeiro)) >= TECTOS_DO_FIO_DO_HISTORICO.mediaItemWaitMs
+  }
+
+  /** The lead of a request of several items that waited its bound: alone now, with a fresh bound (not 0, so it goes alone). */
+  #restartWait(chave: string): void {
+    this.#waitedUnsaved.delete(chave)
+    this.#porta.gravar((c) => {
+      const m = c.historico?.plano?.media
+      if (m) m.waited = { ...m.waited, [chave]: 1 }
+    })
+  }
+
+  /** The item left the plan (it came, the sibling has not got it, or it was lost): its wait goes too. Inside `gravar`. */
+  #forgetWait(m: NonNullable<NonNullable<EstadoDoHistorico["plano"]>["media"]>, chave: string): void {
+    this.#waitedUnsaved.delete(chave)
+    if (m.waited) delete m.waited[chave]
+  }
+
+  /**
+   * How long with no progress before the plan stops (R2S-4): `desistirAposMs`, and never
+   * less than four waits of the request in course. A windowed response waits 65 s between
+   * windows: the deadline must not come before its tries are spent.
+   */
+  #prazo(): number {
+    const t = TECTOS_DO_FIO_DO_HISTORICO
+    const espera = this.#pedinte?.chegada?.janela !== undefined ? Math.max(t.esperaDaRespostaMs, t.esperaEntreJanelasMs) : t.esperaDaRespostaMs
+    // Four waits: the first ask and its three tries.
+    return Math.max(t.desistirAposMs, 4 * espera)
+  }
+
+  /**
+   * The online time with no progress into the vault (`semProgressoMs`), at most every
+   * `progressStepMs` while it grows, and always when the connection drops (`forcar`).
+   * Only while something is to come and the plan has not stopped.
+   *
+   * Also once at the start of each connection, with the moment it was true
+   * (`semProgressoAte`, 27/11/2026): a page killed before the first step keeps its time.
+   */
+  #guardarSemProgresso(agora: number, forcar: boolean): void {
+    const h = this.#porta.conteudo()?.historico
+    const conta = h !== undefined && (h.plano !== undefined || h.inicial !== undefined) && h.plano?.parado === undefined && h.semIrmaoDesde === undefined
+    const calado = conta ? Math.max(0, agora - this.#progressoEm) : 0
+    if (forcar) this.#caladoAntes = calado
+    if (!conta || calado === 0) return
+    if (!forcar && this.#semProgressoMarcado && calado - (h.semProgressoMs ?? 0) < TECTOS_DO_FIO_DO_HISTORICO.progressStepMs) return
+    this.#semProgressoMarcado = true
+    this.#porta.gravar((c) => {
+      if (!c.historico) return
+      c.historico.semProgressoMs = calado
+      // A clean drop: time offline does not count.
+      if (forcar) delete c.historico.semProgressoAte
+      else c.historico.semProgressoAte = agora
+    })
   }
 
   /**
@@ -793,14 +1018,54 @@ export class HistoricoEntreAparelhos {
   /** The transfer moved: the deadline starts again, and a stopped plan is no longer stopped. */
   #progrediu(): void {
     this.#progressoEm = this.#porta.agora()
+    this.#caladoAntes = 0
     this.#irmaoRespondeu = true
     const h = this.#porta.conteudo()?.historico
-    if (h?.plano?.parado || h?.semIrmaoDesde !== undefined) {
+    if (h?.plano?.parado || h?.semIrmaoDesde !== undefined || h?.semProgressoMs !== undefined) {
       this.#porta.gravar((c) => {
         if (c.historico?.plano) delete c.historico.plano.parado
-        if (c.historico) delete c.historico.semIrmaoDesde
+        if (c.historico) {
+          delete c.historico.semIrmaoDesde
+          delete c.historico.semProgressoMs
+          delete c.historico.semProgressoAte
+        }
       })
     }
+  }
+
+  /**
+   * A request met only silence (its tries ran out, or the deadline came) with the sibling
+   * there when it was asked. Kept in the plan: it counts at the sibling's next answer
+   * (`#contarSuspeita`), whenever that comes, and leaves if a `hi` gets no answer at all
+   * (`#largarSuspeita`). Before (B8-1), it lived in memory for 20 s only: a slow
+   * inventory, a reconnection or a reload dropped it, and the same page was asked forever.
+   */
+  #guardarSuspeita(pedido: PedidoEmCurso): void {
+    const corpo = pedido.corpo
+    let calado: PedidoCalado | undefined
+    if (corpo.t === "pagina") calado = { t: "pagina", c: corpo.c, desde: corpo.desde }
+    else if (corpo.t === "media?") calado = { t: "media?" }
+    else if (corpo.itens[0]) calado = { t: "media", chave: chaveDoItem(corpo.itens[0]) }
+    if (!calado) return
+    const suspeita = calado
+    this.#porta.gravar((c) => {
+      if (c.historico?.plano) c.historico.plano.suspeita = suspeita
+    })
+  }
+
+  #largarSuspeita(): void {
+    if (this.#porta.conteudo()?.historico?.plano?.suspeita === undefined) return
+    this.#porta.gravar((c) => {
+      if (c.historico?.plano) delete c.historico.plano.suspeita
+    })
+  }
+
+  /** The sibling answered a `hi`: the request it went silent on was a real failure. */
+  #contarSuspeita(): void {
+    const suspeita = this.#porta.conteudo()?.historico?.plano?.suspeita
+    if (!suspeita) return
+    this.#largarSuspeita()
+    this.#falhou(suspeita, "silent")
   }
 
   /**
@@ -817,11 +1082,24 @@ export class HistoricoEntreAparelhos {
    * the reason for the diagnostic log.
    */
   #falhouOPedido(pedido: PedidoEmCurso | undefined, reason: PageFailureReason): void {
-    if (pedido?.corpo.t === "pagina") return this.#pageFailed(pedido.corpo.c, pedido.corpo.desde, reason)
-    if (pedido?.corpo.t !== "media") return
-    const primeiro = pedido.corpo.itens[0]
-    if (!primeiro) return
-    const chave = chaveDoItem(primeiro)
+    const corpo = pedido?.corpo
+    if (corpo?.t === "pagina") return this.#falhou({ t: "pagina", c: corpo.c, desde: corpo.desde }, reason)
+    if (corpo?.t === "media?") return this.#falhou({ t: "media?" }, reason)
+    const primeiro = corpo?.itens[0]
+    if (primeiro) this.#falhou({ t: "media", chave: chaveDoItem(primeiro) }, reason)
+  }
+
+  #falhou(pedido: PedidoCalado, reason: PageFailureReason): void {
+    if (pedido.t === "pagina") return this.#pageFailed(pedido.c, pedido.desde, reason)
+    if (pedido.t === "media?") {
+      // The media list fails like any request (23/11/2026): at `tentativasPorItem` the plan goes on without files.
+      this.#porta.gravar((c) => {
+        const plano = c.historico?.plano
+        if (plano && !plano.media) plano.mediaListFailures = (plano.mediaListFailures ?? 0) + 1
+      })
+      return
+    }
+    const chave = pedido.chave
     this.#porta.gravar((c) => {
       const m = c.historico?.plano?.media
       if (!m || !m.porTrazer.some((x) => chaveDoItem(x) === chave)) return
@@ -865,6 +1143,7 @@ export class HistoricoEntreAparelhos {
     }
     if (this.#reposicaoNestaLigacao) return false
     if (agora - this.#ligadoEm < t.primeiraReposicaoMs) return false
+    if (this.#porta.recuperacaoAcabou?.() === false) return false
     if (this.#ultimaReposicao > 0 && agora - this.#ultimaReposicao < t.intervaloDaReposicaoMs) return false
     this.#reposicaoNestaLigacao = true
     this.#ultimaReposicao = agora
@@ -912,15 +1191,19 @@ export class HistoricoEntreAparelhos {
     */
     const espera = pedinte.chegada?.janela !== undefined ? Math.max(t.esperaDaRespostaMs, t.esperaEntreJanelasMs) : t.esperaDaRespostaMs
     if (agora - Math.max(pedido.enviadoEm, pedido.ultimaParte) < espera) return
-    if (pedido.tentativas >= t.tentativasPorPedido) {
+    if (pedido.reenviar) {
+      // Our connection came back: send again, without spending a try.
+      delete pedido.reenviar
+    } else if (pedido.tentativas >= t.tentativasPorPedido) {
       // The responder went silent: another session in the next step (maybe with a different sibling).
-      // A failure only if the sibling answers that next `hi` (`#suspeita`): one that closed or slept never counts.
-      if (pedido.corpo.t !== "media?") this.#suspeita = { pedido, ate: agora + t.esperaDoInventarioMs }
+      // A failure if the sibling answers that next `hi`, whenever (`#guardarSuspeita`): one that closed never answers it.
+      this.#guardarSuspeita(pedido)
       this.#pedinte = null
       this.#ultimoHi = 0
       return
+    } else {
+      pedido.tentativas += 1
     }
-    pedido.tentativas += 1
     pedido.ultimaParte = agora
     const chegada = pedinte.chegada
     if (chegada && chegada.id === pedido.id && chegada.recebidas > 0) {
@@ -935,7 +1218,7 @@ export class HistoricoEntreAparelhos {
       await this.#enviar({ v: 1, k: "hp", s: pedinte.s, ap: this.#meuAparelho(), para: pedinte.com as string, id: pedido.id, f: faltam }, new Uint8Array(0))
       return
     }
-    await this.#pedir(pedinte, pedido.corpo, pedido.tentativas)
+    await this.#pedir(pedinte, pedido.corpo, pedido.tentativas, pedido.desde)
   }
 
   // ------------------------------------------------------------ requester
@@ -946,14 +1229,28 @@ export class HistoricoEntreAparelhos {
       this.#pedinte = null
       return
     }
-    for (const [c, canal] of Object.entries(plano.canais)) {
-      if (canal.fim) continue
-      if ((canal.failures ?? 0) >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem) {
-        this.#giveUpChannel(c)
-        continue
-      }
-      await this.#pedir(pedinte, { t: "pagina", c, desde: canal.cursor })
+    /*
+      A channel that failed goes to the end of the round (R2S-2): the channels with fewer
+      failures first, in the plan's order. Before, the first channel not finished was
+      always asked: one that could not advance held every channel after it, and the files.
+    */
+    const abertos = Object.entries(plano.canais).filter(([, canal]) => !canal.fim)
+    for (const [c, canal] of abertos) if ((canal.failures ?? 0) >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem) this.#giveUpChannel(c)
+    const seguinte = abertos
+      .filter(([, canal]) => (canal.failures ?? 0) < TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem)
+      .sort(([, x], [, y]) => (x.failures ?? 0) - (y.failures ?? 0))[0]
+    if (seguinte) {
+      if (this.#fecharSeCompleto(seguinte[0])) return this.#proximoPedido(pedinte)
+      await this.#pedir(pedinte, { t: "pagina", c: seguinte[0], desde: seguinte[1].cursor })
       return
+    }
+    if (!plano.media && (plano.mediaListFailures ?? 0) >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem) {
+      // The sibling never sent its media list: the plan ends with the text it has.
+      this.#porta.gravar((c) => {
+        const p = c.historico?.plano
+        if (p && !p.media) p.media = { total: 0, feitas: 0, porTrazer: [] }
+      })
+      return this.#proximoPedido(pedinte)
     }
     if (!plano.media) {
       const inicial = this.#porta.conteudo()?.historico?.inicial !== undefined
@@ -964,7 +1261,8 @@ export class HistoricoEntreAparelhos {
       const primeiro = plano.media.porTrazer[0] as ItemDeMediaDoIrmao
       const chave = chaveDoItem(primeiro)
       const falhas = plano.media.tentativas?.[chave] ?? 0
-      if (falhas >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem) {
+      const esperou = this.#waitedFor(chave)
+      if (falhas >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem || esperou >= TECTOS_DO_FIO_DO_HISTORICO.mediaItemWaitMs) {
         // A unit that never completes: counted as done and lost, so the sync ends (diagnostic: `mediaPerdida`).
         this.#porta.gravar((c) => {
           const m = c.historico?.plano?.media
@@ -973,18 +1271,63 @@ export class HistoricoEntreAparelhos {
           m.feitas = Math.min(m.total, m.feitas + 1)
           m.perdidas = (m.perdidas ?? 0) + 1
           if (m.tentativas) delete m.tentativas[chave]
+          this.#forgetWait(m, chave)
         })
         this.estatisticas.mediaPerdida += 1
         this.#resolver(chave, "nao-tem")
         this.#dizer([])
         return this.#proximoPedido(pedinte)
       }
-      // An item that failed before goes alone: it does not take the seven behind it down with it.
-      const itens = falhas > 0 ? [primeiro] : plano.media.porTrazer.slice(0, TECTOS_DO_HISTORICO.itensPorPedidoDeMedia)
+      // An item that failed or waited before goes alone: it does not take the seven behind it down with it.
+      // And it does not ride along behind a fresh lead either (25/11/2026): it would hold that request too.
+      const marcado = (item: ItemDeMediaDoIrmao): boolean => {
+        const k = chaveDoItem(item)
+        return (plano.media?.tentativas?.[k] ?? 0) > 0 || this.#waitedFor(k) > 0
+      }
+      const itens =
+        falhas > 0 || esperou > 0
+          ? [primeiro]
+          : [primeiro, ...plano.media.porTrazer.slice(1).filter((item) => !marcado(item))].slice(0, TECTOS_DO_HISTORICO.itensPorPedidoDeMedia)
       await this.#pedir(pedinte, { t: "media", itens })
       return
     }
     this.#acabar()
+  }
+
+  /**
+   * A top-up channel with no conversation message missing here ends without a page
+   * (A-010). The inventory compares one hash of the whole channel, and server
+   * catch-up often delivers what that hash showed as missing: the plan then paged
+   * the whole channel from its start. Its total drops to what came, so the bar
+   * counts only what still comes. Not for a new device: its plan also brings the
+   * state log, which `q` does not describe. `true`: the channel ended here.
+   */
+  #fecharSeCompleto(c: string): boolean {
+    const contents = this.#porta.conteudo()
+    const h = contents?.historico
+    const canal = h?.plano?.canais[c]
+    if (!contents || !canal || canal.fim || h?.inicial !== undefined || !canal.conversa) return false
+    if (faltamDaConversa(contents, c, canal.conversa) !== 0) return false
+    /*
+      And the state log too (review of 1.3.36, S4): `q` describes only the
+      conversation. A channel whose posts, comments, reactions, edits, redactions,
+      votes or tickets differ was closed here, and `trazidos` then skipped it for
+      good. Early only when the whole summary matches what the sibling showed, or
+      when this device holds at least as many entries (conversation and state) as
+      the sibling counted: then nothing of the sibling's is missing here. A state
+      log that differs both ways with the same count still waits for the next
+      inventory; that is rare, and costs a page, not an entry.
+    */
+    if (resumoDoHistorico(contents, c) !== canal.resumo && entradasDoCanal(contents, c).length < canal.total) return false
+    this.#porta.gravar((x) => {
+      const noPlano = x.historico?.plano?.canais[c]
+      if (!noPlano || noPlano.fim) return
+      noPlano.total = noPlano.feitas + (noPlano.perdidas ?? 0)
+      noPlano.fim = true
+      delete noPlano.failures
+      delete noPlano.failureReason
+    })
+    return true
   }
 
   /**
@@ -1012,11 +1355,11 @@ export class HistoricoEntreAparelhos {
     this.#dizer([], false, { reason, attempt, notReceived: skipped })
   }
 
-  async #pedir(pedinte: SessaoDeQuemPede, corpo: Pedido, tentativas = 0): Promise<void> {
+  async #pedir(pedinte: SessaoDeQuemPede, corpo: Pedido, tentativas = 0, desde?: number): Promise<void> {
     if (!pedinte.chave || !pedinte.com) return
     const id = novoId()
     const agora = this.#porta.agora()
-    pedinte.pedido = { id, corpo, enviadoEm: agora, ultimaParte: agora, tentativas }
+    pedinte.pedido = { id, corpo, enviadoEm: agora, ultimaParte: agora, tentativas, desde: desde ?? agora }
     pedinte.chegada = undefined
     const selado = selarBloco(pedinte.chave, pedinte.s, `p:${id}`, new TextEncoder().encode(JSON.stringify(corpo)))
     this.estatisticas.pedidos += 1
@@ -1054,6 +1397,7 @@ export class HistoricoEntreAparelhos {
       // A responder that split again smaller (a part refused as too large) sends a larger `n`: start over with it.
       if (pedinte.inventario && pedinte.inventario.n < n) pedinte.inventario = undefined
       pedinte.inventario ??= { id: cabecalho.id, n, partes: new Array<Uint8Array | undefined>(n), recebidas: 0 }
+      pedinte.inventarioEm = this.#porta.agora()
       const completo = this.#guardarParte(pedinte.inventario, i, n, corpo)
       if (!completo) return
       const inventario = await this.#abrirResposta<Inventario>(pedinte, pedinte.inventario)
@@ -1062,12 +1406,12 @@ export class HistoricoEntreAparelhos {
         this.#pedinte = null
         return
       }
-      this.#progrediu()
-      // The sibling that went silent on a media request answers at once: it is there, and the request failed.
-      const suspeita = this.#suspeita
-      this.#suspeita = null
-      if (suspeita && this.#porta.agora() <= suspeita.ate) this.#falhouOPedido(suspeita.pedido, "silent")
-      this.#aoInventario(inventario)
+      this.#irmaoRespondeu = true
+      // The sibling that went silent on a request answers: it is there, and the request failed.
+      this.#contarSuspeita()
+      // An inventory is progress only when it changed the plan (R2S-3): one every retry
+      // kept a sibling that sends no page "in progress" for ever.
+      if (this.#aoInventario(inventario)) this.#progrediu()
       await this.#proximoPedido(pedinte)
       return
     }
@@ -1150,11 +1494,12 @@ export class HistoricoEntreAparelhos {
     }
   }
 
-  /** The sibling's inventory: the state, or the existing state with new counts. */
-  #aoInventario(inventario: Inventario): void {
+  /** The sibling's inventory: the state, or the existing state with new counts. `true`: the plan is new or grew. */
+  #aoInventario(inventario: Inventario): boolean {
     const canalDaConta = this.#porta.canalDaConta()
     const agora = this.#porta.agora()
     const mudaram: string[] = []
+    let mudouOPlano = false
     this.#porta.gravar((contents) => {
       const h = (contents.historico ??= {})
       const inicial = h.inicial !== undefined
@@ -1176,7 +1521,11 @@ export class HistoricoEntreAparelhos {
             gained there since comes in the next sync. Grown, its total stood above what
             could ever come, and the bar showed "1437 of 1503 messages" to the end of the plan.
           */
-          if (!noPlano.fim) noPlano.total = Math.max(noPlano.total, canal.n, noPlano.feitas)
+          if (!noPlano.fim) {
+            const total = Math.max(noPlano.total, canal.n, noPlano.feitas)
+            if (total !== noPlano.total) mudouOPlano = true
+            noPlano.total = total
+          }
           noPlano.resumo = canal.h
           if (typeof canal.q === "object" && canal.q !== null) noPlano.conversa = canal.q
           else delete noPlano.conversa
@@ -1194,7 +1543,10 @@ export class HistoricoEntreAparelhos {
           plano.canais[canal.c] = { total: canal.n, feitas: 0, cursor: null, resumo: canal.h, ...(typeof canal.q === "object" && canal.q !== null ? { conversa: canal.q } : {}) }
         }
         // No channels and not the initial device: nothing to fetch. The initial device still fetches media.
-        if (inicial || Object.keys(plano.canais).length > 0) h.plano = plano
+        if (inicial || Object.keys(plano.canais).length > 0) {
+          h.plano = plano
+          mudouOPlano = true
+        }
       }
       for (const canal of canais) {
         if (!h.plano?.canais[canal.c]) continue
@@ -1208,12 +1560,15 @@ export class HistoricoEntreAparelhos {
         }
       }
     })
+    // A channel already complete here leaves at once, so the bar never counts it (A-010).
+    for (const c of Object.keys(this.#porta.conteudo()?.historico?.plano?.canais ?? {})) this.#fecharSeCompleto(c)
     if (!this.#porta.conteudo()?.historico?.plano) {
       // Nothing to fetch from this sibling.
       this.#pedinte = null
       this.#ultimaReposicao = agora
     }
     this.#dizer(mudaram)
+    return mudouOPlano
   }
 
   #aoResposta(corpo: Pedido, resposta: unknown): void {
@@ -1239,7 +1594,11 @@ export class HistoricoEntreAparelhos {
       if (!canal) return
       delete canal.failures
       delete canal.failureReason
-      const entradas = pagina.e.filter(entradaValida).filter((entrada) => !this.#porta.bloqueado(c, entrada.sender))
+      const validas = pagina.e.filter(entradaValida)
+      // Out of the schema (UI-2): not received, and counted as such below.
+      const noEsquema = validas.filter(entradaDoIrmaoNoEsquema)
+      const recusadas = validas.length - noEsquema.length
+      const entradas = noEsquema.filter((entrada) => !this.#porta.bloqueado(c, entrada.sender))
       // What comes in with bytes (a sibling always sends `inline`) moves to the store, in the same mutation.
       if (fundirEntradasDoIrmao(contents, c, this.#absorverNovas(contents, c, entradas)) > 0) mudou = true
       if (pagina.r && typeof pagina.r === "object") {
@@ -1247,7 +1606,7 @@ export class HistoricoEntreAparelhos {
         this.#absorverRegistos(contents, c)
         mudou = true
       }
-      const perdidas = typeof pagina.p === "number" && Number.isSafeInteger(pagina.p) && pagina.p > 0 ? pagina.p : 0
+      const perdidas = (typeof pagina.p === "number" && Number.isSafeInteger(pagina.p) && pagina.p > 0 ? pagina.p : 0) + recusadas
       if (perdidas > 0) canal.perdidas = Math.min(canal.total, (canal.perdidas ?? 0) + perdidas)
       const possivel = canal.total - (canal.perdidas ?? 0)
       canal.feitas = Math.min(possivel, canal.feitas + pagina.e.length)
@@ -1275,6 +1634,8 @@ export class HistoricoEntreAparelhos {
         if ("a" in item && (typeof item.a !== "string" || typeof item.at !== "number")) continue
         if (!("c" in item) && !("v" in item) && !("a" in item)) continue
         if ("c" in item && this.#porta.bloqueado(item.c, item.e.split("|")[1] ?? "")) continue
+        // `b` is in base64 characters: a large video comes through the post video path (S5), not here.
+        if ("v" in item && Math.floor((item.b * 3) / 4) > TECTOS_DO_FIO_DO_HISTORICO.videoPeloIrmaoMaxBytes) continue
         if (!faltaAqui(contents, item, (sha) => this.#porta.armazem.presente(sha))) continue
         const pedido = pedidoDe(item)
         const chave = chaveDoItem(pedido)
@@ -1282,7 +1643,7 @@ export class HistoricoEntreAparelhos {
         vistos.add(chave)
         porTrazer.push(pedido)
       }
-      // Conversation thumbnails before videos and avatars: these show up first.
+      // Conversation thumbnails, then avatars, then videos: what shows up first comes first.
       porTrazer.sort((a, b) => ordemDoItem(a) - ordemDoItem(b))
       // The `trazerUm` requests ahead of everything: someone is looking at them.
       for (const item of this.#avulsos.splice(0).reverse()) {
@@ -1329,7 +1690,8 @@ export class HistoricoEntreAparelhos {
           const perfil = item.perfil
           if (typeof perfil.at !== "number" || typeof perfil.payload !== "object" || perfil.payload === null) continue
           const aqui = contents.directory[item.a]
-          if (aqui && !aqui.parcial && aqui.at > perfil.at) continue
+          // A newer entry here stays, partial or not (A-110): an older full copy rolled back the name and bio.
+          if (aqui && aqui.at > perfil.at) continue
           const { parcial: _parcial, ...inteiro } = structuredClone(perfil)
           contents.directory[item.a] = { ...inteiro, payload: this.#porta.armazem.absorver(contents, soInlineOuEvicted(inteiro.payload)) }
           perfis = true
@@ -1339,6 +1701,7 @@ export class HistoricoEntreAparelhos {
       const antes = media.porTrazer.length
       media.porTrazer = media.porTrazer.filter((item) => !tratados.has(chaveDoItem(item)))
       if (media.tentativas) for (const chave of tratados) delete media.tentativas[chave]
+      for (const chave of tratados) this.#forgetWait(media, chave)
       media.feitas = Math.min(media.total, media.feitas + (antes - media.porTrazer.length))
     })
     this.#progrediu()
@@ -1411,6 +1774,8 @@ export class HistoricoEntreAparelhos {
       for (const [c, canal] of Object.entries(h.plano.canais)) (h.trazidos ??= {})[c] = canal.resumo
       delete h.plano
       delete h.inicial
+      delete h.semProgressoMs
+      delete h.semProgressoAte
     })
     // An item left out of the plan (the sibling did not list it): it does not have it.
     this.#largarAvulsos("nao-tem")
@@ -1509,26 +1874,42 @@ export class HistoricoEntreAparelhos {
       }
       return
     }
+    /*
+      Never silent (B8-2, 23/11/2026): a request this device cannot answer gets `hx` with
+      its id and a reason, and the requester counts the failure at once. Before, these
+      cases said nothing, and the requester waited three timeouts for each.
+    */
+    const recusar = (r: NonNullable<Cabecalho["r"]>): Promise<void> =>
+      this.#enviar({ v: 1, k: "hx", s: cabecalho.s, ap: this.#meuAparelho(), para: cabecalho.ap, id: cabecalho.id as string, r }, new Uint8Array(0))
     const aberto = abrirBloco(sessao.chave, cabecalho.s, `p:${cabecalho.id}`, corpo)
-    if (!aberto) return
+    if (!aberto) return recusar("unreadable-request")
     let pedido: Pedido
     try {
       pedido = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(aberto)) as Pedido
     } catch {
-      return
+      return recusar("bad-request")
     }
     const contents = this.#porta.conteudo()
-    if (!contents || typeof pedido !== "object" || pedido === null) return
+    if (!contents) {
+      // Locked for now: not a failure of the request. `hx` without the id: the requester opens another session later.
+      await this.#enviar({ v: 1, k: "hx", s: cabecalho.s, ap: this.#meuAparelho(), para: cabecalho.ap, r: "locked" }, new Uint8Array(0))
+      return
+    }
+    if (typeof pedido !== "object" || pedido === null) return recusar("bad-request")
     let resposta: unknown
     const eu = this.#porta.eu().address
     if (pedido.t === "pagina" && typeof pedido.c === "string") {
-      if (pedido.c === this.#porta.canalDaConta()) return
+      if (pedido.c === this.#porta.canalDaConta()) return recusar("bad-request")
       const desde = typeof pedido.desde === "number" ? pedido.desde : null
       try {
         resposta = await paginaDe(contents, pedido.c, desde, this.#porta.armazem.inflar)
       } catch {
-        // A channel that cannot be paged at all: say it ended, never stay silent (the requester would ask forever).
-        resposta = { c: pedido.c, e: [], ate: desde, fim: true } satisfies PaginaDoHistorico
+        /*
+          A channel that cannot be paged here (B8-3): a refusal the requester counts, so
+          the rest of the channel ends as not received. Before, this said "the channel
+          ended", and everything after the cursor was hidden with no sign.
+        */
+        return recusar("page-failed")
       }
     } else if (pedido.t === "media?") {
       const canais = Array.isArray(pedido.canais) ? pedido.canais.filter((c) => typeof c === "string") : undefined
@@ -1537,12 +1918,12 @@ export class HistoricoEntreAparelhos {
       const pedidos = pedido.itens.slice(0, TECTOS_DO_HISTORICO.itensPorPedidoDeMedia)
       resposta = await mediaInteiraDe(contents, eu, pedidos, this.#porta.armazem.inflar)
     } else {
-      return
+      return recusar("bad-request")
     }
     // A response that does not fit the wire is cut smaller, and at the end says what could not go: never silence (20/11/2026).
     while (!(await this.#responder(cabecalho.s, "hr", cabecalho.ap, cabecalho.id, resposta))) {
       const menor = await this.#respostaMenor(contents, pedido, resposta)
-      if (menor === null) return
+      if (menor === null) return recusar("too-large")
       resposta = menor
     }
     if (sessao.envio) {
@@ -1757,7 +2138,7 @@ export class HistoricoEntreAparelhos {
           // real failure of that request (1.3.27). Without it, the responder restarted or slept,
           // which never counts against an item.
           const pedido = this.#pedinte.pedido
-          if (pedido && cabecalho.id === pedido.id) this.#falhouOPedido(pedido, "hx")
+          if (pedido && cabecalho.id === pedido.id) this.#falhouOPedido(pedido, typeof cabecalho.r === "string" ? "refused" : "hx")
           this.#pedinte = null
           this.#ultimoHi = 0
         }
@@ -1920,6 +2301,11 @@ export class HistoricoEntreAparelhos {
       total += canal.total - (canal.perdidas ?? 0)
       skipped += canal.notReceived ?? 0
     }
+    if (!this.#ligado) {
+      // No connection here: the bar stops moving and says so, at once, and moves again with the connection.
+      const faltam = this.#faltam(plano)
+      return { aTrazer: false, feitas, total, media: null, canais, inicial, razao: "sem-ligacao", ...(faltam !== null ? { faltam } : {}) }
+    }
     if (plano.parado) {
       const faltam = this.#faltam(plano)
       return { aTrazer: false, feitas, total, media: null, canais, inicial, razao: plano.parado.razao, ...(faltam !== null ? { faltam } : {}) }
@@ -1970,9 +2356,12 @@ export class HistoricoEntreAparelhos {
   }
 }
 
-/** Conversation photos first, then videos, then portraits. */
-function ordemDoItem(item: ItemDeMediaDoIrmao): number {
+/**
+ * Conversation photos first, then portraits, then videos (27/11/2026). A portrait is small
+ * and shows on every list: it must not wait behind hours of video. Exported for tests.
+ */
+export function ordemDoItem(item: ItemDeMediaDoIrmao): number {
   if ("c" in item) return 0
-  if ("v" in item) return 1
-  return 2
+  if ("v" in item) return 2
+  return 1
 }

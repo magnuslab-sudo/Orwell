@@ -1,4 +1,4 @@
-import type { FichaDoCanal, StoredChatMessage, Ticket } from "@enclave/client-core"
+import type { FichaDoCanal, StoredChatMessage, Ticket, TicketLine } from "@enclave/client-core"
 import type { Lugar, PinnedMessage, Power, RoleColour, Sobreposicao, TicketState } from "@enclave/protocol"
 
 /**
@@ -95,6 +95,7 @@ export const LEITURAS_DE_CANAL = {
   fixadas: "channel:pins",
   podeFixar: "channel:may-pin",
   tickets: "channel:tickets",
+  conversaDoTicket: "channel:ticket-thread",
   podeAtender: "channel:may-attend",
   podeDecidirTicket: "channel:may-decide-ticket",
   podeMover: "channel:may-move",
@@ -197,6 +198,7 @@ export interface SessaoDeCanais {
   pinnedOf(channel: string, room: string): PinnedMessage[]
   mayPin(channel: string): boolean
   ticketsOf(channel: string, room: string): Ticket[]
+  ticketThreadOf(channel: string, room: string, ticket: string): TicketLine[]
   mayDecideTicket(channel: string, room: string, ticket: string): boolean
   mayDeleteChannel(channel: string): boolean
   /** As responsabilidades: `atender`, `mover`, `convidar`, `expulsar`. */
@@ -616,6 +618,9 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasD
 
   // ---------------------------------------------------- the tickets
   leitura(LEITURAS_DE_CANAL.tickets, (channel: string, room: string) => sessao.ticketsOf(channel, room))
+  leitura(LEITURAS_DE_CANAL.conversaDoTicket, (channel: string, room: string, ticket: string) =>
+    sessao.ticketThreadOf(channel, room, ticket),
+  )
   leitura(LEITURAS_DE_CANAL.podeDecidirTicket, (channel: string, room: string, ticket: string) =>
     sessao.mayDecideTicket(channel, room, ticket),
   )

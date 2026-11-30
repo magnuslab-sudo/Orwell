@@ -91,7 +91,7 @@ describe("claim answers paired by channel", () => {
     const allowed = moradaNova()
     FakeSocket.reply = (frame) => {
       if (frame.t === "hello") return [{ frame: { t: "hello.ok", version: 1, capabilities: [CAPACIDADE_LIMITE_DE_CANAIS] } }]
-      if (frame.t === "auth.begin") return [{ frame: { t: "auth.challenge", nonce: "AAAA" } }]
+      if (frame.t === "auth.begin") return [{ frame: { t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }]
       if (frame.t === "auth.finish") return [{ frame: { t: "auth.ok", address: "@x:localhost" } }]
       if (frame.t === "channel.claim" && frame.channel === refused) {
         // The refusal comes late: the claim for the other channel is answered first.

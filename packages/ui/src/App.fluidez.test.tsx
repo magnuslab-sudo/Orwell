@@ -315,6 +315,139 @@ describe("a ligação meio aberta (1.3.6)", () => {
     expect(connect.mock.calls.length).toBe(ligada)
   })
 
+  /** A `navigator.connection` whose type the test can change. */
+  function redeFalsa(tipo: string): EventTarget & { type: string; mudar: (novo: string) => void; ruido: () => void } {
+    const rede = Object.assign(new EventTarget(), { type: tipo }) as EventTarget & { type: string; mudar: (novo: string) => void; ruido: () => void }
+    rede.mudar = (novo) => {
+      rede.type = novo
+      rede.dispatchEvent(new Event("change"))
+    }
+    // An rtt or downlink estimate: `change` fires, the network is the same.
+    rede.ruido = () => rede.dispatchEvent(new Event("change"))
+    return rede
+  }
+
+  /** Every check after a network change keeps the session's floor (A-133, 1.3.6). */
+  function semPrazoCurto(chamadas: unknown[][]): void {
+    for (const [opcoes] of chamadas) {
+      const { silencioMinimoMs, prazoMs } = (opcoes ?? {}) as { silencioMinimoMs?: number; prazoMs?: number }
+      expect(silencioMinimoMs ?? 5_000).toBeGreaterThan(0)
+      if (prazoMs !== undefined) expect(prazoMs).toBeGreaterThanOrEqual(15_000)
+    }
+  }
+
+  it("a network change asks the socket at once, with a silence floor and the session's deadline (A-133)", async () => {
+    const rede = redeFalsa("wifi")
+    Object.defineProperty(navigator, "connection", { configurable: true, value: rede })
+    const relogio = vi.spyOn(Date, "now")
+    try {
+      const { bridge, connect, ligar, verificar } = comVerificacao()
+      render(<App bridge={bridge} />)
+      await dentro()
+      ligar()
+      const ligada = connect.mock.calls.length
+      const antes = verificar.mock.calls.length
+
+      // The network goes away under a visible page: no 60 s of silence first.
+      await act(async () => {
+        window.dispatchEvent(new Event("offline"))
+        await Promise.resolve()
+      })
+      expect(verificar.mock.calls.length).toBe(antes + 1)
+
+      // Wi-Fi to cellular, with no online or offline event, past the rate limit.
+      const depois = Date.now() + 31_000
+      relogio.mockImplementation(() => depois)
+      await act(async () => {
+        rede.mudar("cellular")
+        await Promise.resolve()
+      })
+      expect(verificar.mock.calls.length).toBe(antes + 2)
+      semPrazoCurto(verificar.mock.calls.slice(antes))
+      // The check decides; the socket is not replaced here.
+      expect(connect.mock.calls.length).toBe(ligada)
+    } finally {
+      relogio.mockRestore()
+      Reflect.deleteProperty(navigator, "connection")
+    }
+  })
+
+  it("rtt and downlink noise on the same network does not ask (N5)", async () => {
+    const rede = redeFalsa("wifi")
+    Object.defineProperty(navigator, "connection", { configurable: true, value: rede })
+    try {
+      const { bridge, ligar, verificar } = comVerificacao()
+      render(<App bridge={bridge} />)
+      await dentro()
+      ligar()
+      const antes = verificar.mock.calls.length
+      await act(async () => {
+        for (let vez = 0; vez < 5; vez++) rede.ruido()
+        await Promise.resolve()
+      })
+      expect(verificar.mock.calls.length).toBe(antes)
+    } finally {
+      Reflect.deleteProperty(navigator, "connection")
+    }
+  })
+
+  it("a flapping network asks once per interval (N5)", async () => {
+    const rede = redeFalsa("wifi")
+    Object.defineProperty(navigator, "connection", { configurable: true, value: rede })
+    try {
+      const { bridge, ligar, verificar } = comVerificacao()
+      render(<App bridge={bridge} />)
+      await dentro()
+      ligar()
+      const antes = verificar.mock.calls.length
+      await act(async () => {
+        rede.mudar("cellular")
+        rede.mudar("wifi")
+        rede.mudar("cellular")
+        window.dispatchEvent(new Event("offline"))
+        await Promise.resolve()
+      })
+      expect(verificar.mock.calls.length).toBe(antes + 1)
+      semPrazoCurto(verificar.mock.calls.slice(antes))
+    } finally {
+      Reflect.deleteProperty(navigator, "connection")
+    }
+  })
+
+  it("does not ask while a channel catches up (N5)", async () => {
+    const rede = redeFalsa("wifi")
+    Object.defineProperty(navigator, "connection", { configurable: true, value: rede })
+    try {
+      const banco = comVerificacao()
+      const ouvintes = new Set<(evento: { canais: string[] }) => void>()
+      const aRecuperar = (evento: { canais: string[] }): void => ouvintes.forEach((ouvinte) => ouvinte(evento))
+      ;(banco.bridge.on as { recuperacao?: unknown }).recuperacao = (handler: (evento: { canais: string[] }) => void) => {
+        ouvintes.add(handler)
+        return () => ouvintes.delete(handler)
+      }
+      render(<App bridge={banco.bridge} />)
+      await dentro()
+      banco.ligar()
+      const antes = banco.verificar.mock.calls.length
+      await act(async () => {
+        aRecuperar({ canais: [GERAL] })
+        rede.mudar("cellular")
+        window.dispatchEvent(new Event("offline"))
+        await Promise.resolve()
+      })
+      expect(banco.verificar.mock.calls.length).toBe(antes)
+      // Catch-up done: the next change asks.
+      await act(async () => {
+        aRecuperar({ canais: [] })
+        rede.mudar("wifi")
+        await Promise.resolve()
+      })
+      expect(banco.verificar.mock.calls.length).toBe(antes + 1)
+    } finally {
+      Reflect.deleteProperty(navigator, "connection")
+    }
+  })
+
   it("enquanto se vê, verifica de tempos a tempos; escondida, não gasta bateria nem rede", async () => {
     const { bridge, ligar, verificar } = comVerificacao()
     render(<App bridge={bridge} />)

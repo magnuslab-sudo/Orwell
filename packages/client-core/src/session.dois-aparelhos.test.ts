@@ -110,7 +110,7 @@ class Rele {
         // With chain, `signingKey` is the device's: that is what the real server uses
         // to allocate packages from whoever does not say `device`.
         socket.deviceKey = frame.accountKey !== undefined ? (frame.signingKey as string) : null
-        socket.entregar({ t: "auth.challenge", nonce: "AAAA" })
+        socket.entregar({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
         return
       case "auth.finish":
         socket.entregar({ t: "auth.ok", address: socket.address })
@@ -626,11 +626,25 @@ describe("uma conta com dois aparelhos", () => {
     expect(ana.session.channels).toContain(CANAL)
     expect(anaTelemovel.session.channels).not.toContain(CANAL)
 
+    // The phone's claim just came back empty, so for `EMPTY_DEVICE_DEAD_MS` it looks
+    // dead and `#faltam` does not name it (empty-claims fix 4, 24/11/2026): the `seat`
+    // claims nothing and says "live".
+    await ateOuvir(carlos, ana.address)
+    const claimsVazios = rele.claims.get(ana.address) ?? 0
+    expect(await carlos.session.seat(CANAL, ana.address)).toBe("live")
+    expect(rele.claims.get(ana.address) ?? 0).toBe(claimsVazios)
+    const piscinaA = rele.pool(ana.address, ana.deviceKey).length
+
+    // Past that window the phone is named again. The clock moves forward, so the
+    // rest of this test runs as it did before the fix.
+    let desvio = Session.EMPTY_DEVICE_DEAD_MS + 60_000
+    const agoraReal = Date.now.bind(Date)
+    const relogio = vi.spyOn(Date, "now").mockImplementation(() => agoraReal() + desvio)
     // The seat stays unrepaired: the account is in the tree and connected, but
     // missing a device, and without packets from it the `seat` says there are no keys.
-    await ateOuvir(carlos, ana.address)
     await expect(carlos.session.seat(CANAL, ana.address)).rejects.toThrow("that person has no invite keys")
-    const piscinaA = rele.pool(ana.address, ana.deviceKey).length
+    // That empty answer marks the phone dead again: move past the window once more.
+    desvio += Session.EMPTY_DEVICE_DEAD_MS + 60_000
 
     // With braked repair (the path of `syncFriendships` on each connection):
     // "device-unreachable", nothing spent, and the brake STAYS recorded. Without
@@ -645,8 +659,13 @@ describe("uma conta com dois aparelhos", () => {
     expect(carlos.vault.contents.repairAttempts[`${ana.address}|${CANAL}`]).toBeTypeOf("number")
     expect(await carlos.session.repairInvite(CANAL, ana.address)).toBe("cooldown")
     expect(rele.claims.get(ana.address)).toBe(claimsAntes + 1)
+    // Within the window the empty answer opened, `force` too finds nothing to name.
+    expect(await carlos.session.repairInvite(CANAL, ana.address, true)).toBe("live")
+    expect(rele.claims.get(ana.address)).toBe(claimsAntes + 1)
+    desvio += Session.EMPTY_DEVICE_DEAD_MS + 60_000
     expect(await carlos.session.repairInvite(CANAL, ana.address, true)).toBe("device-unreachable")
     expect(rele.claims.get(ana.address)).toBe(claimsAntes + 2)
+    desvio += Session.EMPTY_DEVICE_DEAD_MS + 60_000
 
     // The phone restores the pool; repair asks ONLY for the missing device, and
     // the laptop's pool loses nothing.
@@ -660,9 +679,10 @@ describe("uma conta com dois aparelhos", () => {
     expect(rele.pool(ana.address, anaTelemovel.deviceKey).length).toBe(guardada.length - 1)
 
     // The cascade of `#noteMembership` fired on Ana's laptop when it saw the tree
-    // grow from two leaves to three, despite staying two PEOPLE: the phone never
-    // saw anyone's profile, and it counts by leaves.
-    expect(publicar).toHaveBeenCalledWith([CANAL], true)
+    // grow from two leaves to three, despite staying two PEOPLE. Not forced: the new
+    // leaf is Ana's own device, which has her profile already (A-122).
+    expect(publicar).toHaveBeenCalledWith([CANAL], false, "newcomer")
+    relogio.mockRestore()
   }, 60_000)
 
   it("o pacote de reserva de outro aparelho não entra quando se pediu um aparelho só (M1)", async () => {
@@ -682,6 +702,10 @@ describe("uma conta com dois aparelhos", () => {
     await ateOuvir(carlos, ana.address)
     expect((await folhasDe(carlos, ana.address)).sort()).toEqual([ana.deviceKey, segundo.deviceKey].sort())
 
+    // The first one's claim came back empty, so it looks dead for `EMPTY_DEVICE_DEAD_MS`
+    // (empty-claims fix 4, 24/11/2026). Move the clock past that window, so the repair names it.
+    const agoraReal = Date.now.bind(Date)
+    const relogio = vi.spyOn(Date, "now").mockImplementation(() => agoraReal() + Session.EMPTY_DEVICE_DEAD_MS + 60_000)
     // Repair asks ONLY for the first one. It still has no packets, and the server
     // serves the backup (no device), which belongs to the second: already in the channel.
     const [doSegundo] = await generateKeyPackages(segundo.session.identity, 1)
@@ -690,6 +714,7 @@ describe("uma conta com dois aparelhos", () => {
     expect(carlos.avisos).toContain("keypackage-invalid")
     // No second leaf for the second one.
     expect((await folhasDe(carlos, ana.address)).sort()).toEqual([ana.deviceKey, segundo.deviceKey].sort())
+    relogio.mockRestore()
   }, 90_000)
 
   it("um pacote que não verifica no bundle é deitado fora, e o resto entra", async () => {

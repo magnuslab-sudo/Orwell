@@ -56,10 +56,42 @@ const base = (): Parameters<typeof estado>[0] => ({
 })
 
 describe("permissoesEm", () => {
-  it("a fundadora pode tudo; o admin pode tudo; sem fundação, só o que se desfaz", () => {
+  it("a fundadora pode tudo; o admin pode tudo; sem fundação, só @todos e os cargos, sem gestão", () => {
     expect(permissoesEm(estado(base()), ANA)).toEqual([...POWERS])
     expect(permissoesEm(estado(base()), DARIO, { sala: "x" })).toEqual([...POWERS])
-    expect(permissoesEm(estado({ ...base(), fundador: null }), CARLA)).toEqual(POWERS.filter((p) => !IRREVERSIBLE_POWERS.includes(p)))
+    // Fail closed (1.3.38): no known founder grants nothing beyond @todos and the roles.
+    expect(permissoesEm(estado({ ...base(), fundador: null }), CARLA)).toEqual(POWERS.filter((p) => PODERES_DE_TODOS_POR_OMISSAO.includes(p)))
+    for (const p of IRREVERSIBLE_POWERS) expect(permissoesEm(estado({ ...base(), fundador: null }), DARIO)).not.toContain(p)
+  })
+
+  /**
+   * Security incident of 30/11/2026: with no known founder, every member got
+   * every power that can be undone and the room overrides were ignored, so a
+   * member with no role wrote in read-only rooms and could change the rooms.
+   */
+  it("sem fundador conhecido, uma sala só de leitura continua fechada a quem não tem cargo, e ninguém gere", () => {
+    const soLeitura = (fundador: string | null): EstadoDePermissoes =>
+      estado({
+        ...base(),
+        fundador,
+        salas: { avisos: { perms: [{ role: CARGO_TODOS, allow: [], deny: ["escrever"] }, { role: "guia", allow: ["escrever"], deny: [] }] } },
+      })
+    for (const fundador of [ANA, null]) {
+      const carla = permissoesEm(soLeitura(fundador), CARLA, { sala: "avisos" })
+      expect(carla).not.toContain("escrever")
+      expect(carla).not.toContain("gerirsalas")
+      expect(carla).not.toContain("mover")
+      // A role the room allows still writes there.
+      expect(permissoesEm(soLeitura(fundador), BRUNO, { sala: "avisos" })).toContain("escrever")
+    }
+    // With no founder, not even `admin` or a role manages: nobody can prove who granted them.
+    for (const quem of [BRUNO, DARIO]) {
+      const poderes = permissoesEm(soLeitura(null), quem, { sala: "avisos" })
+      expect(poderes).not.toContain("gerirsalas")
+      expect(poderes).not.toContain("mover")
+      expect(poderes).not.toContain("gerircargos")
+      expect(poderes).not.toContain("renomear")
+    }
   })
 
   it("quem não tem cargo tem a base de @todos, que por omissão é o que hoje é livre", () => {

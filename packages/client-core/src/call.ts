@@ -262,6 +262,13 @@ export interface CallBridge {
   /** Send a `voice.*` payload into the channel, encrypted like any message. */
   sendSignal(channel: string, payload: Payload): Promise<void>
   /**
+   * Send a `voice.join` beat by the live-only path (`channel.sinal`): encrypted,
+   * relayed to who is connected, never stored. Resolves `true` if it went out;
+   * `false`, or a host without it, and the beat is stored as before. See
+   * `PRESENCA_GUARDADA_MS`.
+   */
+  sendEphemeralSignal?(channel: string, payload: Payload): Promise<boolean>
+  /**
    * Media key material for one participant in the channel's current epoch, or
    * null when they are not a member.
    *
@@ -382,7 +389,7 @@ export interface CallBridge {
      */
     suportaSfu(): boolean | Promise<boolean>
     /** The `mediasoup-client` of the host. Injected because only the host has it. */
-    criarDispositivo(): DispositivoDeMedia
+    criarDispositivo(): DispositivoDeMedia | Promise<DispositivoDeMedia>
   }
 }
 
@@ -567,6 +574,22 @@ export const PRESENCA_REAFIRMADA_MS = 50_000
  * for the case where neither arrived.
  */
 export const PRESENCA_VALIDA_MS = PRESENCA_REAFIRMADA_MS * 3 + 10_000
+
+/**
+ * At most this long between two STORED `voice.join` of ours (catch-up chatter, 25/11/2026).
+ *
+ * Each stored beat is kept 30 days and decrypted, one by one, by every device
+ * that comes back to the channel: in the busiest channel on 24/11 the beats of
+ * whoever sat in a call were the steady floor of the day's small events. The
+ * beats in between go by the live-only signal (`sendEphemeralSignal`), which a
+ * client that reads `vz` signals hears like a stored one.
+ *
+ * Two beats, not three: an older client only hears the stored ones, and
+ * drops whoever is quiet for `PRESENCA_VALIDA_MS` (160 s), from the sidebar and,
+ * inside the call, from the roster. Every 100 s leaves one late beat of room.
+ * When the minimum client version reads `vz`, this can grow.
+ */
+export const PRESENCA_GUARDADA_MS = PRESENCA_REAFIRMADA_MS * 2
 
 /**
  * This frame is the question "who is in the room?", not a goodbye.
@@ -1222,6 +1245,8 @@ export class Call extends Emitter<CallEvents> {
   #varrimentoTimer: ReturnType<typeof setInterval> | null = null
   /** Scheduled reaffirmation, to bundle a block arrival in one announcement. */
   #reafirmacaoTimer: ReturnType<typeof setTimeout> | null = null
+  /** When our last `voice.join` went into the stored history. See `PRESENCA_GUARDADA_MS`. */
+  #ultimoGuardado = 0
   /**
    * Who we owe an attempt: peers that fell without leaving.
    *
@@ -2261,7 +2286,7 @@ export class Call extends Emitter<CallEvents> {
     if (payload.t === "voice.offer") this.emit("diagnostic", { code: "call-afk-oferta-ignorada", detail: from })
   }
 
-  async #anunciar(channel: string): Promise<void> {
+  async #anunciar(channel: string, efemero = false): Promise<void> {
     const caidos = [...this.#perdidos].filter(([, estado]) => estado === "caiu").map(([quem]) => quem)
     /*
       Who we are seeing, INTERSECTED with who is present.
@@ -2282,7 +2307,7 @@ export class Call extends Emitter<CallEvents> {
     const aVer = [...this.#ecrasAceites]
       .filter((quem) => this.#rosterSfu.has(quem) || this.#peers.has(quem))
       .slice(0, TECTO_DO_AVER)
-    await this.bridge.sendSignal(channel, {
+    const anuncio: Payload = {
       t: "voice.join",
       at: Date.now(),
       video: this.#video,
@@ -2347,7 +2372,11 @@ export class Call extends Emitter<CallEvents> {
       // And music. See `#peerMusica`.
       musica: true,
       ...this.#oQueDizemosDaMusica(),
-    })
+    }
+    // A beat by the live-only path when the host has one and it went out; otherwise stored, as always.
+    if (efemero && this.bridge.sendEphemeralSignal && (await this.bridge.sendEphemeralSignal(channel, anuncio).catch(() => false))) return
+    await this.bridge.sendSignal(channel, anuncio)
+    this.#ultimoGuardado = Date.now()
   }
 
   /** What we say about our music: the name, only while it plays. See `aTocar`. */
@@ -2465,7 +2494,13 @@ export class Call extends Emitter<CallEvents> {
         this.#pararBatimento()
         return
       }
-      void this.#anunciar(channel).catch((erro: unknown) => {
+      /*
+        Live-only while the last stored one is recent; stored when the next beat
+        would land past `PRESENCA_GUARDADA_MS`. Measured at half a beat, so a
+        timer that fires a few ms early does not push a stored beat to 150 s.
+      */
+      const efemero = Date.now() - this.#ultimoGuardado < PRESENCA_GUARDADA_MS - PRESENCA_REAFIRMADA_MS / 2
+      void this.#anunciar(channel, efemero).catch((erro: unknown) => {
         this.emit("diagnostic", { code: "call-batimento-falhou", detail: String((erro as Error)?.message ?? erro) })
       })
     }, PRESENCA_REAFIRMADA_MS)

@@ -11,7 +11,6 @@ import {
 import type { FonteDeMedia, Payload, UserAddress } from "@enclave/protocol"
 import { registerSystemNoticeHost, type EnclaveBridge, type SystemNotice } from "@enclave/ui"
 import { resolverNumTrabalhador, type TrabalhadorDaProva } from "@enclave/client-core/prova-worker"
-import { Device } from "mediasoup-client"
 import type { FonteDeEcra, PermissaoDeEcra } from "@enclave/ui"
 import { desembrulharAnfitriao } from "./envelope.js"
 import { servirMiniaturasAoAnfitriao, type AnfitriaoDasMiniaturas } from "./miniaturas.js"
@@ -51,6 +50,7 @@ type Fichas = ReturnType<NonNullable<CanaisDaInterface["fichas"]>>
 type Papeis = ReturnType<CanaisDaInterface["roles"]>
 type Fixadas = ReturnType<NonNullable<CanaisDaInterface["pins"]>>
 type Tickets = ReturnType<NonNullable<CanaisDaInterface["tickets"]>>
+type ConversaDoTicket = ReturnType<NonNullable<CanaisDaInterface["ticketThread"]>>
 /** The 1.2 permission model, as the UI consumes it. */
 type PermissoesDaInterface = NonNullable<CanaisDaInterface["permissoes"]>
 type Lugar = Parameters<PermissoesDaInterface["sobreposicoes"]>[1]
@@ -156,6 +156,7 @@ interface CanaisDoAnfitriao {
   pins?: (channel: string, room: string) => Resposta<Fixadas>
   mayPin?: (channel: string) => Resposta<boolean>
   tickets?: (channel: string, room: string) => Resposta<Tickets>
+  ticketThread?: (channel: string, room: string, ticket: string) => Resposta<ConversaDoTicket>
   mayDecideTicket?: (channel: string, room: string, ticket: string) => Resposta<boolean>
   mayMoveIn?: (channel: string, de: string, para?: string) => Resposta<boolean>
   /** Nested like the UI bridge. See `permissoesDe` below. */
@@ -257,6 +258,8 @@ interface HostApi {
   profile: EnclaveBridge["profile"]
   voice: {
     signal: (channel: string, payload: Payload) => Promise<{ ok: boolean }>
+    /** The presence beat by the live-only signal (catch-up chatter, 25/11/2026). Optional: a host without it stores every beat. */
+    sinalEfemero?: (channel: string, payload: Payload) => Promise<boolean>
     key: (channel: string, address: string, folha?: number) => Promise<MediaKeyMaterial | null>
     /** The SFrame counter block, reserved on the vault side. */
     reservarContador: (channel: string, keyId: number) => Promise<number>
@@ -544,6 +547,12 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
       ? {
           tickets: (channel: string, room: string) =>
             ler("tickets", [channel, room], () => canais.tickets!(channel, room), []),
+        }
+      : {}),
+    ...(canais.ticketThread
+      ? {
+          ticketThread: (channel: string, room: string, ticket: string) =>
+            ler("ticketThread", [channel, room, ticket], () => canais.ticketThread!(channel, room, ticket), []),
         }
       : {}),
     ...(canais.mayDecideTicket
@@ -847,6 +856,7 @@ export function createDesktopBridge(): EnclaveBridge {
     sendSignal: async (channel, payload) => {
       await host.voice.signal(channel, payload)
     },
+    sendEphemeralSignal: async (channel, payload) => (host.voice.sinalEfemero ? host.voice.sinalEfemero(channel, payload) : false),
     mediaKey: async (channel, address, folha) => {
       const key = await host.voice.key(channel, address, folha)
       // IPC hands back a plain object; the material arrives as a Uint8Array
@@ -953,7 +963,7 @@ export function createDesktopBridge(): EnclaveBridge {
           return false
         }
       },
-      criarDispositivo: () => new Device(),
+      criarDispositivo: async () => new (await import("mediasoup-client")).Device(),
       sfuEntrarNoAmbito: async (channel, scope, opcoes) => {
         const resposta = await (opcoes?.tomar === true ? host.sfu.entrar(channel, scope, { tomar: true }) : host.sfu.entrar(channel, scope))
         // The address comes from the other process as a string, and the mark is ours, as

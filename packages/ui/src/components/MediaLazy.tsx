@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useState } from "react"
 import { BridgeContext } from "../App.js"
 import type { DesfechoDoTrazer } from "../bridge.js"
 import { useMedia } from "../hooks/useMedia.js"
@@ -20,18 +20,22 @@ function movimentoReduzido(): boolean {
  * bytes stop being pinned (in the store and in the cache), and the ceiling may
  * remove them; the URL stays while the cache has it. Without
  * `IntersectionObserver`, it always is. `ja`: always (the zoom, the stage).
+ *
+ * The ref is a callback: when the root element changes (the open button goes
+ * away when the original is missing), the observer follows the new node. On
+ * the old, detached node it reported "off screen" for good.
  */
-function useNoEcra(ja: boolean): [React.RefObject<HTMLSpanElement | null>, boolean] {
-  const ref = useRef<HTMLSpanElement | null>(null)
+export function useNoEcra(ja: boolean): [(no: HTMLElement | null) => void, boolean] {
+  const [no, setNo] = useState<HTMLElement | null>(null)
   const semVigia = typeof IntersectionObserver === "undefined"
   const [visivel, setVisivel] = useState(ja || semVigia)
   useEffect(() => {
-    if (ja || semVigia || !ref.current) return
+    if (ja || semVigia || !no) return
     const vigia = new IntersectionObserver((entradas) => setVisivel(entradas.some((entrada) => entrada.isIntersecting)), { rootMargin: MARGEM })
-    vigia.observe(ref.current)
+    vigia.observe(no)
     return () => vigia.disconnect()
-  }, [ja, semVigia])
-  return [ref, ja || semVigia || visivel]
+  }, [ja, semVigia, no])
+  return [setNo, ja || semVigia || visivel]
 }
 
 type FaseDoTrazer = { fase: "parado" } | { fase: "a-trazer" } | { fase: "falhou"; motivo: Exclude<DesfechoDoTrazer, { ok: true }>["motivo"] }

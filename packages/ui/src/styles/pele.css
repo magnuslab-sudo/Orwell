@@ -619,8 +619,8 @@ select option {
 
 /*
   Open voice room: the call is the entire main area. The conversation header,
-  member list, chat and input bar go away; "Room chat" brings them back (see
-  `ChatScreen`). The connection banner, friend request and status bar stay.
+  member list, chat and input bar go away: a voice room has no text
+  (26/11/2026). The connection banner, friend request and status bar stay.
   */
 .main.com-sala {
   grid-template-columns: minmax(0, 1fr);
@@ -644,7 +644,8 @@ select option {
   overflow-y: auto;
 }
 
-/* "View stage only": the call takes the entire window. Exit with Esc. */
+/* "Show only the stage": the call takes the entire window, and the panel stops
+   drawing the grid of people (`CallPanel`). Exit with the same button or Esc. */
 :root .app.so-palco {
   grid-template-columns: minmax(0, 1fr);
 }

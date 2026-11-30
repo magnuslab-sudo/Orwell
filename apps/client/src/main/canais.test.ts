@@ -126,6 +126,10 @@ function sessaoFalsa(): SessaoDeCanais & { rebentar: boolean } {
       feito.push(`mayPin:${channel}`)
       return true
     },
+    ticketThreadOf(channel, room, ticket) {
+      feito.push(`ticketThreadOf:${channel}:${room}:${ticket}`)
+      return [{ id: "@quem:servidor m1", sender: "@quem:servidor", at: 1, body: "a porta não abre" }]
+    },
     ticketsOf(channel, room) {
       feito.push(`ticketsOf:${channel}:${room}`)
       return [
@@ -304,7 +308,7 @@ function montar(): {
 const CANAL = "!geral:servidor"
 
 describe("o processo principal expõe as operações de canal todas", () => {
-  it("regista os 60 nomes, e nenhum fica por registar", () => {
+  it("regista os 61 nomes, e nenhum fica por registar", () => {
     const { leituras, pedidos } = montar()
 
     for (const nome of Object.values(LEITURAS_DE_CANAL)) expect(leituras.has(nome)).toBe(true)
@@ -341,8 +345,9 @@ describe("o processo principal expõe as operações de canal todas", () => {
     // `mayCreatePoll` (polls as a role power, 1.3.21).
     // The 1.2 permission model (1.3.25): `mayMoveIn` and the six reads of
     // `permissoes`, and one request, `setSobreposicoes`. And the vault's reactions
-    // (`reaccoesGuardadas`, 1.3.25), a request.
-    expect(leituras.size).toBe(34)
+    // (`reaccoesGuardadas`, 1.3.25), a request. And the conversation of one ticket
+    // from the vault (`ticketThread`, 1.3.37), a read.
+    expect(leituras.size).toBe(35)
     expect(pedidos.size).toBe(26)
   })
 
@@ -388,6 +393,12 @@ describe("cada leitura chama o método certo, com os argumentos por ordem", () =
     [LEITURAS_DE_CANAL.fixadas, [CANAL, "sala"], `pinnedOf:${CANAL}:sala`, undefined],
     [LEITURAS_DE_CANAL.podeFixar, [CANAL], `mayPin:${CANAL}`, true],
     [LEITURAS_DE_CANAL.tickets, [CANAL, "sala"], `ticketsOf:${CANAL}:sala`, undefined],
+    [
+      LEITURAS_DE_CANAL.conversaDoTicket,
+      [CANAL, "sala", "t1"],
+      `ticketThreadOf:${CANAL}:sala:t1`,
+      [{ id: "@quem:servidor m1", sender: "@quem:servidor", at: 1, body: "a porta não abre" }],
+    ],
     [LEITURAS_DE_CANAL.podeDecidirTicket, [CANAL, "sala", "t1"], `mayDecideTicket:${CANAL}:sala:t1`, true],
     [LEITURAS_DE_CANAL.podeEliminar, [CANAL], `mayDeleteChannel:${CANAL}`, true],
     [LEITURAS_DE_CANAL.podeModerar, [CANAL, "@ana:servidor"], `mayModerate:${CANAL}:@ana:servidor`, true],

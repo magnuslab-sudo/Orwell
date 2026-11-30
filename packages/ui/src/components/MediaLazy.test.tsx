@@ -38,6 +38,13 @@ function entrar(dentro = true): void {
     vigia.cb(vigia.alvos.map((target) => ({ target, isIntersecting: dentro }) as IntersectionObserverEntry), {} as IntersectionObserver)
   }
 }
+/** Like `entrar()`, but as a browser does it: a detached node never intersects. */
+function entrarSoLigados(): void {
+  for (const vigia of vigias) {
+    if (vigia.alvos.length === 0) continue
+    vigia.cb(vigia.alvos.map((target) => ({ target, isIntersecting: target.isConnected }) as IntersectionObserverEntry), {} as IntersectionObserver)
+  }
+}
 
 let reduzido = false
 beforeEach(() => {
@@ -196,6 +203,25 @@ describe("MediaLazy", () => {
     act(() => entrar())
     await waitFor(() => expect(screen.getByAltText("b.png").getAttribute("src")).toBeTruthy())
     expect(segundo.container.querySelector(".media-transicao")).toBeNull()
+  })
+
+  it("the observer follows the new node when the item turns em-falta, and bytes stored later draw", async () => {
+    const sha = novoSha()
+    let temOriginal = false
+    const { bridge, emitir } = ponte(() => (temOriginal ? new Uint8Array([3]) : null))
+    render(
+      <BridgeContext.Provider value={bridge}>
+        <MediaLazy item={{ ref: sha, name: "eira.png", mediaType: "image/png", w: 10, h: 10 }} onOpen={() => {}} />
+      </BridgeContext.Provider>,
+    )
+    act(() => entrar())
+    // No bytes yet: the root changes from the open button to the bare span.
+    expect(await screen.findByText(strings.media.noutroAparelho)).toBeTruthy()
+    // As a browser reports it: a node no longer in the document is not on screen.
+    act(() => entrarSoLigados())
+    temOriginal = true
+    await act(async () => emitir({ sha, estado: "guardado" }))
+    await waitFor(() => expect(screen.getByAltText("eira.png").getAttribute("src")).toBeTruthy())
   })
 })
 

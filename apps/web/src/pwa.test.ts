@@ -254,7 +254,7 @@ stated as a WHITELIST.
     it("o ouvinte do push tem três linhas, e são estas", () => {
       expect(ouvinte.split("\n").map((linha) => linha.trim())).toEqual([
         'const lingua = event.data ? event.data.text() : ""',
-        'const corpo = lingua === "pt" ? "Nova mensagem no Orwell" : "New message in Orwell"',
+        'const corpo = lingua === "pt" ? "Nova mensagem ou chamada privada" : "New private message or call"',
         'event.waitUntil(self.registration.showNotification("Orwell", { body: corpo, tag: "orwell-push" }))',
       ])
     })
@@ -268,8 +268,8 @@ stated as a WHITELIST.
     it("os dois textos do push são os das línguas", () => {
       const pt = /pushCorpo: "([^"]+)"/.exec(ler("packages/ui/src/linguas/pt.ts"))?.[1]
       const en = /pushCorpo: "([^"]+)"/.exec(ler("packages/ui/src/linguas/en.ts"))?.[1]
-      expect(pt).toBe("Nova mensagem no Orwell")
-      expect(en).toBe("New message in Orwell")
+      expect(pt).toBe("Nova mensagem ou chamada privada")
+      expect(en).toBe("New private message or call")
       expect(ouvinte).toContain(`"${pt}"`)
       expect(ouvinte).toContain(`"${en}"`)
     })
@@ -319,7 +319,7 @@ stated as a WHITELIST.
 
   it("e o aviso de versão nova continua a ir à rede, sem cópia pelo meio", () => {
     const vigia = ler("apps/web/src/version-watch.ts")
-    expect(vigia).toContain('fetch(import.meta.env.BASE_URL, { cache: "no-store" })')
+    expect(vigia).toMatch(/fetch\(import\.meta\.env\.BASE_URL, \{ cache: "no-store"[,\s}]/)
     expect(vigia).not.toMatch(/serviceWorker|caches/)
     expect(arranque).toContain("watchForNewVersion(")
   })

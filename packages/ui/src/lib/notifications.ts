@@ -225,6 +225,18 @@ export function markRead(list: AppNotification[], id: string): AppNotification[]
 }
 
 /**
+ * The account preference that carries the bell's read mark to sibling devices:
+ * the time of the newest entry read, in milliseconds.
+ */
+export const PREFERENCIA_SINO_LIDO = "sino.lido"
+
+/** Every entry up to `ate` read. The same list when nothing changes, so no save follows. */
+export function marcarLidasAte(list: AppNotification[], ate: number): AppNotification[] {
+  if (!list.some((entry) => !entry.read && entry.at <= ate)) return list
+  return list.map((entry) => (!entry.read && entry.at <= ate ? { ...entry, read: true } : entry))
+}
+
+/**
  * And the same event, told by the operating system.
  *
  * The rule for what deserves an alert is this, and it is only one: the system

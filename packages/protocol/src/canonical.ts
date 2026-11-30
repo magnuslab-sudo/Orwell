@@ -56,21 +56,43 @@ function serialize(value: unknown): string {
  * off.
  */
 const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+const CODIGOS = Uint8Array.from(B64URL, (letra) => letra.charCodeAt(0))
+const VALORES = (() => {
+  const valores = new Int16Array(128).fill(-1)
+  for (let i = 0; i < B64URL.length; i++) valores[B64URL.charCodeAt(i)] = i
+  valores["+".charCodeAt(0)] = 62
+  valores["/".charCodeAt(0)] = 63
+  return valores
+})()
+const LETRAS = new TextDecoder()
 
+/*
+  Both directions write into one typed array of the exact size (1.3.31). They
+  added one character at a time to a string, and pushed each byte into a plain
+  array of numbers: on a phone's catch-up that was 450 MB of garbage in 25 s
+  (allocation sampling), every vault write and every group export going through
+  here, and a phone browser keeps the peak of that memory.
+*/
 export function toBase64(bytes: Uint8Array): string {
-  let out = ""
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i] as number
-    const b = bytes[i + 1]
-    const c = bytes[i + 2]
-    out += B64URL[a >>> 2]
-    out += B64URL[((a & 0x03) << 4) | ((b ?? 0) >>> 4)]
-    if (b === undefined) break
-    out += B64URL[((b & 0x0f) << 2) | ((c ?? 0) >>> 6)]
-    if (c === undefined) break
-    out += B64URL[c & 0x3f]
+  const inteiros = Math.floor(bytes.length / 3)
+  const resto = bytes.length % 3
+  const saida = new Uint8Array(inteiros * 4 + (resto === 0 ? 0 : resto + 1))
+  let j = 0
+  for (let i = 0; i < inteiros * 3; i += 3) {
+    const n = ((bytes[i] as number) << 16) | ((bytes[i + 1] as number) << 8) | (bytes[i + 2] as number)
+    saida[j++] = CODIGOS[n >>> 18] as number
+    saida[j++] = CODIGOS[(n >>> 12) & 63] as number
+    saida[j++] = CODIGOS[(n >>> 6) & 63] as number
+    saida[j++] = CODIGOS[n & 63] as number
   }
-  return out
+  if (resto > 0) {
+    const a = bytes[inteiros * 3] as number
+    const b = resto === 2 ? (bytes[inteiros * 3 + 1] as number) : 0
+    saida[j++] = CODIGOS[a >>> 2] as number
+    saida[j++] = CODIGOS[((a & 3) << 4) | (b >>> 4)] as number
+    if (resto === 2) saida[j++] = CODIGOS[(b & 15) << 2] as number
+  }
+  return LETRAS.decode(saida)
 }
 
 /**
@@ -80,23 +102,25 @@ export function toBase64(bytes: Uint8Array): string {
  * so accepting both costs one substitution and removes an entire class of
  * interoperability failure: a value produced by some other library's `base64`
  * would otherwise fail to decode for no reason a caller could act on. Encoding
- * always emits base64url.
+ * always emits base64url. Reading stops at the first `=`.
  */
 export function fromBase64(text: string): Uint8Array {
-  const out: number[] = []
+  let fim = text.indexOf("=")
+  if (fim < 0) fim = text.length
+  const saida = new Uint8Array(Math.floor((fim * 6) / 8))
   let bits = 0
-  let value = 0
-  for (const char of text) {
-    if (char === "=") break
-    const normalized = char === "+" ? "-" : char === "/" ? "_" : char
-    const index = B64URL.indexOf(normalized)
-    if (index < 0) throw new Error(`invalid base64 character: ${char}`)
-    value = (value << 6) | index
+  let valor = 0
+  let j = 0
+  for (let i = 0; i < fim; i++) {
+    const codigo = text.charCodeAt(i)
+    const indice = codigo < 128 ? (VALORES[codigo] as number) : -1
+    if (indice < 0) throw new Error(`invalid base64 character: ${String.fromCodePoint(text.codePointAt(i) as number)}`)
+    valor = ((valor << 6) | indice) & 0xffffff
     bits += 6
     if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 0xff)
       bits -= 8
+      saida[j++] = (valor >>> bits) & 0xff
     }
   }
-  return new Uint8Array(out)
+  return saida
 }

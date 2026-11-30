@@ -6,11 +6,13 @@ import { useLingua } from "../../hooks/useLingua.js"
 import { usePrefs } from "../../hooks/usePrefs.js"
 import { definicoesDoPush } from "../../hooks/usePushFechada.js"
 import { temAnfitriaoDeAvisos } from "../../lib/notifications.js"
+import { canaisDirectosNaInterface } from "../../lib/tipoDoCanal.js"
 import { strings, traduzirErro } from "../../strings.js"
 
 /**
- * "Notifications when the app is closed" (Web Push), under "System
- * notifications". The toggle shows only with those on; the iOS note shows
+ * "Notifications when the app is closed: private messages and calls" (Web
+ * Push), under "System notifications". Only direct conversations wake the
+ * device (1.3.38); community channels never do. The toggle shows only with those on; the iOS note shows
  * without them, because Safari outside the Home Screen has no `Notification`.
  *
  * Shown only on the web, with a server that announces `web-push` and a browser
@@ -70,7 +72,7 @@ export function AvisosComAppFechada({
     void permissao
       .then((resultado) => {
         if (resultado !== "granted") throw new Error("the browser refused the notification subscription")
-        return push.ligar(definicoesDoPush(prefs, lingua))
+        return push.ligar(definicoesDoPush(prefs, lingua, canaisDirectosNaInterface()))
       })
       .then(() => setPreferencia({ pushFechada: true }))
       .catch((erro: unknown) => toast(traduzirErro(erro), "error"))
@@ -81,7 +83,7 @@ export function AvisosComAppFechada({
     <>
       <Interruptor ligado={prefs.pushFechada} disabled={aMudar} rotulo={strings.settings.pushFechada} onMudar={mudar} />
       <p className="field-note">{strings.settings.pushFechadaNota}</p>
-      <p className="field-note">{strings.settings.pushSalaNota}</p>
+      <p className="field-note">{strings.settings.pushPrivadasNota}</p>
     </>
   )
 }

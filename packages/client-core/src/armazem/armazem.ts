@@ -1,6 +1,6 @@
 import { fromBase64 } from "@enclave/protocol"
 import { Emitter } from "../emitter.js"
-import { cifrarBlob, decifrarBlob, type ClasseDoBlob } from "./blob.js"
+import { cifrarBlob, decifrarBlob, eFalhaTransitoria, type ClasseDoBlob } from "./blob.js"
 import type { RefDeMedia } from "./tipos.js"
 
 /**
@@ -32,8 +32,16 @@ export const TECTOS_DO_ARMAZEM = {
   originalPequeno: 200_000,
   /** A blob written less than this ago never leaves through the ceiling. */
   protegidoMs: 60_000,
+  /** Above this many bytes in the write queue, catch-up waits for the disk (A-108). */
+  pendentesMaxBytes: 8_000_000,
   /** The browser gives a quota to the whole origin (the vault lives there too): the effective ceiling sits this margin below it. */
   folgaDaQuota: 50_000_000,
+  /**
+   * A write the disk refused as full frees this much beyond the blob, in
+   * originals by last use, and tries once more (A-052). The vault shares the
+   * disk: the margin is room for its next write too.
+   */
+  libertarAoEncher: 10_000_000,
 } as const
 
 export interface ArmazemBackend {
@@ -116,8 +124,10 @@ export class ArmazemDeMedia {
 
   /** Null before opening and after locking: `tem` always says false. */
   #inventario: Map<string, Entrada> | null = null
-  /** The encrypted blobs that have not reached the disk yet. */
+  /** The encrypted blobs that have not reached the disk yet. Changed only through `#porPendente`/`#largarPendente`. */
   #pendentes = new Map<string, Uint8Array>()
+  /** The sum of `#pendentes`, kept as it changes: catch-up asks for it per event. */
+  #bytesPendentes = 0
   #fixados = new Map<string, number>()
   #emFalta = new Set<string>()
   #tecto: number = TECTOS_DO_ARMAZEM.omissao
@@ -176,12 +186,18 @@ export class ArmazemDeMedia {
     this.#geracao++
     this.#inventario = null
     this.#pendentes.clear()
+    this.#bytesPendentes = 0
     this.#fixados.clear()
     this.#emFalta.clear()
   }
 
   tem(sha: string): boolean {
     return this.#inventario?.has(sha) ?? false
+  }
+
+  /** The blob is in the write queue and not yet on disk. */
+  naFila(sha: string): boolean {
+    return this.#pendentes.has(sha)
   }
 
   /** Open: the inventory was read, and `tem` answers. */
@@ -290,7 +306,9 @@ export class ArmazemDeMedia {
     try {
       const bytes = decifrarBlob(blob, fromBase64(refAntiga.k), fromBase64(refAntiga.n), sha, refAntiga.c)
       novo = cifrarBlob(bytes, fromBase64(refNova.k), fromBase64(refNova.n), sha, refNova.c)
-    } catch {
+    } catch (erro) {
+      // No memory now says nothing about the blob: keep it, the caller tries again later.
+      if (eFalhaTransitoria(erro)) throw new Error("media blob could not be opened now", { cause: erro })
       this.#largarEstragado(sha, inventario, entrada, blob)
       throw new Error("media blob is damaged")
     }
@@ -312,7 +330,10 @@ export class ArmazemDeMedia {
    */
   decifrador: ((blob: Uint8Array, k: Uint8Array, n: Uint8Array, sha: string, classe: RefDeMedia["c"]) => Promise<Uint8Array>) | null = null
 
-  /** Decrypts the blob and touches its last use. Null if absent. Throws "media blob is damaged". */
+  /**
+   * Decrypts the blob and touches its last use. Null if absent. Throws "media blob is damaged"
+   * (the blob leaves the store), or "media blob could not be opened now" (the blob stays).
+   */
   async obter(sha: string, ref: RefDeMedia): Promise<Uint8Array | null> {
     const inventario = this.#inventario
     const entrada = inventario?.get(sha)
@@ -333,7 +354,9 @@ export class ArmazemDeMedia {
       bytes = this.decifrador
         ? await this.decifrador(blob, k, n, sha, ref.c).catch(() => decifrarBlob(blob, k, n, sha, ref.c))
         : decifrarBlob(blob, k, n, sha, ref.c)
-    } catch {
+    } catch (erro) {
+      // No memory now, or a copy that failed: the blob may be good. Keep it; the caller tries again later.
+      if (eFalhaTransitoria(erro)) throw new Error("media blob could not be opened now", { cause: erro })
       // A key or a nonce that is not even base64 is also a blob that does not open.
       this.#largarEstragado(sha, inventario, entrada, blob)
       throw new Error("media blob is damaged")
@@ -385,7 +408,7 @@ export class ArmazemDeMedia {
     if (this.#selado) return
     const saidos: string[] = []
     for (const sha of shas) {
-      this.#pendentes.delete(sha)
+      this.#largarPendente(sha)
       this.#emFalta.delete(sha)
       if (this.#inventario?.delete(sha)) saidos.push(sha)
     }
@@ -469,10 +492,36 @@ export class ArmazemDeMedia {
   #tirar(shas: readonly string[]): void {
     for (const sha of shas) {
       this.#inventario?.delete(sha)
-      this.#pendentes.delete(sha)
+      this.#largarPendente(sha)
       this.#emFalta.add(sha)
     }
     for (const sha of shas) this.#eventos.emit("media", { sha, estado: "saiu" })
+  }
+
+  /** The bytes of the encrypted blobs that wait in memory for the disk. */
+  bytesPendentes(): number {
+    return this.#bytesPendentes
+  }
+
+  #porPendente(sha: string, blob: Uint8Array): void {
+    this.#bytesPendentes += blob.length - (this.#pendentes.get(sha)?.length ?? 0)
+    this.#pendentes.set(sha, blob)
+  }
+
+  #largarPendente(sha: string): void {
+    const blob = this.#pendentes.get(sha)
+    if (blob === undefined) return
+    this.#bytesPendentes -= blob.length
+    this.#pendentes.delete(sha)
+  }
+
+  /**
+   * Above `pendentesMaxBytes` in the write queue, resolves when the queue
+   * drains; below it, at once (A-108). Catch-up waits for it, so image bytes
+   * go to the disk instead of piling up in memory.
+   */
+  async abaixoDoOrcamento(): Promise<void> {
+    if (this.bytesPendentes() > TECTOS_DO_ARMAZEM.pendentesMaxBytes) await this.drenar()
   }
 
   /** Resolves when the disk queue empties (tests, export, sign out). */
@@ -494,7 +543,7 @@ export class ArmazemDeMedia {
     const inventario = this.#inventario
     if (!inventario) return Promise.resolve()
     inventario.set(sha, entrada)
-    this.#pendentes.set(sha, blob)
+    this.#porPendente(sha, blob)
     this.#emFalta.delete(sha)
     const geracao = this.#geracao
     return this.#enfileirar(async () => {
@@ -503,16 +552,24 @@ export class ArmazemDeMedia {
         // Locked between the delete and the write (1.3.15): on the desktop the folder
         // underneath may already be the next account's. The rest of the task is dropped.
         if (geracao !== this.#geracao) return
-        await this.#backend.escrever(sha, blob, { bytes: entrada.bytes, classe: entrada.classe, ultimoUso: entrada.ultimoUso })
+        const meta = { bytes: entrada.bytes, classe: entrada.classe, ultimoUso: entrada.ultimoUso }
+        try {
+          await this.#backend.escrever(sha, blob, meta)
+        } catch (e) {
+          // A full disk (not the ceiling): originals leave by last use, and the write tries once more (A-052).
+          if (erroDoBackend(e) !== "media store is full" || !(await this.#libertarParaCaber(sha, blob.length))) throw e
+          if (geracao !== this.#geracao) return
+          await this.#backend.escrever(sha, blob, meta)
+        }
       } catch (e) {
-        if (this.#pendentes.get(sha) === blob) this.#pendentes.delete(sha)
+        if (this.#pendentes.get(sha) === blob) this.#largarPendente(sha)
         if (this.#inventario?.get(sha) !== entrada) return
         this.#inventario.delete(sha)
         this.#emFalta.add(sha)
         this.#eventos.emit("media", { sha, estado: "falhou", erro: erroDoBackend(e) })
         return
       }
-      if (this.#pendentes.get(sha) === blob) this.#pendentes.delete(sha)
+      if (this.#pendentes.get(sha) === blob) this.#largarPendente(sha)
       if (this.#inventario?.get(sha) !== entrada) return
       this.#eventos.emit("media", { sha, estado: "guardado" })
       this.#despejar()
@@ -540,6 +597,31 @@ export class ArmazemDeMedia {
     this.#enfileirar(async () => {
       this.#eventos.emit("media", { sha, estado: "falhou", erro })
     })
+  }
+
+  /**
+   * Inside a queue task, after the disk refused a write as full: removes
+   * originals by last use until `bytes` plus `libertarAoEncher` are free,
+   * skipping the pinned ones and `sha` itself. Unlike the ceiling, the recent
+   * ones may go too: the disk has no room. Says whether anything left.
+   */
+  async #libertarParaCaber(sha: string, bytes: number): Promise<boolean> {
+    const inventario = this.#inventario
+    if (!inventario || this.#selado) return false
+    const candidatos = [...inventario]
+      .filter(([outro, e]) => outro !== sha && e.classe === "original" && !this.#fixados.has(outro) && !this.#pendentes.has(outro))
+      .sort(([, a], [, b]) => a.ultimoUso - b.ultimoUso)
+    const saidos: string[] = []
+    let livres = 0
+    for (const [outro, entrada] of candidatos) {
+      if (livres >= bytes + TECTOS_DO_ARMAZEM.libertarAoEncher) break
+      livres += entrada.bytes
+      saidos.push(outro)
+    }
+    if (saidos.length === 0) return false
+    this.#tirar(saidos)
+    await this.#backend.apagar(saidos)
+    return true
   }
 
   /** If the originals exceed the ceiling, they leave by last use; pinned, recent and thumbnails stay. */

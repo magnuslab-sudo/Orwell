@@ -21,6 +21,7 @@ import type {
   StoredPeerProfile,
   FichaDoCanal,
   Ticket,
+  TicketLine,
 } from "@enclave/client-core"
 import type { AvisoDeSuspensao, CorpoDoBug, FriendTie, InviteTie, PinnedMessage, Power } from "@enclave/protocol"
 import type { MessageExtras } from "./types.js"
@@ -363,7 +364,8 @@ export interface HistoricoDosIrmaos {
   progressAt?: number
   /** Once per real failure of a page, for the diagnostic log. See `EventoDoHistorico.pageFailure` in the core. */
   pageFailure?: { reason: string; attempt: number; notReceived?: number }
-  razao?: "sem-irmao" | "irmao-calado" | "ilegiveis"
+  /** `sem-ligacao` (23/11/2026): a plan runs and this device has no connection; `aTrazer` is false and the bar stops. */
+  razao?: "sem-irmao" | "irmao-calado" | "ilegiveis" | "sem-ligacao"
   /** A stopped transfer: messages missing on this device, when known exactly (20/11/2026). See `EventoDoHistorico.faltam`. */
   faltam?: number
   /** THIS device is sending the history to a freshly paired one (16/11/2026). See `EnvioDoHistorico` in the core. */
@@ -431,6 +433,11 @@ export interface EstadoDosAtalhosGlobais {
 /** What the server needs to know to wake this device (see `push` in the bridge). */
 export interface DefinicoesDoPush {
   lingua: "pt" | "en"
+  /**
+   * The account's direct conversations, sorted: the only channels that may
+   * wake this device (1.3.38). Never a community channel.
+   */
+  privados: readonly string[]
   /** Muted targets as `lib/silenciados.ts` keeps them; the host sends only whole channels. */
   silenciados: readonly string[]
   /** Epoch ms: the pause end, `CALAR_PARA_SEMPRE` while Busy, 0 otherwise. */
@@ -797,8 +804,12 @@ export interface EnclaveBridge {
     estado: () => Promise<EstadoDoArmazem>
     /** Bytes; one of the `TECTOS_DO_ARMAZEM` options (0 = no ceiling). Lowering it evicts now. */
     definirTecto: (bytes: number) => Promise<void>
-    /** The "Fetch" gesture: to a sibling device, then to the members. Never throws. */
-    trazer: (id: IdDoAnexo | { a: string } | { sha: string }) => Promise<DesfechoDoTrazer>
+    /**
+     * The "Fetch" gesture: to a sibling device, then to the members. Never
+     * throws. `soIrmao`: only the sibling device (the quiet request when an
+     * image comes on screen; no member signals).
+     */
+    trazer: (id: IdDoAnexo | { a: string } | { sha: string }, opcoes?: { soIrmao?: boolean }) => Promise<DesfechoDoTrazer>
     /** "Free up space": removes from this device every original that is not on screen. Thumbnails stay. */
     libertar: () => Promise<void>
   }
@@ -918,7 +929,7 @@ export interface EnclaveBridge {
      * the other additions: an old `preload` does not have it, and then nothing
      * is checked.
      */
-    verificarLigacao?: (opcoes?: { silencioMinimoMs?: number }) => Promise<boolean>
+    verificarLigacao?: (opcoes?: { silencioMinimoMs?: number; prazoMs?: number }) => Promise<boolean>
     /**
      * The page came back to the foreground: connect, reconnect at once, check in
      * the background, or nothing. See `Session.retomar` (1.3.7). Optional:
@@ -933,6 +944,21 @@ export interface EnclaveBridge {
      * writes.
      */
     escreve?: () => boolean
+    /**
+     * The writer stopped only for a suspend (an iOS screen lock or app switch)
+     * and will try to resume (A-093). Waiting messages stay waiting, and the
+     * compose box stays open. Absent: every stop is for good.
+     */
+    suspensa?: () => boolean
+    /**
+     * Whole profiles this session sent since its last `connect()`, by reason:
+     * frames and ciphertext bytes (`Session.profileSendStats`). Synchronous, for
+     * the crash signal's mark. Absent (the desktop host): no profile counts.
+     */
+    profileSendStats?: () => {
+      since: number
+      byReason: Record<"joined" | "changed" | "newcomer" | "request" | "repair", { count: number; bytes: number }>
+    }
   }
   channels: {
     list: () => Promise<string[]>
@@ -1139,6 +1165,13 @@ export interface EnclaveBridge {
      * power to say it.
      */
     tickets?: (channel: string, room: string) => Ticket[]
+    /**
+     * The conversation of one ticket, read from the vault like the frame.
+     *
+     * Absent, the interface folds it over the lines it holds in memory, which
+     * miss the older tickets of a channel with more than one page.
+     */
+    ticketThread?: (channel: string, room: string, ticket: string) => TicketLine[]
     /** Open a ticket. Anyone in the channel can do this. Returns the identifier. */
     openTicket?: (channel: string, room: string, subject: string) => Promise<{ ok: boolean; id?: string }>
     /** Reply within a ticket. It is a message with a marker, nothing more. */
@@ -1375,8 +1408,11 @@ export interface EnclaveBridge {
      * The channel's stored history, oldest first, from the encrypted vault.
      * This device's copy is the only one: the server never held the plaintext,
      * and forward secrecy makes its ciphertext unreadable once consumed.
+     *
+     * `limit`: only the newest entries, so a start does not copy a whole
+     * channel to keep its last page (R2A-2). A host may ignore it.
      */
-    history: (channel: string) => Promise<StoredChatMessage[]>
+    history: (channel: string, limit?: number) => Promise<StoredChatMessage[]>
     /**
      * Every chat reaction the vault holds for the channel, in server order (B6, 1.3.25),
      * so the chips are folded over the vault and not only over memory. Absent on an

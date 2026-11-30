@@ -15,6 +15,7 @@ import { fraseDoCampo } from "./fraseDoCampo.js"
 import { lerIntencao } from "./outraEntrada.js"
 import { activeAccountId, rememberAccountName } from "../../lib/accountNames.js"
 import { EMPTY_SETUP_PROGRESS, firstIncomplete, markDone, type SetupStep } from "./setupSteps.js"
+import { reloadPage } from "../../lib/reloadPage.js"
 
 /** Sentinel for the one failure that must swap the whole screen. */
 const VAULT_EXISTS = "__vault_exists__"
@@ -418,7 +419,7 @@ export function Setup({
                 // The installed app opens the downloads page; the web has the new version one reload away.
                 const abrir = bridge.actualizacao?.abrir
                 if (abrir) void abrir().catch(() => {})
-                else window.location.reload()
+                else reloadPage("update-button")
               }}
             >
               {strings.entrada.actualizar}

@@ -7,6 +7,7 @@ import {
   type GroupSession,
 } from "@enclave/crypto"
 import { fromBase64, generateIdentity, parseServerName, toBase64, type Identity, type Payload } from "@enclave/protocol"
+import { createApplicationMessage, encodeMlsMessage } from "ts-mls"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Session } from "./session.js"
 import { Vault, type VaultBackend } from "./vault.js"
@@ -109,7 +110,7 @@ function texto(corpo: string): Payload {
 /** Normal responses to a handshake, plus the echo from the writer. */
 function respostaBase(frame: Sent): unknown[] | undefined {
   if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: [] }]
-  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
   if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost:8448" }]
   if (frame.t === "channel.send") {
     // The relay returns what was given to it, with the reference of who wrote it: without
@@ -329,6 +330,62 @@ describe("surdez: quem entra num canal que já tem história", () => {
 
     expect(session.deafChannels()).toContain(CANAL)
     expect(socket.sent.filter((frame) => frame.t === "channel.rejoin.request").length).toBeGreaterThan(0)
+  }, 120_000)
+})
+
+/**
+ * A frame that opens but whose payload this version does not know (Release 1, D-1).
+ *
+ * A newer client says something new: a type this one has no schema for, or a field
+ * past a bound. The frame decrypted, so the seat holds the epoch's keys: it is not
+ * deafness. It was counted as a failure, and five of them in a silent channel asked
+ * for a new seat, and the reseat takes the history through forward secrecy.
+ */
+describe("deafness: a frame that opens but is not understood", () => {
+  /** Encrypted by hand: `encryptPayload` refuses what the schema refuses, which is the point here. */
+  async function unknownFrame(group: GroupSession): Promise<{ group: GroupSession; ciphertext: string }> {
+    const bytes = new TextEncoder().encode(JSON.stringify({ t: "something.from.the.future", at: 1 }))
+    const result = await createApplicationMessage(group.state, bytes, group.suite)
+    return {
+      group: { ...group, state: result.newState },
+      ciphertext: toBase64(encodeMlsMessage({ version: "mls10", wireformat: "mls_private_message", privateMessage: result.privateMessage })),
+    }
+  }
+
+  it("five frames of an unknown type in a silent channel ask for no seat", async () => {
+    const { session, socket } = await bentoLigado()
+    const { grupo, welcome } = await canalComHistoria(keyPackagePublicado(socket), 0)
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (frame.t === "channel.backfill") return [{ t: "channel.backfill.page", channel: frame.channel, more: false, events: [] }]
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: welcome, receivedAtMinute: 0 })
+    await assentar(200)
+    expect(session.channels).toContain(CANAL)
+
+    let ana = grupo
+    const pushUnknown = async (seq: number): Promise<void> => {
+      const frame = await unknownFrame(ana)
+      ana = frame.group
+      socket.empurrar({ t: "channel.event", channel: CANAL, seq, kind: "application", ciphertext: frame.ciphertext, receivedAtMinute: 0 })
+    }
+    for (let i = 0; i < 5; i++) await pushUnknown(10 + i)
+    await assentar(200)
+    // Past the half minute deafness needs, and one more.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() + 31_000)
+    await pushUnknown(20)
+    await assentar(120)
+
+    expect(session.deafChannels()).not.toContain(CANAL)
+    expect(socket.sent.filter((frame) => frame.t === "channel.rejoin.request")).toHaveLength(0)
+    // And the seat still reads what it knows.
+    const known = await encryptPayload(ana, texto("still heard"))
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 21, kind: "application", ciphertext: toBase64(known.ciphertext), receivedAtMinute: 0 })
+    await assentar(120)
+    expect(session.history(CANAL).some((entry) => entry.payload.t === "message" && entry.payload.body === "still heard")).toBe(true)
   }, 120_000)
 })
 

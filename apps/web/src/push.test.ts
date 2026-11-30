@@ -1,4 +1,4 @@
-import { fromBase64, toBase64 } from "@enclave/protocol"
+import { fromBase64, PUSH_PRIVADOS_MAX, toBase64 } from "@enclave/protocol"
 import { describe, expect, it, vi } from "vitest"
 import {
   ETIQUETA_DO_PUSH,
@@ -118,16 +118,28 @@ describe("subscrever", () => {
   it("os dados para o servidor: endpoint, chaves em base64url, e a validade", async () => {
     const { amb } = ambiente()
     const sub = await subscreverNoBrowser(amb, CHAVE)
-    expect(dadosDaSubscricao(sub, { lingua: "en", silenciados: ["!a:b", "!a:b/sala"], calarAte: 5 })).toEqual({
+    expect(dadosDaSubscricao(sub, { lingua: "en", privados: ["!d:b"], silenciados: ["!a:b", "!a:b/sala"], calarAte: 5 })).toEqual({
       endpoint: "https://push.test/1",
       p256dh: toBase64(new Uint8Array(65).fill(4)),
       auth: toBase64(new Uint8Array(16).fill(1)),
       lingua: "en",
+      privados: ["!d:b"],
       // A room is inside the ciphertext: only whole channels go.
       silenciados: ["!a:b"],
       calarAte: 5,
       expiresAt: 1_900_000_000_000,
     })
+  })
+})
+
+describe("private conversations only (1.3.38)", () => {
+  it("the subscription carries the direct conversations it is given, up to the protocol cap", async () => {
+    const { amb } = ambiente()
+    const sub = await subscreverNoBrowser(amb, CHAVE)
+    const muitas = Array.from({ length: PUSH_PRIVADOS_MAX + 5 }, (_, i) => `!d${String(i).padStart(5, "0")}:b`)
+    const dados = dadosDaSubscricao(sub, { lingua: "pt", privados: muitas, silenciados: [], calarAte: 0 })
+    expect(dados.privados).toEqual(muitas.slice(0, PUSH_PRIVADOS_MAX))
+    expect(dadosDaSubscricao(sub, { lingua: "pt", privados: [], silenciados: [], calarAte: 0 }).privados).toEqual([])
   })
 })
 

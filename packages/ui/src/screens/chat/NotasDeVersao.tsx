@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef } from "react"
-import { NOVIDADES_HTML } from "../../novidades/novidades.gen.js"
 import { strings } from "../../strings.js"
 
 /**
@@ -26,6 +25,10 @@ import { strings } from "../../strings.js"
  *   the app's rules do not enter the page, and theme tokens (custom properties)
  *   cross over, so the accent the person chose gets in here.
  *
+ * The page is its own chunk, loaded when it opens (1.3.31): 93 KB of text that
+ * the main bundle carried for everyone, and a phone keeps the engine's copy of
+ * every script it runs.
+ *
  * `innerHTML` here is not the door that `RichText.tsx` closes: that text comes
  * from other people, this one comes from a repository file, escaped by the
  * generator and locked down by the `novidades.test.ts` test.
@@ -39,7 +42,16 @@ export function NotasDeVersao() {
     // `shadowRoot ??`: React's strict mode runs the effect twice, and a second
     // `attachShadow` on the same element breaks.
     const sombra = host.shadowRoot ?? host.attachShadow({ mode: "open" })
-    sombra.innerHTML = NOVIDADES_HTML
+    let vivo = true
+    void import("../../novidades/novidades.gen.js").then(
+      ({ NOVIDADES_HTML }) => {
+        if (vivo) sombra.innerHTML = NOVIDADES_HTML
+      },
+      () => {},
+    )
+    return () => {
+      vivo = false
+    }
   }, [])
 
   return <section ref={contentor} className="notas-de-versao" aria-label={strings.novidades.titulo} />

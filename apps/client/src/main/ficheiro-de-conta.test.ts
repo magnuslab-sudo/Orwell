@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { abrirFonteDoFicheiro, formaDoFicheiroNoDisco, gravarPorPartes } from "./ficheiro-de-conta.js"
+import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes } from "./ficheiro-de-conta.js"
 
 /**
  * The account file with the images on the desktop (Task 11b): it can be
@@ -74,5 +74,22 @@ describe("só um ficheiro normal se abre (correcção, ronda 1)", () => {
     const conta = join(p, "conta.enclave")
     writeFileSync(conta, "orwv2\n" + JSON.stringify({ format: "enclave-vault", formatVersion: 1, exportedAt: 0, vault: { protection: "passphrase", salt: "a", nonce: "b", ciphertext: "c" } }))
     expect(await formaDoFicheiroNoDisco(conta)).toBe("conta")
+  })
+})
+
+describe("account file dialog options", () => {
+  it("on macOS there is no filter: a file saved with another extension can be chosen", () => {
+    const opcoes = accountFileDialogOptions("darwin")
+    expect(opcoes.properties).toEqual(["openFile"])
+    expect(opcoes.filters).toBeUndefined()
+  })
+
+  it.each(["win32", "linux"] as const)("on %s the Orwell filter stays, with every file one step away", (platform) => {
+    const opcoes = accountFileDialogOptions(platform)
+    expect(opcoes.properties).toEqual(["openFile"])
+    expect(opcoes.filters).toEqual([
+      { name: "Orwell", extensions: ["enclave"] },
+      { name: "*", extensions: ["*"] },
+    ])
   })
 })

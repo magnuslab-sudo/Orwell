@@ -21,10 +21,12 @@ vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
 
 const EU = "@eu:casa.pt"
 const ANA = "@ana:casa.pt"
+const BRUNO = "@bruno:casa.pt"
 const LAGAR = "!lagar:casa.pt"
 const MIN = 60_000
 
 let onCallParticipants: ((event: { participants: unknown[] }) => void) | null = null
+let onCallActivity: ((event: { channel: string; from: string; joined: boolean; room: string }) => void) | null = null
 let entradas: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
@@ -44,6 +46,7 @@ function silenciado(micMuted: boolean): void {
 
 function ponte(): EnclaveBridge {
   onCallParticipants = null
+  onCallActivity = null
   return {
     vault: {
       status: async () => ({ exists: true, supportsOsProtection: true }),
@@ -71,7 +74,7 @@ function ponte(): EnclaveBridge {
       send: async () => ({ ok: true }),
       typing: async () => ({ ok: true }),
       buzz: async () => ({ ok: true }),
-      members: async () => [EU, ANA],
+      members: async () => [EU, ANA, BRUNO],
       history: async () => [],
       forget: async () => ({ ok: true }),
       safetyNumber: async () => null,
@@ -113,7 +116,10 @@ function ponte(): EnclaveBridge {
       presence: () => () => {},
       typing: () => () => {},
       buzz: () => () => {},
-      callActivity: () => () => {},
+      callActivity: (handler: never) => {
+        onCallActivity = handler as never
+        return () => {}
+      },
     },
     call: {
       on: (nome: string, handler: (event: never) => void) => {
@@ -211,5 +217,43 @@ describe("a sala AFK na aplicação", () => {
     const painel = document.querySelector<HTMLElement>(".call-barra")
     expect(painel).not.toBeNull()
     expect(painel?.querySelector(`[aria-label="${strings.call.micAria(false)}"]`)).toBeNull()
+  })
+
+  /*
+    The AFK room is not a call (25/11/2026). The founder saw "7, 13 are in a call /
+    Join" at the top of a channel where those two only sat in the AFK room. Idle
+    people stay under the AFK room in the sidebar; no banner calls them a call.
+  */
+  async function naVoz(from: string, room: string): Promise<void> {
+    await act(async () => {
+      onCallActivity?.({ channel: LAGAR, room, from, joined: true })
+      await Promise.resolve()
+    })
+  }
+
+  it("with everyone in voice in the AFK room, there is no in-a-call banner", async () => {
+    silenciado(false)
+    await noCanal()
+    await naVoz(ANA, "afk")
+    await naVoz(BRUNO, "afk")
+    expect(document.querySelector(".call-invite")).toBeNull()
+    // Still visible under the AFK room in the sidebar.
+    const linha = [...document.querySelectorAll<HTMLElement>(".room-row")].find((row) => /Dormir/.test(row.textContent ?? ""))
+    expect(linha).toBeTruthy()
+  })
+
+  /*
+    Voice rooms are voice only, text rooms are text only (26/11/2026): a channel
+    has no in-a-call banner at all, even with someone in a real voice room. The
+    way in is the voice room in the sidebar.
+  */
+  it("with someone in a real voice room, a channel still shows no in-a-call banner", async () => {
+    silenciado(false)
+    await noCanal()
+    await naVoz(ANA, "afk")
+    await naVoz(BRUNO, "voz")
+    expect(document.querySelector(".call-invite")).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.chat.joinCall })).toBeNull()
+    expect(salasPedidas()).toEqual([])
   })
 })

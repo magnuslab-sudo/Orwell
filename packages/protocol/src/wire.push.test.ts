@@ -3,6 +3,7 @@ import {
   CALAR_PARA_SEMPRE,
   CAPACIDADE_WEB_PUSH,
   ClientFrame,
+  PUSH_PRIVADOS_MAX,
   PUSH_SILENCIADOS_MAX,
   RAZOES_DE_RECUSA_DO_PUSH,
   ServerFrame,
@@ -70,6 +71,13 @@ describe("push.* no fio", () => {
     expect(ClientFrame.safeParse({ ...subscricao, silenciados: muitos }).success).toBe(false)
     expect(ClientFrame.safeParse({ ...subscricao, calarAte: -1 }).success).toBe(false)
     expect(ClientFrame.safeParse({ ...subscricao, calarAte: CALAR_PARA_SEMPRE }).success).toBe(true)
+  })
+
+  it("privados (1.3.38) is optional, capped, and kept as sent", () => {
+    expect(ClientFrame.parse({ ...subscricao, privados: ["!d:casa.pt"] })).toMatchObject({ privados: ["!d:casa.pt"] })
+    expect((ClientFrame.parse(subscricao) as { privados?: string[] }).privados).toBeUndefined()
+    const muitos = Array.from({ length: PUSH_PRIVADOS_MAX + 1 }, (_, i) => `!d${i}:casa.pt`)
+    expect(ClientFrame.safeParse({ ...subscricao, privados: muitos }).success).toBe(false)
   })
 
   it("as tramas de antes continuam a passar", () => {

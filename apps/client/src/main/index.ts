@@ -103,7 +103,7 @@ import { enderecoParaAbrirFora } from "./links-externos.js"
 import { ligarOverlayDeJogo } from "./overlay-janela.js"
 import { ligarSfu, type RegistarPedido } from "./sfu.js"
 import { DesktopVaultBackend, escreverInteiro } from "./vault-backend.js"
-import { abrirFonteDoFicheiro, formaDoFicheiroNoDisco, gravarPorPartes } from "./ficheiro-de-conta.js"
+import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes } from "./ficheiro-de-conta.js"
 import { ArmazemDaContaActiva } from "./armazem-backend.js"
 import { miniaturistaDaSecretaria } from "./miniaturista.js"
 import { CANAIS_DA_MINIATURA, PedidosDeMiniatura } from "./miniaturas-pela-janela.js"
@@ -1304,13 +1304,7 @@ function registerIpc(window: BrowserWindow): void {
   let ficheiroDeContaEscolhido: string | null = null
   tratar("vault:escolher-ficheiro", async () => {
     const janela = janelaPrincipal && !janelaPrincipal.isDestroyed() ? janelaPrincipal : null
-    const opcoesDoDialogo: Electron.OpenDialogOptions = {
-      properties: ["openFile"],
-      filters: [
-        { name: "Orwell", extensions: ["enclave"] },
-        { name: "*", extensions: ["*"] },
-      ],
-    }
+    const opcoesDoDialogo = accountFileDialogOptions(process.platform)
     const escolha = janela ? await dialog.showOpenDialog(janela, opcoesDoDialogo) : await dialog.showOpenDialog(opcoesDoDialogo)
     const caminho = escolha.filePaths[0]
     if (escolha.canceled || !caminho) return null
@@ -1506,7 +1500,9 @@ function registerIpc(window: BrowserWindow): void {
   })
   tratar("media:tecto", (_event, bytes: unknown) => session.definirTectoDoArmazem(Number(bytes)))
   tratar("media:libertar", () => session.libertarArmazem())
-  tratar("media:trazer", (_event, id: unknown) => session.trazerMedia(mediaATrazer(id)))
+  tratar("media:trazer", (_event, id: unknown, opcoes: unknown) =>
+    session.trazerMedia(mediaATrazer(id), { soIrmao: typeof opcoes === "object" && opcoes !== null && (opcoes as { soIrmao?: unknown }).soIrmao === true }),
+  )
 
   // The account state that travels between devices (phase 5). Plain copies: the
   // core returns read-only maps, and the IPC clones whatever it is given.
@@ -1692,7 +1688,9 @@ function registerIpc(window: BrowserWindow): void {
 
   // Plaintext history crosses to the renderer the same way live messages do:
   // decrypted in the main process, never as ciphertext.
-  tratar("channel:history", (_event, channel: string) => session.history(channel))
+  tratar("channel:history", (_event, channel: string, limit?: unknown) =>
+    session.history(channel, typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined),
+  )
   // The conversation older than the vault, from the media store, by the same path (17/11/2026).
   tratar("channel:conversa-arquivada", (_event, channel: string, cursor?: number | null) => session.conversaArquivada(channel, cursor))
   tratar("channel:tem-conversa-arquivada", (_event, channel: string) => session.temConversaArquivada(channel))
@@ -2002,6 +2000,9 @@ function registerIpc(window: BrowserWindow): void {
     await session.send(channel, payload)
     return { ok: true }
   })
+
+  // The presence beat by the live-only signal. The session takes only a `voice.join` (catch-up chatter, 25/11/2026).
+  tratar("voice:sinal-efemero", async (_event, channel: string, payload: Payload) => session.sinalizarVoz(channel, payload))
 
   tratar("voice:key", async (_event, channel: string, address: string, folha?: unknown) => {
     // `folha` comes from the renderer, which is untrusted: only an integer passes.

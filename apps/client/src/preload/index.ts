@@ -159,8 +159,8 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     estado: () => ipcRenderer.invoke("media:estado"),
     definirTecto: (bytes: number) => ipcRenderer.invoke("media:tecto", bytes),
     libertar: () => ipcRenderer.invoke("media:libertar"),
-    // A plain copy, with only the keys of one of the three shapes.
-    trazer: (id: { sha?: string; a?: string; channel?: string; alvo?: string; indice?: number }) =>
+    // A plain copy, with only the keys of one of the three shapes. `soIrmao` goes only when set.
+    trazer: (id: { sha?: string; a?: string; channel?: string; alvo?: string; indice?: number }, opcoes?: { soIrmao?: boolean }) =>
       ipcRenderer.invoke(
         "media:trazer",
         typeof id.sha === "string"
@@ -168,6 +168,7 @@ contextBridge.exposeInMainWorld("enclaveHost", {
           : typeof id.a === "string"
             ? { a: id.a }
             : { channel: id.channel, alvo: id.alvo, indice: id.indice },
+        ...(opcoes?.soIrmao === true ? [{ soIrmao: true }] : []),
       ),
   },
   /** The bytes of an attachment, on demand (S5). See `anexo` in `EnclaveBridge`. */
@@ -358,6 +359,8 @@ contextBridge.exposeInMainWorld("enclaveHost", {
 
     // The full tickets.
     tickets: (channel: string, room: string) => ler(LEITURAS_DE_CANAL.tickets, channel, room),
+    ticketThread: (channel: string, room: string, ticket: string) =>
+      ler(LEITURAS_DE_CANAL.conversaDoTicket, channel, room, ticket),
     mayDecideTicket: (channel: string, room: string, ticket: string) =>
       ler(LEITURAS_DE_CANAL.podeDecidirTicket, channel, room, ticket),
     openTicket: (channel: string, room: string, subject: string) =>
@@ -405,7 +408,7 @@ this channel.
     buzz: (channel: string) => ipcRenderer.invoke("channel:buzz", channel),
     members: (channel: string) => ipcRenderer.invoke("channel:members", channel),
     afastados: (channel: string) => ipcRenderer.invoke("channel:afastados", channel),
-    history: (channel: string) => ipcRenderer.invoke("channel:history", channel),
+    history: (channel: string, limit?: number) => ipcRenderer.invoke("channel:history", channel, limit),
     reaccoesGuardadas: (channel: string) => ipcRenderer.invoke("channel:reaccoes-guardadas", channel),
     conversaArquivada: (channel: string, cursor?: number | null) => ipcRenderer.invoke("channel:conversa-arquivada", channel, cursor),
     temConversaArquivada: (channel: string) => ipcRenderer.invoke("channel:tem-conversa-arquivada", channel),
@@ -486,6 +489,7 @@ this channel.
   },
   voice: {
     signal: (channel: string, payload: unknown) => ipcRenderer.invoke("voice:signal", channel, payload),
+    sinalEfemero: (channel: string, payload: unknown) => ipcRenderer.invoke("voice:sinal-efemero", channel, payload),
     key: (channel: string, address: string, folha?: number) => ipcRenderer.invoke("voice:key", channel, address, folha),
     reservarContador: (channel: string, keyId: number) =>
       ipcRenderer.invoke("voice:reservarContador", channel, keyId),

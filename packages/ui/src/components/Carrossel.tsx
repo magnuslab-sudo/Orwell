@@ -116,7 +116,7 @@ export function Carrossel({
         className="carrossel-palco"
         onPointerDown={(event) => {
           // A finger on video controls is moving through time, not moving photos.
-          if (event.target instanceof Element && event.target.closest("video")) {
+          if (event.target instanceof Element && event.target.closest("video, .leitor-de-video")) {
             pousou.current = null
             return
           }

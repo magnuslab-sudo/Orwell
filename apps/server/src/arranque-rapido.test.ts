@@ -100,13 +100,7 @@ describe("os índices parciais de events", () => {
       ),
     ).toBe(false)
     // The one every login runs (pendingWelcomes).
-    const welcomes = plano(
-      db,
-      `SELECT channel, seq, kind, ciphertext, recipient, received_minute FROM events
-        WHERE recipient = ? AND kind = 'welcome' ORDER BY channel ASC, seq DESC LIMIT ?`,
-      "@ana:x",
-      10,
-    )
+    const welcomes = plano(db, Store.SQL_DOS_WELCOMES_PENDENTES, "@ana:x", "[]", 10)
     expect(varreTudo(welcomes)).toBe(false)
     expect(welcomes.join(" ")).toContain("events_welcomes")
     // The prune, read from the store itself so the test follows the real query.

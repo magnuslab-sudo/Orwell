@@ -191,6 +191,34 @@ describe("os perfis das outras pessoas entre aparelhos", () => {
     })
   })
 
+  it("same-version light copy keeps the stored portrait (A-077)", () => {
+    const leve = { evicted: true, name: "avatar", mediaType: "image/*" }
+    // Bruno v5 with the portrait in the store, then a sibling tells v6: the new name, the v5 portrait, partial.
+    const c = newVaultContents()
+    upsertDirectory(c, BRUNO, { t: "profile", displayName: "Bruno", updatedAt: 5, avatar: { ref: "shaA" } }, 5)
+    fundirPerfisDeOutros(c, ANA, { [BRUNO]: { displayName: "Bruno Novo", statusText: "novo", updatedAt: 6 } })
+    expect(c.directory[BRUNO]?.parcial).toBe(true)
+    // A `pp` relay of v6 is always light: it brings the fields, not the portrait.
+    upsertDirectory(c, BRUNO, { t: "profile", displayName: "Bruno Novo", statusText: "novo", bio: "b6", updatedAt: 6, avatar: leve }, 6)
+    expect(c.directory[BRUNO]?.payload["avatar"]).toEqual({ ref: "shaA" })
+    expect(c.directory[BRUNO]?.payload["bio"]).toBe("b6")
+    // Still partial: the v6 portrait has not come, so it is still asked for.
+    expect(c.directory[BRUNO]?.parcial).toBe(true)
+
+    // A full entry of the same version keeps its portrait too, and stays full.
+    const d = newVaultContents()
+    upsertDirectory(d, BRUNO, { t: "profile", displayName: "Bruno", updatedAt: 5, avatar: { inline: "data:x" } }, 5)
+    upsertDirectory(d, BRUNO, { t: "profile", displayName: "Bruno", updatedAt: 5, avatar: leve }, 5)
+    expect(d.directory[BRUNO]?.payload["avatar"]).toEqual({ inline: "data:x" })
+    expect(d.directory[BRUNO]?.parcial).toBeUndefined()
+
+    // A newer light version, or the same version with no portrait at all, still replaces it.
+    upsertDirectory(d, BRUNO, { t: "profile", displayName: "Bruno", updatedAt: 7, avatar: leve }, 7)
+    expect(d.directory[BRUNO]?.payload["avatar"]).toEqual(leve)
+    upsertDirectory(d, BRUNO, { t: "profile", displayName: "Bruno", updatedAt: 7 }, 7)
+    expect(d.directory[BRUNO]?.payload["avatar"]).toBeUndefined()
+  })
+
   it("aos irmãos vão os de versão dita pela pessoa, os mais recentes primeiro, sem retrato nem o nosso", () => {
     const c = newVaultContents()
     upsertDirectory(c, BRUNO, { t: "profile", displayName: "Bruno", updatedAt: 5, avatar: { inline: "data:x" } }, 5)

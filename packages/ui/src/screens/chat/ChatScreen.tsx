@@ -98,8 +98,6 @@ export function ChatScreen({
   address,
   messages,
   pins = [],
-  callPopup = false,
-  onCallPopup,
   vistaDaChamada,
   tituloDaChamada,
   soPalco = false,
@@ -130,6 +128,7 @@ export function ChatScreen({
   canCreateChannel = true,
   onConvidar,
   hasStoredHistory,
+  aLerOCofre = false,
   canLoadOlder,
   inicioDoAparelho,
   onLoadOlder,
@@ -137,7 +136,6 @@ export function ChatScreen({
   iconFor,
   oficial = false,
   notasDeVersao = false,
-  salaDaChamada = null,
   roleFor,
   apelidoDe,
   menuDaPessoaNaChamada,
@@ -250,9 +248,6 @@ export function ChatScreen({
    * behaves exactly as it did before this existed.
    */
   pins?: PinnedMessage[]
-  /** The call is floating as a popup; the inline panel steps aside. */
-  callPopup?: boolean | undefined
-  onCallPopup?: (() => void) | undefined
   /**
    * How the call on this channel shows here, decided by the shell.
    *
@@ -265,9 +260,9 @@ export function ChatScreen({
   vistaDaChamada?: "sala" | "faixa" | null | undefined
   /** The name of the call room for its header. */
   tituloDaChamada?: string | undefined
-  /** "Stage only": the shell hides the rail and bars. */
+  /** "Show only the stage", passed to the call panel. The shell holds it. */
   soPalco?: boolean | undefined
-  onSoPalco?: (() => void) | undefined
+  onSoPalco?: ((on: boolean) => void) | undefined
   /** The microphone and speaker, passed to the call panel. The App holds them,
    *  and the sidebar card reads the same ones. */
   micMuted?: boolean | undefined
@@ -317,6 +312,8 @@ export function ChatScreen({
    */
   onConvidar: (modo?: "endereco" | "link") => void
   hasStoredHistory: boolean
+  /** The stored history of this conversation is still being read at start (R2A-2). */
+  aLerOCofre?: boolean | undefined
   canLoadOlder: boolean
   /** "Load older" reached the start of what this device holds. See `Timeline`. */
   inicioDoAparelho?: boolean
@@ -341,15 +338,6 @@ export function ChatScreen({
    */
   notasDeVersao?: boolean
   /** The bug report room for this channel, if it exists. See `ApresentacaoOficial`. */
-  /**
-   * The voice ROOM where this channel's call is happening, or `null`.
-   *
-   * The "in call" banner came in without a tag, that is in the channel and
-   * not in the room, and whoever tapped ended up in a parallel empty call
-   * while the others talked in the voice room. In a direct conversation it is `""`,
-   * which is right: there are no rooms, and the call is of the channel itself.
-   */
-  salaDaChamada?: string | null | undefined
   /** The role of each person in this channel. See `MemberPanel`. */
   /** Someone's role, color and group, all from the same place. See `MemberPanel`. */
   roleFor?: ((address: string) => CargoDoMembro | null) | undefined
@@ -788,16 +776,17 @@ export function ChatScreen({
 
   /**
    * The call for this channel, and how it displays. See `vistaDaChamada`.
-   *
-   * In the voice room, "Room conversation" opens its conversation below the
-   * call: the call becomes a band, and the header and composer bar return.
-   * It is per open room, and closes when switching rooms.
    */
-  const [conversaNaChamada, setConversaNaChamada] = useState(false)
-  useEffect(() => setConversaNaChamada(false), [active, activeRoom])
   const vista = vistaDaChamada === undefined ? "faixa" : vistaDaChamada
-  const chamadaAqui = callChannel === active && active !== null && !callPopup && vista !== null
-  const naSala = chamadaAqui && vista === "sala" && !conversaNaChamada
+  const chamadaAqui = callChannel === active && active !== null && vista !== null
+  const naSala = chamadaAqui && vista === "sala"
+  /**
+   * Voice rooms are voice only, text rooms are text only (26/11/2026). A voice
+   * room never shows its conversation or the text box: in the call the call
+   * fills the area, and out of it there is one line and the way in. A direct
+   * conversation has no rooms and keeps both, its text and its call.
+   */
+  const salaDeVozAberta = salaNoTopo?.kind === "voice"
   /*
     A message has a menu when it has at least one entry for it: text to copy,
     pin, or edit and delete what is ours. The same three questions the menu
@@ -1095,8 +1084,10 @@ export function ChatScreen({
       </header>
 
       {/* Somebody else is already talking. Offer the door rather than
-          making the user guess that a call is happening. */}
-      {active && callChannel !== active && (ringing.get(active)?.size ?? 0) > 0 && (
+          making the user guess that a call is happening. Only in a direct
+          conversation: in a channel the call lives in a voice room, and a text
+          room offers no voice (26/11/2026). The voice room has its own door. */}
+      {active && ehDirecta && callChannel !== active && (ringing.get(active)?.size ?? 0) > 0 && (
         <div className="call-invite">
           {/* The same voices from the sidebar, for the band and the channel line to
               say the same thing with the same design. Silent for the screen
@@ -1110,11 +1101,9 @@ export function ChatScreen({
             variant="primary"
             onClick={() => {
               setCallChannel(active)
-              // In the room where the call is, not in the channel: they are different
-              // things, and entering the wrong one is entering alone.
-              const sala = salaDaChamada ?? ""
-              setCallRoom?.(sala)
-              void bridge.call.join(active, { room: sala }).catch((error: Error) => {
+              // A direct conversation has no rooms: the call is the channel's own.
+              setCallRoom?.("")
+              void bridge.call.join(active, { room: "" }).catch((error: Error) => {
                 setCallChannel(null)
                 toast(traduzirErro(error), "error")
               })
@@ -1147,12 +1136,8 @@ export function ChatScreen({
           cameraOff={cameraOff}
           onToggleCamera={onToggleCamera}
           onLeave={() => void bridge.call.leave()}
-          onPopOut={onCallPopup}
           modo={naSala ? "sala" : "faixa"}
           {...(tituloDaChamada ? { titulo: tituloDaChamada } : {})}
-          {...(vista === "sala"
-            ? { conversaAberta: conversaNaChamada, onConversa: () => setConversaNaChamada((aberta) => !aberta) }
-            : {})}
           {...(onSoPalco ? { soPalco, onSoPalco } : {})}
           /* The two facts that the core only told the log. See `App`. */
           caminho={caminhoDeMedia}
@@ -1200,6 +1185,28 @@ export function ChatScreen({
         <div className="sala-afk-vazia" role="status">
           {strings.salaAfk.semVozNemTexto}
         </div>
+      ) : active && salaDeVozAberta ? (
+        /* A voice room has no text. In the call, the call is the whole area;
+           out of it, one line and the way in. */
+        naSala ? null : (
+          <div className="sala-de-voz-vazia" role="status">
+            <span>{strings.chat.voiceRoomNoText}</span>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCallChannel(active)
+                setCallRoom?.(activeRoom)
+                void bridge.call.join(active, { room: activeRoom }).catch((error: Error) => {
+                  setCallChannel(null)
+                  setCallRoom?.("")
+                  toast(traduzirErro(error), "error")
+                })
+              }}
+            >
+              {strings.chat.voiceRoomJoin}
+            </Button>
+          </div>
+        )
       ) : active ? (
         <>
           {/* `podeMenuAlheio`: pinning almost always means pinning someone ELSE's
@@ -1245,6 +1252,7 @@ export function ChatScreen({
             apelidoDe={apelidoDe}
             directory={directory}
             hasStoredHistory={hasStoredHistory}
+            aLerOCofre={aLerOCofre}
             canLoadOlder={canLoadOlder}
             inicioDoAparelho={inicioDoAparelho}
             onLoadOlder={onLoadOlder}
@@ -1676,6 +1684,7 @@ export function ChatScreen({
           alvo={{ canal: active, pessoa: aDenunciar.sender, mensagem: { id: aDenunciar.id } }}
           nomeDoAlvo={nameFor(aDenunciar.sender)}
           nomeDe={nameFor}
+          perfilDe={(quem) => directory.get(quem)}
           nomeDoCanal={labelFor(active)}
           nomeDaSala={nomeDaSala}
           onClose={() => setADenunciar(null)}

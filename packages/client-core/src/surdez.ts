@@ -127,6 +127,8 @@ interface CanalSurdo {
   ultimo: number | null
   /** This attempt was already put off once (`adiar`). */
   adiado: boolean
+  /** Somebody else heard the last request (`ouvido`), and it is still unanswered. */
+  ouvido: boolean
 }
 
 /**
@@ -175,7 +177,7 @@ export class PedidosDeLugar {
    */
   comecar(canal: string): void {
     if (this.#canais.has(canal)) return
-    this.#canais.set(canal, { tentativa: 0, proxima: this.#porta.agora(), ultimo: null, adiado: false })
+    this.#canais.set(canal, { tentativa: 0, proxima: this.#porta.agora(), ultimo: null, adiado: false, ouvido: false })
     this.#rever()
   }
 
@@ -202,18 +204,35 @@ export class PedidosDeLugar {
    *
    * `so` (1.3.26): only these channels. A member came online, and only the
    * channels where that member sits have someone new to answer.
+   *
+   * `manterDegrau` (30/11/2026, A-076): when somebody else heard the last request
+   * (`ouvido`) and did not answer it, the floor is the wait of the current step, not
+   * the first. A member coming online is not new keys: with one presence a minute, a
+   * channel at the 30 min step asked every 30 s, and the back-off never held (1,441
+   * requests a day for one deaf channel instead of 52). A request that nobody heard
+   * (a direct whose peer was offline) still asks soon when the peer comes online.
    */
-  adiantar(so?: Iterable<string>): void {
+  adiantar(so?: Iterable<string>, { manterDegrau = false }: { manterDegrau?: boolean } = {}): void {
     const agora = this.#porta.agora()
-    const minimo = this.#regras.atrasos[0] ?? 0
+    const atrasos = this.#regras.atrasos
     const escolhidos = so === undefined ? null : new Set(so)
     for (const [nome, canal] of this.#canais) {
       if (escolhidos !== null && !escolhidos.has(nome)) continue
+      const minimo = (manterDegrau && canal.ouvido ? atrasos[Math.min(Math.max(canal.tentativa - 1, 0), atrasos.length - 1)] : atrasos[0]) ?? 0
       const cedo = agora + this.#variar(this.#regras.adiantamentoMs)
       const depoisDoUltimo = canal.ultimo === null ? cedo : canal.ultimo + minimo
       canal.proxima = Math.min(canal.proxima, Math.max(cedo, depoisDoUltimo))
     }
     this.#rever()
+  }
+
+  /**
+   * The server's receipt for the last request of `canal`: whether a connection other
+   * than this device's own heard it. See `adiantar`.
+   */
+  ouvido(canal: string, porOutros: boolean): void {
+    const dados = this.#canais.get(canal)
+    if (dados) dados.ouvido = porOutros
   }
 
   #variar(ms: number): number {

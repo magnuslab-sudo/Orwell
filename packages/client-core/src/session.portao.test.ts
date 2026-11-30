@@ -1,8 +1,12 @@
 import { addMembers, createChannel, decodeKeyPackage, encryptPayload, generateKeyPackages } from "@enclave/crypto"
-import { fromBase64, generateIdentity, parseServerName, toBase64, type Payload } from "@enclave/protocol"
+import { CAPACIDADE_FIM_DO_RESYNC, fromBase64, generateIdentity, parseServerName, toBase64, type Payload } from "@enclave/protocol"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { Session } from "./session.js"
 import { Vault, type VaultBackend } from "./vault.js"
+import { randomBytes } from "node:crypto"
+import { TECTOS_DO_ARMAZEM } from "./armazem/armazem.js"
+import { ArmazemEmMemoria } from "./armazem/emMemoria.js"
+import type { RefDeMedia } from "./armazem/tipos.js"
 
 /**
  * **The application gate: live frames wait their turn on the channel.**
@@ -136,7 +140,7 @@ function texto(corpo: string): Payload {
 
 function respostaBase(frame: Sent): unknown[] | undefined {
   if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: [], retentionDays: 30 }]
-  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+  if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
   if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost:8448" }]
   if (frame.t === "channel.send") {
     return [
@@ -267,6 +271,39 @@ async function canalDeOutrem(
   }
 
   return { welcome: toBase64(convite.welcome), mensagens }
+}
+
+/**
+ * A channel from someone else, by NAME: `antes` messages in Bento's epoch, one
+ * commit, then `depois` messages in the epoch after it, numbered from 1 in that
+ * order. For the drain that must block on a write in the middle (catch-up-fast).
+ */
+async function canalDeOutremComCommit(
+  canal: string,
+  antes: number,
+  depois: number,
+  qualPacote: number,
+): Promise<{ welcome: string; eventos: { seq: number; kind: "application" | "handshake"; ciphertext: string; corpo: string }[] }> {
+  const dono = generateIdentity(CASA)
+  let grupo = await createChannel(dono, canal)
+  const pacote = keyPackagesPublicados(FakeSocket.last as FakeSocket)[qualPacote]
+  if (!pacote) throw new Error(`falta o key package ${qualPacote} do Bento`)
+  const convite = await addMembers(grupo, [decodeKeyPackage(pacote)])
+  grupo = convite.session
+  const eventos: { seq: number; kind: "application" | "handshake"; ciphertext: string; corpo: string }[] = []
+  const dizer = async (corpo: string): Promise<void> => {
+    const dito = await encryptPayload(grupo, texto(corpo))
+    grupo = dito.session
+    eventos.push({ seq: eventos.length + 1, kind: "application", ciphertext: toBase64(dito.ciphertext), corpo })
+  }
+  for (let i = 0; i < antes; i++) await dizer(`${canal} dito ${i}`)
+  const figurante = (await generateKeyPackages(generateIdentity(CASA), 1))[0]
+  if (!figurante) throw new Error("sem pacote para o figurante")
+  const commit = await addMembers(grupo, [figurante.publicPackage])
+  grupo = commit.session
+  eventos.push({ seq: eventos.length + 1, kind: "handshake", ciphertext: toBase64(commit.commit), corpo: "" })
+  for (let i = 0; i < depois; i++) await dizer(`${canal} dito ${antes + i}`)
+  return { welcome: toBase64(convite.welcome), eventos }
 }
 
 /** A recovery page with these messages, and nothing else before. */
@@ -464,10 +501,8 @@ describe("o portão de aplicação", () => {
       writes it inside `Vault.update`, and it is the value the loop reread. Just one,
       because one is enough.
      */
-    const original = vault.update.bind(vault)
     let empurrada = false
-    ;(vault as unknown as { update: Vault["update"] }).update = async (mutate) => {
-      await original(mutate)
+    const talvezEmpurrar = (): void => {
       if (!empurrada && vault.contents.lastSeq[CANAL] === retidas[0]?.seq) {
         empurrada = true
         socket.empurrar({
@@ -479,6 +514,19 @@ describe("o portão de aplicação", () => {
           receivedAtMinute: 0,
         })
       }
+    }
+    const original = vault.update.bind(vault)
+    ;(vault as unknown as { update: Vault["update"] }).update = async (mutate) => {
+      await original(mutate)
+      talvezEmpurrar()
+    }
+    // A drained application frame writes in the deferred window (catch-up-fast): the
+    // anchor is in memory when this returns, and that is the moment the hook needs.
+    const emBreve = vault.updateEmBreve.bind(vault)
+    ;(vault as unknown as { updateEmBreve: Vault["updateEmBreve"] }).updateEmBreve = (mutate, janelaMs) => {
+      const escrita = emBreve(mutate, janelaMs)
+      talvezEmpurrar()
+      return escrita
     }
 
     let pedidos = 0
@@ -803,11 +851,18 @@ describe("o portão de aplicação", () => {
    */
   it("um esvaziamento preso não aplica as retidas da ligação nova", async () => {
     const { session: primeira, backend, socket: socket1 } = await bentoLigado()
-    const canal = await canalDeOutrem(CANAL, 9, 0)
-    const naPagina = canal.mensagens[0]
-    const retidas = canal.mensagens.slice(1, 5)
-    const novas = canal.mensagens.slice(7, 9)
+    /*
+      The second held frame is a COMMIT (catch-up-fast, 25/11/2026). A drained
+      application frame now writes in the deferred window and the drain no longer
+      waits on the disk between them; a commit still writes at once, and that write
+      is where the drain blocks in the middle of its batch.
+    */
+    const canal = await canalDeOutremComCommit(CANAL, 2, 7, 0)
+    const naPagina = canal.eventos[0]
+    const retidas = canal.eventos.slice(1, 5)
+    const novas = canal.eventos.slice(7, 9)
     if (!naPagina || retidas.length !== 4 || novas.length !== 2) throw new Error("faltam mensagens")
+    if (retidas[1]?.kind !== "handshake") throw new Error("o segundo retido devia ser o commit")
 
     // Setup: the entry, and empty pages. Nothing here is what gets measured.
     FakeSocket.reply = (frame) => {
@@ -848,7 +903,7 @@ describe("o portão de aplicação", () => {
               t: "channel.event",
               channel: CANAL,
               seq: dito.seq,
-              kind: "application",
+              kind: dito.kind,
               ciphertext: dito.ciphertext,
               receivedAtMinute: 0,
             })
@@ -866,14 +921,17 @@ describe("o portão de aplicação", () => {
       drain in the middle. It's the same technique as the test above, one step
       further along the path.
       */
-    const original = vault.update.bind(vault)
     let armou = false
-    ;(vault as unknown as { update: Vault["update"] }).update = async (mutate) => {
-      await original(mutate)
+    // The first held frame goes to the deferred window: its anchor is in memory when
+    // this returns, and the next write is the commit's, the second frame of the batch.
+    const emBreve = vault.updateEmBreve.bind(vault)
+    ;(vault as unknown as { updateEmBreve: Vault["updateEmBreve"] }).updateEmBreve = (mutate, janelaMs) => {
+      const escrita = emBreve(mutate, janelaMs)
       if (!armou && vault.contents.lastSeq[CANAL] === retidas[0]?.seq) {
         armou = true
         backend.armado = true
       }
+      return escrita
     }
 
     // See the note in the test above: waiting here means waiting for what will block.
@@ -916,9 +974,866 @@ describe("o portão de aplicação", () => {
     // What gets measured: the new connection's retained frames didn't enter by the
     // old drain's hand. Without the stamp, they both enter.
     for (const dito of novas) expect(corpos).not.toContain(dito.corpo)
+    expect(novas.every((dito) => dito.kind === "application")).toBe(true)
     // And the old batch stops where the generation changed: the rest doesn't get
     // lost, because the anchor didn't pass over it and the new recovery starts at
     // the anchor.
     expect(vault.contents.lastSeq[CANAL]).toBe(retidas[1]?.seq)
   }, 120_000)
+
+  /*
+    catch-up-fast (25/11/2026). What waits at the gate is drained one frame at a
+    time, and each drained application frame wrote the WHOLE vault, group export
+    included: 168 ms a frame in Chromium at CPU 4x with a 402-leaf common room,
+    against 3 ms for the same frame live (`scripts/catchup-large-room-run.mjs`).
+    A busy room fills the gate faster than that drains it, and the person sees
+    "Catching up" with lines coming in one by one for minutes. An application
+    frame drained now writes in the deferred window, as a live one does; a
+    commit still writes at once.
+  */
+  it("a drain of fifty held messages does not write the vault once per message", async () => {
+    const { session, vault, socket, backend } = await bentoLigado()
+    const canal = await canalComHistoriaECommits(60, 0)
+    const naPagina = canal.mensagens.slice(0, 10)
+    const aoVivo = canal.mensagens.slice(10)
+    let escritas = 0
+    const escrever = backend.write.bind(backend)
+    backend.write = async (bytes: Uint8Array): Promise<void> => {
+      escritas += 1
+      return escrever(bytes)
+    }
+    let escritasAntesDaPagina = -1
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (frame.t === "channel.backfill" && frame.channel === CANAL) {
+        void (async () => {
+          // Held at the gate: they arrive while the recovery waits for its page.
+          for (const dito of aoVivo) {
+            socket.empurrar({ t: "channel.event", channel: CANAL, seq: dito.seq, kind: "application", ciphertext: dito.ciphertext, receivedAtMinute: 0 })
+          }
+          await assentar(30)
+          escritasAntesDaPagina = escritas
+          socket.empurrar(pagina(CANAL, naPagina))
+        })()
+        return undefined
+      }
+      return undefined
+    }
+    const vistas: string[] = []
+    session.on("message", (m) => {
+      if (m.channel === CANAL && m.payload.t === "message") vistas.push(String(m.payload.body))
+    })
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await assentar(400)
+
+    expect(session.channels).toContain(CANAL)
+    expect(vistas).toEqual(canal.mensagens.map((dito) => dito.corpo))
+    expect(escritasAntesDaPagina).toBeGreaterThanOrEqual(0)
+    // The page and the drain together: the end of the recovery writes once, and
+    // the deferred window may write once more. Before this, one per held message (50+).
+    expect(escritas - escritasAntesDaPagina).toBeLessThanOrEqual(4)
+    // Nothing is lost on the way: in memory now, and on disk at the next write.
+    await session.flush()
+    const lidas = (vault.contents.history[CANAL] ?? []).filter((e) => e.payload.t === "message").map((e) => String(e.payload.body))
+    expect(lidas).toEqual(canal.mensagens.map((dito) => dito.corpo))
+    expect(vault.contents.lastSeq[CANAL]).toBe(60)
+    const reaberta = await reabrir(backend)
+    expect(reaberta.vault.contents.lastSeq[CANAL]).toBe(60)
+    expect((reaberta.vault.contents.history[CANAL] ?? []).filter((e) => e.payload.t === "message")).toHaveLength(60)
+  }, 120_000)
+})
+
+/**
+ * Catch-up pages that come late, and a reconnect in the middle of one.
+ *
+ * On a phone link a heavy page can take longer than the page wait. The pass
+ * then stopped with nothing scheduled, the next live frame moved the anchor over
+ * what was never read, and the late page could still pair with another wait on
+ * the same channel. A reconnect in the middle of a page left the channel held
+ * until the whole catch-up of the new connection ended.
+ */
+describe("páginas de recuperação que chegam tarde", () => {
+  const espera = Session.ESPERA_DA_PAGINA_MS
+  const pausa = Session.PAUSA_ENTRE_PASSAGENS_MS
+  const paginas = Session.PAGINAS_POR_PASSAGEM
+  const eventosPorPagina = Session.EVENTOS_POR_PAGINA
+
+  afterEach(() => {
+    Session.ESPERA_DA_PAGINA_MS = espera
+    Session.PAUSA_ENTRE_PASSAGENS_MS = pausa
+    Session.PAGINAS_POR_PASSAGEM = paginas
+    Session.EVENTOS_POR_PAGINA = eventosPorPagina
+  })
+
+  type Guardado = { seq: number; kind?: "application" | "handshake"; ciphertext: string }
+
+  /** What a server that holds `eventos` answers to one `channel.backfill`, with its `ref` echoed. */
+  function responder(canal: string, eventos: Guardado[], frame: Sent): unknown {
+    const depois = eventos.filter((evento) => evento.seq > Number(frame.afterSeq))
+    const limite = Number(frame.limit)
+    return {
+      t: "channel.backfill.page",
+      channel: canal,
+      more: depois.length > limite,
+      events: depois.slice(0, limite).map((evento) => ({
+        seq: evento.seq,
+        kind: evento.kind ?? "application",
+        ciphertext: evento.ciphertext,
+        receivedAtMinute: 0,
+      })),
+      ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+    }
+  }
+
+  const dormir = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+  async function ateQue(predicado: () => boolean, prazoMs: number): Promise<void> {
+    const fim = Date.now() + prazoMs
+    while (!predicado() && Date.now() < fim) await dormir(20)
+  }
+
+  const corposEm = (vault: Vault, canal: string): string[] =>
+    (vault.contents.history[canal] ?? []).filter((e) => e.payload.t === "message").map((e) => String(e.payload.body))
+
+  const ePedidoDeRecuperacao = (frame: Sent, canal: string): boolean =>
+    frame.t === "channel.backfill" && frame.channel === canal && typeof frame.afterSeq === "number" && Number(frame.limit) > 1
+
+  it("a page timeout schedules another pass, from the same anchor (A-012)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 300
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 100
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 4, 0)
+    const pedidos: number[] = []
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      pedidos.push(Number(frame.afterSeq))
+      // The first page never comes in time: a link too slow for the wait.
+      if (pedidos.length === 1) return undefined
+      return [responder(CANAL, canal.mensagens, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+
+    await ateQue(() => corposEm(vault, CANAL).length === 4, 5_000)
+    expect(pedidos.length).toBeGreaterThanOrEqual(2)
+    expect(pedidos[1]).toBe(pedidos[0])
+    expect(corposEm(vault, CANAL)).toEqual(canal.mensagens.map((dito) => dito.corpo))
+    expect(vault.contents.lastSeq[CANAL]).toBe(4)
+  }, 30_000)
+
+  it("a server that never answers a channel is asked again only a few times per connection (A-012)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 100
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 50
+    const { socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 1, 0)
+    let pedidos = 0
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (ePedidoDeRecuperacao(frame, CANAL)) pedidos += 1
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await dormir(2_500)
+    expect(pedidos).toBe(1 + Session.ESPERAS_ESGOTADAS_POR_LIGACAO)
+  }, 30_000)
+
+  it("a live frame after a page timeout does not move the anchor over the unread range (A-011)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 300
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 100
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 5, 0)
+    const aoVivo = canal.mensagens[4]
+    if (!aoVivo) throw new Error("falta a mensagem ao vivo")
+    const pedidos: number[] = []
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      pedidos.push(Number(frame.afterSeq))
+      if (pedidos.length === 1) return undefined
+      return [responder(CANAL, canal.mensagens, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => pedidos.length > 0, 3_000)
+    // The page wait has died and the gate is open. A live frame arrives.
+    await dormir(Session.ESPERA_DA_PAGINA_MS + 30)
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: aoVivo.seq, kind: "application", ciphertext: aoVivo.ciphertext, receivedAtMinute: 0 })
+    await dormir(40)
+    // The anchor stays before the four that were never read.
+    expect(vault.contents.lastSeq[CANAL] ?? -1).toBeLessThan(1)
+
+    await ateQue(() => corposEm(vault, CANAL).length === 5, 5_000)
+    expect([...corposEm(vault, CANAL)].sort()).toEqual(canal.mensagens.map((dito) => dito.corpo).sort())
+    expect(vault.contents.lastSeq[CANAL]).toBe(aoVivo.seq)
+  }, 30_000)
+
+  it("a late catch-up page does not erase a recorded gap (A-011)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 300
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 100
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 3, 0)
+    let servidos = canal.mensagens.slice(0, 2)
+    let atrasar = false
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (frame.t !== "channel.backfill" || frame.channel !== CANAL) return undefined
+      // The one-event request for a gap: the server stays silent.
+      if (Number(frame.limit) === 1) return undefined
+      if (atrasar) {
+        atrasar = false
+        const naquele = FakeSocket.last
+        const resposta = responder(CANAL, servidos, frame)
+        setTimeout(() => naquele?.empurrar(resposta), Session.ESPERA_DA_PAGINA_MS + 80)
+        return undefined
+      }
+      return [responder(CANAL, servidos, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => corposEm(vault, CANAL).length === 2, 5_000)
+    expect(vault.contents.lastSeq[CANAL]).toBe(2)
+
+    // A gap recorded on an earlier connection, below the anchor, and one more
+    // event on the server. The next connection's first page comes late.
+    vault.contents.lacunas = { [CANAL]: [{ seq: 1, minuto: Math.floor(Date.now() / 60_000) }] }
+    servidos = canal.mensagens
+    atrasar = true
+    const antigo = FakeSocket.last
+    antigo?.close()
+    await ateQue(() => FakeSocket.last !== antigo, 3_000)
+    await dormir(Session.ESPERA_DA_PAGINA_MS + 500)
+
+    // The late page was not taken as the answer to the gap request.
+    expect(vault.contents.lacunas?.[CANAL]?.map((lacuna) => lacuna.seq)).toEqual([1])
+  }, 30_000)
+
+  it("a reconnect while a page is still being read: the new connection recovers the channel itself (A-016)", async () => {
+    const PRIMEIRO = "!fila:localhost:8448"
+    const MEDIDO = "!medido:localhost:8448"
+    const { session: primeira, backend, socket: socket1 } = await bentoLigado()
+    const filaCanal = await canalDeOutrem(PRIMEIRO, 1, 0)
+    const medidoCanal = await canalDeOutrem(MEDIDO, 2, 1)
+    const naPagina = medidoCanal.mensagens[0]
+    const aoVivo = medidoCanal.mensagens[1]
+    if (!naPagina || !aoVivo) throw new Error("faltam mensagens")
+
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (frame.t === "channel.backfill" && typeof frame.channel === "string") return [pagina(String(frame.channel), [])]
+      return undefined
+    }
+    for (const [canal, welcome] of [
+      [PRIMEIRO, filaCanal.welcome],
+      [MEDIDO, medidoCanal.welcome],
+    ] as const) {
+      socket1.empurrar({ t: "channel.event", channel: canal, seq: 0, kind: "welcome", ciphertext: welcome, receivedAtMinute: 0 })
+      await assentar(200)
+    }
+    expect(primeira.channels).toEqual(expect.arrayContaining([PRIMEIRO, MEDIDO]))
+    primeira.disconnect()
+    await assentar(40)
+
+    /*
+      The brake: `cederAVez` gives the page a turn through `scheduler.yield`
+      when it exists, and with no slice every event yields. Armed, the next yield
+      waits, so the old recovery stops INSIDE its page, before its `finally`,
+      as a page of heavy events does on a phone.
+    */
+    const fatia = Session.FATIA_DA_RECUPERACAO_MS
+    const global = globalThis as { scheduler?: unknown }
+    const agendador = global.scheduler
+    let armado = false
+    let presa = false
+    let largar: (() => void) | null = null
+    global.scheduler = {
+      yield: (): Promise<void> => {
+        if (!armado) return Promise.resolve()
+        armado = false
+        presa = true
+        return new Promise<void>((resolve) => {
+          largar = () => {
+            presa = false
+            resolve()
+          }
+        })
+      },
+    }
+    Session.FATIA_DA_RECUPERACAO_MS = -1
+    try {
+      let helos = 0
+      const { session, vault } = await reabrir(backend)
+      FakeSocket.reply = (frame) => {
+        if (frame.t === "hello") helos += 1
+        const base = respostaBase(frame)
+        if (base) return base
+        if (frame.t !== "channel.backfill" || typeof frame.afterSeq !== "number") return undefined
+        if (helos >= 2) {
+          // The new connection: the other channel's page never comes, so its wait
+          // runs the full time. The measured channel is answered at once.
+          if (frame.channel === PRIMEIRO) return undefined
+          return [pagina(MEDIDO, [])]
+        }
+        if (frame.channel === MEDIDO) {
+          armado = true
+          return [pagina(MEDIDO, [naPagina])]
+        }
+        return [pagina(String(frame.channel), [])]
+      }
+      void session.connect().catch(() => {})
+      await ateQue(() => presa, 5_000)
+      expect(presa).toBe(true)
+
+      // The socket drops while the page is still being read, and a new connection comes up.
+      FakeSocket.last?.close()
+      for (let volta = 0; volta < 300 && helos < 2; volta++) await dormir(20)
+      expect(helos).toBeGreaterThanOrEqual(2)
+      const socket2 = FakeSocket.last
+      if (!socket2) throw new Error("sem socket novo")
+      // The new connection's catch-up is running: it already asked for the other channel.
+      await ateQue(() => socket2.sent.some((frame) => frame.t === "channel.backfill" && frame.channel === PRIMEIRO), 3_000)
+      expect(socket2.sent.some((frame) => frame.t === "channel.backfill" && frame.channel === PRIMEIRO)).toBe(true)
+      await assentar(60)
+      ;(largar as (() => void) | null)?.()
+      await dormir(100)
+
+      socket2.empurrar({ t: "channel.event", channel: MEDIDO, seq: aoVivo.seq, kind: "application", ciphertext: aoVivo.ciphertext, receivedAtMinute: 0 })
+      // It applies when the measured channel's own recovery ends, not when the
+      // other channel's page wait ends (10 s).
+      await ateQue(() => corposEm(vault, MEDIDO).includes(aoVivo.corpo), 3_000)
+      expect(corposEm(vault, MEDIDO)).toContain(aoVivo.corpo)
+    } finally {
+      Session.FATIA_DA_RECUPERACAO_MS = fatia
+      global.scheduler = agendador
+    }
+  }, 60_000)
+
+  it("a deaf device more than one pass behind a hole does not read the same pages again (A-019)", async () => {
+    Session.PAGINAS_POR_PASSAGEM = 2
+    Session.EVENTOS_POR_PAGINA = 5
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 100
+    const { session, vault, socket } = await bentoLigado()
+    const canal = await canalDeOutremComCommit(CANAL, 0, 30, 0)
+    // The commit at seq 1 is gone from the server: all that follows is from an
+    // epoch this device never entered.
+    const servidos = canal.eventos.filter((evento) => evento.kind === "application")
+    const pedidos: number[] = []
+    const buracosAnunciados: string[] = []
+    session.on("status", (estado) => {
+      if (estado.code === "epoch-gap") buracosAnunciados.push(estado.detail)
+    })
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      pedidos.push(Number(frame.afterSeq))
+      return [responder(CANAL, servidos, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => pedidos.length > 0, 3_000)
+    await dormir(2_000)
+
+    // One pass on this connection, and the hole waits for the next one.
+    expect(pedidos.length).toBeLessThanOrEqual(Session.PAGINAS_POR_PASSAGEM)
+    expect(vault.contents.lastSeq[CANAL] ?? -1).toBeLessThan(2)
+    // And one diagnostic line for the hole, not one per event.
+    expect(buracosAnunciados).toHaveLength(1)
+  }, 30_000)
+
+  /** The history cap's refusal: no events, and when to ask again. */
+  const recusa = (canal: string, frame: Sent, retryAfterMs: number): unknown => ({
+    t: "channel.backfill.page",
+    channel: canal,
+    events: [],
+    more: true,
+    retryAfterMs,
+    ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+  })
+
+  it("a refusal on a new connection is retried while the old timer was pending (A-074)", async () => {
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 4, 0)
+    // The first connection is refused for a long time, the next one for a short time.
+    const recusas = [20_000, 200]
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      const espera = recusas.shift()
+      if (espera !== undefined) return [recusa(CANAL, frame, espera)]
+      return [responder(CANAL, canal.mensagens, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => recusas.length === 1, 3_000)
+    expect(recusas).toHaveLength(1)
+
+    // The socket drops while the first connection's retry is still pending.
+    const antigo = FakeSocket.last
+    antigo?.close()
+    await ateQue(() => FakeSocket.last !== antigo && recusas.length === 0, 5_000)
+    expect(recusas).toHaveLength(0)
+
+    // The new connection asks again after its own short wait, not after the old one.
+    await ateQue(() => corposEm(vault, CANAL).length === 4, 6_000)
+    expect(corposEm(vault, CANAL)).toEqual(canal.mensagens.map((dito) => dito.corpo))
+    expect(vault.contents.lastSeq[CANAL]).toBe(4)
+  }, 30_000)
+
+  it("refused channels retry spread over more than one second, not at one instant (A-124)", async () => {
+    const { socket } = await bentoLigado()
+    const nomes = Array.from({ length: 6 }, (_, i) => `!recusado${i}:localhost:8448`)
+    const canais = []
+    for (const [i, nome] of nomes.entries()) canais.push(await canalDeOutrem(nome, 1, i))
+    const recusados = new Set<string>()
+    const repetidosEm = new Map<string, number>()
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      const nome = String(frame.channel)
+      const i = nomes.indexOf(nome)
+      const dados = canais[i]
+      if (!dados || !ePedidoDeRecuperacao(frame, nome)) return undefined
+      if (!recusados.has(nome)) {
+        recusados.add(nome)
+        return [recusa(nome, frame, 200)]
+      }
+      if (!repetidosEm.has(nome)) repetidosEm.set(nome, Date.now())
+      return [responder(nome, dados.mensagens, frame)]
+    }
+    for (const [i, nome] of nomes.entries()) {
+      const dados = canais[i]
+      if (!dados) throw new Error("falta o canal")
+      socket.empurrar({ t: "channel.event", channel: nome, seq: 0, kind: "welcome", ciphertext: dados.welcome, receivedAtMinute: 0 })
+    }
+    await ateQue(() => repetidosEm.size === nomes.length, 10_000)
+    expect(repetidosEm.size).toBe(nomes.length)
+    const instantes = [...repetidosEm.values()]
+    // Told the same moment, the channels do not all ask again at that moment.
+    expect(Math.max(...instantes) - Math.min(...instantes)).toBeGreaterThan(300)
+  }, 30_000)
+
+  it("a commit of the joined epoch numbered below the Welcome is fetched and applied (review of 1.3.35)", async () => {
+    const { session, socket } = await bentoLigado()
+    // C1 adds Bento (epoch 0 -> 1); C2, by the owner, adds someone else (1 -> 2) and the
+    // server numbers it BEFORE Bento's Welcome W1; then a line in epoch 2.
+    const dono = generateIdentity(CASA)
+    let grupo = await createChannel(dono, CANAL)
+    const bento = keyPackagesPublicados(socket)[0]
+    if (!bento) throw new Error("faltam key packages do Bento")
+    const convite = await addMembers(grupo, [decodeKeyPackage(bento)])
+    grupo = convite.session
+    const figurante = (await generateKeyPackages(generateIdentity(CASA), 1))[0]
+    if (!figurante) throw new Error("sem pacote para o figurante")
+    const c2 = await addMembers(grupo, [figurante.publicPackage])
+    grupo = c2.session
+    const dito = await encryptPayload(grupo, texto("dito na epoch 2"))
+    const eventos: Guardado[] = [
+      { seq: 1, kind: "handshake", ciphertext: toBase64(convite.commit) },
+      { seq: 2, kind: "handshake", ciphertext: toBase64(c2.commit) },
+      // seq 3 is the Welcome, targeted: it is not in the channel's pages.
+      { seq: 4, kind: "application", ciphertext: toBase64(dito.ciphertext) },
+    ]
+    const epocas: string[] = []
+    session.on("epoch", (evento) => {
+      if (evento.channel === CANAL) epocas.push(evento.epoch)
+    })
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      return [responder(CANAL, eventos, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 3, kind: "welcome", ciphertext: toBase64(convite.welcome), receivedAtMinute: 0 })
+
+    await ateQue(() => corposEm(session.vault, CANAL).includes("dito na epoch 2"), 8_000)
+    expect(epocas).toContain("2")
+    expect(corposEm(session.vault, CANAL)).toEqual(["dito na epoch 2"])
+    expect(session.vault.contents.lastSeq[CANAL]).toBe(4)
+  }, 30_000)
+
+  it("a reconnect while a Welcome inside the channel's own recovery is being accepted does not leave the channel waiting (review of 1.3.35)", async () => {
+    const { session, socket, backend } = await bentoLigado()
+    // Bento is in X already (Welcome A, key package 0), and recovered it.
+    const primeiro = await canalDeOutrem(CANAL, 0, 0)
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (ePedidoDeRecuperacao(frame, CANAL)) return [pagina(CANAL, [])]
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: primeiro.welcome, receivedAtMinute: 0 })
+    await ateQue(() => session.channels.includes(CANAL) && !session.aRecuperar(CANAL), 5_000)
+    expect(session.channels).toContain(CANAL)
+
+    // A reseat Welcome B (key package 1) waits in X's history, and a line in B's group after it.
+    const dono = generateIdentity(CASA)
+    let grupo = await createChannel(dono, CANAL)
+    const pacote = keyPackagesPublicados(socket)[1]
+    if (!pacote) throw new Error("falta o key package 1 do Bento")
+    const convite = await addMembers(grupo, [decodeKeyPackage(pacote)])
+    grupo = convite.session
+    const aoVivo = await encryptPayload(grupo, texto("depois da troca de ligação"))
+
+    let helos = 0
+    let servida = false
+    FakeSocket.reply = (frame) => {
+      if (frame.t === "hello") helos += 1
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      if (!servida) {
+        servida = true
+        // The next vault write (inside `#acceptWelcome`) is held: the recovery stops inside the Welcome.
+        backend.armado = true
+        return [
+          {
+            t: "channel.backfill.page",
+            channel: CANAL,
+            more: false,
+            events: [{ seq: 5, kind: "welcome", ciphertext: toBase64(convite.welcome), receivedAtMinute: 0 }],
+            ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+          },
+        ]
+      }
+      return [responder(CANAL, [], frame)]
+    }
+    // The old connection's recovery of X reads the Welcome.
+    const primeiraLigacao = FakeSocket.last
+    primeiraLigacao?.close()
+    await ateQue(() => backend.presa, 8_000)
+    expect(backend.presa).toBe(true)
+
+    // The connection is replaced while `#acceptWelcome` runs inside X's recovery.
+    const antes = helos
+    const segundaLigacao = FakeSocket.last
+    segundaLigacao?.close()
+    await ateQue(() => helos > antes && FakeSocket.last !== segundaLigacao, 8_000)
+    const terceira = FakeSocket.last
+    if (!terceira) throw new Error("sem socket novo")
+    await assentar(60)
+    backend.largar()
+
+    // Both settle, and X recovers on the new connection: a live line in B's group applies.
+    await ateQue(() => !session.aRecuperar(CANAL), 10_000)
+    expect(session.aRecuperar(CANAL)).toBe(false)
+    terceira.empurrar({ t: "channel.event", channel: CANAL, seq: 6, kind: "application", ciphertext: toBase64(aoVivo.ciphertext), receivedAtMinute: 0 })
+    await ateQue(() => corposEm(session.vault, CANAL).includes("depois da troca de ligação"), 5_000)
+    expect(corposEm(session.vault, CANAL)).toContain("depois da troca de ligação")
+  }, 60_000)
+
+  it("reset() drops the sends kept without an echo: no plaintext payload outlives a lock (review of 1.3.37)", async () => {
+    const { session, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 0, 0)
+    FakeSocket.reply = (frame) => {
+      // No echo for a send: it stays waiting, as on a stalled socket.
+      if (frame.t === "channel.send") return undefined
+      const base = respostaBase(frame)
+      if (base) return base
+      if (ePedidoDeRecuperacao(frame, CANAL)) return [responder(CANAL, [], frame)]
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => session.channels.includes(CANAL) && !session.aRecuperar(CANAL), 5_000)
+    const envios = (): number => socket.sent.filter((frame) => frame.t === "channel.send" && frame.kind === "application").length
+    await dormir(300)
+    const antes = envios()
+    let erro: unknown = null
+    void session.send(CANAL, texto("segredo por enviar"), { daPessoa: true }).catch((e: unknown) => {
+      erro = e
+    })
+    await ateQue(() => envios() > antes || erro !== null, 5_000)
+    expect(erro).toBeNull()
+    expect(envios()).toBeGreaterThan(antes)
+
+    session.disconnect()
+    expect(session.ritmoDosEnvios().semEco).toBeGreaterThan(0)
+    session.reset()
+    expect(session.ritmoDosEnvios().semEco).toBe(0)
+    expect(session.ritmoDosEnvios().porRepetir).toBe(0)
+  }, 30_000)
+
+  it("a media disk write that never ends does not stop the catch-up (review of 1.3.37)", async () => {
+    const espera = Session.ESPERA_DO_ARMAZEM_MS
+    Session.ESPERA_DO_ARMAZEM_MS = 300
+    // A disk whose writes never finish: a hung IndexedDB transaction.
+    class DiscoPreso extends ArmazemEmMemoria {
+      override escrever(): Promise<void> {
+        return new Promise<void>(() => {})
+      }
+    }
+    try {
+      const vault = new Vault(new MemoryBackend())
+      await vault.create("frase-passe")
+      const session = new Session(vault, { armazem: new DiscoPreso() })
+      abertas.push(session)
+      await session.createIdentity("localhost:8448")
+      await session.connect()
+      await assentar(20)
+      const socket = FakeSocket.last
+      if (!socket) throw new Error("sem socket")
+      await session.armazem.abrir().catch(() => {})
+      for (let i = 0; i < 5; i++) {
+        const tamanho = 3_000_000
+        const ref: RefDeMedia = {
+          v: 1,
+          k: toBase64(Uint8Array.from(randomBytes(32))),
+          n: toBase64(Uint8Array.from(randomBytes(24))),
+          b: tamanho,
+          t: "image/png",
+          f: "bytes",
+          p: "data:image/png;base64,",
+          c: "original",
+          at: Date.now(),
+        }
+        session.armazem.absorver(Uint8Array.from(randomBytes(tamanho)), ref, toBase64(Uint8Array.from(randomBytes(32))))
+      }
+      expect(session.armazem.bytesPendentes()).toBeGreaterThan(TECTOS_DO_ARMAZEM.pendentesMaxBytes)
+
+      const canal = await canalDeOutrem(CANAL, 2, 0)
+      FakeSocket.reply = (frame) => {
+        const base = respostaBase(frame)
+        if (base) return base
+        if (ePedidoDeRecuperacao(frame, CANAL)) return [responder(CANAL, canal.mensagens, frame)]
+        return undefined
+      }
+      socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+      await ateQue(() => corposEm(session.vault, CANAL).length === 2, 8_000)
+      expect(corposEm(session.vault, CANAL)).toEqual(canal.mensagens.map((dito) => dito.corpo))
+    } finally {
+      Session.ESPERA_DO_ARMAZEM_MS = espera
+    }
+  }, 30_000)
+
+  it("Welcomes of a paced resync that come after the first batch are opened before a stuck ring is reset (review of 1.3.36)", async () => {
+    const maximo = Session.KEY_PACKAGES_LOCAIS_MAX
+    const esperaDoAnel = Session.ESPERA_ANTES_DE_REINICIAR_O_ANEL_MS
+    Session.ESPERA_ANTES_DE_REINICIAR_O_ANEL_MS = 100
+    try {
+      const { session: primeira, backend, socket } = await bentoLigado()
+      const publicados = socket.sent.filter((frame) => frame.t === "keypackage.publish").flatMap((frame) => frame.packages as string[])
+      // The ring at its cap with what was published: a pool emptied on the server makes it stuck.
+      Session.KEY_PACKAGES_LOCAIS_MAX = publicados.length
+      // Five channels invite Bento with his OLDEST packages: the halves a reset drops.
+      const nomes = Array.from({ length: 5 }, (_, i) => `!tardio${i}:localhost:8448`)
+      const convites: string[] = []
+      for (const [i, nome] of nomes.entries()) {
+        const pacote = publicados[i]
+        if (!pacote) throw new Error("faltam key packages")
+        const grupo = await createChannel(generateIdentity(CASA), nome)
+        convites.push(toBase64((await addMembers(grupo, [decodeKeyPackage(fromBase64(pacote))])).welcome))
+      }
+      primeira.disconnect()
+      await assentar(40)
+
+      const { session } = await reabrir(backend)
+      FakeSocket.reply = (frame) => {
+        if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: [CAPACIDADE_FIM_DO_RESYNC], retentionDays: 30 }]
+        if (frame.t === "ping") return [{ t: "pong" }]
+        if (frame.t === "welcome.resync") {
+          // A first batch of 20 dead Welcomes now; the five real ones after the pong, then the end.
+          const lote = Array.from({ length: 20 }, (_, i) => ({
+            t: "channel.event",
+            channel: `!morto${i}:localhost:8448`,
+            seq: i,
+            kind: "welcome",
+            ciphertext: toBase64(Uint8Array.from(randomBytes(64))),
+            receivedAtMinute: 0,
+          }))
+          const tarde = FakeSocket.last
+          setTimeout(() => {
+            for (const [i, nome] of nomes.entries()) {
+              tarde?.empurrar({ t: "channel.event", channel: nome, seq: 0, kind: "welcome", ciphertext: convites[i], receivedAtMinute: 0 })
+            }
+            tarde?.empurrar({ t: "welcome.resync.done", count: 25 })
+          }, 2_500)
+          // The server's nudge: the pool is empty, and the ring is at its cap.
+          return [{ t: "keypackage.low", remaining: 0 }, ...lote]
+        }
+        const base = respostaBase(frame)
+        if (base) return base
+        if (frame.t === "channel.backfill") return [responder(String(frame.channel), [], frame)]
+        return undefined
+      }
+      await session.connect()
+      await ateQue(() => nomes.every((nome) => session.channels.includes(nome)), 10_000)
+      expect(nomes.filter((nome) => !session.channels.includes(nome))).toEqual([])
+    } finally {
+      Session.KEY_PACKAGES_LOCAIS_MAX = maximo
+      Session.ESPERA_ANTES_DE_REINICIAR_O_ANEL_MS = esperaDoAnel
+    }
+  }, 60_000)
+
+  /** Sends a person's message and says how long it took to leave, or `null` if it did not leave in `prazoMs`. */
+  async function enviarDaPessoa(session: Session, socket: FakeSocket, canal: string, prazoMs: number): Promise<number | null> {
+    const antes = socket.sent.filter((frame) => frame.t === "channel.send" && frame.channel === canal && frame.kind === "application").length
+    const desde = Date.now()
+    const envio = session.send(canal, texto("escrita durante a recuperação"), { daPessoa: true }).then(() => Date.now() - desde)
+    const prazo = dormir(prazoMs).then(() => null)
+    const levou = await Promise.race([envio, prazo])
+    if (levou === null) return null
+    const depois = socket.sent.filter((frame) => frame.t === "channel.send" && frame.channel === canal && frame.kind === "application").length
+    return depois > antes ? levou : null
+  }
+
+  it("a person's send is not held behind a catch-up the server paces with retryAfterMs (review of 1.3.35)", async () => {
+    const { session, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 2, 0)
+    let recusadas = 0
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      // The history budget is spent for half an hour: every page is refused.
+      recusadas += 1
+      return [recusa(CANAL, frame, 30 * 60_000)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => recusadas > 0 && session.aRecuperar(CANAL) && session.channels.includes(CANAL), 5_000)
+    await assentar()
+    expect(recusadas).toBeGreaterThan(0)
+    // The box still says the channel is catching up...
+    expect(session.aRecuperar(CANAL)).toBe(true)
+    // ...but the person's message goes out now, not in half an hour.
+    const levou = await enviarDaPessoa(session, socket, CANAL, 10_000)
+    expect(levou).not.toBeNull()
+    expect(levou as number).toBeLessThan(Session.ESPERA_DA_PESSOA_MS)
+  }, 30_000)
+
+  it("a person's send waits at most ESPERA_DA_PESSOA_MS behind a catch-up that does not end (review of 1.3.35)", async () => {
+    const bound = Session.ESPERA_DA_PESSOA_MS
+    Session.ESPERA_DA_PESSOA_MS = 800
+    // A page that never comes, and a long wait for it: the catch-up stays open for the whole test.
+    Session.ESPERA_DA_PAGINA_MS = 60_000
+    try {
+      const { session, socket } = await bentoLigado()
+      const canal = await canalDeOutrem(CANAL, 1, 0)
+      let pedidos = 0
+      FakeSocket.reply = (frame) => {
+        const base = respostaBase(frame)
+        if (base) return base
+        if (ePedidoDeRecuperacao(frame, CANAL)) pedidos += 1
+        return undefined
+      }
+      socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+      await ateQue(() => pedidos > 0 && session.channels.includes(CANAL), 5_000)
+      expect(session.aRecuperar(CANAL)).toBe(true)
+      const levou = await enviarDaPessoa(session, socket, CANAL, 8_000)
+      expect(levou).not.toBeNull()
+      expect(levou as number).toBeGreaterThanOrEqual(700)
+      expect(levou as number).toBeLessThan(4_000)
+    } finally {
+      Session.ESPERA_DA_PESSOA_MS = bound
+    }
+  }, 30_000)
+
+  /** Runs `envio` and says how long it took until an application frame for `canal` left, or `null` if none left in `prazoMs`. */
+  async function quantoEsperou(socket: FakeSocket, canal: string, envio: () => Promise<unknown>, prazoMs: number): Promise<number | null> {
+    const antes = socket.sent.filter((frame) => frame.t === "channel.send" && frame.channel === canal && frame.kind === "application").length
+    const desde = Date.now()
+    const levou = await Promise.race([envio().then(() => Date.now() - desde), dormir(prazoMs).then(() => null)])
+    if (levou === null) return null
+    const depois = socket.sent.filter((frame) => frame.t === "channel.send" && frame.channel === canal && frame.kind === "application").length
+    return depois > antes ? levou : null
+  }
+
+  it("a delete and a comment from the interface wait like a message: the same bound, never uncapped (P-04 with 1.3.38)", async () => {
+    const bound = Session.ESPERA_DA_PESSOA_MS
+    Session.ESPERA_DA_PESSOA_MS = 800
+    Session.ESPERA_DA_PAGINA_MS = 60_000
+    try {
+      const { session, socket } = await bentoLigado()
+      const canal = await canalDeOutrem(CANAL, 1, 0)
+      let pedidos = 0
+      FakeSocket.reply = (frame) => {
+        const base = respostaBase(frame)
+        if (base) return base
+        if (ePedidoDeRecuperacao(frame, CANAL)) pedidos += 1
+        return undefined
+      }
+      socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+      await ateQue(() => pedidos > 0 && session.channels.includes(CANAL), 5_000)
+      expect(session.aRecuperar(CANAL)).toBe(true)
+      // The catch-up never ends: each waits the person's bound, then goes out.
+      for (const envio of [() => session.deleteComment(CANAL, "alvo-de-teste"), () => session.commentOnPost(CANAL, "alvo-de-teste", "um comentario")]) {
+        const levou = await quantoEsperou(socket, CANAL, envio, 8_000)
+        expect(levou).not.toBeNull()
+        expect(levou as number).toBeGreaterThanOrEqual(700)
+        expect(levou as number).toBeLessThan(4_000)
+      }
+    } finally {
+      Session.ESPERA_DA_PESSOA_MS = bound
+    }
+  }, 30_000)
+
+  it("a delete and a comment from the interface are not held behind a catch-up the server paces (P-04 with 1.3.38)", async () => {
+    const { session, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 2, 0)
+    let recusadas = 0
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      recusadas += 1
+      return [recusa(CANAL, frame, 30 * 60_000)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => recusadas > 0 && session.aRecuperar(CANAL) && session.channels.includes(CANAL), 5_000)
+    await assentar()
+    expect(session.aRecuperar(CANAL)).toBe(true)
+    for (const envio of [() => session.deleteComment(CANAL, "alvo-de-teste"), () => session.commentOnPost(CANAL, "alvo-de-teste", "um comentario")]) {
+      const levou = await quantoEsperou(socket, CANAL, envio, 10_000)
+      expect(levou).not.toBeNull()
+      expect(levou as number).toBeLessThan(Session.ESPERA_DA_PESSOA_MS)
+    }
+  }, 30_000)
+
+  it("a connection that dies during catch-up runs no later handshake step (A-125)", async () => {
+    const { session, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 1, 0)
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      return [responder(CANAL, canal.mensagens, frame)]
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => corposEm(session.vault, CANAL).length === 1, 5_000)
+
+    // From here the server answers no catch-up page: every handshake stays in its catch-up.
+    FakeSocket.reply = (frame) => respostaBase(frame)
+    const primeira = Session.CAIXA_PRIMEIRA_MS
+    Session.CAIXA_PRIMEIRA_MS = 1_500
+    let caixas = 0
+    const recolher = session.recolherDenuncias.bind(session)
+    session.recolherDenuncias = (...args: Parameters<Session["recolherDenuncias"]>) => {
+      caixas += 1
+      return recolher(...args).catch(() => {})
+    }
+    // The dead connection's page wait runs out at once, then its handshake goes on.
+    Session.ESPERA_DA_PAGINA_MS = 300
+    try {
+      // The next connection dies while it waits for its first page.
+      const antigo = FakeSocket.last
+      antigo?.close()
+      await ateQue(() => FakeSocket.last !== antigo, 5_000)
+      const segundo = FakeSocket.last
+      await ateQue(() => segundo?.sent.some((frame) => ePedidoDeRecuperacao(frame, CANAL)) ?? false, 3_000)
+      segundo?.close()
+      // Connection three's own page wait is long: its handshake stays in its catch-up.
+      Session.ESPERA_DA_PAGINA_MS = 10_000
+      await ateQue(() => FakeSocket.last !== segundo, 5_000)
+      const terceiro = FakeSocket.last
+      await ateQue(() => terceiro?.sent.some((frame) => ePedidoDeRecuperacao(frame, CANAL)) ?? false, 3_000)
+      expect(terceiro?.sent.some((frame) => ePedidoDeRecuperacao(frame, CANAL))).toBe(true)
+      await dormir(Session.CAIXA_PRIMEIRA_MS + 500)
+
+      // Connection three is still in its catch-up, so nobody armed the report inbox.
+      expect(caixas).toBe(0)
+    } finally {
+      Session.CAIXA_PRIMEIRA_MS = primeira
+    }
+  }, 30_000)
 })

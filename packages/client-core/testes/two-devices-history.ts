@@ -70,17 +70,51 @@ export function doisAparelhos(perder: (sinal: string, de: Aparelho) => boolean):
       agora: () => Date.now(),
       armazem: portaAntiga,
     }
-    eu.h = new HistoricoEntreAparelhos(eu.porta)
+    eu.h = instancia(eu.porta)
     aps.push(eu)
     return eu
   }
   return { a: criar(conta), b: criar(contaB) }
 }
 
+/** The seal of each instance: a dead instance no longer reaches the vault, the wire or the interface. */
+const selos = new WeakMap<HistoricoEntreAparelhos, { viva: boolean }>()
+
+/** An instance on a port it can lose (`morrerSujo`). Tests that change `porta` later still reach it. */
+function instancia(porta: PortaDoHistorico): HistoricoEntreAparelhos {
+  const selo = { viva: true }
+  const mudo = new Set<PropertyKey>(["gravar", "emitir", "enviarSinal"])
+  const selada = new Proxy(porta, {
+    get: (alvo, chave, recetor) => {
+      if (!selo.viva && mudo.has(chave)) return () => {}
+      if (!selo.viva && chave === "podeSinalizar") return () => false
+      return Reflect.get(alvo, chave, recetor)
+    },
+  })
+  const h = new HistoricoEntreAparelhos(selada)
+  selos.set(h, selo)
+  return h
+}
+
 /** A reload of this device: the instance dies, a new one opens on the same vault. */
 export function recarregar(ap: Aparelho): void {
   ap.h.aoDesligar()
-  ap.h = new HistoricoEntreAparelhos(ap.porta)
+  ap.h = instancia(ap.porta)
+  ap.h.aoLigar()
+}
+
+/**
+ * A page killed with no clean shutdown (a WebKit memory kill, a reload loop): the old
+ * instance writes nothing more, not even what `aoDesligar` saves, and a new one opens
+ * on the same vault.
+ */
+export function morrerSujo(ap: Aparelho): void {
+  const velha = ap.h
+  const selo = selos.get(velha)
+  if (selo) selo.viva = false
+  // Only to stop its clock: the sealed port drops what it would save.
+  velha.aoDesligar()
+  ap.h = instancia(ap.porta)
   ap.h.aoLigar()
 }
 

@@ -13,7 +13,24 @@ import {
   semBytes,
   type StoredChatMessage,
   type StoredPayload,
+  Vault,
+  type VaultBackend,
+  type VaultContents,
 } from "./vault.js"
+
+class CofreEmMemoriaDoTeste implements VaultBackend {
+  bytes: Uint8Array | null = null
+  readonly supportsOsProtection = false
+  async read(): Promise<Uint8Array | null> {
+    return this.bytes
+  }
+  async write(bytes: Uint8Array): Promise<void> {
+    this.bytes = bytes
+  }
+  async clear(): Promise<void> {
+    this.bytes = null
+  }
+}
 
 /**
  * The version 3 invariant (design §0, rule 1): the vault carries no media
@@ -85,6 +102,42 @@ describe("semBytes: o cofre sem bytes de media", () => {
     const contents = newVaultContents()
     appendHistory(contents, "!a:s", entrada(1, { t: "message", id: "m-0000000001", attachments: [{ name: "a", mediaType: "image/png", url: "data:image/png;base64,AAAA" }] }))
     expect(semBytes(contents)).toEqual(['history["!a:s"][0].payload.attachments[0].url'])
+  })
+})
+
+describe("o marcador despejado com a miniatura em texto (miniInline)", () => {
+  /** A message whose image was evicted, with the sibling's thumbnail as text: the wire shape. */
+  const comMarcador = (): VaultContents => {
+    const contents = newVaultContents()
+    const payload = {
+      t: "message",
+      id: "m-marcador",
+      sentAt: 1,
+      body: "",
+      attachments: [{ evicted: true, name: "foto.png", mediaType: "image/png", byteLength: 2_000, kind: "image", miniInline: dataUrl(png(64, 48, 600)) }],
+      mentions: [],
+      links: [],
+    } as unknown as StoredPayload
+    contents.history["!sala:s"] = [entrada(1, payload)]
+    return contents
+  }
+
+  it("semBytes apanha-o, e o cofre criado com ele fica porMigrar", async () => {
+    const contents = comMarcador()
+    expect(semBytes(contents).some((caminho) => caminho.endsWith("miniInline"))).toBe(true)
+    const vault = new Vault(new CofreEmMemoriaDoTeste())
+    await vault.create("frase", contents)
+    expect(vault.contents.armazem?.porMigrar).toBe(true)
+  })
+
+  it("a migração leva o texto para o armazém", () => {
+    const contents = comMarcador()
+    const original = contents.history["!sala:s"]?.[0]
+    if (!original) throw new Error("sem entrada")
+    const absorvida = absorverPayload(contents, original.payload, armazem) as unknown as { attachments: { miniInline: unknown }[] }
+    expect(typeof absorvida.attachments[0]?.miniInline).toBe("object")
+    contents.history["!sala:s"] = [{ ...original, payload: absorvida as unknown as StoredPayload }]
+    expect(semBytes(contents)).toEqual([])
   })
 })
 

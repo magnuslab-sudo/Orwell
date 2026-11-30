@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { versaoMudou, watchForNewVersion } from "./version-watch.js"
+import { versaoMudou, versaoMudouAoRetomar, watchForNewVersion } from "./version-watch.js"
 
 /**
  * The old version stops writing: the half that decides here.
@@ -30,6 +30,37 @@ describe("versaoMudou", () => {
 
   it("em desenvolvimento (sem hash): não bloqueia", async () => {
     expect(await versaoMudou(fontes(null, "index-bbb.js"))).toBe(false)
+  })
+})
+
+describe("versaoMudouAoRetomar", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("a hung version fetch resolves as unchanged after 2.5 s", async () => {
+    let sinal: AbortSignal | undefined
+    const pendurado = {
+      meu: () => "index-aaa.js",
+      doServidor: (s?: AbortSignal) => {
+        sinal = s
+        return new Promise<string | null>(() => {})
+      },
+    }
+    let resposta: boolean | undefined
+    void versaoMudouAoRetomar(pendurado).then((r) => (resposta = r))
+    await vi.advanceTimersByTimeAsync(2_400)
+    expect(resposta).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(resposta).toBe(false)
+    expect(sinal?.aborted).toBe(true)
+  })
+
+  it("a fast answer still blocks an old page", async () => {
+    expect(await versaoMudouAoRetomar(fontes("index-aaa.js", "index-bbb.js"))).toBe(true)
   })
 })
 

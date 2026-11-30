@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ConnectionState, EnclaveBridge } from "./bridge.js"
 import { App } from "./App.js"
@@ -174,6 +174,8 @@ describe('a sala "anúncios" do canal oficial', () => {
     await abrir(/orwell/i, /^\s*Anúncios/)
     expect(screen.getByRole("region", { name: strings.novidades.titulo })).toBe(vista())
     expect(document.querySelector(".timeline")).toBeNull()
+    // The notes are their own chunk (1.3.31): they arrive a moment after the page.
+    await waitFor(() => expect(vista()?.shadowRoot?.querySelector("h1")).toBeTruthy())
     const titulo = vista()?.shadowRoot?.querySelector("h1")
     expect(titulo?.textContent).toBe("Release notes")
     expect(vista()?.shadowRoot?.querySelector(".subtitulo")?.textContent).toMatch(/^Orwell version \S+ \d+\.\d+$/)
@@ -188,6 +190,7 @@ describe('a sala "anúncios" do canal oficial', () => {
 
   it("põe a versão mais recente em cima", async () => {
     await abrir(/orwell/i, /^\s*Anúncios/)
+    await waitFor(() => expect(vista()?.shadowRoot?.querySelector(".versao .numero")).toBeTruthy())
     const numeros = [...(vista()?.shadowRoot?.querySelectorAll(".versao .numero") ?? [])].map((no) => no.textContent)
     expect(numeros[0]).toBe(novidades[0]?.versao)
     expect(numeros).toEqual(novidades.map((entrada) => entrada.versao))

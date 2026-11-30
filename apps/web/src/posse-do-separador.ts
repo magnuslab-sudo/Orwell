@@ -90,6 +90,11 @@ export type EstadoDaPosse =
  */
 export interface ModoDeParar {
   gravar: boolean
+  /**
+   * A suspend (`Posse.suspender`): the page will try to resume. The host keeps
+   * what waits to be sent as waiting, and does not show a stopped tab (A-093).
+   */
+  suspender?: boolean
 }
 
 export interface Posse {
@@ -244,7 +249,7 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
       }
       if (estado.t !== "dono") return
       aSuspenderSemProtecao = true
-      await parar({ gravar: true })
+      await parar({ gravar: true, suspender: true })
       aSuspenderSemProtecao = false
       if (estado.t === "dono") mudar({ t: "suspenso" })
       if (retomarDepoisSemProtecao) {
@@ -449,7 +454,21 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         fila = null
         if (pedido) clearTimeout(pedido)
         pedido = null
-        if (estado.t === "dono") await parar({ gravar: true })
+        if (estado.t === "dono") await parar({ gravar: true, suspender: true })
+        /*
+          Back in view while the save ran, and the lock is still ours (A-048): keep it.
+          Releasing and asking again in the same turn reached the lock before the
+          release, got `null`, and passed through `espera`, which reloads the page.
+        */
+        if (retomarDepois && soltar && !saiu) {
+          retomarDepois = false
+          suspenso = false
+          aCeder = false
+          esquecerParagem()
+          mudar({ t: "suspenso" })
+          mudar({ t: "dono", via: "trinco" })
+          return
+        }
         const largar = soltar
         soltar = null
         largar?.()
@@ -693,11 +712,23 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         const eraDono = estado.t === "dono"
         aConfirmar = false
         aCandidatar = false
-        pararDeBater()
-        if (eraDono) {
-          await parar({ gravar: true })
-          enviar({ t: "larguei", de: id })
+        // The owner keeps its heartbeat while it saves: it is still the owner until the save ends.
+        if (!eraDono) pararDeBater()
+        if (eraDono) await parar({ gravar: true, suspender: true })
+        /*
+          Back in view while the save ran (A-048): stay the owner, with no "I let go"
+          that would make a waiting tab run for it.
+        */
+        if (retomarDepois && eraDono && batimento && !saiu) {
+          retomarDepois = false
+          suspenso = false
+          esquecerParagem()
+          mudar({ t: "suspenso" })
+          mudar({ t: "dono", via: "difusao" })
+          return
         }
+        pararDeBater()
+        if (eraDono) enviar({ t: "larguei", de: id })
         mudar({ t: "suspenso" })
         if (retomarDepois) {
           retomarDepois = false

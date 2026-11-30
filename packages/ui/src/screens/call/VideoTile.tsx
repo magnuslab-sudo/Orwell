@@ -134,11 +134,14 @@ export function VideoTile({
     const ctx = obterContextoDeAudio()
     if (!ctx) return
 
-    const clones = audio.map((faixa) => faixa.clone())
+    const clones: MediaStreamTrack[] = []
     let fonte: MediaStreamAudioSourceNode | null = null
     let ganho: GainNode | null = null
     let limitador: DynamicsCompressorNode | null = null
     try {
+      // Inside the `try` (UX-8): an ended track throws on `clone()`, and the
+      // clones made before it are stopped below.
+      for (const faixa of audio) clones.push(faixa.clone())
       fonte = ctx.createMediaStreamSource(new MediaStream(clones))
       ganho = ctx.createGain()
       ganho.gain.value = volume

@@ -111,9 +111,46 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** The module with no wait for the gate: these tests are about the worker, not the page start. */
+async function noSettleWait(): Promise<typeof import("./kdf.js")> {
+  const kdf = await import("./kdf.js")
+  kdf.setGateSettleMs(0)
+  return kdf
+}
+
+describe("the derivation waits for the gate to settle", () => {
+  it("a passphrase given before the gate settles starts Argon2id only at the settle time, and the key is the same", async () => {
+    vi.useFakeTimers()
+    try {
+      const { derivarNoWorker, setGateSettleMs } = await import("./kdf.js")
+      setGateSettleMs(performance.now() + 2_000)
+      const promise = derivarNoWorker(FRASE, SAL, BARATO)
+      await vi.advanceTimersByTimeAsync(1_500)
+      // No worker yet: the 64 MiB are not asked for while the gate still holds its load.
+      expect(WorkerFalso.criados).toBe(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+      const key = await promise
+      expect(WorkerFalso.criados).toBe(1)
+      expect([...key]).toEqual([...argon2id(new TextEncoder().encode(FRASE), SAL, BARATO)])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("after the settle time it starts at once", async () => {
+    const { derivarNoWorker, setGateSettleMs } = await import("./kdf.js")
+    setGateSettleMs(0)
+    const promise = derivarNoWorker(FRASE, SAL, BARATO)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(WorkerFalso.criados).toBe(1)
+    await promise
+  })
+})
+
 describe("a chave do cofre não muda por mudar de thread", () => {
   it("o Worker e a @noble/hashes derivam a mesma chave, do mesmo material e do mesmo sal", async () => {
-    const { derivarNoWorker } = await import("./kdf.js")
+    const { derivarNoWorker } = await noSettleWait()
 
     const doWorker = await derivarNoWorker(FRASE, SAL, BARATO)
     const daNoble = argon2id(new TextEncoder().encode(FRASE), SAL, BARATO)
@@ -125,7 +162,7 @@ describe("a chave do cofre não muda por mudar de thread", () => {
   })
 
   it("e continuam iguais com outra frase e outro sal: não é coincidência de um caso", async () => {
-    const { derivarNoWorker } = await import("./kdf.js")
+    const { derivarNoWorker } = await noSettleWait()
 
     const outroSal = new Uint8Array(16).fill(200)
     const doWorker = await derivarNoWorker("outra frase inteiramente", outroSal, BARATO)
@@ -139,7 +176,7 @@ describe("a chave do cofre não muda por mudar de thread", () => {
   })
 
   it("os parâmetros são os que lhe chegam, e nunca uns escolhidos lá dentro", async () => {
-    const { derivarNoWorker } = await import("./kdf.js")
+    const { derivarNoWorker } = await noSettleWait()
 
     // Two different sets of parameters must give different keys. A
     // worker that ignored what it receives and used its own would give the same, and that
@@ -154,7 +191,7 @@ describe("a chave do cofre não muda por mudar de thread", () => {
 describe("e sem Worker deriva na mesma", () => {
   it("num motor que não o consegue criar, a chave sai igual pela thread principal", async () => {
     WorkerFalso.falhaAoCriar = true
-    const { derivarNoWorker } = await import("./kdf.js")
+    const { derivarNoWorker } = await noSettleWait()
 
     const derivada = await derivarNoWorker(FRASE, SAL, BARATO)
 
@@ -165,7 +202,7 @@ describe("e sem Worker deriva na mesma", () => {
 
   it("e um Worker que morre a dizê-lo também não tranca ninguém de fora", async () => {
     WorkerFalso.atira = true
-    const { derivarNoWorker } = await import("./kdf.js")
+    const { derivarNoWorker } = await noSettleWait()
 
     const derivada = await derivarNoWorker(FRASE, SAL, BARATO)
     expect([...derivada]).toEqual([...argon2id(new TextEncoder().encode(FRASE), SAL, BARATO)])
@@ -186,7 +223,7 @@ describe("um Worker que morre em silêncio", () => {
     vi.useFakeTimers()
     try {
       WorkerFalso.mudo = true
-      const { derivarNoWorker } = await import("./kdf.js")
+      const { derivarNoWorker } = await noSettleWait()
 
       const promessa = derivarNoWorker(FRASE, SAL, BARATO)
       // Before the limit gives up: seven seconds are normal, and a
@@ -209,7 +246,7 @@ describe("um Worker que morre em silêncio", () => {
     vi.useFakeTimers()
     try {
       WorkerFalso.mudo = true
-      const { derivarNoWorker } = await import("./kdf.js")
+      const { derivarNoWorker } = await noSettleWait()
 
       const promessa = derivarNoWorker(FRASE, SAL, BARATO)
       await vi.advanceTimersByTimeAsync(61_000)
@@ -227,7 +264,7 @@ describe("um Worker que morre em silêncio", () => {
 
 describe("o worker não fica a viver entre derivações", () => {
   it("cada derivação enterra o seu: nem worker morto por matar, nem frase-passe num heap esquecido", async () => {
-    const { derivarNoWorker } = await import("./kdf.js")
+    const { derivarNoWorker } = await noSettleWait()
 
     await derivarNoWorker(FRASE, SAL, BARATO)
     expect(WorkerFalso.criados).toBe(1)

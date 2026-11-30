@@ -91,4 +91,11 @@ describe("telemovel.css", () => {
   it("the nudge is in the composer line on the phone", () => {
     expect(corpo(":root .app.telemovel .composer-line .composer-buzz")).toMatch(/display:\s*inline-flex/)
   })
+
+  it("the two-line header draws no desktop divider before the community, and the desktop keeps it", () => {
+    expect(corpo(":root .app.telemovel .topbar-empurrada > .topbar-contexto::before")).toMatch(/display:\s*none/)
+    const caminhoDaPele = "./pele.css"
+    const pele = readFileSync(fileURLToPath(new URL(caminhoDaPele, import.meta.url)), "utf8")
+    expect(/\.topbar-contexto::before\s*\{[^}]*width:\s*1px/.test(pele)).toBe(true)
+  })
 })

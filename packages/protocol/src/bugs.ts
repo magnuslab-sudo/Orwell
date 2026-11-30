@@ -28,6 +28,13 @@ export const DESCRICAO_DO_BUG_MAX = 4_000
 export const ERROS_NO_BUG_MAX = 20
 /** Bug reports per day, per account. */
 export const BUGS_POR_DIA = 5
+/**
+ * The first line of an automatic crash signal (the UI's `SIGNAL_HEADING`). The
+ * server counts these in their own window, so they never use the manual reports.
+ */
+export const CABECALHO_DO_SINAL = "auto-signal 1"
+/** Automatic crash signals per day, per account: two devices at three each. */
+export const SINAIS_POR_DIA = 6
 
 /** One "Erro NNN" the app showed, and when. */
 export const ErroMostrado = z.object({

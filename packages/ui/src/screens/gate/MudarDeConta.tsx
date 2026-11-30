@@ -7,6 +7,8 @@ import { Modal } from "../../components/Modal.js"
 import { ToastContext } from "../../components/Toast.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { storedAccountName } from "../../lib/accountNames.js"
+import { reloadPage } from "../../lib/reloadPage.js"
+import type { ReloadReason } from "../../lib/crashSignal.js"
 
 /**
  * "Switch account".
@@ -24,7 +26,11 @@ import { storedAccountName } from "../../lib/accountNames.js"
  */
 
 /** Reload the interface. An object, so tests can swap it (jsdom does not let you spy on `reload`). */
-export const pagina = { recarregar: (): void => window.location.reload() }
+export const pagina = {
+  recarregar: (reason: ReloadReason = "account-switch"): void => {
+    reloadPage(reason)
+  },
+}
 
 /** The accounts on this device, read on mount; `null` without a bridge that knows them. */
 export function useContasDoAparelho(bridge: EnclaveBridge): ContaNaLista[] | null {

@@ -104,6 +104,12 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // S1 and S4 of the review of 21/11/2026: a device that is behind, and the desktop's Touch ID refused.
   "sync this device before you change the password": 142,
   "the system did not confirm that it is you": 143,
+  // The browser blocks site storage (UX-11, `apps/web/src/storage-check.ts`):
+  // found once at start, instead of a native error at unlock.
+  "this browser blocks storage": 144,
+  // The loop breaker (`lib/reloadPage.ts`): four automatic reloads in two
+  // minutes, or three deaths on screen in the same phase in ten minutes. The loop card says it.
+  "the app reloaded too many times": 145,
 
   "could not reach the homeserver": 201,
   "no connection to the server": 202,
@@ -371,6 +377,8 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   "conversation archive page is missing": 523,
   // A first-day account in the common room (1.3.26): no images, files or GIFs there yet.
   "this new account cannot send images, files or gifs in the common room yet": 524,
+  // A blob that did not open for a reason that says nothing about it (no memory now): it stays on disk.
+  "media blob could not be opened now": 525,
 
   "a friend request is already pending": 601,
   "that person is blocked": 602,

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The source maps of each web build, kept out of the served folder (apps/web/maps-outside-dist.ts).
+dist-maps/
 out/
 build/
 *.tsbuildinfo

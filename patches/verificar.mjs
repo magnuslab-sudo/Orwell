@@ -31,6 +31,13 @@ const REMENDOS = [
     remendado: "if (!dpNode.parent.unmergedLeaves.includes(unmergedLeaf))",
     original: "arraysEqual(dpNode.parent.unmergedLeaves, n.parent.unmergedLeaves)",
   },
+  {
+    // WebCrypto Ed25519 is probed once, with noble as the fallback (old browsers).
+    remendo: "patches/ts-mls+1.6.2.patch",
+    ficheiro: "node_modules/ts-mls/dist/src/crypto/implementation/default/makeNobleSignatureImpl.js",
+    remendado: "if (subtle !== undefined && (await temEd25519NativoOrwell(subtle))) {",
+    original: "            if (subtle !== undefined) {\n",
+  },
 ]
 
 const falhas = []

@@ -74,6 +74,25 @@ describe("keypackage.claimed", () => {
     expect(frame.t === "keypackage.claimed" && frame.keyPackages).toStrictEqual([{ deviceKey: CHAVE, keyPackage: PACOTE }])
     expect(frame.t === "keypackage.claimed" && frame.manifest).toBeNull()
   })
+
+  it("an empty answer may say which devices had nothing and when to try again (24/11/2026); without them it still parses", () => {
+    const frame = ServerFrame.parse({
+      t: "keypackage.claimed",
+      address: "@ana:localhost",
+      keyPackage: null,
+      keyPackages: [],
+      manifest: null,
+      semChaves: [CHAVE],
+      retryAfterMs: 600_000,
+    })
+    expect(frame.t === "keypackage.claimed" && frame.semChaves).toStrictEqual([CHAVE])
+    expect(frame.t === "keypackage.claimed" && frame.retryAfterMs).toBe(600_000)
+    const antigo = ServerFrame.parse({ t: "keypackage.claimed", address: "@ana:localhost", keyPackage: null })
+    expect("semChaves" in antigo).toBe(false)
+    expect("retryAfterMs" in antigo).toBe(false)
+    const negativo = { t: "keypackage.claimed", address: "@ana:localhost", keyPackage: null, retryAfterMs: -1 }
+    expect(ServerFrame.safeParse(negativo).success).toBe(false)
+  })
 })
 
 describe("o pedido federado", () => {

@@ -8,7 +8,11 @@
  *  - Carla in WebKit: details off.
  *
  * Checked on the server folder `bugs/`: three files, the address only in Bruno's,
- * no details in Carla's, and `fila.json` with numbers and dates only.
+ * no details in Carla's, no automatic crash signal (Ana's handoff between tabs is
+ * a clean end, 1.3.32), and `fila.json` with numbers and dates only.
+ *
+ * A description with details on ends with the report log ("-- log --", 1.3.30):
+ * reports are looked up by the text they start with.
  * Screenshots in `.verify-data/prova-comunicar-erro/<hora>/`.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
@@ -55,7 +59,8 @@ const bugsGuardados = () =>
 async function comunicar(page, rotulo, { descricao, detalhes = true, contacto = false }) {
   await page.getByRole("button", { name: "Configurações", exact: true }).first().click()
   await page.getByRole("button", { name: "Ajuda e diagnóstico" }).first().click()
-  const botao = page.getByRole("button", { name: "Comunicar um erro", exact: true })
+  // The account card has its own "Comunicar um erro" (b5845572): this is the one in Help and diagnostics.
+  const botao = page.getByRole("button", { name: "Comunicar um erro", exact: true }).and(page.locator(":not(.me-comunicar-erro)"))
   await botao.waitFor({ timeout: 20_000 })
   await botao.click()
   const folha = page.locator(".comunicar-erro").first()
@@ -116,7 +121,11 @@ try {
   // The server folder.
   const guardados = await ate(async () => bugsGuardados().length === 3, 10_000, 300).then(() => bugsGuardados())
   check("três relatos no servidor", guardados.length === 3, String(guardados.length))
-  const porTexto = (texto) => guardados.find((g) => g.corpo?.descricao === texto)
+  const SINAL = "auto-signal 1"
+  const sinais = guardados.filter((g) => String(g.corpo?.descricao ?? "").startsWith(SINAL))
+  check("nenhum sinal automático de falha (a passagem entre separadores é um fim limpo)", sinais.length === 0, sinais.map((g) => g.corpo.descricao.split("\n")[1]).join(" | "))
+  // With details on, the description ends with "-- log --" and the log lines.
+  const porTexto = (texto) => guardados.find((g) => typeof g.corpo?.descricao === "string" && g.corpo.descricao.startsWith(texto))
   const gAna = porTexto("A lista de canais não actualiza.")
   const gBruno = porTexto("O som cortou na chamada.")
   const gCarla = porTexto("A foto não abriu.")

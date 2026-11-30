@@ -60,7 +60,9 @@ describe("os valores do armazém", () => {
       miniaturaMaxBytes: 40_000,
       originalPequeno: 200_000,
       protegidoMs: 60_000,
+      pendentesMaxBytes: 8_000_000,
       folgaDaQuota: 50_000_000,
+      libertarAoEncher: 10_000_000,
     })
   })
 })
@@ -421,10 +423,10 @@ describe("as escritas que falham", () => {
     expect(eventos).toEqual([{ sha: m.sha, estado: "falhou", erro: "media store failed" }])
   })
 
-  it("o backend cheio rejeita com media store is full", async () => {
+  it("o backend cheio, sem originais para tirar, rejeita com media store is full", async () => {
     const backend = new ArmazemEmMemoria({ quota: 1500 })
     const m = media()
-    await backend.escrever(m.sha, new Uint8Array(1000), { bytes: 1000, classe: "original", ultimoUso: 0 })
+    await backend.escrever(m.sha, new Uint8Array(1000), { bytes: 1000, classe: "mini", ultimoUso: 0 })
     await expect(
       backend.escrever(media().sha, new Uint8Array(1000), { bytes: 1000, classe: "original", ultimoUso: 0 }),
     ).rejects.toThrow("media store is full")
@@ -435,6 +437,36 @@ describe("as escritas que falham", () => {
     await armazem.drenar()
     expect(armazem.tem(n.sha)).toBe(false)
     expect(eventos).toEqual([{ sha: n.sha, estado: "falhou", erro: "media store is full" }])
+  })
+
+  it("a full disk evicts originals by last use, keeps the pinned, and the write succeeds (A-052)", async () => {
+    // Room for three blobs: the disk, not the ceiling, is what is full.
+    const backend = new ArmazemEmMemoria({ quota: BLOB * 3 })
+    const { armazem, eventos } = await aberto(backend)
+    const velho = media()
+    const fixado = media()
+    const mini = media("mini")
+    for (const m of [velho, fixado, mini]) {
+      armazem.absorver(m.bytes, m.ref, m.sha)
+      relogio += SEGUNDO
+    }
+    await armazem.drenar()
+    armazem.fixar(fixado.sha)
+    eventos.length = 0
+
+    const novo = media()
+    armazem.absorver(novo.bytes, novo.ref, novo.sha)
+    await armazem.drenar()
+    expect(armazem.tem(novo.sha)).toBe(true)
+    expect(await armazem.obter(novo.sha, novo.ref)).toEqual(novo.bytes)
+    expect(armazem.tem(velho.sha)).toBe(false)
+    expect(armazem.tem(fixado.sha)).toBe(true)
+    expect(armazem.tem(mini.sha)).toBe(true)
+    expect(await backend.ler(velho.sha)).toBeNull()
+    expect(eventos).toEqual([
+      { sha: velho.sha, estado: "saiu" },
+      { sha: novo.sha, estado: "guardado" },
+    ])
   })
 
   it("um backend selado recusa escritas", async () => {
@@ -848,5 +880,33 @@ describe("o decifrador fora da thread", () => {
     }
     await expect(armazem.obter(m.sha, m.ref)).rejects.toThrow("media blob is damaged")
     expect(armazem.tem(m.sha)).toBe(false)
+  })
+})
+
+describe("byte budget of the write queue (A-108)", () => {
+  it("catch-up waits when pending bytes exceed the budget", async () => {
+    // A disk that takes a turn per write, so the blobs wait in memory.
+    class DiscoLento extends ArmazemEmMemoria {
+      override async escrever(sha: string, blob: Uint8Array, meta: { bytes: number; classe: "original" | "mini"; ultimoUso: number }): Promise<void> {
+        await new Promise((r) => setTimeout(r, 1))
+        return super.escrever(sha, blob, meta)
+      }
+    }
+    const armazem = new ArmazemDeMedia(new DiscoLento(), null, agora)
+    await armazem.abrir()
+    for (let i = 0; i < 5; i++) {
+      const { bytes, ref, sha } = media("original", 3_000_000)
+      armazem.absorver(bytes, ref, sha)
+    }
+    expect(armazem.bytesPendentes()).toBeGreaterThan(TECTOS_DO_ARMAZEM.pendentesMaxBytes)
+
+    await armazem.abaixoDoOrcamento()
+
+    expect(armazem.bytesPendentes()).toBeLessThanOrEqual(TECTOS_DO_ARMAZEM.pendentesMaxBytes)
+    // Below the budget it does not wait.
+    const { bytes, ref, sha } = media("original", 1_000)
+    armazem.absorver(bytes, ref, sha)
+    await armazem.abaixoDoOrcamento()
+    expect(armazem.bytesPendentes()).toBeGreaterThan(0)
   })
 })

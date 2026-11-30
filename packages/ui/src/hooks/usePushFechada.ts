@@ -2,21 +2,29 @@ import { CALAR_PARA_SEMPRE } from "@enclave/protocol"
 import { useEffect } from "react"
 import type { ConnectionState, DefinicoesDoPush, EnclaveBridge } from "../bridge.js"
 import type { Lingua } from "../escolha-da-lingua.js"
+import { isDirect } from "../lib/format.js"
 import { usePrefs, type Prefs } from "./usePrefs.js"
 import { useLingua } from "./useLingua.js"
 
 /**
  * What the server needs to know to wake this device: the language of the
- * notice, the muted channels, and until when to stay quiet (the pause, or for
- * ever while Busy). Only these; the server learns nothing else from the page.
+ * notice, the direct conversations (the only channels that wake it, 1.3.38),
+ * the muted channels, and until when to stay quiet (the pause, or for ever
+ * while Busy). Only these; the server learns nothing else from the page.
+ *
+ * `canais` is any list of the account's channels: only the direct
+ * conversations are kept, by the vault's card (`isDirect`). A channel with no
+ * card yet is not direct, so a community channel can never slip in.
  */
 export function definicoesDoPush(
   prefs: Pick<Prefs, "silenciados" | "pausaAte" | "activity">,
   lingua: Lingua,
+  canais: readonly string[],
   agora = Date.now(),
 ): DefinicoesDoPush {
   return {
     lingua,
+    privados: [...new Set(canais.filter(isDirect))].sort(),
     silenciados: prefs.silenciados,
     calarAte: prefs.activity === "ocupado" ? CALAR_PARA_SEMPRE : prefs.pausaAte > agora ? prefs.pausaAte : 0,
   }
@@ -25,8 +33,8 @@ export function definicoesDoPush(
 /**
  * Keep this device's push subscription in step with the app (Web Push, web only).
  *
- * On every connect, and whenever the language, the muted channels, the pause
- * or Busy change, the subscription goes to the server again: that is the
+ * On every connect, and whenever the language, the direct conversations
+ * (`canais`: one added or removed), the muted channels, the pause or Busy change, the subscription goes to the server again: that is the
  * renewal, and it is how the server learns the new settings. On connect the
  * push notices still on screen close, because the socket now brings the
  * messages.
@@ -40,11 +48,12 @@ export function usePushFechada(
   bridge: Pick<EnclaveBridge, "push">,
   connection: ConnectionState,
   avisar: (erro: Error) => void,
+  canais: readonly string[],
 ): void {
   const { prefs, setPreferencia } = usePrefs()
   const lingua = useLingua()
   const push = bridge.push
-  const definicoes = definicoesDoPush(prefs, lingua)
+  const definicoes = definicoesDoPush(prefs, lingua, canais)
   const chave = JSON.stringify(definicoes)
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import { formatarDuracao } from "../lib/videos.js"
 import { strings } from "../strings.js"
 import type { MediaItem } from "../types.js"
 import { usePedirAnexo } from "./AnexoAPedido.js"
+import { LeitorDeVideo } from "./LeitorDeVideo.js"
 
 /**
  * If an attachment is a segmented video (the format as of 26/10/2026) that this
@@ -61,7 +62,11 @@ type Fase =
  * the user taps.
  *
  * **No autoplay.** Nothing plays without a tap. The `<video>` element is created
- * only after a tap, with `preload="none"` and browser controls.
+ * only after a tap, with `preload="none"`, and shown inside `LeitorDeVideo`
+ * (our controls, not the browser's).
+ *
+ * **One player at a time.** Starting a video stops the one that was playing and
+ * drops its bytes (up to 25 MB each), in the feed and in chat.
  *
  * **Only from a `blob:` URL** made from bytes the core has (memory or vault),
  * never from a network address. CSP already forbids it (`media-src 'self' blob:`),
@@ -73,6 +78,14 @@ type Fase =
  */
 /** While paused, the player drops the bytes and the thumbnail returns. */
 const PAUSA_ATE_LARGAR_MS = 60_000
+
+/**
+ * One player at a time, anywhere in the app. `aberto` is the player that holds
+ * the turn and how to stop it; `vez` counts the taps, so a video whose bytes
+ * arrive after the person already tapped another one does not start as well.
+ */
+let aberto: { dono: object; parar: () => void } | null = null
+let vez = 0
 
 export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Element {
   const bridge = useContext(BridgeContext)
@@ -86,8 +99,12 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
    * the `src` when bytes arrive, and enters the stage.
    */
   const leitorRef = useRef<HTMLVideoElement | null>(null)
-  const palcoRef = useRef<HTMLDivElement | null>(null)
   const raizRef = useRef<HTMLDivElement | null>(null)
+  /** Opened from the keyboard (a click with `detail === 0`): the focus goes into the player. */
+  const [doTeclado, setDoTeclado] = useState(false)
+  /** Who this player is, for the one-at-a-time turn, and the tap it answers. */
+  const donoRef = useRef({})
+  const minhaVez = useRef(0)
   const sha = item.partes?.sha256 ?? ""
   const nome = nomeSeguro(item.name)
   const duracao = formatarDuracao(item.duration ?? 0)
@@ -103,6 +120,7 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
    * locked in memory until the page closed. The thumbnail returns.
    */
   const largar = useCallback((): void => {
+    if (aberto?.dono === donoRef.current) aberto = null
     const leitor = leitorRef.current
     leitorRef.current = null
     if (leitor) {
@@ -117,6 +135,18 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
     if (urlRef.current) URL.revokeObjectURL(urlRef.current)
     urlRef.current = null
   }, [])
+
+  /** This player takes the turn: the one playing stops and gives its bytes back. */
+  const tomarAVez = (): void => {
+    if (aberto && aberto.dono !== donoRef.current) aberto.parar()
+    aberto = {
+      dono: donoRef.current,
+      parar: () => {
+        largar()
+        setEstado({ fase: "parado" })
+      },
+    }
+  }
 
   // The `blob:` URL dies with the component.
   useEffect(() => largar, [largar])
@@ -148,6 +178,11 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
     let vigia: IntersectionObserver | null = null
     if (typeof IntersectionObserver !== "undefined" && raizRef.current) {
       vigia = new IntersectionObserver((entradas) => {
+        // In full screen the post's box leaves the flow: that is not leaving the screen.
+        const emEcraInteiro =
+          (document.fullscreenElement && raizRef.current?.contains(document.fullscreenElement)) ||
+          (leitor as (HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }) | null)?.webkitDisplayingFullscreen
+        if (emEcraInteiro) return
         if (entradas.some((entrada) => !entrada.isIntersecting)) parar()
       })
       vigia.observe(raizRef.current)
@@ -176,11 +211,11 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
     })
   }, [bridge, sha])
 
-  /** The player for this video, created if it does not exist yet. Standard attributes: controls, no autoplay. */
+  /** The player for this video, created if it does not exist yet. No browser controls (ours are in `LeitorDeVideo`), no autoplay. */
   const leitor = (): HTMLVideoElement => {
     if (leitorRef.current) return leitorRef.current
     const novo = document.createElement("video")
-    novo.controls = true
+    novo.controls = false
     novo.playsInline = true
     novo.setAttribute("playsinline", "")
     novo.preload = "none"
@@ -192,18 +227,20 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
 
   /** On gesture: the player is created and its first `play()` fires right away (no `src`, just to make iOS accept it later). */
   const tocarNoGesto = (): void => {
+    minhaVez.current = ++vez
+    tomarAVez()
     void leitor()
       .play()
       .catch(() => {})
   }
 
-  // Bytes arrived: the gesture player enters the stage, with the `blob:` URL, and plays.
+  // Bytes arrived: the gesture player is on `LeitorDeVideo`'s stage (its layout
+  // effect runs before this one); it gets the `blob:` URL and plays.
   useLayoutEffect(() => {
-    if (estado.fase !== "a-tocar" || !palcoRef.current) return
+    if (estado.fase !== "a-tocar") return
     const elemento = leitor()
-    if (elemento.parentNode === palcoRef.current && elemento.getAttribute("src") === estado.url) return
+    if (elemento.getAttribute("src") === estado.url) return
     elemento.src = estado.url
-    palcoRef.current.appendChild(elemento)
     void elemento.play().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `leitor` only reads refs and this video: the state is the trigger
   }, [estado])
@@ -224,6 +261,12 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
       setEstado({ fase: "sem-bytes" })
       return
     }
+    // Another video was tapped while these bytes were read: that one plays, not this one.
+    if (minhaVez.current !== vez) {
+      setEstado({ fase: "parado" })
+      return
+    }
+    tomarAVez()
     if (urlRef.current) URL.revokeObjectURL(urlRef.current)
     const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: item.mediaType }))
     urlRef.current = url
@@ -231,6 +274,7 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
   }
 
   const pedirAosOutros = async (): Promise<void> => {
+    minhaVez.current = ++vez
     setEstado({ fase: "a-pedir" })
     const chegou = await pedir()
     if (chegou) {
@@ -241,15 +285,11 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
   }
 
   if (estado.fase === "a-tocar") {
-    // The `<video>` enters here via the `useLayoutEffect` above: it is the element from the gesture.
+    // The `<video>` is the element from the gesture: `LeitorDeVideo` puts it on its stage.
     return (
-      <div
-        className="video-da-publicacao a-tocar"
-        ref={(no) => {
-          palcoRef.current = no
-          raizRef.current = no
-        }}
-      />
+      <div className="video-da-publicacao a-tocar" ref={raizRef}>
+        <LeitorDeVideo video={leitor()} nome={nome} duracao={item.duration ?? 0} focarAoAbrir={doTeclado} />
+      </div>
     )
   }
 
@@ -304,7 +344,8 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
         className="video-tocar"
         aria-label={strings.social.videoPlay(nome, duracao)}
         disabled={estado.fase === "a-abrir" || estado.fase === "a-pedir"}
-        onClick={() => {
+        onClick={(evento) => {
+          setDoTeclado(evento.detail === 0)
           tocarNoGesto()
           void abrir()
         }}

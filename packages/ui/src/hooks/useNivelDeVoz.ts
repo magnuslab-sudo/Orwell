@@ -133,8 +133,10 @@ export function useNivelDeVoz(
     for (const entrada of entradas) {
       const audio = entrada.getAudioTracks()
       if (audio.length === 0) continue
-      const clones = audio.map((faixa) => faixa.clone())
+      const clones: MediaStreamTrack[] = []
       try {
+        // Inside the `try` (UX-8): an ended track throws on `clone()`.
+        for (const faixa of audio) clones.push(faixa.clone())
         const fonte = ctx.createMediaStreamSource(new MediaStream(clones))
         const analisador = ctx.createAnalyser()
         // Small on purpose: 512 samples at 48 kHz are ~10 ms of sound, which is the

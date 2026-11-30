@@ -107,7 +107,7 @@ class FakeSocket {
 
 function autenticacao(frame: Sent): { frame: unknown; atraso?: number }[] | undefined {
   if (frame.t === "hello") return [{ frame: { t: "hello.ok", version: 1, capabilities: FakeSocket.capacidades } }]
-  if (frame.t === "auth.begin") return [{ frame: { t: "auth.challenge", nonce: "AAAA" } }]
+  if (frame.t === "auth.begin") return [{ frame: { t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }]
   if (frame.t === "auth.finish") return [{ frame: { t: "auth.ok", address: "@x:localhost" } }]
   return undefined
 }

@@ -110,3 +110,20 @@ describe("os votos das votações e os tectos do cofre", () => {
     expect(ids).toContain("a-500")
   }, 60_000)
 })
+
+describe("the reaction bucket at its cap (A-078)", () => {
+  it("trims to 90 % of the cap, so the next reactions do not sort the book again", () => {
+    const c = newVaultContents()
+    const reaccao = (seq: number): StoredChatMessage => entrada(seq, BRUNO, { t: "reaction", target: `m${seq % 50}`, emoji: "👍", remove: false })
+    const gostos = (): number => (c.estadoDoCanal[SALA] ?? []).filter((e) => e.payload.t === "reaction").length
+    let seq = 1
+    for (let i = 0; i <= TECTOS_DO_ESTADO.gosto; i++) appendHistory(c, SALA, reaccao(seq++))
+    const abaixoDe = Math.floor(TECTOS_DO_ESTADO.gosto * 0.9)
+    expect(gostos()).toBe(abaixoDe)
+    // Up to the cap again, nothing leaves: the book is not sorted on each one.
+    const primeira = c.estadoDoCanal[SALA]?.[0]
+    for (let i = abaixoDe; i < TECTOS_DO_ESTADO.gosto; i++) appendHistory(c, SALA, reaccao(seq++))
+    expect(gostos()).toBe(TECTOS_DO_ESTADO.gosto)
+    expect(c.estadoDoCanal[SALA]?.[0]).toBe(primeira)
+  })
+})

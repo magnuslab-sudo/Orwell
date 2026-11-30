@@ -25,6 +25,9 @@
  *     does fire it). Same result.
  *  5. The history finishes on the phone, with no reload at any point: the whole
  *     conversation, without duplicates, and the photo.
+ *  5b. Ten short locks in a row: each return keeps the socket or stays under a
+ *     byte budget with no Welcome resent, the cost does not grow per lock, and
+ *     the `pagehide` handler returns in under 50 ms.
  *  6. One owner per browser still holds: the phone suspends, a second tab of the
  *     same browser opens, takes over and writes. The first tab comes back: it must
  *     NOT resume (its memory is stale); it reloads and waits, with no socket, while
@@ -52,6 +55,7 @@ import { xchacha20poly1305 } from "@noble/ciphers/chacha.js"
 import { argon2id } from "@noble/hashes/argon2.js"
 import { DatabaseSync } from "node:sqlite"
 import { Session, Vault, chaveDoEvento, dobrarConversa } from "@enclave/client-core"
+import { moradaDeSala } from "@enclave/protocol"
 import { chromium, firefox, webkit } from "playwright"
 import { criarConta } from "./conta.mjs"
 import { irParaEmparelhar } from "./fase7-comum.mjs"
@@ -63,7 +67,10 @@ const SERVER_JS = join(ROOT, "apps/server/dist/main.js")
 const PASSPHRASE = "frase-de-verificacao-2026"
 const ENGINES = { chromium, firefox, webkit }
 const NO_LOCKS = process.argv.includes("--no-locks")
-const requested = process.argv.slice(2).filter((arg) => !arg.startsWith("--"))
+const channelsAt = process.argv.indexOf("--channels")
+/** Channels Bruno opens with Ana seated (`--channels N`, default 50): a lock's return cost scales with them. */
+const CHANNELS = channelsAt >= 0 ? Number(process.argv[channelsAt + 1]) : 50
+const requested = process.argv.slice(2).filter((arg, i, all) => !arg.startsWith("--") && all[i - 1] !== "--channels")
 const chosen = requested.length ? requested : ["webkit"]
 for (const name of chosen) {
   if (!ENGINES[name]) {
@@ -199,16 +206,24 @@ async function until(condition, ms = 60_000, step = 1_000) {
 function watch(page) {
   const open = new Set()
   let navigations = 0
+  /** Each socket the page opened, in order: bytes received and Welcome frames (A-100). */
+  const connections = []
   page.on("websocket", (ws) => {
     open.add(ws)
     ws.on("close", () => open.delete(ws))
+    const connection = { received: 0, welcomes: 0 }
+    connections.push(connection)
+    ws.on("framereceived", ({ payload }) => {
+      connection.received += typeof payload === "string" ? Buffer.byteLength(payload) : payload.length
+      if (typeof payload === "string" && payload.includes('"kind":"welcome"')) connection.welcomes += 1
+    })
   })
   page.on("framenavigated", (frame) => {
     if (frame !== page.mainFrame()) return
     navigations += 1
     open.clear()
   })
-  return { open: () => open.size, navigations: () => navigations }
+  return { open: () => open.size, navigations: () => navigations, connections: () => connections }
 }
 
 /** The vault, read from IndexedDB and opened with the passphrase, here in Node. */
@@ -235,9 +250,12 @@ async function vaultOf(page) {
 /**
  * The iOS pair, as the page sees it: `pagehide` with `persisted` and the page
  * hidden, then visible again, with or without `pageshow`.
+ *
+ * Returns how long the synchronous `pagehide` handlers took, in ms: iOS gives the
+ * page very little time there before it freezes it (A-100).
  */
 async function suspendPage(page) {
-  await page.evaluate(() => {
+  return page.evaluate(() => {
     const own = window
     if (!own.__visibilityPatched) {
       own.__visibilityPatched = true
@@ -247,7 +265,9 @@ async function suspendPage(page) {
     }
     own.__visibility = "hidden"
     document.dispatchEvent(new Event("visibilitychange"))
+    const start = performance.now()
     window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+    return performance.now() - start
   })
 }
 async function resumePage(page, { pageshow }) {
@@ -352,6 +372,17 @@ try {
     "the computer has the whole conversation",
     await until(async () => bodies(await vaultOf(pc.page), pc.dm).filter((b) => b.startsWith("mensagem ")).length === 30, 120_000, 2_000),
   )
+  // Many channels, so what a lock costs on return is visible (A-100).
+  for (let n = 1; n <= CHANNELS; n++) {
+    const channel = moradaDeSala(HOST)
+    await bruno.session.createSpaceChannel(channel, `canal ${n}`)
+    await until(async () => bruno.session.founderOf(channel) === bruno.address, 30_000, 300)
+    await bruno.session.seat(channel, ana)
+    await bruno.session.send(channel, message(`olá no canal ${n}`))
+  }
+  if (CHANNELS > 0) {
+    setupCheck(`the computer sees the ${CHANNELS} channels`, await until(async () => Object.values((await vaultOf(pc.page)).history ?? {}).filter((list) => list.some((e) => String(e.payload?.body).startsWith("olá no canal"))).length >= CHANNELS, 300_000, 3_000))
+  }
   // Bruno leaves for good: the history can only come from the computer.
   bruno.session.disconnect()
 } catch (error) {
@@ -440,6 +471,51 @@ for (const engineName of chosen) {
     )
     check("and the photo", entries(phoneVault, pc.dm).some((e) => e.payload.body === "a fotografia do rio"))
     check("no reload at any point", (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering)
+
+    /*
+      5b. What a screen lock costs once the history is done (A-100). Ten short
+      locks in a row: each one either keeps the socket, or the reconnect receives
+      less than RESUME_BUDGET bytes and no Welcome already applied. The bytes of
+      the last lock do not grow past the first one, and the `pagehide` handler
+      returns inside the time iOS gives it.
+    */
+    const RESUME_BUDGET = 256 * 1024
+    const PAGEHIDE_BUDGET_MS = 50
+    await wait(3_000)
+    const locks = []
+    for (let cycle = 0; cycle < 10; cycle++) {
+      const before = phoneWatch.connections().length
+      const handlerMs = await suspendPage(phone)
+      await wait(1_500)
+      await resumePage(phone, { pageshow: cycle % 2 === 1 })
+      await until(async () => phoneWatch.open() === 1, 30_000, 200)
+      await wait(2_000)
+      const fresh = phoneWatch.connections().slice(before)
+      locks.push({
+        handlerMs: Math.round(handlerMs),
+        kept: fresh.length === 0,
+        received: fresh.reduce((sum, c) => sum + c.received, 0),
+        welcomes: fresh.reduce((sum, c) => sum + c.welcomes, 0),
+      })
+    }
+    const lockDetail = locks.map((l) => `${l.kept ? "kept" : `${Math.round(l.received / 1024)} KiB, ${l.welcomes} W`}, ${l.handlerMs} ms`).join(" | ")
+    check(
+      `each short lock keeps the socket, or the return receives under ${RESUME_BUDGET / 1024} KiB and no Welcome`,
+      locks.every((l) => l.kept || (l.received < RESUME_BUDGET && l.welcomes === 0)),
+      lockDetail,
+    )
+    check("ten locks in a row: the return does not grow from lock to lock", locks[9].received <= locks[0].received * 1.5 + 16 * 1024, `${locks[0].received} B then ${locks[9].received} B`)
+    const vaultBytes = await phone.evaluate(() => new Promise((resolve) => {
+      const request = indexedDB.open("enclave", 1)
+      request.onerror = () => resolve(-1)
+      request.onsuccess = () => {
+        const read = request.result.transaction("vault", "readonly").objectStore("vault").get("current")
+        read.onsuccess = () => resolve(read.result?.byteLength ?? -1)
+        read.onerror = () => resolve(-1)
+      }
+    }))
+    check(`the pagehide handler returns in under ${PAGEHIDE_BUDGET_MS} ms`, locks.every((l) => l.handlerMs < PAGEHIDE_BUDGET_MS), `slowest ${Math.max(...locks.map((l) => l.handlerMs))} ms, vault ${Math.round(vaultBytes / 1024)} KiB`)
+    check("still no reload after the locks", (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering)
 
     // 6. One owner per browser: the phone suspends, a second tab takes over, the first must not resume.
     await suspendPage(phone)

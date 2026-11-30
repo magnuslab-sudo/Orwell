@@ -240,7 +240,7 @@ describe("o retrato no Welcome, com ninguém do outro lado", () => {
     expect(vista.salas).toContain("lagar da carla")
   }, 120_000)
 
-  it("(b2) o que o mentiroso ainda consegue, e é o que já conseguia ao vivo: omitir a fundação verdadeira e meter a sua", async () => {
+  it("(b2) o que o mentiroso ainda consegue, e é o que já conseguia ao vivo: omitir a fundação verdadeira; a sua já não passa (A-018)", async () => {
     const [ana, bruno, carla, dario] = await contas("Ana", "Bruno", "Carla", "Dário")
     const canal = await lagarArrumado(ana!, [bruno!, carla!], [bruno!, carla!])
     const link = await carla!.session.createInvite(canal)
@@ -261,11 +261,14 @@ describe("o retrato no Welcome, com ninguém do outro lado", () => {
     }
     await dario!.session.redeemInvite(link)
     await ate(() => dario!.session.channels.includes(canal), "o Dário entra")
-    // She looks like a founder in Dario's eyes, the way she would today with a `room.created` of hers in the feed
-    // before someone with a role comes online: the first one wins, and there's no proof of who created the group.
-    expect(dario!.session.founderOf(canal)).toBe(carla!.address)
-    // And what was Ana's stops passing in Dario's `#mandaEm`: Ana's roles fall.
-    expect(dario!.session.rolesFor(canal, bruno!.address)).toEqual([])
+    // A-018: the server names Ana as the channel's claimant, so Carla's founding is refused. She can still
+    // omit the true one: Dario has no founder until Ana's device republishes.
+    expect(dario!.session.founderOf(canal)).toBeNull()
+    // Since 1.3.38 the server's claimant (Ana) founds where no record is held, so the
+    // roles she signed pass in Dario's `#mandaEm`, and Carla is not the founder there.
+    expect(dario!.session.rolesFor(canal, bruno!.address)).toEqual(["porteiro"])
+    expect(dario!.session.powersOf(canal, ana!.address)).toContain("expulsar")
+    expect(dario!.session.powersOf(canal, carla!.address)).not.toContain("expulsar")
     // Other members don't change: their founder is still Ana.
     expect(carla!.session.founderOf(canal)).toBe(ana!.address)
   }, 120_000)

@@ -4,6 +4,7 @@ import { strings } from "../../strings.js"
 import { MARCA_CHEIA } from "../../marca.gen.js"
 import { LADO_DA_MARCA, LINHA_DA_TARJA } from "./abertura-marcacao.js"
 import { aberturaDesmontou, aberturaMontou, origemDaAbertura } from "./abertura-viva.js"
+import { reloadPage } from "../../lib/reloadPage.js"
 
 /**
  * When the emergency exit appears: the "Reload" link.
@@ -32,7 +33,7 @@ export const SAIDA_DE_EMERGENCIA_MS = 30_000
  */
 export function Splash({
   saida = SAIDA_DE_EMERGENCIA_MS,
-  onRecarregar = () => location.reload(),
+  onRecarregar = () => reloadPage("splash-button"),
 }: {
   saida?: number
   onRecarregar?: () => void

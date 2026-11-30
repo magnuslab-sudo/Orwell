@@ -1,6 +1,9 @@
 import react from "@vitejs/plugin-react"
+import { fileURLToPath } from "node:url"
 import { defineConfig } from "vite"
 import { aberturaNoHtml } from "./abertura-no-html.js"
+import { mapsOutsideDist } from "./maps-outside-dist.js"
+import pacote from "./package.json" with { type: "json" }
 
 export default defineConfig({
   /**
@@ -15,7 +18,8 @@ export default defineConfig({
    */
   base: "/app/",
   // The splash in `index.html`, for the first frame: see `abertura-no-html.ts`.
-  plugins: [react(), aberturaNoHtml()],
+  // The source maps leave `dist/` for `dist-maps/<version>/`: kept, never served. See `maps-outside-dist.ts`.
+  plugins: [react(), aberturaNoHtml(), mapsOutsideDist(pacote.version, fileURLToPath(new URL("./dist-maps", import.meta.url)))],
   server: {
     port: 5173,
     strictPort: true,
@@ -25,9 +29,9 @@ export default defineConfig({
   },
   build: {
     target: "es2023",
-    // Source maps (9/11/2026). Disabled in 1.2.1 only because Orwell went
-    // proprietary; under AGPL the source code is public and the `.map` served from
-    // `/app/assets/` hides nothing.
-    sourcemap: true,
+    // Source maps (9/11/2026), hidden since 23/11/2026: the bundle carries no
+    // `sourceMappingURL` and the maps are moved out of `dist/` (plugin above), so
+    // a frame of the crash signal resolves to a line here and nothing extra is served.
+    sourcemap: "hidden",
   },
 })

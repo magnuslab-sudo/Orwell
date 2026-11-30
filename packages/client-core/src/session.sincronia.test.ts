@@ -68,7 +68,7 @@ class FakeSocket {
     this.sent.push(frame)
     const respostas: unknown[] = []
     if (frame.t === "hello") respostas.push({ t: "hello.ok", version: 1, capabilities: [], retentionDays: 30 })
-    if (frame.t === "auth.begin") respostas.push({ t: "auth.challenge", nonce: "AAAA" })
+    if (frame.t === "auth.begin") respostas.push({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
     if (frame.t === "auth.finish") respostas.push({ t: "auth.ok", address: "@x:localhost:8448" })
     for (const resposta of respostas) this.empurrar(resposta)
   }
@@ -276,14 +276,24 @@ describe("a reconciliação com a ligação viva", () => {
     expect(vault.contents.repairAttempts[`${ela}|${canal}`]).toBeUndefined()
   })
 
-  it("um assento sem pacotes do outro lado também não trava, e um prazo esgotado trava", async () => {
+  /**
+   * 1.3.31: an account with no invite keys at all keeps a brake of one hour, not
+   * none. Restored, every pass of every connection asked the server again for
+   * packages that were not there.
+   */
+  it("um assento sem pacotes do outro lado trava uma hora, e um prazo esgotado trava", async () => {
     const { session, vault } = await ligada()
     const ela = generateIdentity(CASA).address
     const canal = session.feedChannel
     const assento = vi.spyOn(session, "seat").mockRejectedValue(new Error("that person has no invite keys"))
     await expect(session.repairInvite(canal, ela)).rejects.toThrow("that person has no invite keys")
-    expect(vault.contents.repairAttempts[`${ela}|${canal}`]).toBeUndefined()
+    expect(await session.repairInvite(canal, ela)).toBe("cooldown")
+    expect(assento).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + Session.REPARACAO_SEM_CHAVES_MS + 1_000)
+    await expect(session.repairInvite(canal, ela)).rejects.toThrow("that person has no invite keys")
+    expect(assento).toHaveBeenCalledTimes(2)
 
+    vi.setSystemTime(Date.now() + Session.REPARACAO_SEM_CHAVES_MS + 1_000)
     assento.mockRejectedValue(new Error("the server did not answer in time"))
     await expect(session.repairInvite(canal, ela)).rejects.toThrow("the server did not answer in time")
     expect(vault.contents.repairAttempts[`${ela}|${canal}`]).toBeDefined()

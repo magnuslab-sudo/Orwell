@@ -97,4 +97,38 @@ describe("miniaturas em falta: cada abertura pede outra vez", () => {
     await vi.waitFor(() => expect(segunda.vault.contents.media?.[sha!]?.mini).toBeDefined())
     expect(semMini(segunda.vault)).toEqual([])
   }, 60_000)
+
+  it("thumbnail pass with nothing to do writes nothing (A-119)", async () => {
+    const cofre = new MemoryBackend()
+    const armazem = new ArmazemEmMemoria()
+    const cego = { fazer: vi.fn(async () => null) }
+    const primeira = await abrir(cofre, armazem, cego, true)
+    await primeira.vault.update((c) => {
+      appendHistory(c, "!feed:s", { seq: 1, sender: "@ana:s", at: 1, payload: mensagemComImagem() })
+      c.armazem = { ...c.armazem, porMigrar: true }
+    })
+    await primeira.session.restore()
+    await vi.waitFor(() => expect(semMini(primeira.vault)).toHaveLength(1))
+    await vi.waitFor(() => expect(cego.fazer).toHaveBeenCalledTimes(1))
+    await primeira.session.drenarArmazem()
+    await primeira.vault.update(() => {})
+    primeira.vault.lock()
+
+    // Next opening: the thumbnailer still cannot read it, so the reference does not change.
+    let pedidosAntes = -1
+    let pedidos = () => 0
+    const fazer = vi.fn(async () => {
+      pedidosAntes = pedidos()
+      return null
+    })
+    const segunda = await abrir(cofre, armazem, { fazer }, false)
+    const emBreve = vi.spyOn(segunda.vault, "updateEmBreve")
+    const agora = vi.spyOn(segunda.vault, "update")
+    pedidos = () => emBreve.mock.calls.length + agora.mock.calls.length
+    await segunda.session.restore()
+    await vi.waitFor(() => expect(fazer).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(semMini(segunda.vault)).toHaveLength(1)
+    expect(pedidos()).toBe(pedidosAntes)
+  }, 60_000)
 })

@@ -27,6 +27,12 @@ function copiaDe(stores: Stores): Stores {
   return new Map([...stores].map(([nome, dados]) => [nome, new Map(dados)]))
 }
 
+/** The byte size of a binary value (ArrayBuffer or a view), or null for any other value. */
+function tamanhoBinario(valor: unknown): number | null {
+  if (valor instanceof ArrayBuffer || ArrayBuffer.isView(valor)) return valor.byteLength
+  return null
+}
+
 interface PedidoFalso {
   result: unknown
   error: DOMException | null
@@ -66,7 +72,19 @@ class TxFalsa {
       return pedido
     }
     return {
-      get: (chave: string) => pedir((stores) => doStore(stores).get(chave)),
+      get: (chave: string) =>
+        pedir((stores) => {
+          const valor = doStore(stores).get(chave)
+          const lidos = tamanhoBinario(valor)
+          if (lidos === null) return valor
+          // A browser hands back a structured-clone copy, not the stored bytes.
+          this.idb.bytesLidos += lidos
+          if (nome === "vault" && chave === "current") this.idb.getsDoCofre += 1
+          // `slice` and not `structuredClone`: under jsdom the clone comes from
+          // another realm and fails `instanceof ArrayBuffer`.
+          return valor instanceof ArrayBuffer ? valor.slice(0) : (valor as Uint8Array).slice()
+        }),
+      count: (chave: string) => pedir((stores) => (doStore(stores).has(chave) ? 1 : 0)),
       getAll: () => pedir((stores) => [...doStore(stores).values()]),
       getAllKeys: () => pedir((stores) => [...doStore(stores).keys()]),
       put: (valor: unknown, chave: string) =>
@@ -118,6 +136,10 @@ export class IdbFalso {
   putsGravados = 0
   /** Of those, how many came from the vault itself (the `current` key), not counting the token. */
   putsDoCofre = 0
+  /** How many `get` calls of the vault itself (the `current` key) returned bytes. */
+  getsDoCofre = 0
+  /** Bytes copied out by `get` calls of binary values, in any store. */
+  bytesLidos = 0
   /** How many times `open` was called. */
   aberturas = 0
   /** How many transactions were created. */

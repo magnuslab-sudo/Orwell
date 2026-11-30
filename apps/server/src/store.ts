@@ -142,6 +142,8 @@ export interface NovaSubscricaoDePush {
   p256dh: Uint8Array
   auth: Uint8Array
   lingua: "pt" | "en"
+  /** The direct conversations: the ONLY channels that wake this device (1.3.38). */
+  privados: string[]
   silenciados: string[]
   calarAteMinute: number
   expiresMinute: number | null
@@ -162,6 +164,7 @@ interface LinhaDePush {
   auth: Uint8Array
   lingua: string
   silenciados: string
+  privados: string | null
   calar_ate_minute: number
   expires_minute: number | null
   renewed_minute: number
@@ -170,14 +173,23 @@ interface LinhaDePush {
   dia: number
 }
 
-function daLinhaDePush(linha: LinhaDePush): SubscricaoDePush {
-  let silenciados: string[] = []
+/** A JSON list of strings from a row; anything else is `null`. */
+function listaDeTexto(json: string | null): string[] | null {
+  if (json === null) return null
   try {
-    const lidos = JSON.parse(linha.silenciados) as unknown
-    if (Array.isArray(lidos)) silenciados = lidos.filter((x): x is string => typeof x === "string")
+    const lidos = JSON.parse(json) as unknown
+    return Array.isArray(lidos) ? lidos.filter((x): x is string => typeof x === "string") : null
   } catch {
-    // A damaged list mutes nothing: waking too often is better than never.
+    return null
   }
+}
+
+function daLinhaDePush(linha: LinhaDePush): SubscricaoDePush {
+  // A damaged muted list mutes nothing: waking too often is better than never.
+  const silenciados = listaDeTexto(linha.silenciados) ?? []
+  // A missing or damaged list of direct conversations wakes nothing: a community
+  // channel must never wake a device, and the next connect sends the list again.
+  const privados = listaDeTexto(linha.privados) ?? []
   return {
     address: linha.address,
     deviceKey: new Uint8Array(linha.device_key),
@@ -185,6 +197,7 @@ function daLinhaDePush(linha: LinhaDePush): SubscricaoDePush {
     p256dh: new Uint8Array(linha.p256dh),
     auth: new Uint8Array(linha.auth),
     lingua: linha.lingua === "pt" ? "pt" : "en",
+    privados,
     silenciados,
     calarAteMinute: linha.calar_ate_minute,
     expiresMinute: linha.expires_minute,
@@ -958,17 +971,37 @@ export class Store {
    * tolerance for a welcome that does not open is what spares the server from guessing
    * which one is good, and not guessing is what prevents a forged welcome
    * from burying the legitimate one. See `pruneSupersededWelcomes`.
+   *
+   * Up to `limit`, ranked before the cut: the newest Welcome of every channel
+   * first, then the second newest of every channel, and so on. The cut used to
+   * come after `ORDER BY channel`, so past the limit the channels with the
+   * highest ids got no Welcome at all, at any login (A-007). The rank reads
+   * only the `events_welcomes` index; the ciphertext is read for the rows kept.
+   *
+   * `skip` is the client's list of Welcomes it already resolved (A-003). They are
+   * left out before the rank, so an older Welcome of the same channel moves up.
    */
-  pendingWelcomes(forAddress: string, limit: number): StoredEvent[] {
+  static readonly SQL_DOS_WELCOMES_PENDENTES = `
+    SELECT e.channel, e.seq, e.kind, e.ciphertext, e.recipient, e.received_minute
+      FROM (
+        SELECT channel, seq, ordem FROM (
+          SELECT channel, seq,
+                 ROW_NUMBER() OVER (PARTITION BY channel ORDER BY seq DESC) AS ordem
+            FROM events
+           WHERE recipient = ? AND kind = 'welcome'
+             AND (channel || '|' || seq) NOT IN (SELECT value FROM json_each(?))
+        )
+        ORDER BY ordem ASC, seq DESC
+        LIMIT ?
+      ) AS r
+      JOIN events AS e ON e.channel = r.channel AND e.seq = r.seq
+     ORDER BY r.ordem ASC, r.seq DESC`
+
+  pendingWelcomes(forAddress: string, limit: number, skip: readonly { channel: string; seq: number }[] = []): StoredEvent[] {
+    const saltar = JSON.stringify(skip.map((welcome) => `${welcome.channel}|${welcome.seq}`))
     const rows = this.#db
-      .prepare(
-        `SELECT channel, seq, kind, ciphertext, recipient, received_minute
-           FROM events
-          WHERE recipient = ? AND kind = 'welcome'
-          ORDER BY channel ASC, seq DESC
-          LIMIT ?`,
-      )
-      .all(forAddress, limit) as {
+      .prepare(Store.SQL_DOS_WELCOMES_PENDENTES)
+      .all(forAddress, saltar, limit) as {
       channel: string
       seq: number
       kind: string
@@ -986,8 +1019,26 @@ export class Store {
     }))
   }
 
-  catchUp(channel: string, afterSeq: number, limit: number, forAddress: string): StoredEvent[] {
-    const rows = this.#db
+  /**
+   * The most ciphertext one `channel.backfill` page carries, counted as base64 on the wire.
+   *
+   * Rows were the only bound (up to 200), and a page of a channel full of images
+   * reached 11 MiB. The client waits 10 s per page with four in flight, so on a
+   * phone link the page came late and the channel was dropped from catch-up. A
+   * page stops before the row that would pass this, with at least one event, and
+   * `corte.cortada` tells the gateway to say `more`.
+   */
+  static BYTES_POR_PAGINA = 1024 * 1024
+
+  catchUp(
+    channel: string,
+    afterSeq: number,
+    limit: number,
+    forAddress: string,
+    corte?: { cortada: boolean },
+  ): StoredEvent[] {
+    const rows = cortarPorBytes(
+      this.#db
       .prepare(
         `SELECT channel, seq, kind, ciphertext, recipient, received_minute
            FROM events
@@ -995,14 +1046,9 @@ export class Store {
           ORDER BY seq ASC
           LIMIT ?`,
       )
-      .all(channel, afterSeq, forAddress, limit) as {
-      channel: string
-      seq: number
-      kind: string
-      ciphertext: Uint8Array
-      recipient: string | null
-      received_minute: number
-    }[]
+      .all(channel, afterSeq, forAddress, limit) as LinhaDeEvento[],
+      corte,
+    )
 
     return rows.map((row) => ({
       channel: row.channel,
@@ -1014,8 +1060,16 @@ export class Store {
     }))
   }
 
-  backfill(channel: string, beforeSeq: number | undefined, limit: number, forAddress: string): StoredEvent[] {
-    const rows = this.#db
+  backfill(
+    channel: string,
+    beforeSeq: number | undefined,
+    limit: number,
+    forAddress: string,
+    corte?: { cortada: boolean },
+  ): StoredEvent[] {
+    // Newest first, so a cut page keeps the events next to `beforeSeq`.
+    const rows = cortarPorBytes(
+      this.#db
       .prepare(
         `SELECT channel, seq, kind, ciphertext, recipient, received_minute
            FROM events
@@ -1023,14 +1077,9 @@ export class Store {
           ORDER BY seq DESC
           LIMIT ?`,
       )
-      .all(channel, beforeSeq ?? Number.MAX_SAFE_INTEGER, forAddress, limit) as {
-      channel: string
-      seq: number
-      kind: string
-      ciphertext: Uint8Array
-      recipient: string | null
-      received_minute: number
-    }[]
+      .all(channel, beforeSeq ?? Number.MAX_SAFE_INTEGER, forAddress, limit) as LinhaDeEvento[],
+      corte,
+    )
 
     return rows.reverse().map((row) => ({
       channel: row.channel,
@@ -1123,11 +1172,11 @@ export class Store {
       this.#db
         .prepare(
           `INSERT INTO push_subscriptions
-             (address, device_key, endpoint, p256dh, auth, lingua, silenciados, calar_ate_minute, expires_minute, renewed_minute)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             (address, device_key, endpoint, p256dh, auth, lingua, silenciados, privados, calar_ate_minute, expires_minute, renewed_minute)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (address, device_key) DO UPDATE SET
              endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth,
-             lingua = excluded.lingua, silenciados = excluded.silenciados,
+             lingua = excluded.lingua, silenciados = excluded.silenciados, privados = excluded.privados,
              calar_ate_minute = excluded.calar_ate_minute, expires_minute = excluded.expires_minute,
              renewed_minute = excluded.renewed_minute`,
         )
@@ -1139,6 +1188,7 @@ export class Store {
           sub.auth,
           sub.lingua,
           JSON.stringify(sub.silenciados),
+          JSON.stringify(sub.privados),
           sub.calarAteMinute,
           sub.expiresMinute,
           agoraMinuto,
@@ -1403,11 +1453,19 @@ export class Store {
         }
         return row.owner
       }
+      /*
+        Never on a channel already in use (1.3.38, security fix). A claim written
+        there named whoever asked first as the claimant of someone else's
+        channel, and clients take the claimant as the founder (A-018). A used
+        channel without a claim keeps none: its founder is the one its members
+        hold. The empty answer names nobody.
+      */
+      if (!this.channelNeverUsed(channel)) return ""
 
       this.#db
         .prepare(
-          `INSERT INTO channel_claims (channel, owner, at_second, comunidade) VALUES (?, ?, ?, ?)
-           ON CONFLICT (channel) DO UPDATE SET owner = excluded.owner, at_second = excluded.at_second, comunidade = excluded.comunidade`,
+          `INSERT INTO channel_claims (channel, owner, at_second, comunidade, antes_do_uso) VALUES (?, ?, ?, ?, 1)
+           ON CONFLICT (channel) DO UPDATE SET owner = excluded.owner, at_second = excluded.at_second, comunidade = excluded.comunidade, antes_do_uso = 1`,
         )
         .run(channel, owner, now, comunidade ? 1 : 0)
       return owner
@@ -1940,6 +1998,18 @@ export class Store {
       .run(currentSecond()).changes as number
   }
 
+  /**
+   * Whether this channel's claim was written before the channel was first used
+   * (1.3.38). `false` for a claim from before the column, or no claim. See
+   * `migrarChannelClaims`.
+   */
+  claimDesdeOInicio(channel: string): boolean {
+    const row = this.#db.prepare("SELECT antes_do_uso FROM channel_claims WHERE channel = ?").get(channel) as
+      | { antes_do_uso: number | null }
+      | undefined
+    return row?.antes_do_uso === 1
+  }
+
   /** Who is in charge of creating this channel, if anyone is. */
   claimantOf(channel: string): string | undefined {
     const row = this.#db.prepare("SELECT owner FROM channel_claims WHERE channel = ?").get(channel) as
@@ -2310,4 +2380,30 @@ function sortearCodigoCurto(): string {
     }
   }
   return codigo
+}
+
+/** A row of `events` as `catchUp` and `backfill` read it. */
+type LinhaDeEvento = {
+  channel: string
+  seq: number
+  kind: string
+  ciphertext: Uint8Array
+  recipient: string | null
+  received_minute: number
+}
+
+/**
+ * The rows, in the order given, up to `Store.BYTES_POR_PAGINA` of base64, and
+ * always the first one. `corte.cortada` is set when a row was left out.
+ */
+function cortarPorBytes(rows: LinhaDeEvento[], corte?: { cortada: boolean }): LinhaDeEvento[] {
+  let total = 0
+  for (let i = 0; i < rows.length; i++) {
+    total += Math.ceil((rows[i] as LinhaDeEvento).ciphertext.byteLength / 3) * 4
+    if (total > Store.BYTES_POR_PAGINA && i > 0) {
+      if (corte) corte.cortada = true
+      return rows.slice(0, i)
+    }
+  }
+  return rows
 }

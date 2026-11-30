@@ -4,7 +4,7 @@ import {
   CHAVES_DE_ANEXOS,
   levaAutoria,
   Payload,
-  verificarAutoria,
+  verificarAutoriaNativa,
   type ItemRelatado,
   toBase64,
   type RelatosNoFio,
@@ -72,14 +72,14 @@ function marcadorComoAnexo(item: unknown): unknown {
 }
 
 /**
- * The payload by the protocol schema, with default values filled in:
- * the form that the author signed. Evicted attachments pass as minimal attachments
- * for the schema to accept them, and become markers again at the end (the signed form
- * only reads the name and type, so it makes no difference).
- *
- * `null` if the schema rejects it: a report with a payload that does not pass is trash.
+ * The schema's reading of a stored payload. Evicted attachments (and an evicted
+ * portrait) pass as minimal attachments; `despejados` keeps the originals.
  */
-export function normalizar(payload: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+export function peloEsquema(payload: Readonly<Record<string, unknown>>): {
+  lido: ReturnType<typeof Payload.safeParse>
+  despejados: Map<string, unknown[]>
+  retratoDespejado: boolean
+} {
   const paraOEsquema: Record<string, unknown> = { ...payload }
   const despejados = new Map<string, unknown[]>()
   for (const chave of CHAVES_DE_ANEXOS) {
@@ -92,7 +92,20 @@ export function normalizar(payload: Readonly<Record<string, unknown>>): Record<s
   const retrato = payload[ANEXO_DO_PERFIL]
   const retratoDespejado = payload["t"] === "profile" && ehMarcador(retrato)
   if (retratoDespejado) paraOEsquema[ANEXO_DO_PERFIL] = marcadorComoAnexo(retrato)
-  const lido = Payload.safeParse(paraOEsquema)
+  return { lido: Payload.safeParse(paraOEsquema), despejados, retratoDespejado }
+}
+
+/**
+ * The payload by the protocol schema, with default values filled in:
+ * the form that the author signed. Evicted attachments pass as minimal attachments
+ * for the schema to accept them, and become markers again at the end (the signed form
+ * only reads the name and type, so it makes no difference).
+ *
+ * `null` if the schema rejects it: a report with a payload that does not pass is trash.
+ */
+export function normalizar(payload: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const { lido, despejados, retratoDespejado } = peloEsquema(payload)
+  const retrato = payload[ANEXO_DO_PERFIL]
   if (!lido.success) return null
   const normal = lido.data as Record<string, unknown>
   if (retratoDespejado) normal[ANEXO_DO_PERFIL] = semBytes(retrato)
@@ -357,7 +370,7 @@ export async function receberItem(item: ItemRelatado, contexto: ContextoDaRecepc
   if (!levaAutoria(item.p["t"])) return { ok: false, razao: "tipo" }
   const normalizado = normalizar(item.p)
   if (!normalizado) return { ok: false, razao: "esquema" }
-  const autoria = verificarAutoria(contexto.canal, item.a, normalizado)
+  const autoria = await verificarAutoriaNativa(contexto.canal, item.a, normalizado)
   if (!autoria.ok) return { ok: false, razao: "autoria" }
   const normal = anexosConferidos(normalizado)
   const cadeia = { ...(item.k !== undefined ? { k: item.k } : {}), ...(item.x !== undefined ? { x: item.x } : {}) }

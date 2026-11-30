@@ -88,6 +88,7 @@ function guardar(
   if (existente) {
     // Already referenced: only writes the blob again, if it left (same key, same nonce, same text: the same blob).
     armazem.absorver(claro, existente, sha)
+    guardarAteConfirmar(contents, armazem, claro, sha)
     return sha
   }
   const ditas = forma.w !== undefined && forma.h !== undefined ? { largura: forma.w, altura: forma.h } : null
@@ -108,8 +109,89 @@ function guardar(
     at: Date.now(),
   }
   media[sha] = ref
+  // No reference, but the store has the sha: a blob from a page killed before
+  // its vault write (A-054). No key opens it, so it goes, and the new blob
+  // takes its place (the delete runs first in the store queue).
+  if (armazem.tem(sha)) void armazem.apagar([sha]).catch(() => {})
   armazem.absorver(claro, ref, sha)
+  guardarAteConfirmar(contents, armazem, claro, sha)
   return sha
+}
+
+/**
+ * The two-phase rule of the migration, for live absorption (A-008): the vault
+ * takes `{ ref }` at once, but while the blob is still in the store queue the
+ * vault also keeps its plaintext (`mediaPorGuardar`). A page killed before the
+ * blob reached the disk then keeps the bytes, and the next opening writes them.
+ * A blob the store refused (ceiling, sealed) is not in the queue: nothing is kept.
+ */
+function guardarAteConfirmar(contents: VaultContents, armazem: ArmazemDeMedia, claro: Uint8Array, sha: string): void {
+  if (!armazem.naFila(sha) || contents.mediaPorGuardar?.[sha] !== undefined) return
+  const texto = paraBase64Classico(claro)
+  // A total budget (review of 1.3.36, S5): a store that keeps failing must not grow the vault without end.
+  let total = texto.length
+  for (const outro of Object.values(contents.mediaPorGuardar ?? {})) total += outro.length
+  if (total > LIMITES_DO_POR_GUARDAR.maxBytes) return
+  ;(contents.mediaPorGuardar ??= {})[sha] = texto
+}
+
+/**
+ * The bounds of `mediaPorGuardar` (1.3.38, review of 1.3.36, S5). Plaintext of
+ * blobs still in the store queue, kept in the vault: at most `maxBytes` of text
+ * in all (past it a new blob is not kept, as when the store refuses one), and
+ * each one is written again at most `tentativas` openings. Not frozen only so
+ * tests can lower them.
+ */
+export const LIMITES_DO_POR_GUARDAR = { maxBytes: 32 * 1024 * 1024, tentativas: 3 }
+
+/** The store has this blob on disk: the vault drops its bytes. Says whether the vault changed (the caller writes it). */
+export function confirmarBlob(contents: VaultContents, sha: string): boolean {
+  const porGuardar = contents.mediaPorGuardar
+  if (porGuardar?.[sha] === undefined) return false
+  delete porGuardar[sha]
+  if (Object.keys(porGuardar).length === 0) delete contents.mediaPorGuardar
+  if (contents.mediaPorGuardarTentativas) {
+    delete contents.mediaPorGuardarTentativas[sha]
+    if (Object.keys(contents.mediaPorGuardarTentativas).length === 0) delete contents.mediaPorGuardarTentativas
+  }
+  return true
+}
+
+/**
+ * On opening: writes each blob a dead page left in the queue (or a write that
+ * failed) with the reference the vault already has. The store's "guardado"
+ * confirms each one (`confirmarBlob`). An entry whose blob is already on disk,
+ * or with no reference left, leaves now. Says whether the vault changed or a
+ * write started.
+ */
+export function retomarPorGuardar(contents: VaultContents, armazem: ArmazemDeMedia): boolean {
+  let mudou = false
+  for (const [sha, texto] of Object.entries(contents.mediaPorGuardar ?? {})) {
+    const ref = contents.media?.[sha]
+    if (!ref || (armazem.tem(sha) && !armazem.naFila(sha))) {
+      mudou = confirmarBlob(contents, sha) || mudou
+      continue
+    }
+    // Each opening that writes it again counts: past the limit the store keeps failing it, and the bytes leave.
+    const tentativas = (contents.mediaPorGuardarTentativas?.[sha] ?? 0) + 1
+    if (tentativas > LIMITES_DO_POR_GUARDAR.tentativas) {
+      mudou = confirmarBlob(contents, sha) || mudou
+      continue
+    }
+    ;(contents.mediaPorGuardarTentativas ??= {})[sha] = tentativas
+    let claro: Uint8Array
+    try {
+      claro = base64ParaBytes(texto)
+    } catch {
+      mudou = confirmarBlob(contents, sha) || mudou
+      continue
+    }
+    armazem.absorver(claro, ref, sha)
+    // Refused at once (the ceiling): missing, as a live absorption would leave it. "Fetch" brings it back.
+    if (!armazem.naFila(sha)) confirmarBlob(contents, sha)
+    mudou = true
+  }
+  return mudou
 }
 
 /** Absorbs a media text (`inline`, `thumbnail`, `poster`, portrait). Returns the `sha`. */
@@ -128,6 +210,21 @@ function absorverTexto(contents: VaultContents, armazem: ArmazemDeMedia, texto: 
   return guardar(contents, armazem, claro, enderecoDe(claro), { f: "texto", t, imagem: bytes }, politica)
 }
 
+/**
+ * Whether the media text `texto` (an `inline` as it came) is what the store holds
+ * under `ref`, by content address, without storing anything. The same address
+ * rule as `absorverTexto`: a canonical base64 data URL is the SHA-256 of its
+ * bytes with the same prefix, anything else the SHA-256 of the text. An unknown
+ * `ref` is never the same. See `#estadoRepetido` in the session (A-022).
+ */
+export function mesmoTextoQueARef(contents: VaultContents, texto: string, ref: string): boolean {
+  const guardada = contents.media?.[ref]
+  if (!guardada) return false
+  if (guardada.f === "texto") return enderecoDe(codificador.encode(texto)) === ref
+  const { prefixo, bytes } = lerDataUrl(texto)
+  return bytes !== null && guardada.p === prefixo && prefixo + paraBase64Classico(bytes) === texto && enderecoDe(bytes) === ref
+}
+
 /** A copy of the object with key `de` replaced by `para`, in the same place (the JSON comes out as it came in). */
 function trocarChave(objecto: Registo, de: string, para: string, valor: unknown): Registo {
   const novo: Registo = {}
@@ -139,7 +236,12 @@ function trocarChave(objecto: Registo, de: string, para: string, valor: unknown)
 }
 
 function absorverAnexo(contents: VaultContents, armazem: ArmazemDeMedia, item: unknown, politica: Politica): unknown {
-  if (!eRegisto(item) || item.evicted === true) return item
+  if (!eRegisto(item)) return item
+  if (item.evicted === true) {
+    // The thumbnail a sibling's marker carries: to the store, as class "mini".
+    if (typeof item.miniInline !== "string" || !item.miniInline.startsWith("data:image/")) return item
+    return { ...item, miniInline: { ref: absorverTexto(contents, armazem, item.miniInline, "", "miniatura") } }
+  }
   let novo = item
   if (typeof item.inline === "string" && item.inline.length > 0 && !("ref" in item)) {
     const tipo = typeof item.mediaType === "string" ? item.mediaType : ""
@@ -208,12 +310,15 @@ const refDe = (valor: unknown): string | null => (eRegisto(valor) && typeof valo
 /**
  * An `evicted` marker without `ref` or a poster by reference. A marker does
  * not point to bytes: a `ref` in it can only be foreign (Ruling R14). The same
- * object if it had none of this.
+ * holds for a `miniInline` that is not text (the thumbnail the marker carries
+ * on the wire). The same object if it had none of this.
  */
 function marcadorLimpo(item: Registo): Registo {
-  if (!("ref" in item) && !("poster" in item && typeof item.poster !== "string")) return item
+  const miniForaDeTexto = "miniInline" in item && typeof item.miniInline !== "string"
+  if (!("ref" in item) && !("poster" in item && typeof item.poster !== "string") && !miniForaDeTexto) return item
   const { ref: _ref, ...resto } = item
   if ("poster" in resto && typeof resto.poster !== "string") delete resto.poster
+  if (miniForaDeTexto) delete resto.miniInline
   return resto
 }
 
@@ -222,7 +327,13 @@ export function shasDoPayload(payload: StoredPayload): string[] {
   const shas: string[] = []
   const doAnexo = (item: unknown) => {
     // An `evicted` marker never references anything (R14): a `ref` in it does not hold off the collection.
-    if (!eRegisto(item) || item.evicted === true) return
+    // Only its thumbnail, which this vault absorbed itself (`miniInline` by reference).
+    if (!eRegisto(item)) return
+    if (item.evicted === true) {
+      const mini = refDe(item.miniInline)
+      if (mini) shas.push(mini)
+      return
+    }
     for (const sha of [refDe(item), refDe(item.poster)]) if (sha) shas.push(sha)
   }
   for (const chave of CHAVES_DE_ANEXOS) {
@@ -313,6 +424,7 @@ export async function recolher(contents: VaultContents, armazem: ArmazemDeMedia,
     delete media[sha]
     mortos.add(sha)
   }
+  for (const sha of Object.keys(contents.mediaPorGuardar ?? {})) if (!vivos.has(sha)) confirmarBlob(contents, sha)
   for (const sha of armazem.shas()) if (!vivos.has(sha)) mortos.add(sha)
   const apagados = [...mortos]
   if (apagados.length > 0) await armazem.apagar(apagados)
@@ -400,14 +512,24 @@ export async function inflarPayload(
   }
   const inflarAnexo = async (item: unknown): Promise<unknown> => {
     if (!eRegisto(item)) return item
-    // A marker is never inflated: a `ref` in it can only be foreign (R14).
-    if (item.evicted === true) return marcadorLimpo(item)
+    // A marker is never inflated: a `ref` in it can only be foreign (R14). Only
+    // its thumbnail, which this vault absorbed itself, goes back to text.
+    if (item.evicted === true) {
+      const shaDaMini = refDe(item.miniInline)
+      const mini = shaDaMini ? await texto(shaDaMini) : null
+      return marcadorLimpo(mini === null ? item : { ...item, miniInline: mini })
+    }
     let novo = item
     const sha = refDe(item)
     if (sha) {
       const inline = await texto(sha)
       if (inline === null) {
-        return { evicted: true, name: typeof item.name === "string" ? item.name : "", mediaType: typeof item.mediaType === "string" ? item.mediaType : "" }
+        const marcador: Registo = { evicted: true, name: typeof item.name === "string" ? item.name : "", mediaType: typeof item.mediaType === "string" ? item.mediaType : "" }
+        // The thumbnail, when it fits the same cut: the reader draws it at once in the reserved box.
+        const ref = contents.media?.[sha]
+        const mini = ref?.mini !== undefined && ref.mini !== sha ? await texto(ref.mini) : null
+        if (mini === null || !mini.startsWith("data:image/")) return marcador
+        return { ...marcador, ...(ref?.w !== undefined && ref.h !== undefined ? { w: ref.w, h: ref.h } : {}), miniInline: mini }
       }
       novo = trocarChave(item, "ref", "inline", inline)
     }
@@ -556,6 +678,8 @@ export function semReferencias(payload: StoredPayload): StoredPayload {
   const copia: StoredPayload = { ...payload }
   const marcador = (item: unknown): unknown => {
     if (!eRegisto(item)) return item
+    // A marker keeps no thumbnail by reference.
+    if (item.evicted === true) return marcadorLimpo(item)
     // A video points to its bytes through the parts: it leaves too.
     if (refDe(item) || eRegisto(item.partes)) {
       return { evicted: true, name: typeof item.name === "string" ? item.name : "", mediaType: typeof item.mediaType === "string" ? item.mediaType : "" }

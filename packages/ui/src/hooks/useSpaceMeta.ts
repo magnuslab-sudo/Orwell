@@ -106,24 +106,37 @@ export function useSpaceMeta(
   const [icones, setIcones] = useState<ReadonlyMap<string, string>>(new Map())
   // Goes up when the core says one of these arrived: ask again (a null does not stay in the cache).
   const [volta, setVolta] = useState(0)
+  // What is drawn (the thumbnail, or the icon itself), with the icon it comes from.
   const shas = useMemo(() => {
     const lista = new Set<string>()
-    for (const meta of spaceMeta.values()) if (!meta.icon && meta.iconRef) lista.add(meta.iconMini ?? meta.iconRef)
+    for (const meta of spaceMeta.values()) if (!meta.icon && meta.iconRef) lista.add(`${meta.iconMini ?? meta.iconRef}>${meta.iconRef}`)
     return [...lista].sort().join(" ")
   }, [spaceMeta])
+  /*
+    The icons already asked for in this window (fix of 30/11/2026): an icon whose
+    blob left the store ("Free up space", the ceiling) is asked once from a sibling
+    device, and the list shows the fallback until it arrives (`media` "chegou").
+  */
+  const pedidos = useRef(new Set<string>())
   useEffect(() => {
     const media = ponte.current.media
     if (!media || !shas) return
     let vivo = true
-    const lista = shas.split(" ")
-    for (const sha of lista) {
+    const pares = shas.split(" ").map((par) => par.split(">") as [string, string])
+    const lista = pares.map(([sha]) => sha)
+    for (const [sha, iconRef] of pares) {
       cacheDeMedia.prender(sha)
       void cacheDeMedia.obter(sha, "", (s) => media.bytes(s)).then((url) => {
         if (vivo && url) setIcones((antes) => (antes.get(sha) === url ? antes : new Map(antes).set(sha, url)))
+        if (url || !vivo || pedidos.current.has(iconRef) || typeof media.trazer !== "function") return
+        pedidos.current.add(iconRef)
+        void media.trazer({ sha: iconRef }).catch(() => {})
       })
     }
     const largar = ponte.current.on?.media?.((evento) => {
-      if ((evento.estado === "chegou" || evento.estado === "guardado") && lista.includes(evento.sha)) setVolta((n) => n + 1)
+      if ((evento.estado === "chegou" || evento.estado === "guardado") && pares.some(([sha, iconRef]) => sha === evento.sha || iconRef === evento.sha)) {
+        setVolta((n) => n + 1)
+      }
     })
     return () => {
       vivo = false

@@ -51,6 +51,8 @@ async function sessaoComCanal(): Promise<Session> {
   // No connection, the `channel.subscribe` at the end throws. The group is
   // already set up and saved before that, which is all this test needs.
   await session.createSpaceChannel(CANAL).catch(() => {})
+  // The founder's republish that creation starts (1.3.38) settles first: it replaces the group object.
+  await new Promise((resolve) => setTimeout(resolve, 50))
   return session
 }
 

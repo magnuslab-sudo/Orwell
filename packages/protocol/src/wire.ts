@@ -279,6 +279,24 @@ export const CAPACIDADE_HISTORICO_RECUSADO = "historico-recusado"
 export const CAPACIDADE_ESTREIA_DA_DIRECTA = "estreia-da-directa"
 
 /**
+ * The server answers `channel.owner` (A-018): who it recorded as the claimant
+ * of a channel. A client takes a founding (`room.created`) only from that
+ * account. Without it, the client keeps the old rule (the first one seen).
+ */
+export const CAPACIDADE_DONO_DO_CANAL = "dono-do-canal"
+
+/**
+ * The end of a `welcome.resync` is said (1.3.38): after the last pending
+ * Welcome the server sends `welcome.resync.done` with how many it sent. Before,
+ * the client took a `pong` as "every resync Welcome arrived", but the server
+ * sends them in paced batches, so Welcomes 21 and up came after the pong, after
+ * the key ring was reset, and were lost. Announced by both sides: the server
+ * sends it only to a client that announced it, and the client waits for it only
+ * from a server that announced it.
+ */
+export const CAPACIDADE_FIM_DO_RESYNC = "welcome-resync-done"
+
+/**
  * The server accepts opaque addresses (`!<40 base32>:<servidor>`, see
  * `eMoradaOpaca`) and arbitrates their first use: first come, first served (1.0
  * "Arca", slice 4).
@@ -778,6 +796,12 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
     afterSeq: z.number().int().min(-1).optional(),
     beforeSeq: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(200).default(50),
+    /**
+     * Echoed in the page. Pages on one channel used to pair with waits by
+     * arrival order, so a page that came after its wait gave up was read as
+     * the answer to the next request.
+     */
+    ref: z.string().max(64).optional(),
   }),
 
   /**
@@ -919,8 +943,19 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
    * them at every handshake — but a client that has just cleared a welcome it
    * had written off needs them NOW, without dropping the socket. Costs one
    * lookup and hands back only what the caller was already entitled to.
+   *
+   * `skip` lists the Welcomes this device already resolved (opened, or known
+   * dead), by channel and seq. The server leaves them out, so a login does not
+   * download again the dead ones (A-003). Optional: an older client sends none
+   * and gets every one, as before.
    */
-  z.object({ t: z.literal("welcome.resync") }),
+  z.object({
+    t: z.literal("welcome.resync"),
+    skip: z
+      .array(z.object({ channel: z.string().max(512), seq: z.number().int().nonnegative() }))
+      .max(1000)
+      .optional(),
+  }),
 
   /**
    * "I can no longer read this channel — somebody give me a new seat."
@@ -1207,6 +1242,12 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
   SfuKeyframe,
 
   z.object({ t: z.literal("ping") }),
+  /**
+   * Who the server recorded as the claimant of a channel. Read-only: it claims
+   * nothing. The client takes the founding (`room.created`) only from that
+   * account (A-018). See `channel.owner.result`.
+   */
+  z.object({ t: z.literal("channel.owner"), channel: z.string() }),
   /** Request to be put in charge of creating a channel. See `channel.claim.result`. */
   z.object({
     t: z.literal("channel.claim"),
@@ -1524,6 +1565,8 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
      * silence did, only ten seconds sooner.
      */
     retryAfterMs: z.number().int().nonnegative().optional(),
+    /** The `ref` of the `channel.backfill` this answers, when it sent one. */
+    ref: z.string().max(64).optional(),
   }),
 
   /**
@@ -1556,6 +1599,14 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
      * is new and reached the people it may add today. See `anti-abuso.ts`.
      */
     recusa: z.literal(RECUSA_DE_CONTA_NOVA).optional(),
+    /**
+     * Only on an answer that served nothing (24/11/2026): the devices that had no key
+     * package (the named ones, or the manifest's when none was named), and how long
+     * the server will give the same empty answer to this account. A client that knows
+     * them stops claiming those devices for at least that long. Older clients drop both.
+     */
+    semChaves: z.array(Base64).max(APARELHOS_POR_CONTA).optional(),
+    retryAfterMs: z.number().int().nonnegative().max(86_400_000).optional(),
   }),
   /**
    * "This device has few key packages left on the server: publish more."
@@ -1691,6 +1742,11 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
    * `prova` (1.3.26): the device's own signature, as it came in the request, and only
    * with `device`. A member takes out a named leaf that looks alive only with a valid
    * proof; without one, only a leaf with no proof of life. An older client ignores it.
+   *
+   * `ordem` (30/11/2026): this connection's turn to answer, from 0, among the
+   * connections that heard the request (not the asker), in address and device order.
+   * The server knows who is connected; the tree does not. An older client ignores it
+   * and counts the members of the tree before it.
    */
   z.object({
     t: z.literal("channel.rejoin"),
@@ -1698,6 +1754,7 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
     address: Address,
     device: Base64.optional(),
     prova: ProvaDoPedidoDeLugarWire.optional(),
+    ordem: z.number().int().nonnegative().max(100_000).optional(),
   }),
 
   /** Local accounts, in community mode. Empty when the mode is off. */
@@ -1738,6 +1795,18 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
     /** The count after this claim, for a claim with `comunidade`. */
     criarCanais: CriarCanais.optional(),
   }),
+  /** The answer to `channel.owner`. `null`: no account claimed this channel, or its form cannot be claimed. */
+  z.object({
+    t: z.literal("channel.owner.result"),
+    channel: z.string(),
+    owner: z.string().nullable(),
+    /**
+     * The claim was written before the channel's first use (1.3.38). Only then
+     * may the claimant replace a founder a client already holds. Absent from
+     * older servers: not proven.
+     */
+    desdeOInicio: z.boolean().optional(),
+  }),
   /** The answer to `channel.quota`. Absent cap (`null`): this server does not limit this account. */
   z.object({
     t: z.literal("channel.quota.result"),
@@ -1773,6 +1842,14 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
      * `esperaMs`. An old client reads `ouviram: 0` and asks again on its own.
      */
     fila: FilaDaSalaComum.optional(),
+    /**
+     * The request was not passed on, and asking again before this is useless
+     * (30/11/2026). Either this device has no key package on the server, so every
+     * member's claim for it would come back empty (the server sent it
+     * `keypackage.low`), or it asked too often in this channel (the back-off,
+     * `Gateway.PEDIDO_EM_RECUO_MS`). An old client reads `ouviram: 0` and asks again on its own.
+     */
+    retryAfterMs: z.number().int().nonnegative().max(86_400_000).optional(),
   }),
 
   /**
@@ -2191,6 +2268,8 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
     pairingUnfinished: z.literal(true).optional(),
   }),
   z.object({ t: z.literal("pong") }),
+  /** The last Welcome of a `welcome.resync` was sent; `count` of them. See `CAPACIDADE_FIM_DO_RESYNC`. */
+  z.object({ t: z.literal("welcome.resync.done"), count: z.number().int().nonnegative() }),
 ])
 export type ServerFrame = z.infer<typeof ServerFrame>
 
@@ -2436,6 +2515,12 @@ export const CALAR_PARA_SEMPRE = Number.MAX_SAFE_INTEGER
 export const PUSH_SILENCIADOS_MAX = 512
 
 /**
+ * How many direct conversations one subscription carries (`privados`). Above
+ * this the client sends the first ones in its sorted list.
+ */
+export const PUSH_PRIVADOS_MAX = 1024
+
+/**
  * Why the server refused a `push.subscribe`. Keys are stable.
  *
  * - `push-off`: this server does not send pushes.
@@ -2459,6 +2544,12 @@ const TramasDoPushDoCliente = [
    * Idempotent: the client sends it on every connect, and again when the
    * language, the muted channels, the pause or Busy change. Reply: `push.subscribed`.
    *
+   * `privados`: the ONLY channels that may wake this device, the account's
+   * direct conversations (1.3.38). The server cannot tell a direct
+   * conversation from a community channel (the type is in the vault), so the
+   * client names them. A community channel is never on it. Absent (a client
+   * from before 1.3.38) reads as empty: nothing wakes the device.
+   *
    * `silenciados`: channels this device does not want to be woken for. Only
    * whole channels: a room is inside the ciphertext. `calarAte`: epoch ms
    * before which no push is sent (the pause; `CALAR_PARA_SEMPRE` for Busy).
@@ -2470,6 +2561,7 @@ const TramasDoPushDoCliente = [
     p256dh: ChaveP256DoPush,
     auth: z.string().regex(/^[A-Za-z0-9_-]{22}$/, "expected a 16-byte secret in base64url"),
     lingua: z.enum(["pt", "en"]),
+    privados: z.array(z.string().max(255)).max(PUSH_PRIVADOS_MAX).optional(),
     silenciados: z.array(z.string().max(255)).max(PUSH_SILENCIADOS_MAX),
     calarAte: z.number().int().nonnegative().max(CALAR_PARA_SEMPRE),
     expiresAt: z.number().int().nonnegative().max(CALAR_PARA_SEMPRE).optional(),

@@ -1,0 +1,229 @@
+/* The video player (`components/LeitorDeVideo.tsx`), in the feed and in chat.
+
+   The controls sit over the picture, so they use the `--midia-*` tokens: a
+   dark scrim and light text in every theme (dark, light, aurora), because the
+   picture does not change with the theme. The accent marks the progress, and
+   the focus ring is the one from `base.css`.
+
+   This sheet comes after `base.css` (see `styles.css`): the reduced-motion
+   block at the end must win over the universal rule there. */
+
+.leitor-de-video {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+  background: #000;
+  color: var(--midia-titulo);
+  /* The text over the picture is the same in every theme. */
+  --leitor-trilho: rgb(255 255 255 / 0.3);
+  --leitor-botao: 36px;
+}
+
+.leitor-palco {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  cursor: pointer;
+}
+
+.leitor-de-video[data-escondidos] .leitor-palco {
+  cursor: none;
+}
+
+/* The picture: `.video-da-publicacao video` (screens.css) keeps its size in the post. */
+.leitor-palco video {
+  display: block;
+  width: 100%;
+  object-fit: contain;
+}
+
+/* In full screen the whole player fills the screen and the picture fits inside it.
+   `:root` lifts this above `:root[data-theme="aurora"] .video-da-publicacao video`. */
+:root .leitor-de-video:fullscreen {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+:root .leitor-de-video:fullscreen .leitor-palco {
+  flex: 1;
+}
+
+:root .leitor-de-video:fullscreen .leitor-palco video {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+
+/* In the carousel the stage has a fixed height: the player fills it. */
+.carrossel-palco > .video-da-publicacao > .leitor-de-video,
+.carrossel-palco > .video-da-publicacao .leitor-palco {
+  height: 100%;
+}
+
+/* The big play mark while paused, like the thumbnail's. The stage takes the click. */
+.leitor-marca {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--midia-veu);
+  color: var(--midia-titulo);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------- controls */
+
+.leitor-controlos {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-3) var(--space-2);
+  background: linear-gradient(to top, var(--midia-veu), transparent);
+  opacity: 1;
+  transition: opacity 200ms var(--ease);
+}
+
+.leitor-de-video[data-escondidos] .leitor-controlos {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.leitor-linha {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.leitor-espaco {
+  flex: 1;
+}
+
+.leitor-botao {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--leitor-botao);
+  height: var(--leitor-botao);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--midia-titulo);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.leitor-botao:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.leitor-botao[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.leitor-tempo {
+  flex: none;
+  padding: 0 var(--space-2);
+  color: var(--midia-texto);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The two sliders: a thin track, the played part in the accent. */
+.leitor-barra,
+.leitor-volume {
+  margin: 0;
+  height: 4px;
+  appearance: none;
+  border-radius: var(--radius-full);
+  background: linear-gradient(to right, var(--accent) var(--leitor-feito, 0%), var(--leitor-trilho) var(--leitor-feito, 0%));
+  cursor: pointer;
+  transition: height var(--dur-fast) var(--ease);
+}
+
+.leitor-barra {
+  width: 100%;
+}
+
+.leitor-volume {
+  flex: none;
+  width: 72px;
+}
+
+.leitor-barra:hover,
+.leitor-barra:focus-visible {
+  height: 6px;
+}
+
+.leitor-barra::-webkit-slider-thumb,
+.leitor-volume::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  appearance: none;
+  border: none;
+  border-radius: 50%;
+  background: var(--midia-titulo);
+}
+
+.leitor-barra::-moz-range-thumb,
+.leitor-volume::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: var(--midia-titulo);
+}
+
+/* A finger needs bigger targets. */
+@media (pointer: coarse) {
+  .leitor-de-video {
+    --leitor-botao: 44px;
+  }
+
+  /* The system buttons set the volume on a phone; iOS ignores the property. */
+  .leitor-volume {
+    display: none;
+  }
+}
+
+/* A small player (a 2 x 2 grid, a narrow chat): the essentials only. */
+@container (max-width: 300px) {
+  .leitor-volume,
+  .leitor-tempo {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------- reduced motion
+
+   The rule for reduced motion: nothing stops, it moves slower. The universal rule in
+   `base.css` (and its aurora copy, `:root[data-theme="aurora"] *`) zeroes every
+   transition with `!important`; these come after it, with `:root` for the
+   specificity to win over the aurora copy too, and twice the time. */
+
+@media (prefers-reduced-motion: reduce) {
+  :root .leitor-de-video .leitor-controlos {
+    transition-duration: 400ms !important;
+  }
+
+  :root .leitor-de-video .leitor-botao,
+  :root .leitor-de-video .leitor-barra,
+  :root .leitor-de-video .leitor-volume {
+    transition-duration: 240ms !important;
+  }
+}

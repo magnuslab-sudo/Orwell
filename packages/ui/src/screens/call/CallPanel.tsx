@@ -5,7 +5,6 @@ import { Call, type Participant } from "@enclave/client-core"
 import type { EnclaveBridge, Profile } from "../../bridge.js"
 import {
   CameraIcon,
-  ChatIcon,
   CloseIcon,
   HangUpIcon,
   HeadphonesIcon,
@@ -13,7 +12,6 @@ import {
   MusicaIcon,
   OlhoIcon,
   PalcoIcon,
-  PopOutIcon,
   ScreenShareIcon,
 } from "../../icons.js"
 import { useElapsed } from "../../hooks/useElapsed.js"
@@ -72,7 +70,6 @@ export function CallPanel({
   cameraOff: cameraOffDeCima,
   onToggleCamera,
   onLeave,
-  onPopOut,
   caminho = null,
   aviso = null,
   onDispensarAviso,
@@ -80,8 +77,6 @@ export function CallPanel({
   titulo,
   soPalco = false,
   onSoPalco,
-  conversaAberta = false,
-  onConversa,
   presenceFor,
   presencaPropria,
   aLigar = [],
@@ -150,8 +145,6 @@ export function CallPanel({
   cameraOff?: boolean | undefined
   onToggleCamera?: (() => void) | undefined
   onLeave: () => void
-  /** Convert to the floating, draggable popup — picture-in-picture style. */
-  onPopOut?: (() => void) | undefined
   /**
    * The media path for this call. Comes from the shell, which reads it from
    * the core.
@@ -186,12 +179,14 @@ export function CallPanel({
   modo?: "sala" | "faixa" | undefined
   /** The room (or conversation) name in the header. Without it, `#canal`. */
   titulo?: string | undefined
-  /** "Stage only": the shell hides the rail and bars. */
+  /**
+   * "Show only the stage": the shared screen fills the call area, the grid of
+   * people goes away, and the shell hides the rail and bars. The button exists
+   * only while there is a stage; with no screen on it there is nothing to show
+   * alone. The value comes from the shell, and the panel asks to change it.
+   */
   soPalco?: boolean | undefined
-  onSoPalco?: (() => void) | undefined
-  /** "Room chat": show the voice room conversation below the call. */
-  conversaAberta?: boolean | undefined
-  onConversa?: (() => void) | undefined
+  onSoPalco?: ((on: boolean) => void) | undefined
   /**
    * Who is in this room by presence (room announcements), with or without
    * connection to us. It is the list the sidebar already draws.
@@ -321,6 +316,13 @@ export function CallPanel({
   const palco = outroAPartilhar
     ? { stream: outroAPartilhar.screen as MediaStream, label: strings.call.screenOf(nameFor(outroAPartilhar.address)) }
     : null
+  const hasStage = palco !== null
+  const stageOnly = soPalco && hasStage
+  /* The share ended (or was never there): stage only has nothing left to show,
+     so it turns off, and the people come back. */
+  useEffect(() => {
+    if (soPalco && !hasStage) onSoPalco?.(false)
+  }, [soPalco, hasStage, onSoPalco])
 
   /**
    * Screens offered and pending.
@@ -434,20 +436,8 @@ export function CallPanel({
         </span>
 
         <div className="call-head-gestos">
-          {onConversa && !semVoz && (
-            <button type="button" className="call-head-btn" aria-pressed={conversaAberta} onClick={onConversa}>
-              <ChatIcon size={14} />
-              <span>{strings.call.conversaDaSala}</span>
-            </button>
-          )}
-          {onPopOut && (
-            <button type="button" className="call-head-btn" onClick={onPopOut}>
-              <PopOutIcon size={14} />
-              <span>{strings.call.popOut}</span>
-            </button>
-          )}
-          {onSoPalco && (
-            <button type="button" className="call-head-btn" aria-pressed={soPalco} onClick={onSoPalco}>
+          {onSoPalco && palco && (
+            <button type="button" className="call-head-btn" aria-pressed={stageOnly} onClick={() => onSoPalco(!stageOnly)}>
               <PalcoIcon size={14} />
               <span>{strings.call.soPalco}</span>
             </button>
@@ -503,126 +493,129 @@ export function CallPanel({
         broadcast" button inside the tile is the keyboard door.
       */}
 
-      <div className={palco ? "call-corpo com-foco" : "call-corpo"}>
+      <div className={stageOnly ? "call-corpo com-foco so-palco" : palco ? "call-corpo com-foco" : "call-corpo"}>
         {/* The grid: one tile per person. With a screen in focus, the same tiles move
-            to a row above it. */}
-        <div className="call-people" role="group" aria-label={strings.call.pessoasNaChamada}>
-          {/* Our branding comes from the same source as the bottom buttons: a single
-              source of truth, never a second copy of the same fact. */}
-          <span className="call-person">
-            <CallChip
-              label={selfLabel}
-              profile={selfProfile}
-              /* Our card says "you", except when there's something about us that only we
-                 can know: the resolution going down. */
-              texto={limiteDeVideo ? strings.call.videoLimitado(limiteDeVideo.razao, limiteDeVideo.altura) : strings.call.self}
-              /* Our voice, measured from capture. `muted` not `micMuted`: muting the sound
-                 silences the microphone as a side effect. */
-              stream={localStream}
-              micCalado={muted}
-              camara={camaraLocal}
-              dbDaEntrada={dbDaEntrada}
-              aTocar={musica.musica?.aTocar ?? null}
-              musica={musica.faixa}
-              presence={presencaPropria}
-              proprio
-              /* Our screen: the badge and how many are watching, no invite needed (we see it already). */
-              aoVivo={screenStream && aVerONosso !== null ? { aVer: aVerONosso } : undefined}
-            />
-            <span className="call-person-marcas">
-              {muted && <MarcaDeChamada tipo="calado" nome={selfLabel} className="mic-off-badge" />}
-              {screenStream && <MarcaDeChamada tipo="ecra" nome={selfLabel} className="screen-badge" />}
-            </span>
-          </span>
-
-          {participants.map((participant) => (
-            <span
-              key={participant.address}
-              className={
-                palco && outroAPartilhar?.address === participant.address ? "call-person em-foco" : "call-person"
-              }
-            >
+            to a row above it. With "Show only the stage" it is not drawn: the stage
+            takes the whole area. The sound does not depend on it (`.call-video`). */}
+        {!stageOnly && (
+          <div className="call-people" role="group" aria-label={strings.call.pessoasNaChamada}>
+            {/* Our branding comes from the same source as the bottom buttons: a single
+                source of truth, never a second copy of the same fact. */}
+            <span className="call-person">
               <CallChip
-                label={nameFor(participant.address)}
-                endereco={participant.address}
-                profile={directory.get(participant.address)}
-                presence={presenceFor?.(participant.address)}
-                /* Four states where there were two. See `lib/estadoDaChamada.ts`. */
-                {...estadoDaPessoa({
-                  connected: participant.connected,
-                  caminho,
-                  esperaMs: esperaDe(participant.address),
-                })}
-                /* The voice coming from this person: it's the green ring on the card that
-                   answers "who is speaking". */
-                stream={participant.stream}
-                micCalado={participant.micMuted}
-                volume={volumeDe(participant.address)}
-                onVolume={(value) => definirVolume(participant.address, value)}
-                /* Only those who joined with a camera: an audio stream can carry an empty
-                   video track (the other person's screen transceiver), and showing
-                   it would put a black square where their face should be. */
-                camara={participant.video ? participant.stream : null}
-                /* This person's audio (phase 9): the name, and volume separate from voice. */
-                aTocar={participant.aTocar ?? null}
-                volumeDaMusica={volumeDe(chaveDoVolumeDaMusica(participant.address))}
-                onVolumeDaMusica={
-                  participant.musica
-                    ? (value) => definirVolume(chaveDoVolumeDaMusica(participant.address), value)
-                    : undefined
-                }
-                musica={participant.musica ?? null}
-                musicaCalada={musicasCaladas.calada(participant.address)}
-                onAlternarMusica={participant.musica ? () => musicasCaladas.alternar(participant.address) : undefined}
-                onMenu={menuDaPessoa ? (at) => setMenuNoCartao({ address: participant.address, at }) : undefined}
-                /* Live: the badge while sharing; the invite while we're not watching yet
-                   (once the screen arrives, it's already on stage). */
-                aoVivo={
-                  participant.ecraOferecido || participant.screen
-                    ? {
-                        aVer: aVerDe(participant.address, participant.screen !== null),
-                        onVer: participant.screen
-                          ? undefined
-                          : () => {
-                              void call.aceitarEcra(participant.address).catch(() => {
-                                // Reported by the core log. The card keeps inviting.
-                              })
-                            },
-                      }
-                    : undefined
-                }
+                label={selfLabel}
+                profile={selfProfile}
+                /* Our card says "you", except when there's something about us that only we
+                   can know: the resolution going down. */
+                texto={limiteDeVideo ? strings.call.videoLimitado(limiteDeVideo.razao, limiteDeVideo.altura) : strings.call.self}
+                /* Our voice, measured from capture. `muted` not `micMuted`: muting the sound
+                   silences the microphone as a side effect. */
+                stream={localStream}
+                micCalado={muted}
+                camara={camaraLocal}
+                dbDaEntrada={dbDaEntrada}
+                aTocar={musica.musica?.aTocar ?? null}
+                musica={musica.faixa}
+                presence={presencaPropria}
+                proprio
+                /* Our screen: the badge and how many are watching, no invite needed (we see it already). */
+                aoVivo={screenStream && aVerONosso !== null ? { aVer: aVerONosso } : undefined}
               />
               <span className="call-person-marcas">
-                {participant.micMuted && (
-                  <MarcaDeChamada tipo="calado" nome={nameFor(participant.address)} className="mic-off-badge" />
-                )}
-                {/* The other silence: this person's volume at zero, muted by us. */}
-                {volumeDe(participant.address) === 0 && (
-                  <MarcaDeChamada tipo="silenciado" nome={nameFor(participant.address)} className="silenced-badge" />
-                )}
-                {/* The stage shows ONE screen. With two people sharing, this badge is the
-                    only place where the fact appears in full. */}
-                {(participant.screen || participant.ecraOferecido) && (
-                  <MarcaDeChamada tipo="ecra" nome={nameFor(participant.address)} className="screen-badge" />
-                )}
+                {muted && <MarcaDeChamada tipo="calado" nome={selfLabel} className="mic-off-badge" />}
+                {screenStream && <MarcaDeChamada tipo="ecra" nome={selfLabel} className="screen-badge" />}
               </span>
             </span>
-          ))}
-          {soAnunciados.map((quem) => (
-            <span key={`a-ligar-${quem}`} className="call-person">
-              <CallChip
-                label={nameFor(quem)}
-                endereco={quem}
-                profile={directory.get(quem)}
-                presence={presenceFor?.(quem)}
-                texto={strings.call.connecting}
-                tom="aEsperar"
-                aLigar
-                onMenu={menuDaPessoa ? (at) => setMenuNoCartao({ address: quem, at }) : undefined}
-              />
-            </span>
-          ))}
-        </div>
+
+            {participants.map((participant) => (
+              <span
+                key={participant.address}
+                className={
+                  palco && outroAPartilhar?.address === participant.address ? "call-person em-foco" : "call-person"
+                }
+              >
+                <CallChip
+                  label={nameFor(participant.address)}
+                  endereco={participant.address}
+                  profile={directory.get(participant.address)}
+                  presence={presenceFor?.(participant.address)}
+                  /* Four states where there were two. See `lib/estadoDaChamada.ts`. */
+                  {...estadoDaPessoa({
+                    connected: participant.connected,
+                    caminho,
+                    esperaMs: esperaDe(participant.address),
+                  })}
+                  /* The voice coming from this person: it's the green ring on the card that
+                     answers "who is speaking". */
+                  stream={participant.stream}
+                  micCalado={participant.micMuted}
+                  volume={volumeDe(participant.address)}
+                  onVolume={(value) => definirVolume(participant.address, value)}
+                  /* Only those who joined with a camera: an audio stream can carry an empty
+                     video track (the other person's screen transceiver), and showing
+                     it would put a black square where their face should be. */
+                  camara={participant.video ? participant.stream : null}
+                  /* This person's audio (phase 9): the name, and volume separate from voice. */
+                  aTocar={participant.aTocar ?? null}
+                  volumeDaMusica={volumeDe(chaveDoVolumeDaMusica(participant.address))}
+                  onVolumeDaMusica={
+                    participant.musica
+                      ? (value) => definirVolume(chaveDoVolumeDaMusica(participant.address), value)
+                      : undefined
+                  }
+                  musica={participant.musica ?? null}
+                  musicaCalada={musicasCaladas.calada(participant.address)}
+                  onAlternarMusica={participant.musica ? () => musicasCaladas.alternar(participant.address) : undefined}
+                  onMenu={menuDaPessoa ? (at) => setMenuNoCartao({ address: participant.address, at }) : undefined}
+                  /* Live: the badge while sharing; the invite while we're not watching yet
+                     (once the screen arrives, it's already on stage). */
+                  aoVivo={
+                    participant.ecraOferecido || participant.screen
+                      ? {
+                          aVer: aVerDe(participant.address, participant.screen !== null),
+                          onVer: participant.screen
+                            ? undefined
+                            : () => {
+                                void call.aceitarEcra(participant.address).catch(() => {
+                                  // Reported by the core log. The card keeps inviting.
+                                })
+                              },
+                        }
+                      : undefined
+                  }
+                />
+                <span className="call-person-marcas">
+                  {participant.micMuted && (
+                    <MarcaDeChamada tipo="calado" nome={nameFor(participant.address)} className="mic-off-badge" />
+                  )}
+                  {/* The other silence: this person's volume at zero, muted by us. */}
+                  {volumeDe(participant.address) === 0 && (
+                    <MarcaDeChamada tipo="silenciado" nome={nameFor(participant.address)} className="silenced-badge" />
+                  )}
+                  {/* The stage shows ONE screen. With two people sharing, this badge is the
+                      only place where the fact appears in full. */}
+                  {(participant.screen || participant.ecraOferecido) && (
+                    <MarcaDeChamada tipo="ecra" nome={nameFor(participant.address)} className="screen-badge" />
+                  )}
+                </span>
+              </span>
+            ))}
+            {soAnunciados.map((quem) => (
+              <span key={`a-ligar-${quem}`} className="call-person">
+                <CallChip
+                  label={nameFor(quem)}
+                  endereco={quem}
+                  profile={directory.get(quem)}
+                  presence={presenceFor?.(quem)}
+                  texto={strings.call.connecting}
+                  tom="aEsperar"
+                  aLigar
+                  onMenu={menuDaPessoa ? (at) => setMenuNoCartao({ address: quem, at }) : undefined}
+                />
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* This person's menu, open on a card (phase 3). One menu only, with the one
             for the voice room: see `itensDaPessoaNaChamada`. */}

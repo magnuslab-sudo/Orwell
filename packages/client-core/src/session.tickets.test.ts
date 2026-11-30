@@ -89,7 +89,7 @@ function respostaBase(sala: string | undefined): Reply {
     if (frame.t === "hello") {
       return [{ t: "hello.ok", version: 1, capabilities: [], ...(sala ? { commonRoom: sala } : {}) }]
     }
-    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
     if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
     return undefined
   }
@@ -166,7 +166,7 @@ describe("abrir um ticket", () => {
     const { session } = await sessaoCom(channel)
     await session.openTicket(channel, SALA, "Impressora avariada")
     const dito = session.history(channel).at(-1)
-    expect(dito?.payload["body"]).toBe("Abriu um ticket: Impressora avariada")
+    expect(dito?.payload["body"]).toBe("Opened a ticket: Impressora avariada")
   })
 
   it("um ticket sem assunto é recusado, e não sai nada", async () => {

@@ -493,7 +493,7 @@ interface Montagem {
  * got 2.5 Mbps imposed with no way to refuse. Tests that want the screen to
  * arrive say so, and that difference makes the rule visible in each one.
  */
-function montar(ecrasAceites: UserAddress[] = []): Montagem {
+function montar(ecrasAceites: UserAddress[] = [], dispositivoTardio = false): Montagem {
   const diario = new Diario()
   const sinalizacao = new SinalizacaoFalsa(diario)
   const dispositivo = new DispositivoFalso(diario)
@@ -515,7 +515,8 @@ function montar(ecrasAceites: UserAddress[] = []): Montagem {
   const motor = new MotorSfu({
     sinalizacao,
     cifra,
-    criarDispositivo: () => dispositivo,
+    // The web loads the media library on demand (1.3.31): the factory may answer later.
+    criarDispositivo: dispositivoTardio ? () => new Promise((r) => setTimeout(() => r(dispositivo), 20)) : () => dispositivo,
     aoDiagnosticar: (code, detail) => diagnosticos.push(detail === undefined ? { code } : { code, detail }),
     aoMudar: () => {},
     verOEcraDe: (quem) => ecrasAceites.includes(quem),
@@ -561,6 +562,13 @@ describe("a montagem de uma chamada por SFU", () => {
     // This is why `sfu.scope.join` was added to the vocabulary and is the first
     // frame of all. Without it, `device.load()` would have nowhere to get the
     // router's `rtpCapabilities` from.
+    expect(diario.indice("scope.join")).toBeLessThan(diario.indice("device.load"))
+    expect(diario.indice("device.load")).toBeLessThan(diario.indice("transport.create:envio"))
+  })
+
+  it("com a biblioteca de media carregada a pedido, monta na mesma ordem", async () => {
+    const { motor, diario } = montar([], true)
+    await motor.entrar("#c:s", "a".repeat(43), faixa())
     expect(diario.indice("scope.join")).toBeLessThan(diario.indice("device.load"))
     expect(diario.indice("device.load")).toBeLessThan(diario.indice("transport.create:envio"))
   })

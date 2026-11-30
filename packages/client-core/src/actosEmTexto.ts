@@ -49,3 +49,19 @@ export function lerCorpoDoTicket(corpo: string, estado: TicketState): string | u
   if (!corpo.startsWith(inicio) || !corpo.endsWith(fecho) || corpo.length < inicio.length + fecho.length) return undefined
   return corpo.slice(inicio.length, corpo.length - fecho.length)
 }
+
+/** The body of a ticket opening, for whoever cannot draw the `ticket` field. */
+export function corpoDaAberturaDoTicket(assunto: string): string {
+  return `Opened a ticket: ${assunto}`
+}
+
+/**
+ * The subject in a ticket opening body: the English one this core writes, or
+ * the Portuguese one written up to 1.3.29. Nothing for any other body.
+ */
+export function lerCorpoDaAberturaDoTicket(corpo: string): string | undefined {
+  for (const inicio of ["Opened a ticket: ", "Abriu um ticket: "]) {
+    if (corpo.startsWith(inicio) && corpo.length > inicio.length) return corpo.slice(inicio.length)
+  }
+  return undefined
+}

@@ -38,10 +38,12 @@ import { AtalhosDeVoz } from "./AtalhosDeVoz.js"
 import { fraseDoCampo } from "../gate/fraseDoCampo.js"
 import { LINGUAS, strings, traduzirErro } from "../../strings.js"
 import { ConfiguracoesDeVoz } from "./ConfiguracoesDeVoz.js"
+import { CrashSignalSetting } from "./CrashSignalSetting.js"
 import { SensibilidadeDoMicrofone } from "./SensibilidadeDoMicrofone.js"
 import { FolhaComoFunciona } from "./ComoFunciona.js"
 import { LigacoesLegais } from "../../components/LigacoesLegais.js"
 import { seccaoValida, seccoes, type Seccao } from "./seccoes.js"
+import { reloadPage } from "../../lib/reloadPage.js"
 
 /** The public Orwell repository (AGPL-3.0, section 13). */
 const CODIGO_FONTE = "https://github.com/magnuslab-sudo/orwell"
@@ -81,6 +83,7 @@ export function SettingsScreen({
   onEditProfile,
   seccao: pedida,
   onSeccao,
+  onVoltar,
   bloqueados = [],
   nomeDe,
   onDesbloquear,
@@ -136,6 +139,13 @@ export function SettingsScreen({
    * Without it, the screen shows the requested section, as on a wide screen.
    */
   onSeccao?: ((seccao: Seccao) => void) | undefined
+  /**
+   * Leave Settings. Only the phone passes it: the screen then draws the one
+   * back arrow of its level in its own header, instead of the shell stacking
+   * a second bar that also says Settings. In a section, the arrow goes back
+   * to the list of sections instead.
+   */
+  onVoltar?: (() => void) | undefined
   /** Who is blocked on this device. Comes from `useAmizade`, like the gesture. */
   bloqueados?: readonly { address: string; at: number }[] | undefined
   nomeDe?: ((address: string) => string) | undefined
@@ -383,11 +393,25 @@ export function SettingsScreen({
       })
   }
 
+  /** The phone's way out of Settings (`onVoltar`). */
+  const sair = onVoltar && (
+    <button
+      type="button"
+      className="settings-voltar"
+      title={strings.telemovel.voltar}
+      aria-label={strings.telemovel.voltar}
+      onClick={onVoltar}
+    >
+      <SetaParaTrasIcon size={18} />
+    </button>
+  )
+
   if (menuNaGaveta && naLista) {
     return (
       <main className="main">
         <ConnectionBanner state={connection} detail={connectionDetail} />
         <header className="topbar">
+          {sair}
           <h1>{strings.settings.title}</h1>
         </header>
         <nav className="settings-scroll settings-seccoes" aria-label={strings.settings.seccoesDoEcra}>
@@ -413,7 +437,7 @@ export function SettingsScreen({
     <main className="main">
       <ConnectionBanner state={connection} detail={connectionDetail} />
       <header className="topbar">
-        {menuNaGaveta && (
+        {menuNaGaveta ? (
           <button
             type="button"
             className="settings-voltar"
@@ -423,6 +447,8 @@ export function SettingsScreen({
           >
             <SetaParaTrasIcon size={18} />
           </button>
+        ) : (
+          sair
         )}
         <h1>{strings.settings.title}</h1>
       </header>
@@ -1017,6 +1043,8 @@ export function SettingsScreen({
               {bridge.relato && <p className="field-note">{strings.definicoesNovas.enviarRegistoNota}</p>}
             </section>
 
+            {bridge.bugs && <CrashSignalSetting />}
+
             {podeComunicarErro && (
               <section className="card settings-card">
                 <h2>{strings.comunicarErro.titulo}</h2>
@@ -1112,7 +1140,7 @@ function DestroyModal({ onClose }: { onClose: () => void }): React.JSX.Element {
       fazer={async () => {
         await bridge.vault.destroy()
         // Back to Setup, with a full reload: nothing decrypted survives.
-        window.location.reload()
+        reloadPage("delete-account")
       }}
     />
   )

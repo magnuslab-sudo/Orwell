@@ -156,14 +156,16 @@ describe("a crash in the Shell during the sync", () => {
     expect(await screen.findByText("the vine body")).toBeTruthy()
 
     // The same message comes back from the sync with a payload that throws when the Shell reads it.
-    const venenosa = mensagem(10, "the vine body")
-    Object.defineProperty(venenosa.payload, "media", {
+    // A field the screen draws from and the payload check does not look at (UI-2 puts the
+    // fields of the wrong kind in their empty form before anything draws).
+    const venenosa = mensagem(9, "the vine body")
+    Object.defineProperty(venenosa.payload, "moderada", {
       enumerable: true,
       get() {
         throw new TypeError("Cannot read properties of undefined (reading 'x')")
       },
     })
-    historico.atual = [venenosa]
+    historico.atual = [venenosa, mensagem(10, "the vine body")]
     await waitFor(() => expect(aviso.atual).not.toBeNull())
     await act(async () => {
       aviso.atual?.({ aTrazer: true, feitas: 340, total: 1200, media: null, canais: [CANAL], inicial: true })

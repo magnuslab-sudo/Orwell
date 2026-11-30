@@ -7,8 +7,7 @@ direct messages and a wall for each account. Everything is end-to-end
 encrypted, so the server that carries your messages cannot read them. It runs
 at [orwell.pt](https://orwell.pt), in the browser and as a desktop app for
 Windows and macOS, with a Linux version on the way. The current version is
-1.3.25 "Carmelo", on the web, in the desktop installers and on the
-homeserver. I build it on my own, and I have put hundreds of hours
+1.3.32 "Carmelo", on the web, on the homeserver and in the desktop installers. I build it on my own, and I have put hundreds of hours
 into it so far.
 
 <p align="center">
@@ -57,6 +56,9 @@ I run on coffee.
 - **Direct messages and replies.**
 - **Voice, video and screen sharing.** Every frame is encrypted on your device
   before it leaves. The media relay on the server has no key.
+- **Moving people between voice rooms.** "Move to" is in the voice list, the
+  member panel and the author menus, for a role with the "move" permission in
+  both rooms.
 - **A wall for each account.** Posts in order of arrival. No ranking, no
   like counter.
 - **Several devices on one account.** You pair a new device with a code, and
@@ -68,8 +70,11 @@ I run on coffee.
 - **Themes:** Dark (the default), Light, System and Aurora.
 - **Reports.** A member can report a message or a person. A person, not a
   script, decides on suspensions.
-- **"Report a bug"** inside the app, with the technical details shown word for
-  word before anything is sent.
+- **"Report a bug"** inside the app, above the settings in the account card,
+  with the technical details shown word for word before anything is sent.
+- **An automatic crash signal.** After the app stops because of an error, the
+  next start sends one short signal with no message text, no names and no
+  addresses. You can read the last one and switch it off in Help.
 - **In English and Portuguese**, in the app and on the site. English by
   default, Portuguese when your system asks for it, and you can switch in
   Settings.
@@ -162,6 +167,13 @@ password only unlocks your account on your own device.
   browser names, language, error codes, connection and sync state). The server
   keeps it 90 days. It stores your address only if you tick "Let us contact
   you", and counts the IP in memory for the daily cap.
+- An automatic crash signal, after the app stopped because of an error, closed
+  while in use or reloaded itself: the app version, the kind of device (phone,
+  computer or desktop app), the step where it stopped, the error name, code
+  locations and component names, and some counts. No message text, no names,
+  no addresses, and the server stores no address with it. At most three a day
+  per device, kept 90 days like a bug report. It is on by default, and you
+  switch it off in Help.
 
 **One exception.** When someone reports a message, their device decrypts it and
 gives it to the server. That is the only way the server ever reads a message:
@@ -345,3 +357,5 @@ helps other people find Orwell. Thank you.
 ## Contact
 
 **orwell.eu@proton.me**, in Portuguese or in English.
+
+Mastodon: [@orwell_eu@mastodon.social](https://mastodon.social/@orwell_eu)

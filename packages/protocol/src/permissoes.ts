@@ -356,16 +356,21 @@ function aplicar(tem: Set<Power>, sobreposicoes: readonly Sobreposicao[] | undef
  * What this person can do in this place. The single source of truth (§4.3).
  *
  * 1. The founder can do everything and cannot be demoted.
- * 2. No known founder: only what can be undone (the old `powersOf` rule).
+ * 2. No known founder: FAIL CLOSED (1.3.38, security fix). Only `@todos`, the
+ *    person's roles and the room and category overrides apply, `admin` grants
+ *    nothing by itself, and no management power (`PODERES_DE_GESTAO`) is held by
+ *    anyone. Until 1.3.37 this rule gave everyone every power that can be
+ *    undone and ignored the overrides: a device that lost the founder let
+ *    anyone write in read-only rooms and change the rooms.
  * 3. `admin` can do everything; overrides do not touch it.
  * 4. The base: `@todos` plus this person's roles, with implications.
  * 5. The room's category, then the room (`aplicar`), for live roles only.
  */
 export function permissoesEm(estado: EstadoDePermissoes, address: string, lugar: Lugar = {}): Power[] {
   if (estado.fundador !== null && estado.fundador === address) return [...POWERS]
-  if (estado.fundador === null) return POWERS.filter((poder) => !IRREVERSIBLE_POWERS.includes(poder))
+  const semFundador = estado.fundador === null
   const cargos = estado.cargosDe(address)
-  if (cargos.includes(CARGO_ADMIN)) return [...POWERS]
+  if (!semFundador && cargos.includes(CARGO_ADMIN)) return [...POWERS]
   const base: Power[] = [...estado.todos]
   // A deleted role grants nothing, even to someone who still has it in their list.
   for (const role of cargos) base.push(...(estado.cargo(role)?.powers ?? []))
@@ -377,8 +382,33 @@ export function permissoesEm(estado: EstadoDePermissoes, address: string, lugar:
   const vivos = cargos.filter((role) => estado.cargo(role) !== undefined)
   if (categoria) aplicar(tem, estado.sobreposicoesDaCategoria?.(categoria), vivos)
   if (lugar.sala !== undefined) aplicar(tem, estado.sobreposicoesDaSala?.(lugar.sala), vivos)
+  if (semFundador) for (const poder of PODERES_DE_GESTAO) tem.delete(poder)
   return POWERS.filter((poder) => tem.has(poder))
 }
+
+/**
+ * The powers nobody holds in a channel with no known founder (rule 2 of
+ * `permissoesEm`): managing the channel, its rooms, roles, members and voice,
+ * and everything that cannot be undone. What is left is taking part: writing,
+ * attaching, reacting, calls, pins, polls, as `@todos`, roles and overrides say.
+ */
+export const PODERES_DE_GESTAO: readonly Power[] = [
+  ...IRREVERSIBLE_POWERS,
+  "renomear",
+  "gerirsalas",
+  "mover",
+  "desligar",
+  "moderar",
+  "apelidos",
+  "gerircargos",
+  "silenciarvoz",
+  "ensurdecer",
+  "silenciar",
+  "gerireventos",
+  "gerirregras",
+  "gerirconvites",
+  "verregisto",
+]
 
 /**
  * A person's height in the hierarchy: founder above all, `admin` right after,

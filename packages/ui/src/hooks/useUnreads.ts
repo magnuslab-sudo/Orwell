@@ -4,6 +4,7 @@ import type { ChatMessage } from "../types.js"
 import { dirigidaAMim } from "../lib/porAtender.js"
 import { marcarLido, useEstadoDaConta, type LastRead } from "../lib/estadoDaConta.js"
 import { avancouOCanal, entrarNoCanal } from "../lib/porLerPorSala.js"
+import { usePaginaVisivel } from "./usePaginaVisivel.js"
 
 /**
  * Unread tracking: one timestamp per channel, against the messages in memory.
@@ -127,9 +128,24 @@ export function useUnreads(
   espelho.current = lastRead
   /** The previous channel, to know when the channel CHANGES. */
   const anterior = useRef<string | null>(null)
+  /** The channel this visit already read on entry. Cleared when the channel changes. */
+  const lidoAoEntrar = useRef<string | null>(null)
+  const mensagens = useRef(messages)
+  mensagens.current = messages
+  const visivel = usePaginaVisivel()
+  /**
+   * The newest message of the open channel. The effect below depends on this, not on
+   * the list of every channel (A-030): a message elsewhere used to move this mark to
+   * `Date.now()`, and each move is a delta that every other device decrypts.
+   */
+  const maisRecente = useMemo(() => {
+    let newest = 0
+    if (active) for (const message of messages) if (message.channel === active) newest = Math.max(newest, stampOf(message))
+    return newest
+  }, [messages, active])
 
-  // Having a channel open reads it: entering it, and every message that
-  // arrives while it is on screen, advance its mark.
+  // Having a channel open reads it: entering it, and every newer message that
+  // arrives in it while the page is on screen, advance its mark.
   useEffect(() => {
     // Channel changed: save, on both sides of the change, the marker as it is RIGHT NOW, before the line below advances it.
     //
@@ -137,6 +153,7 @@ export function useUnreads(
     if (anterior.current !== active) {
       const saiu = anterior.current
       anterior.current = active
+      lidoAoEntrar.current = null
       if (saiu !== null) marcaDeEntrada.set(saiu, espelho.current[saiu] ?? 0)
       if (active !== null) {
         marcaDeEntrada.set(active, espelho.current[active] ?? 0)
@@ -144,13 +161,23 @@ export function useUnreads(
         entrarNoCanal(active, espelho.current[active] ?? 0)
       }
     }
-    if (!active) return
-    const next = markRead(espelho.current, active, messages)
-    if (next !== espelho.current) {
-      marcarLido(active, next[active]!)
-      avancouOCanal(active, next[active]!)
+    // A hidden page reads nothing: what arrives then stays unread on every device.
+    if (!active || !visivel) return
+    if (lidoAoEntrar.current !== active) {
+      // Entering reads the channel up to now.
+      lidoAoEntrar.current = active
+      const next = markRead(espelho.current, active, mensagens.current)
+      if (next !== espelho.current) {
+        marcarLido(active, next[active]!)
+        avancouOCanal(active, next[active]!)
+      }
+      return
     }
-  }, [active, messages])
+    // After that, only a newer message in this channel moves the mark, to its own time.
+    if (maisRecente <= (espelho.current[active] ?? 0)) return
+    marcarLido(active, maisRecente)
+    avancouOCanal(active, maisRecente)
+  }, [active, maisRecente, visivel])
 
   const counts = useMemo(() => countUnreads(messages, lastRead, active, me), [messages, lastRead, active, me])
   const total = useMemo(() => [...counts.values()].reduce((sum, count) => sum + count, 0), [counts])

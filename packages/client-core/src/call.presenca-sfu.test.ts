@@ -384,3 +384,121 @@ describe("a caducidade pelo batimento, para quando nem o aviso chegou", () => {
     }
   })
 })
+
+/**
+ * One person sitting in a call, and what the channel keeps of it (catch-up chatter, 25/11/2026).
+ *
+ * Every `voice.join` went into the channel's stored history: 72 an hour per
+ * person, kept 30 days, and decrypted one by one by every device that comes back.
+ * In the busiest channel, a third of the day's small events. The beat in between
+ * now goes by the live-only signal (`sendEphemeralSignal`); a stored one still
+ * goes often enough for a client that only reads stored ones (its window is
+ * `PRESENCA_VALIDA_MS`).
+ */
+describe("o batimento que não fica guardado", () => {
+  const UMA_HORA = 3_600_000
+
+  /** The `voice.join` sent each way, with the time each one went out. */
+  function contar(p: Ponte & { efemeros: number[]; guardados: number[] }): Ponte & { efemeros: number[]; guardados: number[] } {
+    const original = p.sendSignal.bind(p)
+    p.sendSignal = async (canal, payload) => {
+      if (payload.t === "voice.join") p.guardados.push(Date.now())
+      await original(canal, payload)
+    }
+    return p
+  }
+
+  it("uma hora numa chamada guarda no máximo 37 anúncios, e o intervalo entre guardados cabe na janela de um cliente antigo", async () => {
+    vi.useFakeTimers()
+    try {
+      const efemeros: number[] = []
+      const p = contar(
+        Object.assign(ponte(ALICE), {
+          efemeros,
+          guardados: [] as number[],
+          async sendEphemeralSignal(_canal: string, payload: Payload): Promise<boolean> {
+            if (payload.t === "voice.join") efemeros.push(Date.now())
+            return true
+          },
+        }),
+      )
+      const alice = new Call(p)
+      await alice.join(CANAL)
+      await vi.advanceTimersByTimeAsync(UMA_HORA)
+
+      expect(p.guardados.length).toBeLessThanOrEqual(37)
+      expect(efemeros.length).toBeGreaterThanOrEqual(35)
+      // Stored + live: the same beat as before, for a client that reads both.
+      expect(p.guardados.length + efemeros.length).toBeGreaterThanOrEqual(72)
+      // A client that only reads stored ones drops whoever is quiet for PRESENCA_VALIDA_MS.
+      // Between two stored ones at most two beats, so one late beat still fits.
+      for (let i = 1; i < p.guardados.length; i++) {
+        expect(p.guardados[i]! - p.guardados[i - 1]!).toBeLessThanOrEqual(PRESENCA_REAFIRMADA_MS * 2)
+      }
+      expect(PRESENCA_REAFIRMADA_MS * 3).toBeLessThan(PRESENCA_VALIDA_MS)
+      await alice.leave()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("the first voice.join of a call (the ring) is stored, never live-only: it is what wakes a closed phone", async () => {
+    /*
+      Web Push (1.3.38) wakes a closed device only for a stored application
+      event in a direct conversation. A ring sent live-only would reach only
+      the devices with a socket open, and a locked phone would never ring.
+    */
+    const ordem: string[] = []
+    const p = Object.assign(ponte(ALICE), {
+      async sendEphemeralSignal(_canal: string, payload: Payload): Promise<boolean> {
+        if (payload.t === "voice.join") ordem.push("live")
+        return true
+      },
+    })
+    const original = p.sendSignal.bind(p)
+    p.sendSignal = async (canal, payload) => {
+      if (payload.t === "voice.join") ordem.push("stored")
+      await original(canal, payload)
+    }
+    const alice = new Call(p)
+    await alice.join(CANAL)
+    expect(ordem[0]).toBe("stored")
+    await alice.leave()
+  })
+
+  it("sem caminho efémero (anfitrião antigo, servidor sem sinal), o batimento guardado fica como era", async () => {
+    vi.useFakeTimers()
+    try {
+      const p = contar(Object.assign(ponte(ALICE), { efemeros: [] as number[], guardados: [] as number[] }))
+      const alice = new Call(p)
+      await alice.join(CANAL)
+      await vi.advanceTimersByTimeAsync(UMA_HORA)
+      expect(p.guardados.length).toBeGreaterThanOrEqual(72)
+      await alice.leave()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("um sinal que não sai (a sessão diz `false`) cai para o anúncio guardado", async () => {
+    vi.useFakeTimers()
+    try {
+      const p = contar(
+        Object.assign(ponte(ALICE), {
+          efemeros: [] as number[],
+          guardados: [] as number[],
+          async sendEphemeralSignal(): Promise<boolean> {
+            return false
+          },
+        }),
+      )
+      const alice = new Call(p)
+      await alice.join(CANAL)
+      await vi.advanceTimersByTimeAsync(UMA_HORA)
+      expect(p.guardados.length).toBeGreaterThanOrEqual(72)
+      await alice.leave()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

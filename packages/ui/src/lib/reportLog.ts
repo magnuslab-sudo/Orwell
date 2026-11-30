@@ -9,6 +9,10 @@ import type { DiagnosticEntry } from "./diagnostics.js"
  */
 const SLUG = /^[a-z][a-z0-9._-]{0,47}$/i
 const NAME = /msg="([A-Za-z]{1,40}):/
+/** The read that failed and gave its default (UX-6, `guardedRead.ts`). */
+const READ = /^read=([A-Za-z][\w.]{0,47}) /
+/** The place, in the seed order, of a channel whose stored history did not read (R2A-2). */
+const SEED = /^seed=(\d{1,5}) /
 const STACK = / stack=([\w.-]+:\d+:\d+(?: < [\w.-]+:\d+:\d+)*)/
 const COMPONENTS = / in=([\w$>]{1,160})$/
 const HEADING = "\n\n-- log --\n"
@@ -20,7 +24,7 @@ function safePart(entry: DiagnosticEntry): string {
   const detail = entry.detail ?? ""
   if (entry.kind === "channels" && /^\d{1,5}$/.test(detail)) parts.push(detail)
   if (entry.kind === "error") {
-    for (const field of [NAME, STACK, COMPONENTS]) {
+    for (const field of [READ, SEED, NAME, STACK, COMPONENTS]) {
       const found = field.exec(detail)?.[1]
       if (found) parts.push(found)
     }
@@ -35,7 +39,7 @@ export function reportLog(entries: readonly DiagnosticEntry[]): string[] {
     const what = safePart(entry)
     const previous = runs[runs.length - 1]
     if (previous?.what === what) previous.count++
-    else runs.push({ time: new Date(entry.at).toISOString().slice(11, 19), what, count: 1 })
+    else runs.push({ time: (Number.isFinite(entry.at) && Math.abs(entry.at) <= 8.64e15 ? new Date(entry.at).toISOString().slice(11, 19) : "--:--:--"), what, count: 1 })
   }
   return runs.map(({ time, what, count }) => `${time} ${what}${count > 1 ? ` x${count}` : ""}`)
 }

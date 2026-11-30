@@ -125,7 +125,7 @@ class ServidorFalso {
     if (frame.t === "hello") {
       return [{ t: "hello.ok", version: 1, capabilities: this.capabilities, ...(this.retentionDays !== undefined ? { retentionDays: this.retentionDays } : {}) }]
     }
-    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
     if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
     if (frame.t === "manifest.get") {
       const address = frame.address as string

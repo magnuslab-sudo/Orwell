@@ -98,6 +98,10 @@ export const MarcasDePreferencias = comTecto(
   z.string().regex(CHAVE_DE_PREFERENCIA),
   PREFERENCIAS_MAX,
 )
+/** Channels the account left or deleted, by the time it did. The vault keeps the same number (`canaisSaidos.ts` in the core). */
+export const SAIDOS_MAX = 500
+export const MarcasDeSaida = comTecto(Timestamp, Canal, SAIDOS_MAX)
+export type MarcasDeSaida = z.infer<typeof MarcasDeSaida>
 export const AmigosMostrados = z.object({ shown: z.array(Endereco).max(500), updatedAt: Timestamp })
 
 /**
@@ -283,6 +287,13 @@ export const PAYLOADS_DE_ESTADO = [
       A 1.3.25 sibling drops the field and keeps its own password.
     */
     palavraPasse: PalavraPasseDaConta.optional().catch(undefined),
+    /*
+      The channels the account left or deleted on purpose, with the time (fix
+      of 30/11/2026). A sibling that still waits for its seat there stops
+      asking, and drops the "joining" line. Optional for the same reason: an
+      older sibling drops the field.
+    */
+    saidos: MarcasDeSaida.optional().catch(undefined),
   }),
 ] as const
 
@@ -333,6 +344,14 @@ export const PerfilDaConta = z.object({
     .max(8),
   avatarDataUrl: z.string().max(PERFIL_RETRATO_MAX_CARACTERES).optional(),
   updatedAt: Timestamp,
+  /**
+   * The profile has a portrait, but this snapshot does not carry it (A-080): the
+   * host had not read its bytes yet, or the snapshot was over the cap. The new
+   * device holds this version back from channels until the portrait arrives with
+   * the account state, so it never publishes the version without the portrait.
+   * An older guest drops it.
+   */
+  portraitLeftOut: z.literal(true).optional(),
 })
 export type PerfilDaConta = z.infer<typeof PerfilDaConta>
 
@@ -375,5 +394,12 @@ export const EstadoDeConta = z.object({
    * as the profile; and if broken, it does not take the whole snapshot with it (`.catch`).
    */
   perfis: PerfisDeOutros.optional().catch(undefined),
+  /**
+   * The channels where the host's profile, at the version in `perfil`, is already
+   * out (A-122). The profile is per account, so the new device does not send it
+   * there again when it joins: the small device signal says its seat is alive.
+   * Optional for the same reason as the profile; an older guest drops it.
+   */
+  profileOutIn: z.array(Canal).max(FICHAS_MAX).optional().catch(undefined),
 })
 export type EstadoDeConta = z.infer<typeof EstadoDeConta>

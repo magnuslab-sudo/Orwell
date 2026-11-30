@@ -198,3 +198,35 @@ describe("profiles: the latest version only (1.3.26)", () => {
     }
   }, 120_000)
 })
+
+describe("one portrait ask per account (A-115)", () => {
+  it("one portrait ask per account across channels", async () => {
+    const contas = await contasDeTeste(servidor, ["Ana", "Bruno"], { salaComum: false })
+    abertas.push(...contas)
+    const [ana, bruno] = contas as [ContaDeTeste, ContaDeTeste]
+    await comRetrato(contas)
+    const canais: string[] = []
+    for (let i = 0; i < 3; i++) canais.push(await canalComTodos(servidor, ana, [bruno]))
+    await ate(() => nomeEm(ana, bruno) === "Bruno", "Ana knows Bruno")
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+
+    // What pairing leaves on a new device: Bruno's name without the portrait, while the sibling history still runs.
+    const doBruno = ana.vault.contents.directory[bruno.address]!
+    ana.vault.contents.directory[bruno.address] = { ...doBruno, parcial: true }
+    ana.vault.contents.historico = { ...ana.vault.contents.historico, inicial: { desde: Date.now() } }
+    const marcas = new Map(canais.map((canal) => [canal, ultimoSeq(canal)]))
+    const inteirosDoBruno = (): number =>
+      canais.reduce((soma, canal) => soma + (perfisInteirosPorConta(eventosDepois(canal, marcas.get(canal) ?? 0))["Bruno"] ?? 0), 0)
+    for (const canal of canais) ana.session.pedirPerfisDe(canal, [bruno.address])
+    // Held: the sibling history brings the portraits a few minutes later.
+    await new Promise((resolve) => setTimeout(resolve, 4_000))
+    expect(inteirosDoBruno()).toBe(0)
+
+    // The history ends without it: one channel asks, and Bruno sends his portrait once.
+    delete ana.vault.contents.historico?.inicial
+    await ate(() => ana.vault.contents.directory[bruno.address]?.parcial !== true, "Ana has Bruno's portrait", 30_000)
+    await new Promise((resolve) => setTimeout(resolve, 5_000))
+    console.log(`Bruno's whole profiles across ${canais.length} channels: ${inteirosDoBruno()}`)
+    expect(inteirosDoBruno()).toBe(1)
+  }, 120_000)
+})

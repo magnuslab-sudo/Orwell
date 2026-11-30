@@ -239,6 +239,12 @@ function fundirLidas(chegadas: Readonly<LastRead>, locais: Readonly<LastRead>): 
   return saida
 }
 
+function mesmasLidas(a: Readonly<LastRead>, b: Readonly<LastRead>): boolean {
+  const chaves = Object.keys(a)
+  if (chaves.length !== Object.keys(b).length) return false
+  return chaves.every((channel) => a[channel] === b[channel])
+}
+
 /**
  * The session's archive decides WHO is archived; the larger local time stays
  * (the precaution from `closeDirect`).
@@ -284,7 +290,11 @@ export async function ligarEstadoDaConta(
   // Listen first: changes a sibling makes during the read don't get lost.
   largar.push(
     bridge.on.lidas?.(({ lidas }) => {
-      if (ligacao === minha) mudarDaConta({ lidas: fundirLidas(lidas, daConta.lidas) })
+      if (ligacao !== minha) return
+      const fundidas = fundirLidas(lidas, daConta.lidas)
+      // Marks that move nothing (our own coming back, an older one) keep the same state: no redraw (A-030).
+      if (mesmasLidas(fundidas, daConta.lidas)) return
+      mudarDaConta({ lidas: fundidas })
     }) ?? (() => {}),
     bridge.on.arquivo?.(({ arquivo }) => {
       if (ligacao === minha) mudarDaConta({ arquivo: fundirArquivo(arquivo, daConta.arquivo) })

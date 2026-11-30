@@ -10,6 +10,7 @@ import {
 } from "@enclave/protocol"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
+import { Gateway } from "./gateway.js"
 import { ContadoresDosLugares, LINHAS_DE_REGISTO_POR_MINUTO, type ContagemDosLugares } from "./lugares.js"
 
 /**
@@ -173,9 +174,14 @@ describe("P8: GET /_interno/canais", () => {
     ligPc.enviar({ t: "channel.send", channel: canal, kind: "handshake", ciphertext: toBase64(ramo.commits[0] as Uint8Array), ref: "c2" })
     expect(await ligPc.proximoDe("channel.rejected")).toMatchObject({ reason: "stale-epoch" })
 
-    // The phone asks for a seat; the computer claims its keys (none) and then sends a Welcome.
+    // The phone asks for a seat with its one key package (a device at 0 is not passed on,
+    // A-036). Someone spends it; the computer claims its keys (none left) and sends a Welcome.
+    ligT.enviar({ t: "keypackage.publish", packages: pacotes(1), replace: false })
+    await ligT.ateAoPong()
     ligT.enviar({ t: "channel.rejoin.request", channel: canal })
     await ligT.proximoDe("channel.rejoin.sent")
+    ligPc.enviar({ t: "keypackage.claim", address: pc.address, bundle: true, devices: [toBase64(telemovel.deviceSigningPublicKey)] })
+    expect((await ligPc.proximoDe("keypackage.claimed")).keyPackages).toHaveLength(1)
     ligPc.enviar({ t: "keypackage.claim", address: pc.address, bundle: true, devices: [toBase64(telemovel.deviceSigningPublicKey)] })
     expect((await ligPc.proximoDe("keypackage.claimed")).keyPackages).toEqual([])
     ligPc.enviar({ t: "channel.send", channel: canal, kind: "welcome", recipient: pc.address, ciphertext: toBase64(new Uint8Array(64).fill(3)), ref: "w1" })
@@ -301,6 +307,71 @@ describe("ContadoresDosLugares", () => {
   })
 })
 
+// A-039: 226 packages served, 401 commits refused after a claim, 16 Welcomes in 14.8 h.
+describe("a device whose commit was refused for its epoch claims nothing more for that account until it commits", () => {
+  it("no key packages after a stale-epoch refusal", async () => {
+    const s = await levantar()
+    const pc = generateIdentity(s.casa)
+    const alvo = generateIdentity(s.casa)
+    const outro = generateIdentity(s.casa)
+    const canal = moradaDeSala(s.casa)
+    const ligAlvo = await Cliente.ligarComCadeia(s.url, alvo)
+    ligAlvo.enviar({ t: "keypackage.publish", packages: pacotes(3), replace: false })
+    await ligAlvo.ateAoPong()
+    const ligOutro = await Cliente.ligarComCadeia(s.url, outro)
+    ligOutro.enviar({ t: "keypackage.publish", packages: pacotes(1), replace: false })
+    await ligOutro.ateAoPong()
+    let ligPc = await Cliente.ligarComCadeia(s.url, pc)
+    ligPc.enviar({ t: "channel.subscribe", channels: [canal] })
+    await ligPc.ateAoPong()
+
+    // Epoch 0 to 1 accepted, then a second commit for epoch 0: refused, `stale-epoch`.
+    let grupo = await createChannel(pc, canal)
+    const primeiro = await rotateEpoch(grupo)
+    const ramo = await rotateEpoch(grupo)
+    grupo = primeiro.session
+    ligPc.enviar({ t: "channel.send", channel: canal, kind: "handshake", ciphertext: toBase64(primeiro.commits[0] as Uint8Array), ref: "c1" })
+    await ligPc.ateAoPong()
+    // It claims for Alvo, and its commit is refused.
+    ligPc.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+    expect((await ligPc.proximoDe("keypackage.claimed")).keyPackage).not.toBeNull()
+    ligPc.enviar({ t: "channel.send", channel: canal, kind: "handshake", ciphertext: toBase64(ramo.commits[0] as Uint8Array), ref: "c2" })
+    expect(await ligPc.proximoDe("channel.rejected")).toMatchObject({ reason: "stale-epoch" })
+    expect(s.enclave.store.availableKeyPackages(alvo.address)).toBe(2)
+
+    // The next claim for Alvo is answered empty, with when to try again, and the pool is not touched.
+    ligPc.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+    const travada = await ligPc.proximoDe("keypackage.claimed")
+    expect(travada.keyPackage).toBeNull()
+    expect(travada.retryAfterMs).toBeGreaterThan(0)
+    expect(travada.retryAfterMs).toBeLessThanOrEqual(Gateway.RECUSA_POR_EPOCA_MS)
+    expect(s.enclave.store.availableKeyPackages(alvo.address)).toBe(2)
+    // A claim for somebody else (an invite, a new direct) is served.
+    ligPc.enviar({ t: "keypackage.claim", address: outro.address, bundle: false })
+    expect((await ligPc.proximoDe("keypackage.claimed")).keyPackage).not.toBeNull()
+
+    // The same device on a new connection (a reload) is still held.
+    ligPc.fechar()
+    ligPc = await Cliente.ligarComCadeia(s.url, pc)
+    ligPc.enviar({ t: "channel.subscribe", channels: [canal] })
+    await ligPc.ateAoPong()
+    ligPc.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+    expect((await ligPc.proximoDe("keypackage.claimed")).keyPackage).toBeNull()
+    expect(s.enclave.store.availableKeyPackages(alvo.address)).toBe(2)
+
+    // An accepted commit ends it.
+    const segundo = await rotateEpoch(grupo)
+    ligPc.enviar({ t: "channel.send", channel: canal, kind: "handshake", ciphertext: toBase64(segundo.commits[0] as Uint8Array), ref: "c3" })
+    await ligPc.ateAoPong()
+    ligPc.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+    expect((await ligPc.proximoDe("keypackage.claimed")).keyPackage).not.toBeNull()
+    expect(s.enclave.store.availableKeyPackages(alvo.address)).toBe(1)
+    ligPc.fechar()
+    ligAlvo.fechar()
+    ligOutro.fechar()
+  }, 30_000)
+})
+
 describe("stale-epoch tied to the claim before it (layer A, 21/11/2026)", () => {
   it("counts the packages served, and a stale-epoch refusal on the connection that claimed within the window, with one line and no address", () => {
     const linhas: string[] = []
@@ -319,4 +390,147 @@ describe("stale-epoch tied to the claim before it (layer A, 21/11/2026)", () => 
     expect(linhas).toEqual(["enclave: stale-epoch-after-claim: commit refused 5 s after 2 key package(s) were claimed on the same connection"])
     expect(linhas.join("\n")).not.toMatch(/ligacao|@|\d+\.\d+\.\d+\.\d+/)
   })
+})
+
+/**
+ * Empty claims with no brake (production, 24/11/2026): 2221 empty claims in a day
+ * against 146 packages served, and 1125 nudges.
+ */
+describe("empty claims (24/11/2026)", () => {
+  it("an empty answer says which devices had nothing and when to try again; a served one does not", async () => {
+    const s = await levantar()
+    const pc = generateIdentity(s.casa)
+    const telemovel = identityFromPrivateKey(pc.signingPrivateKey, s.casa)
+    const ligPc = await Cliente.ligarComCadeia(s.url, pc)
+    await publicarManifesto(ligPc, pc, [pc, telemovel])
+    const quem = await Cliente.ligarComCadeia(s.url, generateIdentity(s.casa))
+    const chaveT = toBase64(telemovel.deviceSigningPublicKey)
+    quem.enviar({ t: "keypackage.claim", address: pc.address, bundle: true, devices: [chaveT] })
+    const vazia = await quem.proximoDe("keypackage.claimed")
+    expect(vazia.keyPackages).toEqual([])
+    expect(vazia.semChaves).toEqual([chaveT])
+    expect(vazia.retryAfterMs).toBe(Gateway.RECLAMACAO_VAZIA_MS)
+    // Without devices, the manifest's devices are the ones with nothing.
+    quem.enviar({ t: "keypackage.claim", address: pc.address, bundle: true })
+    const semAparelhos = await quem.proximoDe("keypackage.claimed")
+    expect([...(semAparelhos.semChaves ?? [])].sort()).toEqual([chaveT, toBase64(pc.deviceSigningPublicKey)].sort())
+    // The old singular claim, too.
+    quem.enviar({ t: "keypackage.claim", address: pc.address, bundle: false })
+    expect((await quem.proximoDe("keypackage.claimed")).retryAfterMs).toBe(Gateway.RECLAMACAO_VAZIA_MS)
+    // Served: no such fields.
+    ligPc.enviar({ t: "keypackage.publish", packages: pacotes(2), replace: false })
+    await ligPc.ateAoPong()
+    quem.enviar({ t: "keypackage.claim", address: pc.address, bundle: false })
+    const servida = await quem.proximoDe("keypackage.claimed")
+    expect(servida.keyPackage).not.toBeNull()
+    expect("semChaves" in servida).toBe(false)
+    expect("retryAfterMs" in servida).toBe(false)
+    ligPc.fechar()
+    quem.fechar()
+  }, 20_000)
+
+  it("the same empty claim within the window gets the same answer: no log line, no count, no nudge; a publish ends it", async () => {
+    const s = await levantar()
+    const linhas: string[] = []
+    vi.spyOn(process.stderr, "write").mockImplementation((texto: string | Uint8Array) => {
+      linhas.push(String(texto))
+      return true
+    })
+    const aviso = Gateway.AVISO_DE_CHAVES_MS
+    const repeticao = ContadoresDosLugares.REPETICAO_MS
+    try {
+      // No nudge floor and no retry dedup: only the new brake can hold these.
+      Gateway.AVISO_DE_CHAVES_MS = 0
+      ContadoresDosLugares.REPETICAO_MS = 0
+      const alvo = generateIdentity(s.casa)
+      const ligA = await Cliente.ligarComCadeia(s.url, alvo)
+      const quem = generateIdentity(s.casa)
+      const lig1 = await Cliente.ligarComCadeia(s.url, quem)
+      lig1.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+      expect((await lig1.proximoDe("keypackage.claimed")).keyPackage).toBeNull()
+      expect(avisos(await ligA.ateAoPong())).toHaveLength(1)
+      // Again, and from another connection of the same account: the same claim.
+      lig1.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+      expect((await lig1.proximoDe("keypackage.claimed")).retryAfterMs).toBe(Gateway.RECLAMACAO_VAZIA_MS)
+      const lig2 = await Cliente.ligarComCadeia(s.url, quem)
+      lig2.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+      expect((await lig2.proximoDe("keypackage.claimed")).keyPackage).toBeNull()
+      expect(avisos(await ligA.ateAoPong())).toHaveLength(0)
+      expect(linhas.filter((l) => l.includes("invite-no-keys"))).toHaveLength(1)
+      expect(((await contagem(s)).json() as ContagemDosLugares).contagens.semChave.ultimaHora).toBe(1)
+      // The target publishes: the next claim is a real one, and is served.
+      ligA.enviar({ t: "keypackage.publish", packages: pacotes(1), replace: false })
+      await ligA.ateAoPong()
+      lig1.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+      expect((await lig1.proximoDe("keypackage.claimed")).keyPackage).not.toBeNull()
+      ligA.fechar()
+      lig1.fechar()
+      lig2.fechar()
+    } finally {
+      Gateway.AVISO_DE_CHAVES_MS = aviso
+      ContadoresDosLugares.REPETICAO_MS = repeticao
+    }
+  }, 20_000)
+
+  it("a device that did not publish within the wait after a nudge is nudged no more, and counted", async () => {
+    const s = await levantar()
+    const aviso = Gateway.AVISO_DE_CHAVES_MS
+    const espera = Gateway.ESPERA_PELA_PUBLICACAO_MS
+    const vazia = Gateway.RECLAMACAO_VAZIA_MS
+    try {
+      Gateway.AVISO_DE_CHAVES_MS = 0
+      Gateway.ESPERA_PELA_PUBLICACAO_MS = 50
+      // Every claim reaches the store, so only the new nudge brake is measured.
+      Gateway.RECLAMACAO_VAZIA_MS = 0
+      const alvo = generateIdentity(s.casa)
+      const ligA = await Cliente.ligarComCadeia(s.url, alvo)
+      const quem = await Cliente.ligarComCadeia(s.url, generateIdentity(s.casa))
+      const reclamar = async (): Promise<void> => {
+        quem.enviar({ t: "keypackage.claim", address: alvo.address, bundle: false })
+        await quem.proximoDe("keypackage.claimed")
+      }
+      await reclamar()
+      expect(avisos(await ligA.ateAoPong())).toHaveLength(1)
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      await reclamar()
+      await reclamar()
+      expect(avisos(await ligA.ateAoPong())).toHaveLength(0)
+      const corpo = (await contagem(s)).json() as ContagemDosLugares
+      // The login nudge (0 keys, never answered) and the claim's nudge.
+      expect(corpo.contagens.avisosSemPublicacao.ultimaHora).toBeGreaterThanOrEqual(1)
+      // It publishes: it is alive, and the next claim below the floor nudges it again.
+      ligA.enviar({ t: "keypackage.publish", packages: pacotes(1), replace: false })
+      await ligA.ateAoPong()
+      await reclamar()
+      expect(avisos(await ligA.ateAoPong())).toHaveLength(1)
+      ligA.fechar()
+      quem.fechar()
+    } finally {
+      Gateway.AVISO_DE_CHAVES_MS = aviso
+      Gateway.ESPERA_PELA_PUBLICACAO_MS = espera
+      Gateway.RECLAMACAO_VAZIA_MS = vazia
+    }
+  }, 20_000)
+
+  it("counts the connected devices whose own pool has been at 0 for longer than the wait", async () => {
+    const s = await levantar()
+    const espera = Gateway.SEM_CHAVES_LIGADO_MS
+    try {
+      Gateway.SEM_CHAVES_LIGADO_MS = 50
+      const vazio = await Cliente.ligarComCadeia(s.url, generateIdentity(s.casa))
+      const cheio = await Cliente.ligarComCadeia(s.url, generateIdentity(s.casa))
+      cheio.enviar({ t: "keypackage.publish", packages: pacotes(3), replace: false })
+      await cheio.ateAoPong()
+      expect(((await contagem(s)).json() as ContagemDosLugares).aparelhosLigadosSemChaves).toBe(0)
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      expect(((await contagem(s)).json() as ContagemDosLugares).aparelhosLigadosSemChaves).toBe(1)
+      vazio.fechar()
+      await vazio.fechado()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(((await contagem(s)).json() as ContagemDosLugares).aparelhosLigadosSemChaves).toBe(0)
+      cheio.fechar()
+    } finally {
+      Gateway.SEM_CHAVES_LIGADO_MS = espera
+    }
+  }, 20_000)
 })

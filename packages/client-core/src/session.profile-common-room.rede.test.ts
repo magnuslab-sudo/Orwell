@@ -5,18 +5,21 @@ import {
   ate,
   contasDeTeste,
   desligarContas,
+  emparelharAparelho,
   levantarServidor,
   type ContaDeTeste,
   type ServidorDeTeste,
 } from "../../../apps/server/testes/cliente-de-teste.js"
 
 /**
- * The common room keeps its profile resend as in 1.3.25 (1.3.26, decision on N1 of
- * the security review), against a real server.
+ * The common room: proof of life after a catch-up, against a real server.
  *
- * No device signal goes to the common room, so a member's resend at the end of its
- * catch-up is how a newcomer hears that a silent member is alive. `seat` (the "add
- * now" repair) reads that proof: without it, it would re-seat a healthy member.
+ * A member's send at the end of its catch-up is how a newcomer hears that a silent
+ * member is alive, and `seat` (the "add now" repair) reads that proof: without it,
+ * it would re-seat a healthy member. Up to 1.3.37 that send was the whole profile
+ * (1.3.26, decision on N1 of the security review), ~86 to 148 KB to the whole room
+ * for a profile that did not change, on almost every reconnect. Since A-123 it is
+ * the small device signal; the newcomer asks for the names it lacks (`pp`).
  * Outside the common room the resend stays cut (`session.profile-latest-only.rede.test.ts`).
  */
 
@@ -57,8 +60,8 @@ function ultimoSeq(canal: string): number {
   }
 }
 
-describe("the common room keeps its profile resend (1.3.26, N1)", () => {
-  it("a newcomer hears a silent member after the member's catch-up, and seat says live", async () => {
+describe("the common room: proof of life after a catch-up (A-123)", () => {
+  it("catch-up past a join in the common room sends no profile, and seat still says live", async () => {
     const [ana, bruno] = (await contasDeTeste(servidor, ["Ana", "Bruno"])) as [ContaDeTeste, ContaDeTeste]
     abertas.push(ana, bruno)
     await bruno.session.updateProfile({ displayName: "Bruno", donations: [], avatarDataUrl: retrato() })
@@ -85,7 +88,7 @@ describe("the common room keeps its profile resend (1.3.26, N1)", () => {
     expect(doBruno).toBeDefined()
     carla.vault.contents.directory[bruno.address] = structuredClone(doBruno!)
 
-    // Bruno comes back: at the end of his catch-up he resends his profile there, and Carla hears him.
+    // Bruno comes back: at the end of his catch-up he says his seat is alive there, and Carla hears him.
     await bruno.session.connect()
     await ate(() => carla.vault.contents.transmitters?.[sala]?.includes(bruno.address) === true, "Carla hears Bruno", 20_000)
     expect(await carla.session.seat(sala, bruno.address)).toBe("live")
@@ -93,8 +96,42 @@ describe("the common room keeps its profile resend (1.3.26, N1)", () => {
     await new Promise((resolve) => setTimeout(resolve, 2_000))
     const custo = perfisInteiros(sala, marca)
     console.log(`common room, one join while a member was away: ${custo.eventos} whole profiles, ${custo.bytes} bytes`)
-    expect(custo.eventos).toBeGreaterThanOrEqual(1)
+    expect(custo.eventos).toBe(0)
     // The device inventory of the room is never kept: nothing reads it there (N-N2).
     expect(bruno.vault.contents.perfilPublicadoParaAparelhos?.[sala]).toBeUndefined()
+  }, 180_000)
+})
+
+describe("a direct: proof of life after a catch-up (A-123)", () => {
+  it("catch-up past a join in a direct sends no profile, and the new leaf hears us", async () => {
+    const [ana, bruno] = (await contasDeTeste(servidor, ["Ana", "Bruno"])) as [ContaDeTeste, ContaDeTeste]
+    abertas.push(ana, bruno)
+    await ana.session.updateProfile({ displayName: "Ana", donations: [], avatarDataUrl: retrato() })
+    await ana.session.publicarPerfilPendente()
+    const dm = await ana.session.openDirect(bruno.address)
+    await ate(() => bruno.session.channels.includes(dm), "Bruno joins the direct")
+    await ate(() => ana.vault.contents.publishedProfileAt[dm] === ana.session.profile.updatedAt, "Ana's profile out in the direct")
+    await ate(() => bruno.vault.contents.directory[ana.address]?.payload["displayName"] === "Ana", "Bruno has Ana's name")
+    // Once per device, the profile repair round forces a publish on connection: spent here, before the measure.
+    ana.session.disconnect()
+    await ana.session.connect()
+    await ate(() => ana.vault.contents.profileRepairRound !== undefined, "Ana's repair round is done")
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+
+    // Ana goes away; Bruno pairs a phone, which grows the direct while she is away.
+    ana.session.disconnect()
+    const marca = ultimoSeq(dm)
+    const telemovel = await emparelharAparelho(bruno)
+    abertas.push(telemovel)
+    await ate(() => telemovel.session.channels.includes(dm), "Bruno's phone joins the direct", 60_000)
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+
+    // Ana comes back: her catch-up passes the join, and she says her seat is alive with the device signal.
+    await ana.session.connect()
+    await ate(() => telemovel.vault.contents.transmitters?.[dm]?.includes(ana.address) === true, "Bruno's phone hears Ana", 20_000)
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    const custo = perfisInteiros(dm, marca)
+    console.log(`direct, one join while a member was away: ${custo.eventos} whole profiles, ${custo.bytes} bytes`)
+    expect(custo.eventos).toBe(0)
   }, 180_000)
 })

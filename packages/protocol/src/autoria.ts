@@ -2,6 +2,7 @@ import { ed25519 } from "@noble/curves/ed25519.js"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { z } from "zod"
 import { fromBase64, toBase64 } from "./canonical.js"
+import { verificarEd25519 } from "./ed25519-nativo.js"
 
 /**
  * Authorship of an event: the signature of the device that wrote it (phase S4
@@ -274,6 +275,25 @@ export function verificarAutoria(canal: string, autor: string, payload: Readonly
     return { ok: false, razao: "assinatura-invalida" }
   }
   return { ok: true, aparelho: ap }
+}
+
+/**
+ * `verificarAutoria` with the signature checked by WebCrypto when the platform has
+ * it (see `ed25519-nativo.ts`). The same verdict, always: for the hot paths that
+ * check many items (a catch-up's reports), where noble's garbage was the peak.
+ */
+export async function verificarAutoriaNativa(canal: string, autor: string, payload: Readonly<Record<string, unknown>>): Promise<VeredictoDaAutoria> {
+  if (payload["autoria"] === undefined) return { ok: false, razao: "sem-autoria" }
+  const lida = Autoria.safeParse(payload["autoria"])
+  if (!lida.success) return { ok: false, razao: "autoria-ilegivel" }
+  const { ap, as, m } = lida.data
+  let valida = false
+  try {
+    valida = await verificarEd25519(fromBase64(as), mensagemDaAutoria(canal, autor, payload, m ?? []), fromBase64(ap))
+  } catch {
+    valida = false
+  }
+  return valida ? { ok: true, aparelho: ap } : { ok: false, razao: "assinatura-invalida" }
 }
 
 // ------------------------------------------------------------------ relatos

@@ -5,7 +5,7 @@ import {
   identityFromPrivateKey,
   parseServerName,
   signDeviceManifest,
-  signWithDevice,
+  signLoginChallenge,
   toBase64,
   fromBase64,
   verifyDeviceManifest,
@@ -145,7 +145,7 @@ async function passar(ligacao: LigacaoDePassagem, pedido: PedidoDePassagem, ambi
   const desafio = await ligacao.esperar("auth.challenge")
   ligacao.enviar({
     t: "auth.finish",
-    signature: toBase64(signWithDevice(antigo, fromBase64(desafio.nonce))),
+    signature: toBase64(signLoginChallenge(antigo, fromBase64(desafio.nonce))),
     // The generation the file has, and never `assumirPosse`: the device that exported keeps its possession.
     ...(pedido.posse !== undefined ? { posse: pedido.posse } : {}),
   })

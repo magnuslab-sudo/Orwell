@@ -135,4 +135,35 @@ describe("Entrar com o ficheiro da conta", () => {
     fireEvent.drop(caixa, { dataTransfer: { files: [new File([FICHEIRO], "arrastado.enclave")] } })
     expect(await screen.findByText("arrastado.enclave")).toBeTruthy()
   })
+
+  /*
+    Safari (iOS and macOS) maps `accept` to system file types. `.enclave` is
+    not one, so ".enclave,application/json" let only JSON files be chosen and
+    greyed out the account file (WebKit bug 34442). The picker takes every
+    file; the content decides.
+  */
+  it("the file picker has no accept filter, so Safari can choose the account file", () => {
+    montar(ponte())
+    const entrada = document.querySelector('input[type="file"]') as HTMLInputElement
+    expect(entrada.hasAttribute("accept")).toBe(false)
+    expect(entrada.multiple).toBe(false)
+  })
+
+  it.each(["conta.enclave.json", "conta.enclave.txt", "conta"])(
+    "an account file saved as %s still opens: the content decides, not the name",
+    async (nome) => {
+      montar(ponte())
+      await escolher(FICHEIRO, nome)
+      expect(await screen.findByText(nome)).toBeTruthy()
+      expect(screen.queryByRole("alert")).toBeNull()
+    },
+  )
+
+  it("a file named .enclave that is not an account is still refused by its content", async () => {
+    montar(ponte())
+    await escolher("not an account", "fake.enclave")
+    const erro = await screen.findByRole("alert")
+    expect(erro.textContent).toContain("107")
+    expect(screen.queryByText("fake.enclave")).toBeNull()
+  })
 })

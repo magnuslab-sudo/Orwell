@@ -22,6 +22,7 @@ let largo = false
 const matchMediaOriginal = window.matchMedia
 afterEach(() => {
   cleanup()
+  entrar = vi.fn(async () => ({ ok: true }))
   largo = false
   window.matchMedia = matchMediaOriginal
 })
@@ -42,11 +43,16 @@ const ANA = "@ana:casa.pt"
 const LAGAR = "!lagar:casa.pt"
 
 let onCallParticipants: ((event: { participants: unknown[] }) => void) | null = null
+/** Who is in voice where, from the channel's call announcements. */
+let onCallActivity: ((event: { channel: string; from: string; joined: boolean; room: string }) => void) | null = null
+/** `call.join` for this run. A test that needs a voice room without a call makes it fail. */
+let entrar: ReturnType<typeof vi.fn> = vi.fn(async () => ({ ok: true }))
 /** The `leave` of the bridge for this run: navigating can never call it. */
 let sair: ReturnType<typeof vi.fn> = vi.fn()
 
 function ponte(): EnclaveBridge {
   onCallParticipants = null
+  onCallActivity = null
   return {
     vault: {
       status: async () => ({ exists: true, supportsOsProtection: true }),
@@ -115,7 +121,10 @@ function ponte(): EnclaveBridge {
       presence: () => () => {},
       typing: () => () => {},
       buzz: () => () => {},
-      callActivity: () => () => {},
+      callActivity: (handler: never) => {
+        onCallActivity = handler as never
+        return () => {}
+      },
     },
     call: {
       on: (nome: string, handler: (event: never) => void) => {
@@ -124,7 +133,7 @@ function ponte(): EnclaveBridge {
       },
       setMuted: () => {},
       setCameraOff: () => {},
-      join: async () => ({ ok: true }),
+      join: entrar,
       leave: (sair = vi.fn(async () => ({ ok: true }))),
       tectoDePartilha: 6,
       podePartilharEcra: false,
@@ -200,18 +209,6 @@ describe("a janela da chamada na concha", () => {
     expect(document.querySelector("section.call.call-sala")).toBeTruthy()
   })
 
-  it('"Ver só o palco" esconde as barras, e o Esc devolve-as', async () => {
-    await comChamadaAberta()
-    await act(async () => {
-      screen.getByRole("button", { name: strings.call.soPalco }).click()
-      await Promise.resolve()
-    })
-    expect(document.querySelector(".app.so-palco")).toBeTruthy()
-    expect(screen.getByRole("button", { name: strings.call.soPalco }).getAttribute("aria-pressed")).toBe("true")
-    fireEvent.keyDown(window, { key: "Escape" })
-    expect(document.querySelector(".app.so-palco")).toBeNull()
-  })
-
   /*
     Bug in 0.8.0, as reported: "when users navigate to settings, the
     call disappears". Open Settings with the call live: the call does not
@@ -243,14 +240,133 @@ describe("a janela da chamada na concha", () => {
     expect(document.querySelector("section.call.call-sala")).toBeTruthy()
     expect(donosDoSom()).toBe(1)
   })
+})
 
-  it('"Conversa da sala" devolve a conversa da sala de voz, com a chamada por cima', async () => {
-    await comChamadaAberta()
+/**
+ * Voice rooms are voice only, text rooms are text only.
+ * A direct conversation keeps both: its text and its call.
+ */
+describe("one kind of room, one kind of talk", () => {
+  /** jsdom has no `MediaStream`: a screen stream is what the stage reads from it. */
+  const screenStream = (): MediaStream =>
+    ({ id: "ana-screen", getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] }) as unknown as MediaStream
+
+  async function annaSharesHerScreen(): Promise<void> {
     await act(async () => {
-      screen.getByRole("button", { name: strings.call.conversaDaSala }).click()
+      onCallParticipants?.({
+        participants: [{ address: ANA, connected: true, stream: null, video: false, screen: screenStream(), ecraOferecido: true }],
+      })
       await Promise.resolve()
     })
-    expect(document.querySelector(".main.com-sala")).toBeNull()
-    expect(document.querySelector("section.call.call-faixa")).toBeTruthy()
+  }
+
+  it("the call in a voice room has no room chat, no separate window, and no text box", async () => {
+    await comChamadaAberta()
+    expect(document.querySelector("section.call.call-sala")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /room chat/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: /open in a window/i })).toBeNull()
+    expect(document.querySelector("form.chat-composer")).toBeNull()
+    expect(document.querySelector(".timeline")).toBeNull()
+  })
+
+  it("a voice room with no call offers the call, never text", async () => {
+    entrar = vi.fn(async () => {
+      throw new Error("no call")
+    })
+    render(<App bridge={ponte()} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    const canal = [...document.querySelectorAll(".channel-row")].find((row) => /lagar/.test(row.textContent ?? ""))
+    await act(async () => {
+      ;(canal?.querySelector("button") as HTMLElement).click()
+      await Promise.resolve()
+    })
+    await abrirSala(/voz/i)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(document.querySelector("section.call")).toBeNull()
+    expect(document.querySelector("form.chat-composer")).toBeNull()
+    expect(document.querySelector(".timeline")).toBeNull()
+    expect(screen.getByText(strings.chat.voiceRoomNoText)).toBeTruthy()
+
+    entrar.mockImplementation(async () => ({ ok: true }))
+    await act(async () => {
+      screen.getByRole("button", { name: strings.chat.voiceRoomJoin }).click()
+      await Promise.resolve()
+    })
+    expect(entrar).toHaveBeenLastCalledWith(LAGAR, { room: "voz" })
+  })
+
+  it("a text room offers no voice: no join band, even with a call in the channel", async () => {
+    render(<App bridge={ponte()} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    const canal = [...document.querySelectorAll(".channel-row")].find((row) => /lagar/.test(row.textContent ?? ""))
+    await act(async () => {
+      ;(canal?.querySelector("button") as HTMLElement).click()
+      await Promise.resolve()
+    })
+    await abrirSala(/conversa/i)
+    await act(async () => {
+      onCallActivity?.({ channel: LAGAR, room: "voz", from: ANA, joined: true })
+      await Promise.resolve()
+    })
+    expect(document.querySelector("form.chat-composer")).toBeTruthy()
+    expect(document.querySelector(".call-invite")).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.chat.joinCall })).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.chat.call })).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.chat.video })).toBeNull()
+  })
+
+  it('"Show only the stage" leaves only the shared screen, and the same button brings the people back', async () => {
+    await comChamadaAberta()
+    // Nothing on stage: no button that would do nothing.
+    expect(screen.queryByRole("button", { name: strings.call.soPalco })).toBeNull()
+
+    await annaSharesHerScreen()
+    const button = (): HTMLElement => screen.getByRole("button", { name: strings.call.soPalco })
+    expect(document.querySelector(".call-people")).toBeTruthy()
+    expect(button().getAttribute("aria-pressed")).toBe("false")
+
+    await act(async () => {
+      button().click()
+      await Promise.resolve()
+    })
+    expect(button().getAttribute("aria-pressed")).toBe("true")
+    expect(document.querySelector(".call-corpo.so-palco .call-foco")).toBeTruthy()
+    expect(document.querySelector(".call-people")).toBeNull()
+    expect(document.querySelector(".app.so-palco")).toBeTruthy()
+
+    await act(async () => {
+      button().click()
+      await Promise.resolve()
+    })
+    expect(button().getAttribute("aria-pressed")).toBe("false")
+    expect(document.querySelector(".call-people")).toBeTruthy()
+    expect(document.querySelector(".call-corpo.so-palco")).toBeNull()
+    expect(document.querySelector(".app.so-palco")).toBeNull()
+  })
+
+  it("Esc, or the end of the share, gives the people back", async () => {
+    await comChamadaAberta()
+    await annaSharesHerScreen()
+    await act(async () => {
+      screen.getByRole("button", { name: strings.call.soPalco }).click()
+      await Promise.resolve()
+    })
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(document.querySelector(".call-people")).toBeTruthy()
+    expect(document.querySelector(".app.so-palco")).toBeNull()
+
+    await act(async () => {
+      screen.getByRole("button", { name: strings.call.soPalco }).click()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      onCallParticipants?.({ participants: [{ address: ANA, connected: true, stream: null, video: false }] })
+      await Promise.resolve()
+    })
+    expect(document.querySelector(".call-people")).toBeTruthy()
+    expect(document.querySelector(".app.so-palco")).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.call.soPalco })).toBeNull()
   })
 })

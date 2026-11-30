@@ -1,5 +1,6 @@
 export * from "./anti-abuso.js"
 export * from "./autoria.js"
+export * from "./ed25519-nativo.js"
 export * from "./bugs.js"
 export * from "./canonical.js"
 export * from "./denuncia.js"

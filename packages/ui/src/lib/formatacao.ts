@@ -103,11 +103,6 @@ function zonasProtegidas(texto: string): [number, number][] {
   return zonas
 }
 
-/** Is this index inside an address or a mention? */
-function protegido(zonas: [number, number][], indice: number): boolean {
-  return zonas.some(([inicio, fim]) => indice >= inicio && indice < fim)
-}
-
 function espaco(caractere: string | undefined): boolean {
   return caractere === undefined || /\s/.test(caractere)
 }
@@ -125,28 +120,81 @@ function abre(texto: string, indice: number, marcador: string): boolean {
   return !espaco(texto[indice + marcador.length])
 }
 
+/** The five markers. A backtick closes without attachment, see `analisar`. */
+const MARKERS = ["`", "**", "*", "~~", "||"] as const
+type Marker = (typeof MARKERS)[number]
+
 /**
- * Search for the closing marker, skipping protected zones.
- *
- * Returns the index where it starts, or -1. A marker that only opens stays
- * literal text, never consume the rest of the sentence looking for a pair that does not exist.
+ * The last defence (UX-1): a body that needs more steps than this is drawn as
+ * plain text. A step is one position or one search, so a body of 16 000
+ * characters (the schema limit) uses at most about 80 000 of them; the budget
+ * is there for the day a change makes the parser slow again.
  */
-function procurarFecho(
-  texto: string,
-  marcador: string,
-  desde: number,
-  zonas: [number, number][],
-  exigirEncosto: boolean,
-): number {
-  for (let i = desde; i <= texto.length - marcador.length; i++) {
-    if (protegido(zonas, i)) continue
-    if (!texto.startsWith(marcador, i)) continue
-    // Attached to what comes before, or it closes nothing, and keep
-    // searching instead of giving up: `*a * b*` closes at the last one, not the middle one.
-    if (exigirEncosto && espaco(texto[i - 1])) continue
-    return i
+const STEP_BUDGET = 400_000
+
+class BudgetExceeded extends Error {}
+
+/**
+ * Everything the scan asks about one position, computed once per body.
+ *
+ * The parser of 1.3.29 searched from each opening mark to the END of the text
+ * and asked every protected zone at every step: one body of 16 000 characters
+ * took two minutes (UX-1). Whether a position closes a marker does not depend
+ * on where the search started (the zone, the marker and the character before
+ * are all fixed), so the valid closing positions of each marker are listed once
+ * and a search is a binary search in that list.
+ */
+class Scan {
+  /** For a position inside a protected zone, where that zone ends; else 0. */
+  readonly zoneEnd: Int32Array
+  readonly closes: Record<Marker, number[]>
+  steps = 0
+
+  constructor(
+    readonly texto: string,
+    zonas: [number, number][],
+    private readonly budget: number,
+  ) {
+    this.zoneEnd = new Int32Array(texto.length)
+    // Backwards, so the FIRST zone that holds a position wins, as `find` did.
+    for (let z = zonas.length - 1; z >= 0; z--) {
+      const [de, ate] = zonas[z] as [number, number]
+      for (let i = de; i < ate; i++) this.zoneEnd[i] = ate
+    }
+    this.closes = { "`": [], "**": [], "*": [], "~~": [], "||": [] }
+    for (let i = 0; i < texto.length; i++) {
+      if (this.zoneEnd[i] !== 0) continue
+      for (const marker of MARKERS) {
+        if (!texto.startsWith(marker, i)) continue
+        // Attached to what comes before, or it closes nothing: `*a * b*`
+        // closes at the last one, not the middle one.
+        if (marker !== "`" && espaco(texto[i - 1])) continue
+        this.closes[marker].push(i)
+      }
+    }
   }
-  return -1
+
+  step(): void {
+    if (++this.steps > this.budget) throw new BudgetExceeded()
+  }
+
+  /**
+   * The first position at or after `desde` where `marker` closes and still fits
+   * before `fim`, or -1. A marker that only opens stays literal text.
+   */
+  close(marker: Marker, desde: number, fim: number): number {
+    this.step()
+    const lista = this.closes[marker]
+    let baixo = 0
+    let alto = lista.length
+    while (baixo < alto) {
+      const meio = (baixo + alto) >>> 1
+      if ((lista[meio] as number) < desde) baixo = meio + 1
+      else alto = meio
+    }
+    const achado = lista[baixo]
+    return achado !== undefined && achado + marker.length <= fim ? achado : -1
+  }
 }
 
 /** Append text to the last chunk if it is already text. Avoids a list of letters. */
@@ -163,21 +211,38 @@ function acrescentarTexto(pedacos: Pedaco[], texto: string): void {
  * Scans left to right and never goes back. Each marker either closes, and
  * then opens a chunk, or does not close, and then it is a letter like the rest. That
  * is the rule that guarantees nothing written disappears from the screen.
+ *
+ * `stepBudget` is for tests; past it the whole body is one plain text chunk.
  */
-export function analisarFormatacao(texto: string): Pedaco[] {
-  return analisar(texto, zonasProtegidas(texto), 0, texto.length)
+export function analisarFormatacao(texto: string, stepBudget: number = STEP_BUDGET): Pedaco[] {
+  try {
+    return analisar(new Scan(texto, zonasProtegidas(texto), stepBudget), 0, texto.length)
+  } catch (erro) {
+    if (!(erro instanceof BudgetExceeded)) throw erro
+    return texto === "" ? [] : [{ tipo: "texto", texto }]
+  }
 }
 
-function analisar(texto: string, zonas: [number, number][], inicio: number, fim: number): Pedaco[] {
+/** The span types, by marker. The backtick is literal and handled apart. */
+const SPAN: Record<Exclude<Marker, "`">, "forte" | "enfase" | "rasurado" | "spoiler"> = {
+  "**": "forte",
+  "*": "enfase",
+  "~~": "rasurado",
+  "||": "spoiler",
+}
+
+function analisar(scan: Scan, inicio: number, fim: number): Pedaco[] {
+  const { texto } = scan
   const pedacos: Pedaco[] = []
   let i = inicio
 
   while (i < fim) {
-    if (protegido(zonas, i)) {
+    scan.step()
+    const zona = scan.zoneEnd[i] as number
+    if (zona !== 0) {
       // Inside an address or mention: copy as-is until it ends. The
       // `RichText` transforms them afterward, and transforms them from the text.
-      const zona = zonas.find(([de, ate]) => i >= de && i < ate)
-      const ate = Math.min(zona?.[1] ?? i + 1, fim)
+      const ate = Math.min(zona, fim)
       acrescentarTexto(pedacos, texto.slice(i, ate))
       i = ate
       continue
@@ -188,8 +253,8 @@ function analisar(texto: string, zonas: [number, number][], inicio: number, fim:
     // The backtick does not require attachment: a command often starts and ends
     // with space, and `` ` ls -la ` `` is something people write.
     if (texto[i] === "`") {
-      const fecho = procurarFecho(texto, "`", i + 1, zonas, false)
-      if (fecho !== -1 && fecho < fim && fecho > i + 1) {
+      const fecho = scan.close("`", i + 1, fim)
+      if (fecho > i + 1) {
         pedacos.push({ tipo: "codigo", texto: texto.slice(i + 1, fecho) })
         i = fecho + 1
         continue
@@ -197,43 +262,22 @@ function analisar(texto: string, zonas: [number, number][], inicio: number, fim:
     }
 
     // `**` before `*`: the other way around, bold would read as two empty
-    // italics attached.
-    if (texto.startsWith("**", i) && abre(texto, i, "**")) {
-      const fecho = procurarFecho(texto, "**", i + 2, zonas, true)
-      if (fecho !== -1 && fecho + 2 <= fim && fecho > i + 2) {
-        pedacos.push({ tipo: "forte", filhos: analisar(texto, zonas, i + 2, fecho) })
-        i = fecho + 2
-        continue
+    // italics attached. Strikethrough and spoiler work the same way as
+    // asterisks: two characters, one on each side, and nothing happens if they
+    // don't close. A lone `~` or `|` never opens because only pairs are
+    // markers, that's what saves `~/notas` and `a | b`.
+    let aberto = false
+    for (const marker of ["**", "*", "~~", "||"] as const) {
+      if (!texto.startsWith(marker, i) || !abre(texto, i, marker)) continue
+      const fecho = scan.close(marker, i + marker.length, fim)
+      if (fecho > i + marker.length) {
+        pedacos.push({ tipo: SPAN[marker], filhos: analisar(scan, i + marker.length, fecho) })
+        i = fecho + marker.length
+        aberto = true
+        break
       }
     }
-
-    if (texto[i] === "*" && abre(texto, i, "*")) {
-      const fecho = procurarFecho(texto, "*", i + 1, zonas, true)
-      if (fecho !== -1 && fecho < fim && fecho > i + 1) {
-        pedacos.push({ tipo: "enfase", filhos: analisar(texto, zonas, i + 1, fecho) })
-        i = fecho + 1
-        continue
-      }
-    }
-
-    // Risk and tilde work the same way as asterisks: two characters, one on each side, and nothing happens if they don't close. A lone `~` or `|` never reaches here because we only look at pairs, that's what saves `~/notas` and `a | b`.
-    if (texto.startsWith("~~", i) && abre(texto, i, "~~")) {
-      const fecho = procurarFecho(texto, "~~", i + 2, zonas, true)
-      if (fecho !== -1 && fecho + 2 <= fim && fecho > i + 2) {
-        pedacos.push({ tipo: "rasurado", filhos: analisar(texto, zonas, i + 2, fecho) })
-        i = fecho + 2
-        continue
-      }
-    }
-
-    if (texto.startsWith("||", i) && abre(texto, i, "||")) {
-      const fecho = procurarFecho(texto, "||", i + 2, zonas, true)
-      if (fecho !== -1 && fecho + 2 <= fim && fecho > i + 2) {
-        pedacos.push({ tipo: "spoiler", filhos: analisar(texto, zonas, i + 2, fecho) })
-        i = fecho + 2
-        continue
-      }
-    }
+    if (aberto) continue
 
     // Nothing opened: it is a letter. A marker without a pair lands here and
     // draws as-is, which is what whoever wrote `2 * 3` expects to see.

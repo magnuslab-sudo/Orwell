@@ -668,6 +668,84 @@ describe("suspend and resume", () => {
     expect(a.estados).toContain("suspenso")
   })
 
+  /*
+    A-048. The resume during the save released the lock and asked for it again in
+    the same turn: the `ifAvailable` request reached the lock before the release,
+    got `null`, and the tab passed through `espera`. `main.tsx` reloads the page on
+    `espera` while it resumes. Now the suspend keeps the lock and goes back to owner.
+  */
+  it("with Web Locks: return during the suspend save keeps ownership, no reload", async () => {
+    const trincos = new TrincosFalsos()
+    const a = abrir("a", { trincos }, 200)
+    await passar(0)
+    const trinco = trincos.dono
+    const suspensa = a.posse.suspender()
+    await passar(50)
+    a.posse.retomar()
+    await passar(200)
+    await suspensa
+    await passar(0)
+    expect(a.posse.estado).toEqual({ t: "dono", via: "trinco" })
+    expect(a.estados).not.toContain("espera")
+    // The same lock: never released, so no other tab could take it in between.
+    expect(trincos.dono).toBe(trinco)
+    // A later suspend stops and releases again.
+    const outra = a.posse.suspender()
+    await passar(250)
+    await outra
+    expect(a.paragens).toBe(2)
+    expect(a.posse.estado).toEqual({ t: "suspenso" })
+    expect(trincos.dono).toBeNull()
+  })
+
+  it("with BroadcastChannel: return during the suspend save keeps ownership, no release", async () => {
+    const barramento = new Barramento()
+    const a = abrir("a", { criarCanal: barramento.criar }, 200)
+    await passar(ASSUMIR_POR_DIFUSAO)
+    const b = abrir("b", { criarCanal: barramento.criar })
+    await passar(ASSUMIR_POR_DIFUSAO)
+    expect(b.posse.estado.t).toBe("espera")
+    const ouvidas: string[] = []
+    const espia = barramento.criar()
+    espia.addEventListener("message", ({ data }) => ouvidas.push((data as { t: string }).t))
+    const suspensa = a.posse.suspender()
+    await passar(50)
+    a.posse.retomar()
+    await passar(200)
+    await suspensa
+    await passar(ASSUMIR_POR_DIFUSAO)
+    expect(a.posse.estado).toEqual({ t: "dono", via: "difusao" })
+    expect(a.estados).not.toContain("espera")
+    // No "I let go": the waiting tab never runs for it, and stays waiting.
+    expect(ouvidas).not.toContain("larguei")
+    expect(b.posse.estado.t).toBe("espera")
+    // The heartbeat runs again: B, which watches the silence, does not take over.
+    await passar(SILENCIO_MS * 2)
+    expect(a.posse.estado).toEqual({ t: "dono", via: "difusao" })
+    expect(b.posse.estado.t).toBe("espera")
+  })
+
+  // A-093: the host must know a suspend from a stop for good, to keep waiting messages waiting.
+  it("a suspend tells the host it is a suspend; a release does not", async () => {
+    for (const opcoes of [{ trincos: new TrincosFalsos() }, { criarCanal: new Barramento().criar }, {}]) {
+      const modos: unknown[] = []
+      const posse = criarPosse({
+        nome: "orwell:conta:enclave",
+        id: "a",
+        pararDeEscrever: async (modo) => void modos.push(modo),
+        ...opcoes,
+      })
+      await passar(ASSUMIR_POR_DIFUSAO)
+      expect(posse.estado.t).toBe("dono")
+      await posse.suspender()
+      posse.retomar()
+      await passar(ASSUMIR_POR_DIFUSAO)
+      expect(posse.estado.t).toBe("dono")
+      await posse.largar()
+      expect(modos).toEqual([{ gravar: true, suspender: true }, { gravar: true }])
+    }
+  })
+
   it("with Web Locks: hide, show and hide again during the save stays suspended", async () => {
     const trincos = new TrincosFalsos()
     const a = abrir("a", { trincos }, 200)

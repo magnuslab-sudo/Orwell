@@ -1,5 +1,5 @@
 import type { DadosDoPush } from "@enclave/client-core"
-import { fromBase64, toBase64 } from "@enclave/protocol"
+import { fromBase64, PUSH_PRIVADOS_MAX, toBase64 } from "@enclave/protocol"
 import { ehIos } from "@enclave/ui"
 
 /**
@@ -111,7 +111,7 @@ export async function subscreverNoBrowser(amb: AmbienteDoPush, chaveDoServidor: 
 /** What `push.subscribe` carries, from the browser subscription and the device settings. */
 export function dadosDaSubscricao(
   sub: SubscricaoDoBrowser,
-  definicoes: { lingua: "pt" | "en"; silenciados: readonly string[]; calarAte: number },
+  definicoes: { lingua: "pt" | "en"; privados: readonly string[]; silenciados: readonly string[]; calarAte: number },
 ): DadosDoPush {
   const p256dh = sub.getKey("p256dh")
   const auth = sub.getKey("auth")
@@ -121,6 +121,8 @@ export function dadosDaSubscricao(
     p256dh: toBase64(new Uint8Array(p256dh)),
     auth: toBase64(new Uint8Array(auth)),
     lingua: definicoes.lingua,
+    // Only these channels wake the device: the direct conversations (1.3.38).
+    privados: definicoes.privados.slice(0, PUSH_PRIVADOS_MAX),
     // A muted room (`canal/sala`) is inside the ciphertext: the server cannot honour it.
     silenciados: definicoes.silenciados.filter((alvo) => !alvo.includes("/")),
     calarAte: definicoes.calarAte,

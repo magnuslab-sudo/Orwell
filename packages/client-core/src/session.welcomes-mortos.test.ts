@@ -68,15 +68,18 @@ class Rele {
   readonly pools = new Map<string, string[]>()
   readonly ligacoes = new Set<FakeSocket>()
   entregues = 0
+  /** Every `welcome.resync` received, as sent. This relay does not apply `skip`. */
+  readonly resyncs: Frame[] = []
 
   frame(socket: FakeSocket, frame: Frame): void {
+    if (frame.t === "welcome.resync") this.resyncs.push(frame)
     switch (frame.t) {
       case "hello":
         socket.entregar({ t: "hello.ok", version: 1, capabilities: [] })
         return
       case "auth.begin":
         socket.address = frame.address as string
-        socket.entregar({ t: "auth.challenge", nonce: "AAAA" })
+        socket.entregar({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
         return
       case "auth.finish":
         socket.entregar({ t: "auth.ok", address: socket.address })
@@ -338,5 +341,48 @@ describe("Welcomes mortos entregues de novo", () => {
     expect(bento.disco.escritas).toBeLessThanOrEqual(escritasDeUmArranque + 1)
     // Nothing was lost: every channel is still open.
     for (const sala of salas) expect(session.channels).toContain(sala)
+  })
+
+  /**
+   * A-003: the server sent every stored Welcome again at every connection,
+   * because the client never said which ones it had resolved.
+   */
+  it("welcome.resync lists the Welcomes this device resolved as skip, and Sync the account clears it", async () => {
+    const ana = await conta()
+    const bento = await conta()
+    const salas: string[] = []
+    for (let indice = 0; indice < 3; indice++) {
+      const sala = moradaDeTeste(`saltar-${indice}`)
+      await ana.session.createSpaceChannel(sala)
+      await ana.session.seat(sala, bento.address)
+      salas.push(sala)
+    }
+    await settle(400)
+    for (const sala of salas) expect(bento.session.channels).toContain(sala)
+    const welcomes = salas.map((sala) => ({
+      channel: sala,
+      seq: (rele.eventos.get(sala) ?? []).find((evento) => evento.kind === "welcome" && evento.recipient === bento.address)?.seq,
+    }))
+    for (const welcome of welcomes) expect(welcome.seq).toBeTypeOf("number")
+
+    // Close the device and open it again from the disk.
+    await bento.session.flush()
+    bento.session.disconnect()
+    const vault = new Vault(bento.disco)
+    await vault.unlock("frase-passe")
+    const session = new Session(vault)
+    abertas.push(session)
+    session.loadIdentity()
+    rele.resyncs.length = 0
+    await session.connect()
+    await settle(600)
+    const noArranque = rele.resyncs[0]?.skip as { channel: string; seq: number }[] | undefined
+    expect(noArranque).toBeDefined()
+    for (const welcome of welcomes) expect(noArranque).toContainEqual(welcome)
+
+    // "Sync the account" wants them all again: an empty skip.
+    rele.resyncs.length = 0
+    await session.resyncWelcomes()
+    expect(rele.resyncs[0]?.skip ?? []).toEqual([])
   })
 })

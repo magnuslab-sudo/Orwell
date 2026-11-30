@@ -27,7 +27,6 @@ function painel(extra: Partial<React.ComponentProps<typeof CallPanel>> = {}): Re
       onToggleMic={() => {}}
       onToggleSound={() => {}}
       onShareScreen={() => {}}
-      onConversa={() => {}}
       {...extra}
     />
   )

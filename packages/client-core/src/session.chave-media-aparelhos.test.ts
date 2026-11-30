@@ -79,6 +79,8 @@ async function sessaoCom(grupo: GroupSession): Promise<Session> {
   const session = new Session(vault)
   await session.createIdentity("enclave.test:8448")
   await session.createSpaceChannel(CANAL).catch(() => {})
+  // The founder's republish that creation starts (1.3.38) settles first: it replaces the group object.
+  await new Promise((resolve) => setTimeout(resolve, 50))
   const meu = session.groupFor(CANAL)
   if (!meu) throw new Error("o canal não ficou montado")
   meu.state = grupo.state

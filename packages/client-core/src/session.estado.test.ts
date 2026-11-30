@@ -100,7 +100,7 @@ class Rele {
       case "auth.begin":
         socket.address = frame.address as string
         socket.deviceKey = frame.accountKey !== undefined ? (frame.signingKey as string) : null
-        socket.entregar({ t: "auth.challenge", nonce: "AAAA" })
+        socket.entregar({ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" })
         return
       case "auth.finish":
         socket.entregar({ t: "auth.ok", address: socket.address })
@@ -725,8 +725,22 @@ describe("o canal da conta (F13, nível L)", () => {
   }, 120_000)
 })
 
-describe('as lidas e o "por enviar" (M2)', () => {
-  it('a marca vai ao cofre já com o "por enviar", e ele sai quando o delta passa', async () => {
+/** The `t` of each payload this session sends to its account channel. */
+function enviadosAoCanalDaConta(quem: Session): string[] {
+  const tipos: string[] = []
+  const original = quem.send.bind(quem)
+  quem.send = (channel, payload, opcoes) => {
+    if (channel === quem.canalDaConta) tipos.push(payload.t)
+    return original(channel, payload, opcoes)
+  }
+  return tipos
+}
+
+/** What the full state sends that a read mark never needs: the profile with its portrait, and the tokens. */
+const DO_ESTADO_COMPLETO = ["profile", "estado.fichas"]
+
+describe("as lidas por enviar (M2, P-11)", () => {
+  it("a marca vai ao cofre com a lista das lidas por enviar, sem o estado inteiro, e sai quando o delta passa", async () => {
     const ana = await conta("Ana")
     const telemovel = await emparelhar(ana)
     const proprio = canalDaConta(ana)
@@ -735,20 +749,22 @@ describe('as lidas e o "por enviar" (M2)', () => {
 
     Session.LIDAS_MS = 1_500
     await ana.session.marcarLido(moradaDeTeste("sala"), 5_000)
-    // Before the delta goes out: if the app closes here, the vault already knows state went out
-    // unsent, and the next connection sends it all.
+    // Before the delta goes out: if the app closes here, the vault already knows which mark
+    // did not go, and only that one. Not the whole state, with the portrait.
     expect(ana.vault.contents.lidas?.[moradaDeTeste("sala")]).toBe(5_000)
-    expect(ana.vault.contents.estadoPorEnviar).toBe(true)
+    expect(ana.vault.contents.lidasPorEnviar).toEqual([moradaDeTeste("sala")])
+    expect(ana.vault.contents.estadoPorEnviar).not.toBe(true)
 
     await ate(() => telemovel.session.lidas()[moradaDeTeste("sala")] === 5_000, "a marca chegar ao telemóvel")
-    await ate(() => ana.vault.contents.estadoPorEnviar !== true, 'o "por enviar" sair depois de o delta passar')
+    await ate(() => ana.vault.contents.lidasPorEnviar === undefined, "a lista sair depois de o delta passar")
   }, 60_000)
 
-  it("fechar antes de o delta sair: a ligação seguinte manda a marca", async () => {
+  it("fechar antes de o delta sair: a ligação seguinte manda só a marca, sem o perfil", async () => {
     const ana = await conta("Ana")
     const telemovel = await emparelhar(ana)
     const proprio = canalDaConta(ana)
     await ate(() => telemovel.vault.contents.groups[proprio] !== undefined, "o telemóvel entrar no canal da conta")
+    await ate(() => ana.vault.contents.estadoPorEnviar !== true, "nada por enviar no PC")
 
     Session.LIDAS_MS = 60_000
     await ana.session.marcarLido(moradaDeTeste("sala"), 7_000)
@@ -758,14 +774,50 @@ describe('as lidas e o "por enviar" (M2)', () => {
     Session.LIDAS_MS = 30
     const pc = new Session(ana.vault)
     abertas.push(pc)
+    const enviados = enviadosAoCanalDaConta(pc)
     pc.loadIdentity()
     await pc.connect()
     await ate(() => telemovel.session.lidas()[moradaDeTeste("sala")] === 7_000, "a marca chegar ao telemóvel na ligação seguinte")
+    await ate(() => pc.vault.contents.lidasPorEnviar === undefined, "a lista sair")
+    await esperar(300)
+    expect(enviados).toContain("estado.lidas")
+    expect(enviados.filter((t) => DO_ESTADO_COMPLETO.includes(t))).toEqual([])
+  }, 60_000)
+
+  it("dois caminhos que mandam o estado inteiro ao mesmo tempo: sai um só", async () => {
+    const ana = await conta("Ana")
+    const telemovel = await emparelhar(ana)
+    const proprio = canalDaConta(ana)
+    await ate(() => telemovel.vault.contents.groups[proprio] !== undefined, "o telemóvel entrar no canal da conta")
+    await ate(() => ana.vault.contents.estadoPorEnviar !== true, "nada por enviar no PC")
+    await settle(100)
+
+    // A state send that failed: the whole state is pending.
+    await ana.vault.update((contents) => {
+      contents.estadoPorEnviar = true
+    })
+    // Each full state sends the profile once. The first one is held in flight for a while.
+    let perfis = 0
+    const original = ana.session.send.bind(ana.session)
+    ana.session.send = async (channel, payload, opcoes) => {
+      if (channel === proprio && payload.t === "profile") {
+        perfis += 1
+        if (perfis === 1) await new Promise((resolve) => setTimeout(resolve, 300))
+      }
+      return original(channel, payload, opcoes)
+    }
+    // The connect path and the sync pass, both while the flag is still on.
+    ana.session.disconnect()
+    await ana.session.connect()
+    await Promise.all([ana.session.sincronizarAgora(), ana.session.sincronizarAgora()])
+    await ate(() => ana.vault.contents.estadoPorEnviar !== true, "o estado inteiro sair")
+    await esperar(500)
+    expect(perfis).toBe(1)
   }, 60_000)
 })
 
-describe('as lidas e o "por enviar": uma marca nova com o delta em voo (M2)', () => {
-  it('o "por enviar" fica até a marca nova sair, e não se apaga com o delta anterior', async () => {
+describe('as lidas por enviar: uma marca nova com o delta em voo (M2)', () => {
+  it("a lista fica com a marca nova até ela sair, e não se apaga com o delta anterior", async () => {
     const ana = await conta("Ana")
     const telemovel = await emparelhar(ana)
     const proprio = canalDaConta(ana)
@@ -794,13 +846,14 @@ describe('as lidas e o "por enviar": uma marca nova com o delta em voo (M2)', ()
     soltar()
     await ate(() => telemovel.session.lidas()[moradaDeTeste("a")] === 1_000, "o primeiro delta chegar ao telemóvel")
     await settle(50)
-    // The marker for !b has not left yet: the "pending send" must still be there.
-    expect(ana.vault.contents.estadoPorEnviar).toBe(true)
-    // When the delta of the new marker passes, it removes the marker.
+    // The marker for !b has not left yet: it must still be on the list, and !a is off it.
+    expect(ana.vault.contents.lidasPorEnviar).toEqual([moradaDeTeste("b")])
+    expect(ana.vault.contents.estadoPorEnviar).not.toBe(true)
+    // When the delta of the new marker passes, the list empties.
     Session.LIDAS_MS = 30
     await ana.session.marcarLido(moradaDeTeste("c"), 3_000)
     await ate(() => telemovel.session.lidas()[moradaDeTeste("b")] === 2_000, "a marca nova chegar ao telemóvel")
-    await ate(() => ana.vault.contents.estadoPorEnviar !== true, 'o "por enviar" sair com o delta da marca nova')
+    await ate(() => ana.vault.contents.lidasPorEnviar === undefined, "a lista sair com o delta da marca nova")
   }, 60_000)
 })
 

@@ -313,7 +313,12 @@ export function itensDaCategoria(ctx: {
  * by their own choice; an altered client ignores it and stays where it is. See
  * `strings.voiceMove.sent`, which tells the requester.
  */
-export function itensDaPessoaEmVoz(ctx: {
+export function itensDaPessoaEmVoz(ctx: PersonInVoice): MenuItem[] {
+  return itensDaPessoa(withMove(ctx))
+}
+
+/** What the menu of someone in a voice room needs. See `itensDaPessoaEmVoz`. */
+export interface PersonInVoice {
   /**
    * The context of the person's menu, exactly.
    *
@@ -329,22 +334,30 @@ export function itensDaPessoaEmVoz(ctx: {
   mover: (room: string) => void
   /** "Hang up the call". Absent in a host that does not know how to do it. */
   desligar?: (() => void) | undefined
-}): MenuItem[] {
+}
+
+/**
+ * The person's menu context with "Move to" and "Disconnect from the call" in it,
+ * by the same rule wherever the menu opens: the voice list, the call cards, the
+ * member panel and the profile page (1.3.30). The profile page passes the result
+ * to `itensDaPessoa` with its own options, which is why this is separate.
+ */
+export function withMove(ctx: PersonInVoice): Parameters<typeof itensDaPessoa>[0] {
   // Moving yourself is entering another room, and you do that by clicking it. The
   // core refuses it, and here it is not offered.
-  if (!ctx.podeMover || ctx.pessoa.ehEuProprio) return itensDaPessoa(ctx.pessoa)
+  if (!ctx.podeMover || ctx.pessoa.ehEuProprio) return ctx.pessoa
   const destinos = ctx.salasDeVoz.filter((sala) => sala.room !== ctx.salaActual)
   /*
     Destinations go INSIDE the person's menu, before remove, not hanging off the
     end: remove is the only gesture with no undo and always closes the menu. See
     the order in `itensDaPessoa`.
   */
-  return itensDaPessoa({
+  return {
     ...ctx.pessoa,
     ...(destinos.length > 0 || ctx.desligar
       ? { mover: { destinos, mover: ctx.mover, ...(ctx.desligar ? { desligar: ctx.desligar } : {}) } }
       : {}),
-  })
+  }
 }
 
 /**

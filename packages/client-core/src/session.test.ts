@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { IRREVERSIBLE_POWERS, parseServerName, PODERES_ANTIGOS, PODERES_DE_TODOS_POR_OMISSAO, POWERS, SALA_DA_PERGUNTA, type Payload } from "@enclave/protocol"
+import { comSoLeitura, IRREVERSIBLE_POWERS, parseServerName, PODERES_ANTIGOS, PODERES_DE_TODOS_POR_OMISSAO, POWERS, SALA_DA_PERGUNTA, type Payload } from "@enclave/protocol"
 import { BOOTSTRAP_PEERS } from "./bootstrap.js"
 import { formatInviteLink, Session, surdezConfirmada } from "./session.js"
 import { noteTransmitter, Vault, type StoredChatMessage, type VaultBackend } from "./vault.js"
@@ -252,15 +252,63 @@ describe("convites repetidos", () => {
  * would appear again without an owner and offer itself to whoever arrived, which is
  * exactly how this bug appeared.
  */
+/**
+ * Security incident of 30/11/2026 (C4): from 27/11 a device that had lost the
+ * channel's founder accepted messages from anyone in read-only rooms, and kept
+ * them. They are hidden from the screen by the rule as it stands, never deleted.
+ */
+describe("mensagens guardadas numa sala só de leitura (1.3.38)", () => {
+  it("esconde as de quem lá não pode escrever desde 27/11, sem as apagar, e mostra-as quando ganha o cargo", async () => {
+    const { vault, session } = await offlineSession()
+    const canal = session.feedChannel
+    await session.createSpaceChannel(canal).catch(() => {})
+    const carla = "@carla:teste"
+    const linha = (id: string, at: number, room?: string) => ({
+      seq: at % 1000,
+      sender: carla,
+      at,
+      payload: { t: "message", id, sentAt: at, body: id, attachments: [], mentions: [], links: [], ...(room !== undefined ? { room } : {}) },
+    })
+    await vault.update((contents) => {
+      contents.channelFounder[canal] = { address: "@outra:teste", seq: 3 }
+      contents.channelRooms[canal] = {
+        avisos: { at: 1, payload: { t: "channel.meta", room: "avisos", name: "Avisos", perms: comSoLeitura(undefined, { soLeitura: true, quemEscreve: ["mods"] }) } },
+      }
+      contents.history[canal] = [
+        linha("antes-de-27", Date.UTC(2026, 10, 20), "avisos"),
+        linha("na-sala-comum", Date.UTC(2026, 10, 28)),
+        linha("so-leitura", Date.UTC(2026, 10, 28, 12), "avisos"),
+      ] as never
+    })
+    const avisos: string[] = []
+    session.on("status", (e) => avisos.push(e.code))
+    const ids = (): string[] => session.history(canal).map((e) => String(e.payload["id"]))
+    expect(ids()).toEqual(["antes-de-27", "na-sala-comum"])
+    expect(avisos).toContain("read-only-hidden")
+    // Never deleted: the vault keeps it.
+    expect((vault.contents.history[canal] ?? []).map((e) => String(e.payload["id"]))).toContain("so-leitura")
+    // A role the room lets write: it shows again.
+    await vault.update((contents) => {
+      contents.channelRoles[canal] = { mods: { at: 1, payload: { t: "role.define", role: "mods", name: "Mods", powers: [], position: 0, definedAt: 1 } } }
+      contents.channelMemberRoles[canal] = { [carla]: ["mods"] }
+    })
+    expect(ids()).toEqual(["antes-de-27", "na-sala-comum", "so-leitura"])
+  }, 60_000)
+})
+
 describe("quem administra um canal", () => {
-  it("sem registo de fundação, qualquer membro manda", async () => {
-    const { session } = await offlineSession()
+  it("sem registo de fundação, ninguém manda (1.3.38: falha fechado)", async () => {
+    const { session, vault, address } = await offlineSession()
     const channel = session.feedChannel
     await session.createSpaceChannel(channel).catch(() => {})
-    // `createSpaceChannel` publishes the record, but offline the send fails: the
-    // channel ends up ownerless, which is the state of channels born before this.
+    // Offline, the record is still written for whoever created the group.
+    expect(session.founderOf(channel)).toBe(address)
+    // An ownerless channel, the state of channels born before founding was recorded.
+    await vault.update((contents) => {
+      delete contents.channelFounder[channel]
+    })
     expect(session.founderOf(channel)).toBeNull()
-    expect(session.mayEditChannel(channel)).toBe(true)
+    expect(session.mayEditChannel(channel)).toBe(false)
   }, 60_000)
 
   it("com dono registado no cofre, só ele manda — e sobrevive a reabrir", async () => {
@@ -304,9 +352,12 @@ describe("quem administra um canal", () => {
     const channel = session.feedChannel
     await session.createSpaceChannel(channel).catch(() => {})
 
-    // No owner: both allow, which is the rule for channels without foundation.
-    expect(session.mayEditChannel(channel)).toBe(true)
-    expect(session.may(channel, "convidar")).toBe(true)
+    // No owner: both refuse, which is the rule for channels without foundation since 1.3.38.
+    await vault.update((contents) => {
+      delete contents.channelFounder[channel]
+    })
+    expect(session.mayEditChannel(channel)).toBe(false)
+    expect(session.may(channel, "convidar")).toBe(false)
 
     // With someone else's owner: both refuse. Before, this second line answered
     // "yes" while the record was not yet saved.
@@ -527,19 +578,23 @@ describe("papéis de um canal", () => {
    * channel can still be tidied by whoever is in it, and the whole exit stays
    * `claimFounder`, one click in properties.
    */
-  it("um canal sem fundação registada dá o que se desfaz, e nunca o que não se desfaz", async () => {
-    const { session, address } = await offlineSession()
+  it("um canal sem fundação registada dá só @todos, e nunca o que não se desfaz (1.3.38)", async () => {
+    const { session, vault, address } = await offlineSession()
     const canal = session.feedChannel
     await session.createSpaceChannel(canal).catch(() => {})
+    await vault.update((contents) => {
+      delete contents.channelFounder[canal]
+    })
     expect(session.founderOf(canal)).toBeNull()
 
-    expect(session.powersOf(canal, address)).toEqual(POWERS.filter((poder) => !IRREVERSIBLE_POWERS.includes(poder)))
+    // Fail closed: what @todos gives, and no management power.
+    expect(session.powersOf(canal, address)).toEqual(POWERS.filter((poder) => PODERES_DE_TODOS_POR_OMISSAO.includes(poder)))
     // From the protocol list and not from a hand-written copy: when a new
     // irreversible power enters, this is where we want to see it also does not get
     // granted by ignorance.
     for (const poder of IRREVERSIBLE_POWERS) expect(session.may(canal, poder)).toBe(false)
-    // Tidying can still happen, which is what old channels needed.
-    expect(session.mayEditChannel(canal)).toBe(true)
+    // Nobody tidies with no known founder: `claimFounder` is the way out.
+    expect(session.mayEditChannel(canal)).toBe(false)
     // Do not name it: with the role baked in, any member would assume they owned everything.
     expect(session.mayManageRoles(canal)).toBe(false)
   }, 60_000)
@@ -558,6 +613,8 @@ describe("papéis de um canal", () => {
     const canal = session.feedChannel
     await session.createSpaceChannel(canal).catch(() => {})
     await vault.update((contents) => {
+      // Ownerless: the creator's own record leaves (1.3.38 writes it even offline).
+      delete contents.channelFounder[canal]
       contents.channelRoles[canal] = {
         carrasco: {
           at: 1,

@@ -9,6 +9,7 @@ import { formatShortDate } from "../../lib/format.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { Armazem } from "./Armazem.js"
 import { JuntarContas } from "./JuntarContas.js"
+import { reloadPage } from "../../lib/reloadPage.js"
 
 /** What we know of the account and server, to decide which buttons to show. */
 interface EstadoDaConta {
@@ -190,7 +191,7 @@ export function Aparelhos(): React.JSX.Element {
           onClose={() => setAJuntar(false)}
           // The device changed account (or is locked): full reload, like after
           // "Delete account". Nothing from the old account stays on screen.
-          onDone={() => window.location.reload()}
+          onDone={() => reloadPage("merge-accounts")}
         />
       )}
     </>

@@ -105,7 +105,7 @@ function respostaBase(sala: string | undefined): Reply {
     if (frame.t === "hello") {
       return [{ t: "hello.ok", version: 1, capabilities: [], ...(sala ? { commonRoom: sala } : {}) }]
     }
-    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
     if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
     return undefined
   }
@@ -173,7 +173,11 @@ describe("quem pode eliminar um canal", () => {
     // that undoes it, so we don't grant it to someone we can't verify is in charge. The way out is
     // `claimFounder`, which is a deliberate and visible act.
     const channel = moradaNova()
-    const { session } = await sessaoCom(channel)
+    const { session, vault } = await sessaoCom(channel)
+    // Since 1.3.38 the creator records itself even offline: an ownerless channel is one whose record is gone.
+    await vault.update((contents) => {
+      delete contents.channelFounder[channel]
+    })
     expect(session.founderOf(channel)).toBeNull()
     expect(session.mayDeleteChannel(channel)).toBe(false)
     await expect(session.deleteChannel(channel)).rejects.toThrow("you may not delete this channel")

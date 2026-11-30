@@ -1,4 +1,4 @@
-import { marcarArranque } from "./marcasDeArranque.js"
+import { marcarArranque, noteVaultFileSize } from "./marcasDeArranque.js"
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js"
 import { argon2id } from "@noble/hashes/argon2.js"
 import {
@@ -24,7 +24,7 @@ import { chavesDeOrdem, chaveDoEvento, venceCarimbo } from "./dobras.js"
 import { comoNoEcra, lerVoto, votacaoGuardada, votacoesAbertasPresas, votosAGuardar } from "./votos.js"
 import { fixadasPresas } from "./fixadas.js"
 import { carriesBytes, entryMediaBytes, LINK_KEY, MEDIA_KEYS, thumbnailBytes } from "./medidaDeMedia.js"
-import { comCabecalho, semCabecalho, versaoDoFicheiro, type VersaoDoFicheiroDoCofre } from "./cabecalhoDoCofre.js"
+import { CABECALHO_DO_COFRE, comCabecalho, semCabecalho, versaoDoFicheiro, type VersaoDoFicheiroDoCofre } from "./cabecalhoDoCofre.js"
 import { registarFicha, type FichaDoCanal, type FichaQueChega } from "./tipoDoCanal.js"
 import { acabarSelo, comecarSelo, comprimentoDoFim, type SeloEmCurso, type SeloPorFazer } from "./seloDoCofre.js"
 import type { ArmazemDeMedia } from "./armazem/armazem.js"
@@ -222,6 +222,17 @@ export interface EvictedMedia {
   mediaType: string
 }
 
+/**
+ * Why our whole profile went out in a channel (Release 1, P5). See `profileSendStats`.
+ *
+ * - `joined`: this device got a seat in the channel (a join, a reseat, a channel it created);
+ * - `changed`: the person edited the profile, or a connection found a channel without the current version;
+ * - `newcomer`: someone new joined a channel and may not have it;
+ * - `request`: someone asked for it (F10, a profile request);
+ * - `repair`: the one-off repair round of `RONDA_DE_REPARACAO`.
+ */
+export type ProfileSendReason = "joined" | "changed" | "newcomer" | "request" | "repair"
+
 export interface VaultContents {
   /** Ed25519 account key, base64url. The account *is* this key. */
   signingPrivateKey: string
@@ -299,6 +310,13 @@ export interface VaultContents {
    * is skipped in silence instead of shouting the same error at every login.
    */
   deadWelcomes: string[]
+  /**
+   * Welcomes this device already resolved (opened, or dead), as "channel|seq".
+   *
+   * Sent as `skip` in `welcome.resync`, so the server does not send them again
+   * at every login (A-003). Cleared with `deadWelcomes`. Newest last, capped.
+   */
+  welcomesResolvidos?: string[]
   /**
    * Last repair attempt per "address|channel", epoch millis.
    *
@@ -418,6 +436,20 @@ export interface VaultContents {
    */
   canaisArquivados?: Record<string, number>
   /**
+   * Channels the ACCOUNT left or deleted on purpose, here or on a sibling device,
+   * with the time (fix of 30/11/2026). See `canaisSaidos.ts`.
+   *
+   * `forgetChannel` deletes everything a channel stores here, so nothing was left
+   * to say "this one is gone on purpose": an old Welcome re-delivered by
+   * `welcome.resync` died and put the channel back in `lugaresPorPedir`, and a
+   * sibling device still waiting for its seat there never heard of the exit.
+   * Both showed "joining the channel" for days. A Welcome newer than the mark
+   * (a new invite) clears it.
+   */
+  canaisSaidos?: Record<string, number>
+  /** The one-time sweep of stuck seat requests ran (fix of 30/11/2026). See `#limparLugaresPresos`. */
+  lugaresLimpos?: number
+  /**
    * Actions in the address book (friendships and invites) that went out and still have no echo, by
    * the SHA-256 hash of the encrypted bytes (I3 from the 20/10/2026 revision).
    *
@@ -530,11 +562,35 @@ export interface VaultContents {
    */
   perfilPublicadoParaAparelhos?: Record<string, string[]>
   /**
+   * The budget for our whole profiles (Release 1, P4; see
+   * `Session.PROFILE_BUDGET_PER_WINDOW`): when the last ones went out, and the
+   * channels waiting for a free slot, each with whether it is forced and why.
+   * In the vault so a reload neither forgets what waits nor gets a fresh budget.
+   */
+  profileSendQueue?: {
+    sentAt: number[]
+    channels: Record<string, { force: boolean; reason: ProfileSendReason }>
+  }
+  /**
    * The `updatedAt` of our profile edit still waiting to go out (1.3.26): the
    * channels and our other devices get it a few seconds after the last edit, or on
    * the next opening when the app closed first. See `Session.publicarPerfilPendente`.
    */
   perfilPorPublicar?: number
+  /**
+   * The edit waiting in `perfilPorPublicar` changed more than the status (A-117):
+   * the name, the portrait, the bio or another field of the profile editor. Only
+   * such an edit goes to every channel at once; a status or activity change keeps
+   * the whole-profile budget. Leaves with `perfilPorPublicar`.
+   */
+  pendingProfileEdit?: true
+  /**
+   * The version of our profile whose portrait the pairing snapshot left out
+   * (A-080): this device was paired without it, and does not publish this version
+   * to channels until the portrait arrives from a sibling. A newer version, or the
+   * portrait, ends it. See `Session.publishProfile`.
+   */
+  ownPortraitPending?: number
   /**
    * This device came in by importing the account file (hotfix 1.3.26-2). Whoever
    * holds this vault had the file in hand, so the "You have not saved the account
@@ -719,6 +775,20 @@ export interface VaultContents {
    */
   armazem?: { porMigrar?: true; migracao?: { comecou: number; feitos: string[] } }
   /**
+   * The plaintext (classic base64) of each absorbed blob still in the store
+   * queue, by `sha`. The vault already holds `{ ref }` and the key: a page
+   * killed before the blob reached the disk keeps the bytes here, and the next
+   * opening writes them (`retomarPorGuardar`). The store's "guardado" removes
+   * the entry (`confirmarBlob`). Absent: nothing waits.
+   */
+  mediaPorGuardar?: Record<string, string>
+  /**
+   * How many openings already tried to write each `mediaPorGuardar` blob and
+   * did not confirm it (1.3.38). Past `LIMITES_DO_POR_GUARDAR.tentativas` the
+   * bytes leave the vault. See `retomarPorGuardar`.
+   */
+  mediaPorGuardarTentativas?: Record<string, number>
+  /**
    * The references of the media in the device store, by `sha` (design §2.2).
    * The vault keeps each blob's key; the bytes stay outside. See
    * `armazem/referencias.ts`. Absent in an older vault: nothing absorbed.
@@ -882,6 +952,13 @@ export interface VaultContents {
   aparelhosComChave?: Record<string, number>
   /** Some flags changed without reaching the account channel: the next connection sends the whole state. */
   estadoPorEnviar?: boolean
+  /**
+   * Channels whose read mark has not reached the account channel yet (P-11).
+   * The next connection sends only these marks, not the whole state: a read
+   * mark is the most frequent gesture, and the whole state carries the profile
+   * with its portrait.
+   */
+  lidasPorEnviar?: string[]
   /**
    * What each channel is, by channel (1.0 "Arca", slice 2): `tipo` ("directa",
    * "mural", "sala", "conta"), the pair of the directa, and the owner of the
@@ -1069,8 +1146,13 @@ export interface CanalNoPlano {
  * - `unreadable`: the response arrived whole and did not open.
  * - `merge-failed`: the response opened and this device could not merge it.
  * - `no-progress`: the page did not move the cursor.
+ * - `refused`: the sibling answered `hx` with a reason (23/11/2026): it could not
+ *   read the request, build the page, or fit the answer on the wire.
  */
-export type PageFailureReason = "silent" | "hx" | "unreadable" | "merge-failed" | "no-progress"
+export type PageFailureReason = "silent" | "hx" | "unreadable" | "merge-failed" | "no-progress" | "refused"
+
+/** A request of the history transfer that met only silence (23/11/2026). See `EstadoDoHistorico.plano.suspeita`. */
+export type PedidoCalado = { t: "pagina"; c: string; desde: number | null } | { t: "media"; chave: string } | { t: "media?" }
 
 /**
  * Why the history from a sibling stopped short (12/11/2026). Codes, never
@@ -1103,7 +1185,15 @@ export interface EstadoDoHistorico {
      * as lost: it counts in `feitas`, so the bar reaches the end, and in
      * `perdidas`, so the bar says how many files did not come.
      */
-    media?: { total: number; feitas: number; porTrazer: ItemDeMediaDoIrmao[]; tentativas?: Record<string, number>; perdidas?: number }
+    media?: {
+      total: number
+      feitas: number
+      porTrazer: ItemDeMediaDoIrmao[]
+      tentativas?: Record<string, number>
+      perdidas?: number
+      /** Online time (ms) each item has led requests, by item key (25/11/2026). At `mediaItemWaitMs` it leaves as lost. */
+      waited?: Record<string, number>
+    }
     /**
      * The plan gave up for now (12/11/2026): no progress for
      * `TECTOS_DO_FIO_DO_HISTORICO.desistirAposMs`. The notice closes with the
@@ -1111,9 +1201,32 @@ export interface EstadoDoHistorico {
      * this away.
      */
     parado?: { em: number; razao: RazaoDoHistorico }
+    /**
+     * The request the sibling went silent on (23/11/2026): its tries ran out, or the
+     * deadline stopped it. It counts as a failure when the sibling answers the next
+     * `hi`, whenever that is, and leaves when a `hi` gets no answer at all (the sibling
+     * went away: that is not a failure of the item). In the vault, so a reconnection or
+     * a reload does not drop it.
+     */
+    suspeita?: PedidoCalado
+    /** Real failures of the media list request (23/11/2026). At `tentativasPorItem` the plan goes on with no files. */
+    mediaListFailures?: number
   }
   /** A fresh device that found no sibling to ask, for the same deadline (no plan yet). */
   semIrmaoDesde?: number
+  /**
+   * Time online with something to bring and no progress, before the current connection
+   * (23/11/2026). The deadline counts from it, so a reconnection or a reload does not
+   * start it again; time offline does not count. Leaves with the first progress.
+   */
+  semProgressoMs?: number
+  /**
+   * When `semProgressoMs` was last true, while a connection is open (27/11/2026). A page
+   * killed with no clean shutdown leaves it: the next start adds the time since, up to one
+   * `progressStepMs` (what a write could have missed), so short lives still meet the deadline.
+   * A clean drop removes it: time offline does not count.
+   */
+  semProgressoAte?: number
   /**
    * Per channel, the summary of the sibling we already pulled. A sibling with
    * the same summary has nothing new for this device, even if this one has
@@ -1293,15 +1406,23 @@ export function mayRepair(
  * own cap: see `LEDGER_MAX_PER_CHANNEL` and `ehDoLivro`.
  */
 export const HISTORY_MAX_PER_CHANNEL = 400
+
+/**
+ * The most entries one channel keeps in `porArquivar` (A-128). With a working
+ * store a full page (100 entries) leaves on the next vault write, so this bound
+ * is only reached when the store does not open or its writes keep failing.
+ * Above it the oldest leave the device, as before archive pages existed.
+ */
+export const POR_ARQUIVAR_MAX_POR_CANAL = 2_000
 export { entryMediaBytes }
 
 /** The fields that, with text inside, are media bytes (design §0, rule 1). */
-const CAMPOS_DE_BYTES = new Set(["inline", "avatarDataUrl", "b64", "thumbnail", "poster"])
+const CAMPOS_DE_BYTES = new Set(["inline", "avatarDataUrl", "b64", "thumbnail", "poster", "miniInline"])
 
 /**
  * The vault paths where there are still media bytes: an `inline`,
- * `avatarDataUrl`, `b64`, `thumbnail` or `poster` with text, or a `url` with a
- * data URL. Empty is the version 3 invariant (`vault.sem-bytes.test.ts`): the
+ * `avatarDataUrl`, `b64`, `thumbnail`, `poster` or `miniInline` (an evicted
+ * marker's thumbnail) with text, or a `url` with a data URL. Empty is the version 3 invariant (`vault.sem-bytes.test.ts`): the
  * vault carries references, and the bytes live in the store.
  *
  * It sweeps the whole vault, not a list of places: a new place with bytes
@@ -1715,7 +1836,11 @@ function apararEstado(contents: VaultContents, channel: string): void {
     const tipo = tipoDoEstado(entry)
     if (tipo) contagem[tipo] += 1
   }
-  const excesso = (tipo: TipoDoEstado): number => Math.max(0, contagem[tipo] - TECTOS_DO_ESTADO[tipo])
+  // Reactions and likes, once over the cap, go down to 90 % of it, as votes do below (A-078):
+  // at the exact cap every new reaction in a busy room sorted and walked the whole book again.
+  const alvo: Record<TipoDoEstado, number> = { ...TECTOS_DO_ESTADO }
+  if (contagem.gosto > TECTOS_DO_ESTADO.gosto) alvo.gosto = Math.floor(TECTOS_DO_ESTADO.gosto * 0.9)
+  const excesso = (tipo: TipoDoEstado): number => Math.max(0, contagem[tipo] - alvo[tipo])
   if ((Object.keys(contagem) as TipoDoEstado[]).every((tipo) => excesso(tipo) === 0)) return
 
   const ordenadas = porOrdem(list)
@@ -1803,7 +1928,9 @@ function enforceHistoryLimits(contents: VaultContents, channel: string): void {
     const tiradas = apararConversa(conversa, presas, () => fixadasPresas(contents, channel)).filter((entrada) => !entrada.herdado)
     if (tiradas.length > 0) {
       contents.porArquivar ??= {}
-      ;(contents.porArquivar[channel] ??= []).push(...tiradas)
+      const espera = (contents.porArquivar[channel] ??= [])
+      espera.push(...tiradas)
+      if (espera.length > POR_ARQUIVAR_MAX_POR_CANAL) espera.splice(0, espera.length - POR_ARQUIVAR_MAX_POR_CANAL)
     }
   }
   apararEstado(contents, channel)
@@ -2195,6 +2322,20 @@ function intercalarPorOrdem(guardadas: StoredChatMessage[], novas: StoredChatMes
   return juntas
 }
 
+/** An `evicted` marker with its thumbnail as text (`miniInline`, the wire shape). */
+function eMarcadorComMini(valor: unknown): valor is Record<string, unknown> {
+  if (typeof valor !== "object" || valor === null) return false
+  const marca = valor as Record<string, unknown>
+  return marca["evicted"] === true && typeof marca["miniInline"] === "string" && marca["miniInline"].startsWith("data:image/")
+}
+
+/** An `evicted` marker without a thumbnail here: none, or one by reference whose blob left. */
+function marcadorSemMini(valor: unknown, refPresente: (valor: unknown) => boolean): boolean {
+  if (typeof valor !== "object" || valor === null) return false
+  const marca = valor as Record<string, unknown>
+  return marca["evicted"] === true && typeof marca["miniInline"] !== "string" && !refPresente(marca["miniInline"])
+}
+
 /**
  * The media bytes that a sibling has from an entry this vault stores without
  * them (the history between devices). Only what is missing here enters: a
@@ -2228,7 +2369,15 @@ export function juntarMediaDoIrmao(
       if (!Array.isArray(aqui) || !Array.isArray(la)) continue
       proximo[key] = aqui.map((item: unknown, indice) => {
         const doIrmao: unknown = la[indice]
-        if (carriesBytes(item) || refPresente(item) || !carriesBytes(doIrmao)) return item
+        if (carriesBytes(item) || refPresente(item)) return item
+        // Both only markers: the sibling's thumbnail (`miniInline`) enters, if this one has none here.
+        if (!carriesBytes(doIrmao)) {
+          if (!marcadorSemMini(item, refPresente) || !eMarcadorComMini(doIrmao)) return item
+          const marca = item as Record<string, unknown>
+          if (marca["name"] !== doIrmao["name"] || marca["mediaType"] !== doIrmao["mediaType"]) return item
+          mudou = true
+          return structuredClone(doIrmao)
+        }
         const marca = item as Record<string, unknown>
         // Same attachment: same name and same type. Different, and leave it alone.
         if (marca["name"] !== doIrmao["name"] || marca["mediaType"] !== doIrmao["mediaType"]) return item
@@ -2528,7 +2677,26 @@ export function upsertDirectory(contents: VaultContents, address: string, payloa
   }
   const current = contents.directory[address]
   if (current && current.at > at) return
-  contents.directory[address] = { at, payload: structuredClone(payload) }
+  const kept = keepStoredPortrait(current, at, payload)
+  contents.directory[address] = kept ? { at, payload: kept, ...(current?.parcial ? { parcial: true as const } : {}) } : { at, payload: structuredClone(payload) }
+}
+
+/**
+ * The incoming copy of a profile with the portrait this entry holds, when the copy
+ * is the same version in the light shape (A-077): an `evicted` portrait, no bytes.
+ * A `pp` relay and a sibling's history copy are light, and they replaced a
+ * portrait still here (`{ ref }` or `inline`), so the face left. The fields come
+ * from the copy, the portrait stays. `null` when nothing is kept: another version,
+ * a copy with bytes or with no portrait at all, or no portrait here.
+ */
+export function keepStoredPortrait(current: StoredPeerProfile | undefined, at: number, payload: StoredPayload): StoredPayload | null {
+  if (!current || current.at !== at) return null
+  const incoming = payload["avatar"] as Record<string, unknown> | undefined
+  if (typeof incoming !== "object" || incoming === null || incoming["evicted"] !== true) return null
+  const stored = current.payload["avatar"] as Record<string, unknown> | undefined
+  if (typeof stored !== "object" || stored === null || stored["evicted"] === true) return null
+  if (typeof stored["ref"] !== "string" && typeof stored["inline"] !== "string") return null
+  return { ...structuredClone(payload), avatar: structuredClone(stored) }
 }
 
 /** A profile of another person, as it travels between the account's devices. See `PerfilDeOutraPessoa` in the protocol. */
@@ -2701,7 +2869,7 @@ export interface EstadoDoCofre {
   sessaoMemorizada?: boolean
 }
 
-interface VaultFile {
+export interface VaultFile {
   version: number
   protection: "os" | "passphrase"
   salt?: string
@@ -2869,6 +3037,130 @@ export function base64ParaBytes(texto: string): Uint8Array {
 }
 
 /**
+ * The same decoding, read straight from the file's bytes (`begin` to `stop`), so the
+ * ciphertext never becomes a string of the whole vault (unlock, 25/11/2026).
+ */
+export function base64FromBytes(bytes: Uint8Array, begin: number, stop: number): Uint8Array {
+  let end = stop
+  for (let i = begin; i < stop; i++) {
+    if (bytes[i] === 0x3d) {
+      end = i
+      break
+    }
+  }
+  const out = new Uint8Array(Math.floor(((end - begin) * 6) / 8))
+  let bits = 0
+  let value = 0
+  let j = 0
+  for (let i = begin; i < end; i++) {
+    const code = bytes[i] as number
+    const index = code < 128 ? (VALORES_BASE64[code] as number) : -1
+    if (index < 0) throw new Error("the vault file is damaged", { cause: { base64: i - begin } })
+    value = ((value << 6) | index) & 0xffffff
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      out[j++] = (value >>> bits) & 0xff
+    }
+  }
+  return out
+}
+
+const CIPHERTEXT_MARK = new TextEncoder().encode('"ciphertext":"')
+/** This app writes the ciphertext right after a short envelope: it is looked for in this window only. */
+const ENVELOPE_WINDOW = 4096
+
+/**
+ * The envelope of an `orwv2` file read from its bytes, with the ciphertext left
+ * out (`""`), and where the ciphertext's base64 is in the bytes. `null` when the
+ * file is not in the layout `#persistir` writes; the caller then parses it whole,
+ * as before.
+ *
+ * Why (unlock memory, 25/11/2026): the whole-file parse made three copies of
+ * the file at once (the text, the parsed ciphertext string, the bytes) and kept
+ * them through the Argon2id derivation and the decryption.
+ */
+export function envelopeFromBytes(raw: Uint8Array): { file: VaultFile; begin: number; stop: number } | null {
+  if (versaoDoFicheiro(raw) !== "orwv2") return null
+  const start = CABECALHO_DO_COFRE.length
+  const limit = Math.min(raw.length - CIPHERTEXT_MARK.length, start + ENVELOPE_WINDOW)
+  let i = -1
+  search: for (let k = start; k <= limit; k++) {
+    for (let m = 0; m < CIPHERTEXT_MARK.length; m++) if (raw[k + m] !== CIPHERTEXT_MARK[m]) continue search
+    i = k
+    break
+  }
+  if (i < 0) return null
+  const begin = i + CIPHERTEXT_MARK.length
+  const stop = raw.indexOf(0x22, begin)
+  if (stop < 0) return null
+  const decoder = new TextDecoder()
+  let file: unknown
+  try {
+    file = JSON.parse(decoder.decode(raw.subarray(start, begin)) + decoder.decode(raw.subarray(stop)))
+  } catch {
+    return null
+  }
+  if (!file || typeof file !== "object" || (file as { ciphertext?: unknown }).ciphertext !== "") return null
+  return { file: file as VaultFile, begin, stop }
+}
+
+/**
+ * What an opening keeps of the file: the envelope and the ciphertext as bytes,
+ * and nothing else of the file. `bytes` is `null` when its base64 does not read
+ * (the opening then fails as a wrong passphrase or a damaged vault, as before),
+ * and becomes the plaintext in place once decrypted.
+ */
+interface FileToOpen {
+  file: VaultFile
+  bytes: Uint8Array | null
+}
+
+function fileToOpen(raw: Uint8Array): FileToOpen {
+  const parts = envelopeFromBytes(raw)
+  if (parts) {
+    let bytes: Uint8Array | null = null
+    try {
+      bytes = base64FromBytes(raw, parts.begin, parts.stop)
+    } catch {
+      // Reported at the decryption, like the old path.
+    }
+    return { file: parts.file, bytes }
+  }
+  // A layout this app does not write: the whole parse, as before.
+  const json = semCabecalho(raw)
+  if (json === null) throw new Error("this vault is from the beta")
+  const file = JSON.parse(json) as VaultFile
+  let bytes: Uint8Array | null = null
+  try {
+    bytes = base64ParaBytes(file.ciphertext)
+  } catch {
+    // Reported at the decryption.
+  }
+  file.ciphertext = ""
+  return { file, bytes }
+}
+
+/** Decrypt in place: the plaintext takes the ciphertext's own bytes. Throws on a wrong key. */
+function decryptInPlace(opened: FileToOpen, key: Uint8Array, nonce: Uint8Array): void {
+  const bytes = opened.bytes
+  if (!bytes || bytes.length < 16) throw new Error("the vault file is damaged")
+  opened.bytes = xchacha20poly1305(key, nonce).decrypt(bytes, bytes.subarray(0, bytes.length - 16))
+}
+
+/**
+ * The plaintext to contents. The bytes are let go (and zeroed) before the
+ * parse: at the parse, only the text and the objects are alive.
+ */
+function decryptedContents(opened: FileToOpen): Partial<VaultContents> {
+  const bytes = opened.bytes as Uint8Array
+  opened.bytes = null
+  const text = new TextDecoder().decode(bytes)
+  bytes.fill(0)
+  return JSON.parse(text) as Partial<VaultContents>
+}
+
+/**
  * Argon2id parameters.
  *
  * Sized so one guess costs ~64 MiB and a noticeable fraction of a second. The
@@ -2993,6 +3285,8 @@ export function devolverComoAparelhoNovo(
   for (const canal of canais) {
     // The account channel is `#cuidarDoCanalDaConta`'s; a channel the account left stays left.
     if (canal === conteudo.moradaDaConta || conteudo.canaisArquivados?.[canal] !== undefined) continue
+    // And one it left or deleted on purpose (fix of 30/11/2026).
+    if (conteudo.canaisSaidos?.[canal] !== undefined) continue
     // The first request on the first connection: there is no main device seating this one, so no turn to wait for.
     lugares[canal] = { desde: agora, tentativas: 0, proxima: agora }
   }
@@ -3001,6 +3295,7 @@ export function devolverComoAparelhoNovo(
   conteudo.pendingKeyPackages = []
   conteudo.lastSeq = {}
   conteudo.deadWelcomes = []
+  delete conteudo.welcomesResolvidos
   conteudo.lugaresPorPedir = lugares
   // The file was in this person's hands: it counts as saved here (hotfix 1.3.26-2).
   conteudo.entrouPorFicheiro = true
@@ -3024,6 +3319,9 @@ export function devolverComoAparelhoNovo(
       only send the file's profile again, maybe older than what the account says now.
     */
     "perfilPorPublicar",
+    "pendingProfileEdit",
+    // The profile budget of the device that exported: its queue and slots are its own (Release 1, P4).
+    "profileSendQueue",
   ] as const) {
     delete conteudo[campo]
   }
@@ -3130,9 +3428,39 @@ export class Vault {
     return this.#armazemAberto ?? Promise.resolve()
   }
 
+  /**
+   * The waits before each new try of a store that did not open (A-128). Before,
+   * one failure left the whole session without a store: media stayed inline in
+   * the vault and nothing sealed archive pages.
+   */
+  static readonly ESPERAS_DO_ARMAZEM_MS: readonly number[] = [250, 1_000, 4_000]
+
   #abrirArmazem(): void {
     const armazem = this.#armazem
-    this.#armazemAberto = armazem ? armazem.abrir().catch(() => {}) : null
+    if (!armazem) {
+      this.#armazemAberto = null
+      return
+    }
+    // Assigned before the first check below runs: that check comes after an `await`.
+    let abertura!: Promise<void>
+    abertura = (async () => {
+      for (let tentativa = 0; ; tentativa++) {
+        try {
+          await armazem.abrir()
+          return
+        } catch {
+          const espera = Vault.ESPERAS_DO_ARMAZEM_MS[tentativa]
+          if (espera === undefined) {
+            marcarArranque("armazem-nao-abriu")
+            return
+          }
+          await new Promise((resolve) => setTimeout(resolve, espera))
+          // Locked, or another store or opening took its place: stop here.
+          if (this.#armazemAberto !== abertura || this.#armazem !== armazem || !this.unlocked) return
+        }
+      }
+    })()
+    this.#armazemAberto = abertura
   }
 
   get unlocked(): boolean {
@@ -3166,6 +3494,7 @@ export class Vault {
    */
   async estado(): Promise<EstadoDoCofre> {
     const raw = await this.#backend.read()
+    if (raw) noteVaultFileSize(raw.length)
     const versao = raw === null ? null : versaoDoFicheiro(raw)
     const protection = raw === null || versao !== "orwv2" ? undefined : proteccaoEmClaro(raw)
     const memoria = this.#backend.memoria
@@ -3635,10 +3964,9 @@ export class Vault {
   }
 
   async unlock(passphrase?: string): Promise<void> {
-    const raw = await this.#backend.read()
-    if (!raw) throw new Error("no vault to open")
-
-    const file = this.#lerFicheiro(raw)
+    // The raw bytes die with `#readToOpen`: from here on, one copy of the vault (`opened.bytes`).
+    const opened = await this.#readToOpen()
+    const file = opened.file
     // Before touching the key: a vault from a version this app does not know
     // is not opened, so it is not rewritten with the old rules.
     const versao = versaoLegivel(file)
@@ -3659,9 +3987,8 @@ export class Vault {
 
     // Startup marks (`marcasDeArranque.ts`): read, decrypted, parsed. The size goes in the name's measure.
     marcarArranque("cofre-lido")
-    let plaintext: Uint8Array
     try {
-      plaintext = xchacha20poly1305(this.#key, fromBase64(file.nonce)).decrypt(base64ParaBytes(file.ciphertext))
+      decryptInPlace(opened, this.#key, fromBase64(file.nonce))
       marcarArranque("cofre-decifrado")
     } catch {
       // Wipe the derived key before reporting failure, so a wrong passphrase
@@ -3671,8 +3998,17 @@ export class Vault {
       throw new Error("wrong passphrase, or the vault is damaged")
     }
 
-    this.#adopt(JSON.parse(new TextDecoder().decode(plaintext)) as Partial<VaultContents>, versao)
+    this.#adopt(decryptedContents(opened), versao)
     marcarArranque("cofre-lido-json")
+  }
+
+  /** The file for an opening (`fileToOpen`); the bytes read stay in this frame. */
+  async #readToOpen(): Promise<FileToOpen> {
+    const raw = await this.#backend.read()
+    if (!raw) throw new Error("no vault to open")
+    noteVaultFileSize(raw.length)
+    if (versaoDoFicheiro(raw) !== "orwv2") throw new Error("this vault is from the beta")
+    return fileToOpen(raw)
   }
 
   /** Merge decrypted contents over defaults, so a vault written before a
@@ -3692,6 +4028,7 @@ export class Vault {
       directory: stored.directory ?? {},
       notifications: stored.notifications ?? [],
       deadWelcomes: stored.deadWelcomes ?? [],
+      ...(stored.welcomesResolvidos !== undefined ? { welcomesResolvidos: stored.welcomesResolvidos } : {}),
       repairAttempts: stored.repairAttempts ?? {},
       publishedProfileAt: stored.publishedProfileAt ?? {},
       ...(stored.profileRepairRound !== undefined ? { profileRepairRound: stored.profileRepairRound } : {}),
@@ -3735,10 +4072,8 @@ export class Vault {
   /** Open with a previously exported key: same decrypt, same failure paths,
    * minus the Argon2id work — which is what makes a reload instant. */
   async unlockWithKey(key: Uint8Array): Promise<void> {
-    const raw = await this.#backend.read()
-    if (!raw) throw new Error("no vault to open")
-
-    const file = this.#lerFicheiro(raw)
+    const opened = await this.#readToOpen()
+    const file = opened.file
     const versao = versaoLegivel(file)
     if (file.protection !== "passphrase") throw new Error("this vault needs the system keychain")
     this.#provisorio = false
@@ -3748,16 +4083,15 @@ export class Vault {
 
     // Startup marks (`marcasDeArranque.ts`): read, decrypted, parsed. The size goes in the name's measure.
     marcarArranque("cofre-lido")
-    let plaintext: Uint8Array
     try {
-      plaintext = xchacha20poly1305(this.#key, fromBase64(file.nonce)).decrypt(base64ParaBytes(file.ciphertext))
+      decryptInPlace(opened, this.#key, fromBase64(file.nonce))
       marcarArranque("cofre-decifrado")
     } catch {
       this.#key.fill(0)
       this.#key = null
       throw new Error("wrong passphrase, or the vault is damaged")
     }
-    this.#adopt(JSON.parse(new TextDecoder().decode(plaintext)) as Partial<VaultContents>, versao)
+    this.#adopt(decryptedContents(opened), versao)
     marcarArranque("cofre-lido-json")
   }
 
@@ -4080,7 +4414,9 @@ export class Vault {
         ? JSON.stringify({ ...inicio, wrappedKey: toBase64(await this.#backend.wrapKey(key)) } satisfies VaultFile)
         : envelope
 
-    await this.#backend.write(acabarSelo(selo, final))
+    const fileBytes = acabarSelo(selo, final)
+    noteVaultFileSize(fileBytes.length)
+    await this.#backend.write(fileBytes)
     this.#gravacoes++
   }
 
@@ -4517,6 +4853,10 @@ function iguaisEmTempoConstante(a: Uint8Array, b: Uint8Array): boolean {
  * the `unlock`, with its error.
  */
 function proteccaoEmClaro(raw: Uint8Array): "os" | "passphrase" | undefined {
+  // The envelope alone (25/11/2026): the gate asks this before every opening, and
+  // the whole parse was three copies of the file for one word.
+  const envelope = envelopeFromBytes(raw)
+  if (envelope) return envelope.file.protection === "os" || envelope.file.protection === "passphrase" ? envelope.file.protection : undefined
   try {
     const json = semCabecalho(raw)
     if (json === null) return undefined
@@ -4731,6 +5071,7 @@ export function aplicarEstadoDeConta(
     segredoDoMural?: string | undefined
     moradaDaConta?: string | undefined
     perfis?: Readonly<Record<string, PerfilDeOutraQueViaja>> | undefined
+    profileOutIn?: readonly string[] | undefined
   },
 ): void {
   /*
@@ -4740,7 +5081,24 @@ export function aplicarEstadoDeConta(
   */
   contents.historico = { ...contents.historico, inicial: { desde: Date.now() } }
   // The profile first: the new device is born with it, before publishing anything (phase 1e).
-  if (estado.perfil) adoptarPerfil(contents, estado.perfil)
+  if (estado.perfil && adoptarPerfil(contents, estado.perfil) && estado.perfil.portraitLeftOut && !estado.perfil.avatarDataUrl) {
+    // The host has a portrait it could not send here (A-080): hold this version until it comes.
+    contents.ownPortraitPending = estado.perfil.updatedAt
+  }
+  /*
+    Where that version is already out (A-122): marked as published, so this device
+    does not send the whole profile there again. The leaves told stay unknown (an
+    empty list): only a newcomer that will not ask for profiles still gets it
+    (`perfilPorReenviar`).
+  */
+  if (estado.perfil && estado.profileOutIn && contents.profile.updatedAt === estado.perfil.updatedAt) {
+    for (const canal of estado.profileOutIn) {
+      contents.publishedProfileAt[canal] = estado.perfil.updatedAt
+      if (contents.perfilPublicadoParaAparelhos?.[canal] === undefined) {
+        contents.perfilPublicadoParaAparelhos = { ...contents.perfilPublicadoParaAparelhos, [canal]: [] }
+      }
+    }
+  }
   // The opaque addresses (slice 3): this device cannot calculate them.
   for (const [canal, ficha] of Object.entries(estado.fichas ?? {})) registarFicha(contents, canal, ficha)
   if (estado.segredoDoMural && !contents.segredoDoMural) contents.segredoDoMural = estado.segredoDoMural
@@ -4781,6 +5139,8 @@ export interface PerfilQueChega {
   donations: readonly { kind: string; label: string; value: string }[]
   avatarDataUrl?: string | undefined
   updatedAt: number
+  /** The snapshot left the portrait out (A-080). See `PerfilDaConta`. */
+  portraitLeftOut?: true | undefined
 }
 
 /**
@@ -4817,19 +5177,24 @@ export function adoptarPerfil(contents: VaultContents, perfil: PerfilQueChega): 
     ...(perfil.avatarDataUrl !== undefined ? { avatarDataUrl: perfil.avatarDataUrl } : {}),
     updatedAt: perfil.updatedAt,
   }
+  delete contents.ownPortraitPending
   return true
 }
 
 /**
- * The same version of our own profile, with the portrait this device has only
- * by reference (an account file before 1.3.29): take the bytes. A version that
- * differs, or a portrait that is here, is left alone.
+ * The same version of our own profile, with the portrait this device lacks: take
+ * the bytes. Two ways in: the portrait only by reference with the bytes gone (an
+ * account file before 1.3.29), or no portrait at all (A-080: a device paired from
+ * a snapshot that left the portrait out). The same version is the same profile, so
+ * its portrait is ours. A version that differs, or a portrait that is here, is
+ * left alone.
  */
 export function recoverOwnPortrait(contents: VaultContents, perfil: PerfilQueChega, hasBytes: (sha: string) => boolean): boolean {
   const { avatarRef, ...rest } = contents.profile
-  if (!avatarRef || rest.avatarDataUrl || !perfil.avatarDataUrl) return false
-  if (perfil.updatedAt !== rest.updatedAt || hasBytes(avatarRef)) return false
+  if (rest.avatarDataUrl || !perfil.avatarDataUrl || perfil.updatedAt !== rest.updatedAt) return false
+  if (avatarRef && hasBytes(avatarRef)) return false
   contents.profile = { ...rest, avatarDataUrl: perfil.avatarDataUrl }
+  delete contents.ownPortraitPending
   return true
 }
 

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { assinarPedido } from "@enclave/client-core"
-import { BUGS_POR_DIA, generateIdentity, parseServerName, ROTA_DOS_BUGS, type AccountIdentity } from "@enclave/protocol"
+import { BUGS_POR_DIA, SINAIS_POR_DIA, generateIdentity, parseServerName, ROTA_DOS_BUGS, type AccountIdentity } from "@enclave/protocol"
 import { buildServer, type Enclave } from "./app.js"
 import type { ServerConfig } from "./config.js"
 import { ArquivoDeBugs, BUGS_DIAS, type FilaDosBugs } from "./bugs.js"
@@ -118,6 +118,24 @@ describe("comunicar um erro", () => {
     const codigos: number[] = []
     for (let i = 0; i <= BUGS_POR_DIA; i++) codigos.push((await enviar(eva, { v: 1, descricao: `erro ${i}`, contacto: false })).statusCode)
     expect(codigos.slice(0, BUGS_POR_DIA).every((c) => c === 200)).toBe(true)
+    expect(codigos.at(-1)).toBe(429)
+  })
+
+  it("auto signals do not consume the 5 manual reports (A-130)", async () => {
+    const fabio = conta()
+    const sinal = (i: number) => ({ v: 1, descricao: `auto-signal 1\n{"signal":1,"n":${i}}`, contacto: false })
+    // Two devices, three signals each.
+    for (let i = 0; i < 6; i++) expect((await enviar(fabio, sinal(i))).statusCode).toBe(200)
+    const codigos: number[] = []
+    for (let i = 0; i < BUGS_POR_DIA; i++) codigos.push((await enviar(fabio, { v: 1, descricao: `relato ${i}`, contacto: false })).statusCode)
+    expect(codigos).toEqual(Array(BUGS_POR_DIA).fill(200))
+  })
+
+  it(`auto signals have their own cap of ${SINAIS_POR_DIA} a day per account`, async () => {
+    const gil = conta()
+    const codigos: number[] = []
+    for (let i = 0; i <= SINAIS_POR_DIA; i++) codigos.push((await enviar(gil, { v: 1, descricao: `auto-signal 1\n{"n":${i}}`, contacto: false })).statusCode)
+    expect(codigos.slice(0, SINAIS_POR_DIA).every((c) => c === 200)).toBe(true)
     expect(codigos.at(-1)).toBe(429)
   })
 })

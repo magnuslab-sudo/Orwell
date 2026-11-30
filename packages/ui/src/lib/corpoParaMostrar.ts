@@ -1,4 +1,4 @@
-import { lerCorpoDaResposta, lerCorpoDoTicket } from "@enclave/client-core"
+import { lerCorpoDaAberturaDoTicket, lerCorpoDaResposta, lerCorpoDoTicket } from "@enclave/client-core"
 import { strings } from "../strings.js"
 
 /** What this helper reads from a message payload. */
@@ -29,6 +29,10 @@ export function corpoParaMostrar(payload: ComCorpo): string {
   }
   const estado = estadoDoTicket(payload.ticket)
   if (estado) {
+    if (estado === "open") {
+      const aberto = lerCorpoDaAberturaDoTicket(corpo)
+      if (aberto !== undefined) return strings.tickets.actoAbriu(aberto)
+    }
     const assunto = lerCorpoDoTicket(corpo, estado)
     if (assunto !== undefined) {
       if (estado === "closed") return strings.tickets.actoFechou(assunto)

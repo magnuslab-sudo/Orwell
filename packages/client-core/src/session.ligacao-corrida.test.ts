@@ -89,7 +89,7 @@ class FakeSocket {
       frame.t === "hello"
         ? [{ t: "hello.ok", version: 1, capabilities: [], retentionDays: 30 }]
         : frame.t === "auth.begin"
-          ? [{ t: "auth.challenge", nonce: "AAAA" }]
+          ? [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
           : frame.t === "auth.finish"
             ? [{ t: "auth.ok", address: "@x:localhost:8448" }]
             : []

@@ -180,17 +180,14 @@ export function ComunicarErro({
         )}
       </div>
 
-      <div className="sheet-actions">
-        {enviado ? (
-          <Button variant="primary" type="button" onClick={onClose}>
-            {t.fechar}
-          </Button>
-        ) : (
+      {/* After sending, the header's Close is the only one: two "Close" buttons read as a mistake. */}
+      {!enviado && (
+        <div className="sheet-actions">
           <Button variant="primary" type="submit" disabled={aEnviar || descricao.trim() === ""}>
             {aEnviar ? t.aEnviar : t.enviar}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </Modal>
   )
 }

@@ -105,7 +105,33 @@ function derivarNestaThread(frase: string, sal: Uint8Array, parametros: PedidoDe
   return argon2id(new TextEncoder().encode(frase), sal, parametros)
 }
 
+/**
+ * How long after the page starts the derivation waits before it begins
+ * (unlock memory, 25/11/2026).
+ *
+ * Argon2id asks for 64 MiB at once, and the worker adds its own engine: +108 MB
+ * of footprint in WebKit. A passphrase typed (or filled in) while the gate is
+ * still loading puts that on top of the load's transient memory, which WebKit
+ * has not yet given back: 290-310 MB at the peak on the 110-community account,
+ * against about 200 MB when the gate has settled. Measured on WebKit (iPhone 14
+ * profile): the footprint of the gate is back at its floor about two seconds
+ * after the bundle runs. A person typing a passphrase never waits for this; a
+ * filled-in one waits at most this long.
+ */
+let gateSettleMs = 2_500
+
+/** For tests: no wait. */
+export function setGateSettleMs(ms: number): void {
+  gateSettleMs = ms
+}
+
+async function waitForGateToSettle(): Promise<void> {
+  const left = gateSettleMs - (globalThis.performance?.now() ?? gateSettleMs)
+  if (left > 0) await new Promise((resolve) => setTimeout(resolve, left))
+}
+
 export const derivarNoWorker: DerivarChaveDoCofre = async (frase, sal, parametros) => {
+  await waitForGateToSettle()
   marcarArranque("kdf-inicio")
   try {
     return await derivar(frase, sal, parametros)

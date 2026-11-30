@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto"
 import { Payload, resumosDosAnexos } from "@enclave/protocol"
 import { beforeEach, describe, expect, it } from "vitest"
-import { newVaultContents, paraBase64Classico, type StoredPayload, type VaultContents } from "../vault.js"
+import { paginaDe, type InflarParaOIrmao } from "../historico/conteudo.js"
+import { juntarMediaDoIrmao, newVaultContents, paraBase64Classico, type StoredPayload, type VaultContents } from "../vault.js"
 import { ArmazemDeMedia, TECTOS_DO_ARMAZEM, type Miniaturista } from "./armazem.js"
 import { ArmazemEmMemoria } from "./emMemoria.js"
 import {
@@ -12,8 +13,10 @@ import {
   inflarRef,
   pedirMiniatura,
   recolher,
+  semReferencias,
   shasDoPayload,
   shasReferenciados,
+  soInlineOuEvicted,
 } from "./referencias.js"
 
 /**
@@ -258,6 +261,111 @@ describe("inflarPayload", () => {
   })
 })
 
+/**
+ * Feed thumbnails (fix-feed-thumbs, step 1): a photo over the page cut goes to
+ * a sibling as the `evicted` marker. The marker now keeps the sender's
+ * thumbnail as `miniInline` (a data URL) when it fits the same cut, with `w`
+ * and `h` for the reserved box. The receiver stores it as class "mini".
+ */
+describe("the evicted marker carries the thumbnail", () => {
+  const CORTE = 48 * 1024
+
+  async function fotoComMini() {
+    const armazem = await armazemAberto(miniaturista("faz"))
+    const contents = newVaultContents()
+    const absorvido = absorverPayload(contents, mensagem([anexo("foto.png", dataUrl("image/png", png(1600, 1200, 100_000)))]), armazem)
+    const [sha] = shasDoPayload(absorvido)
+    await pedirMiniatura(contents, sha as string, armazem)
+    const miniSha = contents.media?.[sha as string]?.mini as string
+    const miniTexto = (await inflarRef(contents, miniSha, armazem)) as string
+    return { armazem, contents, absorvido, miniTexto }
+  }
+
+  it("a photo over the page cut goes as evicted with the mini inline and the box size", async () => {
+    const { armazem, contents, absorvido, miniTexto } = await fotoComMini()
+
+    const inflado = await inflarPayload(contents, absorvido, armazem, { maxCaracteres: CORTE })
+
+    expect(miniTexto.startsWith("data:image/webp;base64,")).toBe(true)
+    expect(lista(inflado, "attachments")[0]).toEqual({ evicted: true, name: "foto.png", mediaType: "image/png", w: 1600, h: 1200, miniInline: miniTexto })
+  })
+
+  it("a catch-up page (paginaDe) carries the marker with the mini", async () => {
+    const { armazem, contents, absorvido, miniTexto } = await fotoComMini()
+    contents.history["!c"] = [{ seq: 1, sender: "@a:x", at: 1, payload: absorvido }]
+    const inflar: InflarParaOIrmao = {
+      payload: (payload, opcoes) => inflarPayload(contents, payload, armazem, opcoes ?? {}),
+      bytes: async () => null,
+    }
+
+    const pagina = JSON.parse(JSON.stringify(await paginaDe(contents, "!c", null, inflar))) as Awaited<ReturnType<typeof paginaDe>>
+
+    expect(lista(pagina.e[0]!.payload, "attachments")[0]).toMatchObject({ evicted: true, w: 1600, h: 1200, miniInline: miniTexto })
+  })
+
+  it("a mini that does not fit the cut stays out: the plain marker", async () => {
+    const { armazem, contents, absorvido } = await fotoComMini()
+
+    const inflado = await inflarPayload(contents, absorvido, armazem, { maxCaracteres: 1_000 })
+
+    expect(lista(inflado, "attachments")[0]).toEqual({ evicted: true, name: "foto.png", mediaType: "image/png" })
+  })
+
+  it("the receiver keeps the mini, stores it as class mini, and sends it on the same", async () => {
+    const { armazem, contents, absorvido, miniTexto } = await fotoComMini()
+    const fio = JSON.parse(JSON.stringify(await inflarPayload(contents, absorvido, armazem, { maxCaracteres: CORTE }))) as StoredPayload
+
+    const outro = newVaultContents()
+    const armazemDoOutro = await armazemAberto()
+    const limpo = soInlineOuEvicted(fio)
+    expect(lista(limpo, "attachments")[0]?.miniInline).toBe(miniTexto)
+    const guardado = absorverPayload(outro, limpo, armazemDoOutro)
+    const marcador = lista(guardado, "attachments")[0] as { evicted: boolean; miniInline: { ref: string } }
+    expect(marcador.evicted).toBe(true)
+    const miniSha = marcador.miniInline.ref
+    expect(outro.media?.[miniSha]?.c).toBe("mini")
+    expect(armazemDoOutro.tem(miniSha)).toBe(true)
+    outro.history.canal = [{ seq: 1, sender: "@a:x", at: 1, payload: guardado }]
+    expect(shasReferenciados(outro).has(miniSha)).toBe(true)
+    expect(await recolher(outro, armazemDoOutro)).toEqual([])
+
+    // Sent on to a third device: the same text, never the `ref`.
+    const deNovo = await inflarPayload(outro, guardado, armazemDoOutro, { maxCaracteres: CORTE })
+    expect(lista(deNovo, "attachments")[0]).toEqual(lista(fio, "attachments")[0])
+    // As the session sends it with the vault locked: the `ref` never goes out.
+    expect(lista(soInlineOuEvicted(guardado), "attachments")[0]).toEqual({ evicted: true, name: "foto.png", mediaType: "image/png", w: 1600, h: 1200 })
+    // A tombstone drops it, and the collection deletes the blob.
+    const morto = semReferencias(guardado)
+    expect(lista(morto, "attachments")[0]?.miniInline).toBeUndefined()
+    outro.history.canal = [{ seq: 1, sender: "@a:x", at: 1, payload: morto }]
+    expect(await recolher(outro, armazemDoOutro)).toEqual([miniSha])
+  })
+
+  it("a foreign ref in miniInline never enters (Ruling R14)", () => {
+    const forjado = { ...mensagem([]) }
+    forjado.attachments = [{ evicted: true, name: "f.png", mediaType: "image/png", miniInline: { ref: "x".repeat(43) } }]
+
+    expect(lista(soInlineOuEvicted(forjado), "attachments")[0]).toEqual({ evicted: true, name: "f.png", mediaType: "image/png" })
+  })
+
+  it("juntarMediaDoIrmao takes the mini from the sibling's marker, and the whole item later", async () => {
+    const { armazem, contents, absorvido } = await fotoComMini()
+    const comMini = soInlineOuEvicted(await inflarPayload(contents, absorvido, armazem, { maxCaracteres: CORTE }))
+    const inteiro = soInlineOuEvicted(await inflarPayload(contents, absorvido, armazem))
+    const aqui = newVaultContents()
+    const marcador = { evicted: true, name: "foto.png", mediaType: "image/png" }
+    const entrada = { seq: 1, sender: "@a:x", at: 1, payload: { ...absorvido, attachments: [marcador] } }
+    aqui.history["!c"] = [entrada]
+    const chave = `message|@a:x|${String(entrada.payload.id)}`
+
+    expect(juntarMediaDoIrmao(aqui, "!c", chave, comMini)).toBe(true)
+    expect(lista(aqui.history["!c"]![0]!.payload, "attachments")[0]).toEqual(lista(comMini, "attachments")[0])
+    expect(juntarMediaDoIrmao(aqui, "!c", chave, comMini)).toBe(false)
+    expect(juntarMediaDoIrmao(aqui, "!c", chave, inteiro)).toBe(true)
+    expect(typeof lista(aqui.history["!c"]![0]!.payload, "attachments")[0]?.inline).toBe("string")
+  })
+})
+
 describe("recolher", () => {
   it("(g) apaga o que nenhuma entrada referencia, órfãos incluídos, e deixa o resto", async () => {
     const armazem = await armazemAberto(miniaturista("faz"))
@@ -364,6 +472,56 @@ describe("pedirMiniatura", () => {
     expect(armazem.tem(sha as string)).toBe(true)
     expect(armazem.tem(grande as string)).toBe(false)
     expect((await inflarPayload(contents, absorvido, armazem)).attachments).toEqual(lista(mensagem([anexo("a.avif", inline, "image/avif")]), "attachments"))
+  })
+
+  it("orphan blob from a killed page is replaced, no Erro 522 (A-054)", async () => {
+    // A deterministic encoder: the same original gives the same thumbnail bytes, so the same sha.
+    const fixo: Miniaturista = {
+      async fazer(bytes) {
+        const mini = new Uint8Array(5_000)
+        mini.set(bytes.subarray(0, 4_000))
+        return { bytes: mini, tipo: "image/webp", w: 320, h: 240 }
+      },
+    }
+    const disco = new ArmazemEmMemoria()
+    const vida1 = new ArmazemDeMedia(disco, fixo, agora)
+    await vida1.abrir()
+    const contents = newVaultContents()
+    const [sha] = shasDoPayload(absorverPayload(contents, mensagem([anexo("a.png", dataUrl("image/png", png(1600, 1200, 300_000)))]), vida1))
+    await vida1.drenar()
+    // What the vault on disk holds: the reference, no thumbnail yet.
+    const gravado = structuredClone(contents)
+    await pedirMiniatura(contents, sha as string, vida1)
+    await vida1.drenar()
+    // The page dies here: the thumbnail blob is on disk, the deferred vault write never ran.
+
+    const vida2 = new ArmazemDeMedia(disco, fixo, agora)
+    await vida2.abrir()
+    await pedirMiniatura(gravado, sha as string, vida2)
+    await vida2.drenar()
+    const miniSha = gravado.media?.[sha as string]?.mini as string
+    expect(miniSha).toBe(contents.media?.[sha as string]?.mini)
+    expect(await inflarRef(gravado, miniSha, vida2)).toMatch(/^data:image\/webp;base64,/)
+  })
+
+  it("an original on disk before the vault write is replaced when the event comes again (A-053)", async () => {
+    const disco = new ArmazemEmMemoria()
+    const imagem = dataUrl("image/png", png(1600, 1200, 250_000))
+    // Life 1: catch-up absorbs the image and the queue drains, but the deferred vault write never runs.
+    const vida1 = new ArmazemDeMedia(disco, null, agora)
+    await vida1.abrir()
+    const gravado = newVaultContents()
+    const [sha] = shasDoPayload(absorverPayload(structuredClone(gravado), mensagem([anexo("a.png", imagem)]), vida1))
+    await vida1.drenar()
+    expect((await disco.listar()).map((e) => e.sha)).toContain(sha)
+
+    // Life 2: the old vault has no reference, so the same event gets a new key.
+    const vida2 = new ArmazemDeMedia(disco, null, agora)
+    await vida2.abrir()
+    const absorvido = absorverPayload(gravado, mensagem([anexo("a.png", imagem)]), vida2)
+    await vida2.drenar()
+    expect(vida2.tem(sha as string)).toBe(true)
+    expect((await inflarPayload(gravado, absorvido, vida2)).attachments).toEqual(mensagem([anexo("a.png", imagem)]).attachments)
   })
 })
 

@@ -95,13 +95,16 @@ describe("VideoDaPublicacao", () => {
     expect(screen.getByText("0:12")).toBeTruthy()
   })
 
-  it("ao tocar, abre um <video controls playsinline preload=none> a partir de um blob: com o tipo do vídeo", async () => {
+  it("ao tocar, abre um <video playsinline preload=none> no nosso leitor, sem os controlos do browser, a partir de um blob: com o tipo do vídeo", async () => {
     const { video } = montar({ estado: { fase: "pronto" }, bytes: new Uint8Array([1, 2, 3]) })
     await tocar()
     expect(video.bytes).toHaveBeenCalledWith(SHA)
     const leitor = document.querySelector("video")!
     expect(leitor.getAttribute("src")).toBe("blob:teste/1")
-    expect(leitor.hasAttribute("controls")).toBe(true)
+    // Our controls (LeitorDeVideo), not the browser's.
+    expect(leitor.hasAttribute("controls")).toBe(false)
+    expect(leitor.closest(".leitor-de-video")).not.toBeNull()
+    expect(screen.getByRole("slider", { name: strings.social.playerPosition })).toBeTruthy()
     expect(leitor.hasAttribute("playsinline")).toBe(true)
     expect(leitor.getAttribute("preload")).toBe("none")
     expect(leitor.hasAttribute("autoplay")).toBe(false)

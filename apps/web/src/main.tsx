@@ -2,14 +2,15 @@ import { mostrarFaixa } from "./faixa.js"
 import { marcarArranque } from "@enclave/client-core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { App, arrancarLingua, ErrorBoundary, folhaDaAuroraPronta, OutroSeparador, Splash, strings, tocarSomDeActualizacao } from "@enclave/ui"
+import { App, arrancarLingua, ErrorBoundary, folhaDaAuroraPronta, noteStart, onReloadLoop, OutroSeparador, ReloadLoopCard, reloadPage, Splash, strings, TextoDeErro, tocarSomDeActualizacao, translateError } from "@enclave/ui"
 import "@enclave/ui/styles.css"
 import { createBrowserBridge, ouvirBloqueios, type PonteDoBrowser } from "./bridge.js"
 import { armazenamentoDoSeparador, lerAmigoDeArranque, lerConviteDeArranque, lerEmparelhamentoDeArranque } from "./convite-arranque.js"
 import { capacidadesDoBrowser, criarPosse, type EstadoDaPosse } from "./posse-do-separador.js"
 import { aoEsconderAPagina, aoMostrarAPagina } from "./pagina-escondida.js"
 import { DB_NAME, type MotivoDaPerda } from "./vault-backend.js"
-import { versaoMudou, watchForNewVersion } from "./version-watch.js"
+import { browserStorageBlocked, erroDaFicha, STORAGE_BLOCKED } from "./storage-check.js"
+import { versaoMudou, versaoMudouAoRetomar, watchForNewVersion } from "./version-watch.js"
 
 /*
   The invite, BEFORE everything else: before `#root`, language, the bridge and any
@@ -114,7 +115,7 @@ function bloquearPorVersao(): void {
   versaoVelha = true
   mostrarFaixa(
     strings.actualizacao.webTexto,
-    { rotulo: strings.actualizacao.webRecarregar, aoCarregar: () => window.location.reload() },
+    { rotulo: strings.actualizacao.webRecarregar, aoCarregar: () => reloadPage("update-banner") },
     strings.actualizacao.webDetalhe,
   )
   // The "Update available" sound, following the rules of the other sounds
@@ -139,6 +140,22 @@ const raiz = createRoot(root)
   takes its place at the same point in the cycle, and the gate replaces it with the same.
 */
 raiz.render(<Splash />)
+
+/*
+  The loop breaker (`lib/reloadPage.ts` in the UI package). Phones were seen
+  reloading by themselves, opening the account, and reloading again.
+  - At start, before the lock, the vault or the server: the third page in ten
+    minutes whose last page died on screen in the same phase (or showed the
+    crash card) shows the loop card, and nothing connects until the person
+    taps "Reload".
+  - Later, the fourth automatic reload in two minutes is not done: the same card
+    takes the root.
+*/
+const emLacoNoArranque = noteStart().loop
+if (emLacoNoArranque) raiz.render(<ReloadLoopCard />)
+onReloadLoop((reason) => {
+  raiz.render(<ReloadLoopCard bridge={bridge ?? undefined} connection={bridge ? "online" : "offline"} reason={reason} />)
+})
 
 /** The lock name and the account channel: one vault, one owner. */
 const NOME_DA_CONTA = `orwell:conta:${DB_NAME}`
@@ -166,7 +183,7 @@ let avisouOutroEscritor = false
 function perdeuAFicha(motivo: MotivoDaPerda): void {
   const parado = bridge?.pararDeEscrever({ gravar: false }) ?? Promise.resolve()
   if (motivo === "outro-dono") {
-    void parado.then(() => window.location.reload())
+    void parado.then(() => reloadPage("outro-dono"))
     return
   }
   if (avisouOutroEscritor) return
@@ -174,7 +191,7 @@ function perdeuAFicha(motivo: MotivoDaPerda): void {
   void parado.then(() =>
     mostrarFaixa(strings.separadores.outroEscritor, {
       rotulo: strings.actualizacao.webRecarregar,
-      aoCarregar: () => window.location.reload(),
+      aoCarregar: () => reloadPage("outro-escritor-banner"),
     }),
   )
 }
@@ -185,11 +202,13 @@ function perdeuAFicha(motivo: MotivoDaPerda): void {
  * one the gate shows when storage fails (`GateError`), with "Try again". Written here
  * because `GateError` does not leave the UI package.
  */
-function mostrarFalhaDaFicha(tentarOutraVez: () => void): void {
+function mostrarFalhaDaFicha(erro: unknown, tentarOutraVez: () => void): void {
+  // With its code, and naming the space when the device is full (A-047).
+  const chave = erroDaFicha(erro)
   raiz.render(
     <div className="gate">
       <div className="gate-card">
-        <p className="gate-lead">{strings.errors.boot}</p>
+        <p className="gate-lead">{chave ? <TextoDeErro texto={translateError(chave)} /> : strings.errors.boot}</p>
         <button type="button" className="primary" onClick={tentarOutraVez}>
           {strings.common.retry}
         </button>
@@ -212,8 +231,28 @@ function desenharAplicacao(ponte: PonteDoBrowser): void {
   )
 }
 
+/**
+ * The browser blocks site storage (UX-11): the app cannot keep the account, so
+ * it says that, with its code, instead of failing at unlock with Error 901.
+ */
+function mostrarArmazenamentoBloqueado(): void {
+  raiz.render(
+    <div className="gate">
+      <div className="gate-card">
+        <p className="gate-lead">
+          <TextoDeErro texto={translateError(STORAGE_BLOCKED)} />
+        </p>
+      </div>
+    </div>,
+  )
+}
+
 function abrirAplicacao(via: "trinco" | "difusao" | "nenhuma"): void {
   if (versaoVelha) return
+  if (browserStorageBlocked()) {
+    mostrarArmazenamentoBloqueado()
+    return
+  }
   const nova = !bridge
   bridge ??= createBrowserBridge({ aoPerderPosse: perdeuAFicha, canalDaConta: NOME_DA_CONTA })
   const ponte = bridge
@@ -229,7 +268,7 @@ function abrirAplicacao(via: "trinco" | "difusao" | "nenhuma"): void {
   const tentar = (): void => {
     void ponte.assumirPosse(posse.id).then(
       () => desenharAplicacao(ponte),
-      () => mostrarFalhaDaFicha(tentar),
+      (erro: unknown) => mostrarFalhaDaFicha(erro, tentar),
     )
   }
   tentar()
@@ -282,25 +321,27 @@ function acabarDeRetomar(): void {
   const ponte = bridge
   if (!ponte) {
     // Suspended before the app ever opened: nothing in memory to keep.
-    window.location.reload()
+    reloadPage("retomar-sem-ponte")
     return
   }
-  void versaoMudou()
+  void versaoMudouAoRetomar()
     .then((mudou) => (mudou ? false : ponte.retomarEscrita(posse.id)))
     .then(
       (retomou) => {
         // Hidden again meanwhile (`suspenso`): nothing to do now, the next return tries again.
-        if (!retomou && posse.estado.t === "dono") window.location.reload()
+        if (!retomou && posse.estado.t === "dono") reloadPage("retomar-recusado")
       },
-      () => window.location.reload(),
+      () => reloadPage("retomar-falhou"),
     )
 }
 
 function desenhar(estado: EstadoDaPosse): void {
+  // The start-up loop card stays: no vault, no connection, until the person taps.
+  if (emLacoNoArranque) return
   if (aRetomar) {
     if (estado.t === "dono") acabarDeRetomar()
     // Another tab owns the vault now: this memory is stale. The reload joins the queue.
-    else if (estado.t === "espera") window.location.reload()
+    else if (estado.t === "espera") reloadPage("espera-ao-retomar")
     return
   }
   switch (estado.t) {
@@ -319,8 +360,8 @@ function desenhar(estado: EstadoDaPosse): void {
           temConvite={Boolean(conviteDeArranque.invite)}
           temEmparelhamento={Boolean(emparelhamentoDeArranque.link)}
           // Old, the tab does not take over: the button reloads, which brings the new code.
-          onUsar={() => (versaoVelha ? window.location.reload() : posse.pedir())}
-          onForcar={() => (versaoVelha ? window.location.reload() : posse.pedir({ forcar: true }))}
+          onUsar={() => (versaoVelha ? reloadPage("outro-separador") : posse.pedir())}
+          onForcar={() => (versaoVelha ? reloadPage("outro-separador") : posse.pedir({ forcar: true }))}
         />
         </ErrorBoundary>,
       )
@@ -332,7 +373,7 @@ function desenhar(estado: EstadoDaPosse): void {
         and shows the screen of the other tab. This tab's vault and key (`sessionStorage`)
         stay: if the other closes, this one takes over without asking for the password again.
         */
-      window.location.reload()
+      reloadPage("cedido")
       return
     case "a-decidir":
     case "largado":

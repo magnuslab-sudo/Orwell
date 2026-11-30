@@ -252,6 +252,30 @@ describe("a sessão e o armazém de media", () => {
     expect(semBytes(bruno!.vault.contents)).toEqual([])
   }, 90_000)
 
+  it("trazerMedia with soIrmao asks only a sibling device: the members are never asked", async () => {
+    const [ana, bruno] = await contas("Ana", "Bruno")
+    const canal = await canalComTodos(servidor, ana!, [bruno!])
+    const falhas: string[] = []
+    bruno!.session.on("media", (evento) => {
+      if (evento.estado === "falhou") falhas.push(evento.erro ?? "")
+    })
+    bruno!.armazem.falharProxima()
+    await ana!.session.send(canal, mensagem("a eira", dataUrl(png(640, 480, 30_000))))
+    await ate(() => shaDe(bruno!, canal, "a eira") !== undefined, "o Bruno guarda a referência")
+    const sha = shaDe(bruno!, canal, "a eira")!
+    await ate(() => falhas.length > 0, "a escrita falha no Bruno")
+    const id = entradaDe(bruno!.vault.contents, canal, "a eira")!.payload["id"] as string
+    const pedirAnexo = vi.spyOn(bruno!.session, "pedirAnexo")
+
+    // No sibling device: "sem-irmao", and Ana (a member who has it) is not asked.
+    expect(await bruno!.session.trazerMedia({ channel: canal, alvo: id, indice: 0 }, { soIrmao: true })).toEqual({ ok: false, motivo: "sem-irmao" })
+    expect(pedirAnexo).not.toHaveBeenCalled()
+    expect(await noArmazem(bruno!, sha)).toBeNull()
+    // Without it, the members are asked as before.
+    expect(await bruno!.session.trazerMedia({ channel: canal, alvo: id, indice: 0 })).toEqual({ ok: true })
+    expect(pedirAnexo).toHaveBeenCalledTimes(1)
+  }, 90_000)
+
   it("esquecer um canal recolhe o blob; uma lápide tira as referências do alvo e o blob sai", async () => {
     const [ana, bruno] = await contas("Ana", "Bruno")
     const canal = await canalComTodos(servidor, ana!, [bruno!])

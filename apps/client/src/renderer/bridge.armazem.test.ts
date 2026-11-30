@@ -29,7 +29,8 @@ vi.mock("@enclave/client-core", () => ({
   Vault: class {},
 }))
 vi.mock("@enclave/crypto", () => ({ kindOf: () => "application" }))
-vi.mock("@enclave/ui", () => ({ registerSystemNoticeHost: () => {} }))
+// `guardChannelReads` as the identity: the guard keeps every key of `channels` (UX-6).
+vi.mock("@enclave/ui", () => ({ registerSystemNoticeHost: () => {}, guardChannelReads: <T,>(channels: T): T => channels, aoFalharUmOuvinte: () => {} }))
 vi.mock("mediasoup-client", () => ({ Device: class {} }))
 vi.mock("../../../web/src/vault-backend.js", () => ({ BrowserVaultBackend: class {} }))
 vi.mock("../../../web/src/armazem-backend.js", () => ({ BrowserArmazemBackend: class {} }))
@@ -86,6 +87,7 @@ describe("o armazém de media nas duas pontes", () => {
     expect(await media?.trazer({ channel: "c", alvo: "m", indice: 2 })).toEqual({ ok: false, motivo: "sem-ligacao" })
     await media?.trazer({ a: "@ana:servidor" })
     await media?.trazer({ sha: "abc" })
+    await media?.trazer({ channel: "c", alvo: "m", indice: 2 }, { soIrmao: true })
     expect(pedidos).toEqual([
       { canal: "media:bytes", argumentos: ["abc"] },
       { canal: "media:fixar", argumentos: ["abc"] },
@@ -96,6 +98,7 @@ describe("o armazém de media nas duas pontes", () => {
       { canal: "media:trazer", argumentos: [{ channel: "c", alvo: "m", indice: 2 }] },
       { canal: "media:trazer", argumentos: [{ a: "@ana:servidor" }] },
       { canal: "media:trazer", argumentos: [{ sha: "abc" }] },
+      { canal: "media:trazer", argumentos: [{ channel: "c", alvo: "m", indice: 2 }, { soIrmao: true }] },
     ])
   })
 

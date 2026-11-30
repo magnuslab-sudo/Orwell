@@ -23,8 +23,7 @@ import { decifradorNoWorker, seladorNoWorker, type TrabalhadorDoSelo } from "@en
 import { resolverNumTrabalhador, type TrabalhadorDaProva } from "@enclave/client-core/prova-worker"
 import { kindOf } from "@enclave/crypto"
 import { CAPABILITY_PAIRING_PAKE, CAPACIDADE_REVOGACAO, TYPING_TTL_MS, type Payload, type Sobreposicao, type UserAddress } from "@enclave/protocol"
-import { Device } from "mediasoup-client"
-import { ehIos, type DefinicoesDoPush, type EnclaveBridge, type Profile } from "@enclave/ui"
+import { aoFalharUmOuvinte, ehIos, guardChannelReads, recordDiagnostic, type DefinicoesDoPush, type EnclaveBridge, type Profile } from "@enclave/ui"
 import { BrowserVaultBackend, type MotivoDaPerda } from "./vault-backend.js"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
 import { miniaturistaDaWeb } from "./miniaturista.js"
@@ -80,9 +79,11 @@ function cacheSessionKey(bytes: Uint8Array, chave = SESSION_KEY): void {
 }
 
 function readSessionKey(chave = SESSION_KEY): Uint8Array | null {
-  const stored = sessionStorage.getItem(chave)
-  if (!stored) return null
+  // Blocked storage reads as "no key" (UX-11): the gate then asks for the
+  // password, and `main.tsx` already said that storage is blocked.
   try {
+    const stored = sessionStorage.getItem(chave)
+    if (!stored) return null
     return Uint8Array.from(atob(stored), (char) => char.charCodeAt(0))
   } catch {
     return null
@@ -90,7 +91,11 @@ function readSessionKey(chave = SESSION_KEY): Uint8Array | null {
 }
 
 function clearSessionKey(chave = SESSION_KEY): void {
-  sessionStorage.removeItem(chave)
+  try {
+    sessionStorage.removeItem(chave)
+  } catch {
+    // Without sessionStorage there is no key to erase.
+  }
 }
 
 /** The tab keys for all accounts: this is what "Lock Now" on another tab erases. */
@@ -120,8 +125,16 @@ function lerListaGuardada(): string | null {
 }
 
 function gravarListaGuardada(texto: string | null): void {
-  if (texto === null) localStorage.removeItem(LISTA_DE_CONTAS)
-  else localStorage.setItem(LISTA_DE_CONTAS, texto)
+  try {
+    if (texto === null) localStorage.removeItem(LISTA_DE_CONTAS)
+    else localStorage.setItem(LISTA_DE_CONTAS, texto)
+  } catch (erro) {
+    // A full storage keeps its own key (`erros-do-browser.ts` in the core).
+    if ((erro as { name?: unknown } | null)?.name === "QuotaExceededError") throw erro
+    // Anything else is a blocked storage: say so, with its code (UX-11), and
+    // not with the engine's own words.
+    throw new Error("this browser blocks storage")
+  }
 }
 
 /**
@@ -170,7 +183,7 @@ export type PonteDoBrowser = EnclaveBridge & {
    * Resolves when the last write reaches disk: only then can another tab open
    * the vault without reading a state older than this one.
    */
-  pararDeEscrever(modo?: { gravar: boolean }): Promise<void>
+  pararDeEscrever(modo?: { gravar: boolean; suspender?: boolean }): Promise<void>
   /**
    * Undo `pararDeEscrever` for a tab resumed from the back-forward cache, which
    * holds the lock again (21/11/2026). Writes and connects again only if this
@@ -261,6 +274,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         }
       : {}),
   })
+  // A listener of the interface that throws (React error 185 in a `setState`) goes to the log and the crash card.
+  session.onListenerError = aoFalharUmOuvinte
   // The account password changed on another device (1.3.26): the tab key follows the vault key, or a reload asks again.
   session.on("status", (evento) => {
     if (evento.code === "account-password-changed" && vault.unlocked && !vault.provisorio) cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
@@ -277,6 +292,12 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     See `pararDeEscrever` below.
   */
   let escritaParada = false
+  /**
+   * The stop is a suspend (an iOS screen lock or app switch) and the page will try
+   * to resume: the interface keeps waiting messages waiting (A-093). Any stop that
+   * is not a suspend clears it.
+   */
+  let escritaSuspensa = false
   /**
    * Bumped by every stop and every resume: a resume that a new stop overtook
    * while it read the record (the page hid again) does not reopen anything.
@@ -323,6 +344,9 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   let ultimaSinc = 0
   document.addEventListener("visibilitychange", () => {
     if (escritaParada || document.visibilityState !== "visible") return
+    // In view and still writing: batched writes seal in the Worker again. A
+    // `pagehide` during a call does not suspend, and iOS may never send the `pageshow`.
+    vault.semFundo = false
     const agora = Date.now()
     if (agora - ultimaSinc < 60_000) return
     ultimaSinc = agora
@@ -349,6 +373,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       return session.identity.address
     },
     sendSignal: (channel: string, payload: Payload) => session.send(channel, payload),
+    // The presence beat between stored ones, never stored (catch-up chatter, 25/11/2026). See `PRESENCA_GUARDADA_MS`.
+    sendEphemeralSignal: (channel: string, payload: Payload) => session.sinalizarVoz(channel, payload),
     mediaKey: (channel: string, address: UserAddress, folha?: number): Promise<MediaKeyMaterial | null> =>
       session.mediaKey(channel, address, folha),
     reservarContadorSframe: (channel: string, keyId: number): Promise<number> =>
@@ -394,7 +420,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
      */
     sfu: {
       suportaSfu: () => session.suportaSfu,
-      criarDispositivo: () => new Device(),
+      criarDispositivo: async () => new (await import("mediasoup-client")).Device(),
       sfuEntrarNoAmbito: (channel, scope, opcoes) => session.sfuEntrarNoAmbito(channel, scope, opcoes),
       sfuSairDoAmbito: (channel, scope) => session.sfuSairDoAmbito(channel, scope),
       sfuCriarTransporte: (channel, scope, direction) => session.sfuCriarTransporte(channel, scope, direction),
@@ -647,6 +673,23 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   const nomeDaContaAberta = (): string | undefined =>
     vault.unlocked && !vault.provisorio ? vault.contents.profile.displayName : undefined
 
+  /**
+   * Once a vault exists, asks the browser not to evict the origin under storage
+   * pressure (A-105): Chromium grants it without a prompt, but only when the
+   * page asks. Firefox on the desktop answers with a question to the person, so
+   * it is not asked there. The answer goes to the diagnostic log.
+   */
+  const pedirPersistencia = (): void => {
+    const agente = navigator.userAgent
+    if (/Firefox\//.test(agente) && !/Android|Mobile/.test(agente)) return
+    const storage = navigator.storage
+    if (!storage?.persist) return
+    void storage
+      .persist()
+      .then((concedida) => recordDiagnostic({ kind: "status", code: "storage-persisted", detail: String(concedida) }))
+      .catch(() => {})
+  }
+
   return {
     vault: {
       // Header only: a beta vault is never decrypted. See `Vault.estado`.
@@ -654,6 +697,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       create: async (passphrase) => {
         await vault.create(passphrase)
         cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        pedirPersistencia()
         return { ok: true }
       },
       unlock: async (passphrase) => {
@@ -663,15 +707,18 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
           // tab key, which only survives F5.
           if (await vault.abrirMemorizada()) {
             cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+            pedirPersistencia()
             return { ok: true }
           }
           const cached = readSessionKey(chaveDoSeparador)
           if (!cached) throw new Error("this vault needs a passphrase")
           await vault.unlockWithKey(cached)
+          pedirPersistencia()
           return { ok: true }
         }
         await vault.unlock(passphrase)
         cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        pedirPersistencia()
         return { ok: true }
       },
       memorizar: async (ligar) => {
@@ -1009,7 +1056,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       },
       definirTecto: (bytes) => session.definirTectoDoArmazem(bytes),
       libertar: () => session.libertarArmazem(),
-      trazer: (id) => session.trazerMedia(id),
+      trazer: (id, opcoes) => session.trazerMedia(id, { soIrmao: opcoes?.soIrmao === true }),
     },
 
     anexo: {
@@ -1052,6 +1099,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // Synchronous, so the interface can read it mid-frame. This channel's pause lives here (`escritaParada`, the same one that rejects `connect`);
       // the core's pause (`Session.pararDeEscrever`) applies to the caller.
       escreve: () => !escritaParada && session.escreve(),
+      suspensa: () => escritaParada && escritaSuspensa,
+      profileSendStats: () => session.profileSendStats(),
       connect: async () => {
         // A paused channel does not reconnect, not even via the retry button: connecting means
         // receiving frames, and receiving frames means writing to the vault.
@@ -1061,7 +1110,9 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       },
     },
 
-    channels: {
+    // Every synchronous read gives its default and one log line instead of
+    // throwing into the draw (UX-6), as the desktop bridge already did.
+    channels: guardChannelReads({
       list: async () => session.channels,
       archived: async () => session.archivedChannels(),
       pending: async () => session.seatsPending(),
@@ -1103,6 +1154,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         return { ok: true }
       },
       tickets: (channel, room) => session.ticketsOf(channel, room),
+      ticketThread: (channel, room, ticket) => session.ticketThreadOf(channel, room, ticket),
       openTicket: async (channel, room, subject) => ({ ok: true, id: await session.openTicket(channel, room, subject) }),
       replyToTicket: async (channel, room, ticket, body) => {
         await session.replyToTicket(channel, room, ticket, body)
@@ -1249,7 +1301,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // The tree minus who the server says is gone (P7). See `Session.membrosVisiveis`.
       members: async (channel) => session.membrosVisiveis(channel),
       afastados: async (channel) => session.membrosAfastados(channel),
-      history: async (channel) => session.history(channel),
+      history: async (channel, limit) => session.history(channel, limit),
       reaccoesGuardadas: async (channel) => session.reaccoesGuardadas(channel),
       conversaArquivada: async (channel, cursor) => session.conversaArquivada(channel, cursor),
       temConversaArquivada: async (channel) => session.temConversaArquivada(channel),
@@ -1269,7 +1321,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       },
       mayDelete: (channel) => session.mayDeleteChannel(channel),
       safetyNumber: async (channel, address) => session.safetyNumberFor(channel, address),
-    },
+    }),
 
     invites: {
       // The short one when the server gave a short code; otherwise the long one (1.0 "Arca", 5b-2).
@@ -1569,7 +1621,11 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
 
     pararDeEscrever: async (modo = { gravar: true }) => {
       voltaDaEscrita += 1
-      if (escritaParada) return backend.escritasAcabadas()
+      if (escritaParada) {
+        if (modo.suspender !== true) escritaSuspensa = false
+        return backend.escritasAcabadas()
+      }
+      escritaSuspensa = modo.suspender === true
       escritaParada = true
       // From here every write is synchronous to the disk, and a seal still in the Worker never lands.
       vault.semFundo = true
@@ -1635,6 +1691,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         return false
       }
       escritaParada = false
+      escritaSuspensa = false
       vault.semFundo = false
       // The new connection recovers every channel from the stored cursor, and the history resumes its plan.
       void session.connect().catch(() => {})

@@ -265,7 +265,9 @@ export const pt = {
     desconhecido: "Aconteceu um erro que a app não conhece.",
     boot: "Não foi possível abrir o armazenamento local deste aparelho.",
     crashTitle: "Algo correu mal.",
+    crashCallEnded: "A chamada terminou. O microfone, a câmara e a partilha de ecrã estão desligados.",
     reload: "Recarregar",
+    reloadLoopTitle: "A app parou de recarregar.",
     membersFailed: "Não foi possível carregar os membros.",
   },
 
@@ -611,11 +613,6 @@ export const pt = {
       quantas === 1 ? "1 conversa por ler" : `${quantas} conversas por ler`,
   },
 
-  mobileNotice: {
-    title: "Estamos a optimizar o Orwell para telemóvel.",
-    body: "Para a melhor experiência, usa o Orwell no computador.",
-    close: "Fechar o aviso",
-  },
 
   sidebar: {
     /* The rail's same names, said 60px from it. See the note in `rail`. */
@@ -768,6 +765,8 @@ export const pt = {
     inCallOne: " está em chamada",
     inCallMany: " estão em chamada",
     joinCall: "Entrar",
+    voiceRoomNoText: "Esta é uma sala de voz. Não tem texto.",
+    voiceRoomJoin: "Entrar na chamada",
     emptyTitle: "Começa por criar um canal",
     emptyBody: "Só os membros de um canal o podem ler. Nem o servidor lê.",
     emptyAction: "Criar canal",
@@ -1776,7 +1775,6 @@ export const pt = {
     notificationVolume: "Volume dos sons…",
     audioSettings: "Definições de áudio…",
     leave: "Sair da chamada",
-    popOut: "Abrir numa janela",
     self: "tu",
     selfFallback: "Tu",
     connected: "ligado",
@@ -1877,7 +1875,6 @@ export const pt = {
     pessoasNaChamada: "Pessoas na chamada",
     controlos: "Controlo da chamada",
     soPalco: "Ver só o palco",
-    conversaDaSala: "Conversa da sala",
     focoAria: (nome: string): string => `${nome}, em foco`,
     /**
      * The action on the notice of an incoming call in a direct conversation
@@ -2020,6 +2017,30 @@ export const pt = {
     videoNobody: "Nenhum membro com este vídeo está ligado agora. Tenta mais tarde.",
     videoFailed: "O vídeo chegou com erros. Pede-o outra vez.",
     videoCannotPlay: "Este aparelho não consegue mostrar este vídeo.",
+    /** The video player's controls, in the feed and in chat. Short labels: they sit on buttons. */
+    playerPlay: "Tocar",
+    playerPause: "Pausar",
+    playerMute: "Tirar o som",
+    playerUnmute: "Pôr o som",
+    playerCaptions: "Legendas",
+    playerFullScreen: "Ecrã inteiro",
+    playerExitFullScreen: "Sair do ecrã inteiro",
+    playerPosition: "Posição no vídeo",
+    playerVolume: "Volume",
+    playerVolumeValue: (percentagem: number): string => `${percentagem} %`,
+    /** For screen readers, on the position slider: "1 minuto e 12 segundos de 4 minutos e 3 segundos". */
+    playerTime: (atual: number, total: number): string => {
+      const falar = (segundos: number): string => {
+        const t = Math.max(0, Math.round(segundos))
+        const m = Math.floor(t / 60)
+        const s = t % 60
+        const sg = `${s} ${s === 1 ? "segundo" : "segundos"}`
+        if (m === 0) return sg
+        const mn = `${m} ${m === 1 ? "minuto" : "minutos"}`
+        return s === 0 ? mn : `${mn} e ${sg}`
+      }
+      return `${falar(atual)} de ${falar(total)}`
+    },
     attachImage: "Anexar imagem",
     addLink: "Adicionar link",
     image: "Imagem",
@@ -2032,6 +2053,7 @@ export const pt = {
     /* Follows the circle and does not read anything yet. What to do next stays;
        the explanation of why, which was the model talking, went out. */
     emptyCircleTitle: "Ainda não há nada para ler.",
+    olderPosts: "Mostrar publicações mais antigas",
     emptyCircleBody: (people: number): string =>
       `${people === 1 ? "Tens 1 amigo" : `Tens ${people} amigos`}. Ainda não chegou nenhuma publicação. As novas aparecem aqui.`,
     emptyTagTitle: (tag: string): string => `Nada com #${tag}.`,
@@ -2424,6 +2446,14 @@ export const pt = {
     /* A page of history that failed three times (22/11/2026): its channel's rest is skipped, and the sync continues. */
     historyNotReceived: (n: number): string =>
       n === 1 ? "1 mensagem não chegou. A sincronização continuou sem ela." : `${n} mensagens não chegaram. A sincronização continuou sem elas.`,
+    /* A plan stopped because no other device of the account answered (23/11/2026). It resumes when one is online. */
+    historyWaitingForDevice: (n: number): string =>
+      n === 1
+        ? "Falta 1 mensagem neste aparelho. Chega quando o teu outro aparelho estiver ligado."
+        : `Faltam ${n} mensagens neste aparelho. Chegam quando o teu outro aparelho estiver ligado.`,
+    historyWaitingForDeviceNoNumber: "Faltam mensagens neste aparelho. Chegam quando o teu outro aparelho estiver ligado.",
+    /* This device has no connection while the history comes (23/11/2026). The bar stops and says so. */
+    historyOffline: "Sem ligação. O histórico continua quando este aparelho tiver ligação.",
     historicoFechar: "Fechar o aviso do histórico",
     /* On the gate, when the vault locked during a history sync (1.3.27). */
     historyLockedMidSync: "Trancado. O histórico continua quando desbloqueares.",
@@ -3085,11 +3115,11 @@ export const pt = {
     notifPreview: "Mostrar nomes e texto nas notificações",
     /* Web Push: the device is woken with the app closed. The notice says only
        `pushCorpo`, and the Service Worker holds the same text (`pwa.test.ts`). */
-    pushFechada: "Avisos com a app fechada",
+    pushFechada: "Avisos com a app fechada: mensagens e chamadas privadas",
     pushFechadaNota: "O aviso não tem nome nem texto. Para o ler, abre a app.",
     pushIosNota: "Para ter avisos com a app fechada, põe o Orwell no ecrã principal.",
-    pushCorpo: "Nova mensagem no Orwell",
-    pushSalaNota: "Silenciar uma sala não cala este aviso. Só um canal inteiro o cala.",
+    pushCorpo: "Nova mensagem ou chamada privada",
+    pushPrivadasNota: "Só as conversas privadas enviam este aviso. Os canais não.",
     avisosDeAmigos: "Avisos de amigos",
     avisarAmigosOnline: "Quando um amigo fica online",
     avisarAmigosNaVoz: "Quando um amigo entra numa sala de voz",
@@ -3527,6 +3557,7 @@ export const pt = {
    */
   tickets: {
     /** The act a message carries, said in the language of who reads (20/11/2026). */
+    actoAbriu: (assunto: string): string => `Abriu um ticket: ${assunto}`,
     actoFechou: (assunto: string): string => (assunto ? `Fechou o ticket "${assunto}".` : "Fechou este ticket."),
     actoEmCurso: (assunto: string): string =>
       assunto ? `Pôs o ticket "${assunto}" em curso.` : "Pôs este ticket em curso.",
@@ -3968,6 +3999,9 @@ export const pt = {
     to: (sala: string): string => `Mover para ${sala}`,
     /* Moving is not asking (2/11/2026, «como no Discord»): the person moves at once. */
     sent: (nome: string, sala: string): string => `Moveste ${nome} para ${sala}.`,
+    /* No announcement from the person in the destination within 10 s (A-014). */
+    notMoved: (nome: string): string => `${nome} não mudou de sala. A app pode estar a pôr as mensagens em dia.`,
+    notDisconnected: (nome: string): string => `${nome} não saiu da chamada. A app pode estar a pôr as mensagens em dia.`,
     moved: (quem: string, sala: string): string => `${quem} moveu-te para ${sala}.`,
     outraSala: "outra sala de voz",
   },
@@ -4267,6 +4301,14 @@ export const pt = {
     aEnviar: "A enviar…",
     enviado: "Recebemos o relato. Obrigado. Lemos todos os relatos.",
     fechar: "Fechar",
+  },
+  /** The automatic crash signal (23/11/2026), in Help. On by default (founder decision). */
+  crashSignal: {
+    titulo: "Sinal automático de falha",
+    interruptor: "Enviar um sinal depois de a app parar por causa de um erro",
+    nota: "Se a app parar por causa de um erro, ou fechar enquanto a usas, o próximo arranque envia um sinal curto. Contém a versão da app, o passo onde a app parou, o tipo de aparelho (telemóvel, computador ou app de computador) e algumas contagens. Não contém texto de mensagens, nomes nem endereços. Este aparelho envia no máximo três sinais por dia.",
+    ultimo: (quando: string): string => `Último sinal, enviado ${quando}:`,
+    nenhum: "Este aparelho não enviou nenhum sinal.",
   },
   /**
    * The Privacy Policy and the Terms of the orwell.pt site, from the app (GDPR
@@ -4998,6 +5040,10 @@ export const errosPt: Record<string, FraseDeErro> = {
   "this account is no longer valid on this server": "Esta conta deixou de ser válida neste servidor. Cria uma conta nova.",
   "this vault already holds an account": "Este cofre já tem uma conta. Só um aparelho sem conta se pode juntar a uma.",
   "local storage failed": "Não foi possível abrir o armazenamento deste aparelho. Recarrega a página.",
+  "this browser blocks storage":
+    "Este browser bloqueia o armazenamento do site. Permite o armazenamento para este site, ou usa outro browser.",
+  "the app reloaded too many times":
+    "A app recarregou muitas vezes em pouco tempo e parou. As tuas mensagens estão seguras neste aparelho. Toca em Recarregar para abrir a app outra vez.",
   "this tab no longer writes": "Este separador já não liga ao servidor. Usa o outro separador, ou recarrega este.",
   "this tab no longer writes to the vault": "Este separador já não guarda nada. Outro separador usa a conta agora. Recarrega este.",
   "could not leave every channel, account kept": (detalhe) => {
@@ -5349,6 +5395,7 @@ export const errosPt: Record<string, FraseDeErro> = {
   "media store failed": "Não foi possível guardar a imagem neste aparelho.",
   "media blob is damaged": "A imagem neste aparelho está danificada. Usa \"Trazer\" para a ter outra vez.",
   "conversation archive page is missing": "Uma página de mensagens antigas não abriu neste aparelho. Toca outra vez para passar às anteriores.",
+  "media blob could not be opened now": "A imagem não abriu agora. Continua neste aparelho. Tenta outra vez.",
 
   /* Amizades e feed. */
   "too many friend lists in a row":

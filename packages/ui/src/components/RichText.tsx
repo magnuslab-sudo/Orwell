@@ -1,4 +1,4 @@
-import { Fragment } from "react"
+import { Fragment, useMemo } from "react"
 import { analisarFormatacao, ENDERECO_FONTE, type Pedaco } from "../lib/formatacao.js"
 import { MENTION_ADDRESS } from "../lib/mentions.js"
 import { cargoDoToken, salaDoToken, TOKENS_DE_ETIQUETA } from "../lib/etiquetas.js"
@@ -126,7 +126,10 @@ export function RichText({
   /** Roles and rooms. Absent: tags read as their raw text, as in a 1.3.7. */
   etiquetas?: Etiquetas | undefined
 }): React.JSX.Element {
-  return <>{desenharArvore(analisarFormatacao(children), nameFor, onMention, etiquetas, semLigacoes)}</>
+  // The tree depends on the text alone: a row that draws again for a reaction
+  // or a new name does not parse its body again (UX-1).
+  const arvore = useMemo(() => analisarFormatacao(children), [children])
+  return <>{desenharArvore(arvore, nameFor, onMention, etiquetas, semLigacoes)}</>
 }
 
 /** The formatting tree as elements. Text leaves go to the URL and mention

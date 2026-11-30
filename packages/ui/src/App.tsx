@@ -1,4 +1,4 @@
-import { createContext, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { copiarTexto } from "./lib/copiar.js"
 import {
   CHAVES_DA_RECUSA_DO_SISTEMA,
@@ -33,7 +33,7 @@ import { CARGO_TODOS, comSoLeitura, eMoradaOpaca, moradaDeSala, parseServerName,
 import { candidatoDeCargo, candidatoDeSala } from "./lib/etiquetas.js"
 import type { Activity, ChannelRoom, ConnectionState, EnclaveBridge, Profile, StartupFriend } from "./bridge.js"
 import type { ChatMessage, MessageExtras, SocialDraft, Stage, View } from "./types.js"
-import { ChatIcon, FeedIcon, FriendsIcon, GearIcon, MenuIcon, OrwellMark, PersonIcon } from "./icons.js"
+import { BugIcon, ChatIcon, FeedIcon, FriendsIcon, GearIcon, MenuIcon, OrwellMark, PersonIcon } from "./icons.js"
 import { AvisosDoCarril, classeDoBotaoDoCarril, descricaoDoCarril, GlifoSemLigacao } from "./components/AvisosDoCarril.js"
 import { useAmizade, estadoDaAmizade } from "./hooks/useAmizade.js"
 import { useLacosDeAmizade } from "./hooks/useLacosDeAmizade.js"
@@ -66,7 +66,7 @@ import { usePartilhaDeEcra } from "./hooks/usePartilhaDeEcra.js"
 import type { CargoDoMembro } from "./lib/agruparMembros.js"
 import { prefsDeMediaParaONucleo } from "./lib/mediaPrefs.js"
 import { presencasVivas, quemEstaNaSala, semAPessoa } from "./lib/presenca.js"
-import { chaveDaSala, salaDaChamadaDe, salaUnicaDaChamadaDe } from "./lib/salaDaChamada.js"
+import { chaveDaSala, ehChaveDaSalaAfk, semSalaAfk, voiceRoomOf, salaUnicaDaChamadaDe } from "./lib/salaDaChamada.js"
 import { applyPrefs, estaEmPausa, marcarEsperasFeitas, readEsperasFeitas, readPrefs, usePrefs, writePrefs } from "./hooks/usePrefs.js"
 import { usePushFechada } from "./hooks/usePushFechada.js"
 import { useSessionEvents } from "./hooks/useSessionEvents.js"
@@ -79,8 +79,10 @@ import type { Achado } from "./lib/procura.js"
 import { NOME_POR_OMISSAO, nomeDaSala, useRooms } from "./hooks/useRooms.js"
 import { useSpaceMeta } from "./hooks/useSpaceMeta.js"
 import { countUnreads, useUnreads } from "./hooks/useUnreads.js"
+import { useLerSalaAberta } from "./hooks/useLerSalaAberta.js"
 import { apurar, corpoDaVotacao, fechosDe, semVotacoesDeSalasApagadas, votacaoDe, votosDe, type Apuramento, type Votacao } from "./lib/votacoes.js"
 import { SemVotoContext } from "./components/semVoto.js"
+import { ComunicarErro, useComunicarErro } from "./components/ComunicarErro.js"
 import { useIdadesDosVotantes } from "./hooks/useIdadesDosVotantes.js"
 import { NovaVotacao } from "./screens/overlays/NovaVotacao.js"
 import { SalaDeVotacoes } from "./screens/chat/SalaDeVotacoes.js"
@@ -113,18 +115,25 @@ import { citacaoDe as citacaoNoIndice, indiceDasCitacoes, type Citacao, type Res
 import { prefersReducedMotion } from "./lib/scroll.js"
 import { cacheDeMedia } from "./lib/cacheDeMedia.js"
 import { closeDirect, directasQueContam, listDirects } from "./lib/directs.js"
-import { arquivar, desarquivar, esquecerEstadoDoBrowser, lerEstadoDaConta, ligarEstadoDaConta, marcarLido, useEstadoDaConta } from "./lib/estadoDaConta.js"
+import {
+  arquivar,
+  definirPreferenciaDaConta,
+  desarquivar,
+  esquecerEstadoDoBrowser,
+  lerEstadoDaConta,
+  ligarEstadoDaConta,
+  marcarLido,
+  useEstadoDaConta,
+} from "./lib/estadoDaConta.js"
 import { aceitesAEspera, conviteDaMensagem, convitesDe } from "./lib/convites.js"
 import { nomeSeguro } from "./lib/ficheiros.js"
 import { escritaNaDirecta } from "./lib/friendship.js"
 import { mencoesNosCanais, repartirPorDestino } from "./lib/porAtender.js"
 import {
   chaveDaConversa,
-  chaveDaLidaDaSala,
   contarPorSala,
   entrarNaConversa,
   lerLidasPorSala,
-  lerSala,
   marcaDaSala,
   useLidasPorSala,
 } from "./lib/porLerPorSala.js"
@@ -141,11 +150,20 @@ import { strings, translateError, traduzirErro } from "./strings.js"
 import { AvisoDeActualizacao } from "./components/AvisoDeActualizacao.js"
 import { ErrorBoundary } from "./components/ErrorBoundary.js"
 import { capturarErrosGlobais } from "./lib/falhas.js"
+import {
+  captureBeforeReconnect,
+  sendCrashSignal,
+  setCounterSource,
+  setHostKind,
+  setProfileStatsSource,
+  startExitMark,
+} from "./lib/crashSignal.js"
+import { useExitPhase } from "./hooks/useExitPhase.js"
 import { LigacaoContext, type LigacaoDaFaixa } from "./components/ConnectionBanner.js"
 import { ToastProvider, useDispensarToast, useToast } from "./components/Toast.js"
 import { ConfirmarProvider, useConfirmar } from "./hooks/useConfirmar.js"
 import { Splash } from "./screens/gate/Splash.js"
-import { usePostLoginHold } from "./hooks/usePostLoginHold.js"
+import { useOpenRoomCaughtUp, usePostLoginHold } from "./hooks/usePostLoginHold.js"
 import { GateError } from "./screens/gate/GateError.js"
 import { Setup } from "./screens/gate/Setup.js"
 import { Emparelhar } from "./screens/gate/Emparelhar.js"
@@ -161,7 +179,6 @@ import { ChannelSidebar, type PresenteNaVoz } from "./screens/chat/ChannelSideba
 import { ChatScreen } from "./screens/chat/ChatScreen.js"
 import { FolhaDoFicheiroDaConta } from "./components/FicheiroDaConta.js"
 import { FaixaDoFicheiroContext } from "./components/FaixaDoFicheiro.js"
-import { MobileNotice } from "./components/MobileNotice.js"
 import { activeAccountId, forgetAccountName, rememberAccountName } from "./lib/accountNames.js"
 import { CartaoDeAparelhoNovo } from "./components/CartaoDeAparelhoNovo.js"
 import { APARELHOS_MUDARAM, FICHEIRO_GUARDADO, ficheiroPorTratar, marcarFicheiroTratado } from "./lib/ficheiroDaConta.js"
@@ -193,6 +210,8 @@ import {
   hostWindowInFront,
   listenForSystemNoticeClicks,
   markAllRead,
+  marcarLidasAte,
+  PREFERENCIA_SINO_LIDO,
   markRead,
   notificationTextOf,
   rotuloParaAviso,
@@ -247,7 +266,8 @@ import { Prompt } from "./screens/overlays/Prompt.js"
 import { ExpelModal } from "./screens/chat/ExpelModal.js"
 import { DenunciarSheet } from "./screens/chat/DenunciarSheet.js"
 import { RoomPicker } from "./screens/overlays/RoomPicker.js"
-import { itemDeMover, itensDaCategoria, itensDaPessoaEmVoz, itensDaSala, itensDoCanal } from "./screens/chat/menuItems.js"
+import { withMove, itemDeMover, itensDaCategoria, itensDaPessoaEmVoz, itensDaSala, itensDoCanal } from "./screens/chat/menuItems.js"
+import type { PersonInVoice } from "./screens/chat/menuItems.js"
 import { mudarCategoria, osQueFicaramParaTras } from "./screens/chat/categorias.js"
 import { canalTemArvore } from "./screens/chat/arvoreDeSalas.js"
 import { largarAntesDe, largarNaCategoria } from "./screens/chat/reordenar.js"
@@ -277,6 +297,31 @@ export const BridgeContext = createContext<EnclaveBridge | null>(null)
 export const INTERVALO_DO_PULSO_MS = 25_000
 /** The socket silence below which the pulse does not even ask (1.3.7). */
 export const SILENCIO_DO_PULSO_MS = 60_000
+/**
+ * The socket silence that makes a network change (`offline`, or a new
+ * `navigator.connection` type) ask. Without the check a half-open socket was
+ * found only after 60 s of silence and a pulse step (A-133). Above zero: a
+ * socket that just brought a frame is delivering, and is not asked.
+ *
+ * The deadline stays the session's own (`PRAZO_DA_VERIFICACAO_MS`, 15 s): a
+ * `pong` behind slow work arrives at 6 to 8 s, and a shorter deadline tore down
+ * sockets that were delivering (1.3.6).
+ */
+export const SILENCIO_DA_MUDANCA_DE_REDE_MS = 5_000
+/** At most one network-change check in this time: a flapping network asks once. */
+export const INTERVALO_DA_MUDANCA_DE_REDE_MS = 30_000
+
+/**
+ * The kind of network, from `navigator.connection`: `type` where the browser
+ * gives it (wifi, cellular), else `effectiveType`. Never `rtt` or `downlink`,
+ * which change on every estimate and fire `change` with the same network.
+ */
+export function tipoDaRede(rede: { type?: unknown; effectiveType?: unknown } | undefined): string | null {
+  if (!rede) return null
+  if (typeof rede.type === "string") return `type:${rede.type}`
+  if (typeof rede.effectiveType === "string") return `effective:${rede.effectiveType}`
+  return null
+}
 
 /** From the key of a refusal by macOS back to its device, for the button in the alert. */
 const DISPOSITIVO_DA_RECUSA: Readonly<Record<string, DispositivoRecusado>> = Object.fromEntries(
@@ -290,6 +335,23 @@ const DISPOSITIVO_DA_RECUSA: Readonly<Record<string, DispositivoRecusado>> = Obj
  * a channel with a busy polls room 200 entries could be all votes.
  */
 const MEMORY_PER_CHANNEL = HISTORY_PAGE_LINES
+
+/**
+ * How old a `voice.move` the moved person's catch-up still obeys: the core's
+ * `MOVER_RECENTE_MS` (session), held equal by `App.moverConfirma.test.ts`.
+ */
+export const MOVER_OBEDECE_ATE_MS = 20_000
+/**
+ * How long a move or disconnect we sent waits for the person to obey (A-014).
+ * Longer than the window in which they still obey, or the mover is told "not
+ * moved" about a move that then happens.
+ */
+export const MOVER_CONFIRMA_EM_MS = MOVER_OBEDECE_ATE_MS + 5_000
+/**
+ * The entries one seed read asks the vault for, per channel (R2A-2): a few
+ * pages, since reactions, edits and the state ride between the lines.
+ */
+const SEED_READ_LIMIT = MEMORY_PER_CHANNEL * 4
 /** Live appends trim beyond this, matching the vault's own per-channel cap.
  * Higher than the seed so paging older messages in is not undone by the next
  * arrival while someone is reading them. */
@@ -331,8 +393,67 @@ export function toChatMessage(channel: string, entry: StoredChatMessage): ChatMe
     sender: entry.sender,
     // The order mark of a send without echo, so it folds where it was said (16/11/2026).
     ...(entry.seq < 0 && entry.apos !== undefined ? { apos: entry.apos } : {}),
-    payload: entry.payload as ChatMessage["payload"],
+    payload: normalPayload(entry.payload),
   }
+}
+
+/** The text fields of a payload that the screen reads. */
+const TEXT_FIELDS = ["body", "id", "replyTo", "caption", "title", "target", "emoji", "note", "room"] as const
+/** The time and number fields. */
+const NUMBER_FIELDS = ["sentAt", "postedAt", "at", "vote", "editedAt", "redactedAt", "acceptedAt"] as const
+/** The list fields, and the kind of item each one holds. */
+const LIST_FIELDS = { attachments: "object", media: "object", links: "object", mentions: "string", tags: "string" } as const
+/** The object fields. */
+const OBJECT_FIELDS = ["poll", "invite", "inviteReply"] as const
+
+function wrongList(value: unknown, item: "object" | "string"): boolean {
+  if (!Array.isArray(value)) return true
+  return value.some((entry) => (item === "string" ? typeof entry !== "string" : typeof entry !== "object" || entry === null))
+}
+
+/**
+ * A stored payload in the shape the screen expects (UI-2).
+ *
+ * The vault keeps payloads raw, on purpose, and an entry can come from another
+ * version or a damaged sibling vault. The screen reads fields as the types say:
+ * `mentions` as a text has a `length` and no `map`, and a number as the body
+ * breaks the text parser, both inside the draw. Here a field of the wrong kind
+ * becomes its empty form: a list becomes `[]` (or keeps its good items), a text
+ * becomes `""` for the body and is dropped otherwise, a number that is not
+ * finite is dropped, an object that is not one is dropped. A payload that is not
+ * an object at all becomes one of no type, which nothing draws. A healthy
+ * payload is returned as it is, without a copy.
+ */
+export function normalPayload(raw: unknown): ChatMessage["payload"] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { t: "" }
+  const payload = raw as Record<string, unknown>
+  const bad = (key: string, test: (value: unknown) => boolean): boolean => payload[key] !== undefined && test(payload[key])
+  const notText = (value: unknown): boolean => typeof value !== "string"
+  const notNumber = (value: unknown): boolean => typeof value !== "number" || !Number.isFinite(value)
+  const notObject = (value: unknown): boolean => typeof value !== "object" || value === null || Array.isArray(value)
+  // A poll is drawn from its question and its options.
+  const notPoll = (value: unknown): boolean =>
+    notObject(value) || notText((value as Record<string, unknown>)["question"]) || wrongList((value as Record<string, unknown>)["options"], "string")
+  const healthy =
+    typeof payload["t"] === "string" &&
+    !TEXT_FIELDS.some((key) => bad(key, notText)) &&
+    !NUMBER_FIELDS.some((key) => bad(key, notNumber)) &&
+    !Object.entries(LIST_FIELDS).some(([key, item]) => bad(key, (value) => wrongList(value, item))) &&
+    !OBJECT_FIELDS.some((key) => bad(key, key === "poll" ? notPoll : notObject))
+  if (healthy) return payload as ChatMessage["payload"]
+
+  const copy: Record<string, unknown> = { ...payload, t: typeof payload["t"] === "string" ? payload["t"] : "" }
+  for (const key of TEXT_FIELDS) if (bad(key, notText)) key === "body" ? (copy[key] = "") : delete copy[key]
+  for (const key of NUMBER_FIELDS) if (bad(key, notNumber)) delete copy[key]
+  for (const [key, item] of Object.entries(LIST_FIELDS)) {
+    const value = payload[key]
+    if (value === undefined || !wrongList(value, item)) continue
+    copy[key] = Array.isArray(value)
+      ? value.filter((entry) => (item === "string" ? typeof entry === "string" : typeof entry === "object" && entry !== null))
+      : []
+  }
+  for (const key of OBJECT_FIELDS) if (bad(key, key === "poll" ? notPoll : notObject)) delete copy[key]
+  return copy as ChatMessage["payload"]
 }
 
 /**
@@ -418,6 +539,18 @@ export function reaccoesComAsDoCofre(doCofre: readonly ChatMessage[], daMemoria:
 /** A poll vote: a `post.reaction` with a numeric `vote` (see `votosDe`). */
 const ehVoto = (message: ChatMessage): boolean =>
   message.payload.t === "post.reaction" && typeof (message.payload as { vote?: unknown }).vote === "number"
+
+/**
+ * The previous list when the new one has the same entries in the same order
+ * (A-132). A member read after an epoch gives a new array each time; keeping
+ * the old one keeps its identity, so the memos over it do not run again.
+ */
+function mesmaLista<T>(anterior: T[], nova: T[]): T[] {
+  return anterior.length === nova.length && anterior.every((item, indice) => item === nova[indice]) ? anterior : nova
+}
+
+/** How long after a live portrait the directory is read again, once for a burst (A-087). */
+const RELEITURA_DO_DIRECTORIO_MS = 2000
 
 /** Poll votes held on screen per channel: the vault's `TECTOS_DO_ESTADO.voto`. */
 const MEMORY_VOTOS_CAP = TECTOS_DO_ESTADO.voto
@@ -569,18 +702,93 @@ export function appendBounded(current: ChatMessage[], message: ChatMessage, tect
  */
 const PRAZO_DO_QUADRO_MS = 100
 
+/** A line of a batched channel in `juntarLote`: what goes right before it, and whether it left. */
+type NoDoLote = { msg: ChatMessage; antes: NoDoLote[]; fora: boolean }
+
+/** The node, with the lines placed before it first (no recursion: a chain can be a whole batch). */
+function emitirNo(raiz: NoDoLote, out: ChatMessage[]): void {
+  const pilha: [NoDoLote, number][] = [[raiz, 0]]
+  while (pilha.length > 0) {
+    const topo = pilha[pilha.length - 1] as [NoDoLote, number]
+    const [no, k] = topo
+    if (k < no.antes.length) {
+      topo[1] = k + 1
+      pilha.push([no.antes[k] as NoDoLote, 0])
+    } else {
+      pilha.pop()
+      if (!no.fora) out.push(no.msg)
+    }
+  }
+}
+
 /**
  * `tectoDe`: the memory bound of each channel, `MEMORY_HARD_CAP` plus what the reader
  * loaded by hand there (carregar-antigas, 18/11/2026). See `loadOlder`.
+ *
+ * The result is the same as `juntarCopiaAoVivo ?? appendBounded` per message, but each
+ * message works only on the lines of its own channel (A-025). Those steps never look at
+ * another channel, so they run on the channel's lines alone. One pass collects the
+ * batch's channels and one pass rebuilds the list. Before, each message copied and
+ * scanned the whole list of every channel: in catch-up that was O(batch x list).
  */
 export function juntarLote(
   current: ChatMessage[],
   lote: readonly ChatMessage[],
   tectoDe: (channel: string) => number = () => MEMORY_HARD_CAP,
 ): ChatMessage[] {
-  let lista = current
-  for (const message of lote) lista = juntarCopiaAoVivo(lista, message) ?? appendBounded(lista, message, tectoDe(message.channel))
-  return lista
+  if (lote.length === 0) return current
+  const canais = new Map<string, NoDoLote[]>()
+  for (const message of lote) canais.set(message.channel, [])
+  const noDe = new Map<number, NoDoLote>()
+  for (let i = 0; i < current.length; i++) {
+    const linha = current[i] as ChatMessage
+    const nos = canais.get(linha.channel)
+    if (nos === undefined) continue
+    const no: NoDoLote = { msg: linha, antes: [], fora: false }
+    nos.push(no)
+    noDe.set(i, no)
+  }
+  // What `appendBounded` put at the end of the whole list, in order of arrival.
+  const cauda: NoDoLote[] = []
+  let mudou = false
+  for (const message of lote) {
+    const nos = canais.get(message.channel) as NoDoLote[]
+    const linhas = nos.map((no) => no.msg)
+    const juntada = juntarCopiaAoVivo(linhas, message)
+    if (juntada !== null) {
+      if (juntada === linhas) continue
+      const i = juntada.findIndex((linha, j) => linha !== linhas[j])
+      ;(nos[i] as NoDoLote).msg = juntada[i] as ChatMessage
+      mudou = true
+      continue
+    }
+    mudou = true
+    const lugar = lugarPorSeq(linhas, message)
+    const novo: NoDoLote = { msg: message, antes: [], fora: false }
+    if (lugar === linhas.length) cauda.push(novo)
+    else (nos[lugar] as NoDoLote).antes.push(novo)
+    const comNova = [...nos.slice(0, lugar), novo, ...nos.slice(lugar)]
+    const ficam = appendBounded(linhas, message, tectoDe(message.channel))
+    // `appendBounded` only drops lines, in order: match what stays.
+    const seguintes: NoDoLote[] = []
+    let j = 0
+    for (const no of comNova) {
+      if (j < ficam.length && ficam[j] === no.msg) {
+        seguintes.push(no)
+        j += 1
+      } else no.fora = true
+    }
+    canais.set(message.channel, seguintes)
+  }
+  if (!mudou) return current
+  const out: ChatMessage[] = []
+  for (let i = 0; i < current.length; i++) {
+    const no = noDe.get(i)
+    if (no === undefined) out.push(current[i] as ChatMessage)
+    else emitirNo(no, out)
+  }
+  for (const no of cauda) emitirNo(no, out)
+  return out
 }
 
 /**
@@ -606,6 +814,95 @@ export function paginaDoCofre(
   }
   return { pagina: missing.slice(inicio), linhas: contadas, esgotou: inicio === 0 }
 }
+
+/**
+ * The memory bound of one channel: `MEMORY_HARD_CAP`, or, after "load older",
+ * room for what was loaded by hand and a full bound of arrivals after it.
+ */
+export function tectoDaMemoria(carregadasAMao: number): number {
+  return carregadasAMao > 0 ? 2 * MEMORY_HARD_CAP + carregadasAMao : MEMORY_HARD_CAP
+}
+
+/** How the media of a line looks, cheaply: references and sizes, never the bytes (R2A-1). */
+function marcaDaMedia(payload: ChatMessage["payload"]): string {
+  const p = payload as Record<string, unknown>
+  const partes: string[] = []
+  for (const chave of ["attachments", "media", "links"]) {
+    const lista = p[chave]
+    if (!Array.isArray(lista)) {
+      partes.push("-")
+      continue
+    }
+    for (const item of lista) {
+      if (typeof item !== "object" || item === null) {
+        partes.push("?")
+        continue
+      }
+      const i = item as Record<string, unknown>
+      const inline = typeof i["inline"] === "string" ? (i["inline"] as string).length : 0
+      const imagem = typeof i["image"] === "string" ? (i["image"] as string).length : 0
+      partes.push(`${String(i["ref"] ?? "")}|${String(i["digest"] ?? "")}|${String(i["url"] ?? "")}|${inline}|${imagem}|${i["evicted"] === true}`)
+    }
+    partes.push(";")
+  }
+  return partes.join(",")
+}
+
+/**
+ * A page of history from a sibling device, into memory (R2A-1).
+ *
+ * `doCofre` is the newest stretch of the channel in the vault, read with a
+ * limit. A line memory holds takes the vault's version when its media changed
+ * (the bytes of an image come at the end). A line memory does not hold enters
+ * when it is newer than the oldest line of the channel in memory; an older one
+ * only while the channel has less than one page of conversation, as the seed
+ * gives (a new device sees its past arrive). The rest stays for "load older",
+ * and `maisAntigas` says so. Then the channel is cut to `tecto`, oldest first.
+ * `null` when nothing changed.
+ */
+export function juntarPaginaDoIrmao(
+  current: ChatMessage[],
+  channel: string,
+  doCofre: readonly ChatMessage[],
+  tecto: number,
+): { lista: ChatMessage[]; maisAntigas: boolean } | null {
+  const daConversa = (message: ChatMessage): boolean => message.payload.t === "message"
+  const porChave = new Map(doCofre.map((message) => [keyOf(message), message] as const))
+  const known = new Set<string>()
+  let maisAntiga = Number.POSITIVE_INFINITY
+  let mudou = false
+  let linhas = 0
+  const trocadas = current.map((message) => {
+    if (message.channel !== channel) return message
+    const key = keyOf(message)
+    known.add(key)
+    if (daConversa(message)) linhas += 1
+    if (message.seq >= 0 && message.seq < maisAntiga) maisAntiga = message.seq
+    const novo = porChave.get(key)
+    if (!novo || marcaDaMedia(novo.payload) === marcaDaMedia(message.payload)) return message
+    mudou = true
+    return { ...message, payload: novo.payload }
+  })
+  const porEntrar = doCofre.filter((message) => !known.has(keyOf(message)))
+  const recentes = porEntrar.filter((message) => message.seq < 0 || message.seq >= maisAntiga)
+  const antigas = porEntrar.filter((message) => message.seq >= 0 && message.seq < maisAntiga)
+  const falta = MEMORY_PER_CHANNEL - linhas - recentes.filter(daConversa).length
+  const daqui = falta > 0 ? paginaDoCofre(antigas, daConversa, falta).pagina : []
+  const maisAntigas = daqui.length < antigas.length
+  const novas = [...daqui, ...recentes]
+  if (novas.length === 0 && !mudou) return null
+  const juntas = [...novas, ...trocadas]
+  const doCanal = juntas.filter((message) => message.channel === channel && !ehVoto(message))
+  if (doCanal.length <= tecto) return { lista: juntas, maisAntigas }
+  // Past the bound: the oldest lines of the channel leave, by server order.
+  const aSair = new Set(
+    [...doCanal].sort((a, b) => (a.seq < 0 ? Number.MAX_SAFE_INTEGER : a.seq) - (b.seq < 0 ? Number.MAX_SAFE_INTEGER : b.seq)).slice(0, doCanal.length - tecto),
+  )
+  return { lista: juntas.filter((message) => !aSair.has(message)), maisAntigas: true }
+}
+
+/** Sibling pages of one channel inside this window are one read (R2A-1). */
+const JUNTAR_PAGINAS_MS = 250
 
 /** Archive pages one click reads at most while they hold no line of the open conversation. */
 const PAGINAS_DO_ARQUIVO_POR_TOQUE = 20
@@ -635,9 +932,11 @@ export function App(props: Parameters<typeof AppSemProteccao>[0]): React.JSX.Ele
   // `window.onerror` and `unhandledrejection` to the diagnostic log, once per page (`lib/falhas.ts`).
   useEffect(() => {
     capturarErrosGlobais()
+    // The unclean-exit mark of this page, and the signal the last page left (`lib/crashSignal.ts`).
+    startExitMark()
   }, [])
   return (
-    <ErrorBoundary bridge={props.bridge}>
+    <ErrorBoundary bridge={props.bridge} boundary="outer">
       <AppSemProteccao {...props} />
     </ErrorBoundary>
   )
@@ -884,6 +1183,12 @@ function Shell({
   const [stage, setStage] = useState<Stage>("loading")
   /** How many times the gate entered: each entry holds the opening a little. See `usePostLoginHold`. */
   const [entrada, setEntrada] = useState(0)
+  /** The same count, readable inside callbacks that outlive the render (the connection's end). */
+  const entradaRef = useRef(0)
+  /** The entry whose connection already ended (resolved or failed): the opening holds no longer for it. */
+  const [ligacaoAcabouNaEntrada, setLigacaoAcabouNaEntrada] = useState(0)
+  /** The entry whose vault messages are already seeded, for the phase of the crash signal. */
+  const [semeadaNaEntrada, setSemeadaNaEntrada] = useState(0)
   /**
    * This device was revoked from the account on another device (`device-revoked`).
    * The session already disconnected; the interface locks the vault and goes back
@@ -1146,6 +1451,9 @@ function Shell({
   const [profile, setProfile] = useState<Profile>({ displayName: "", donations: [] })
   const [editingProfile, setEditingProfile] = useState(false)
   const [connection, setConnection] = useState<ConnectionState>("offline")
+  /** "Report a bug" from the account card (above the gear): the same dialog as in the settings. */
+  const podeComunicarErro = useComunicarErro(bridge, connection)
+  const [comunicarErroAberto, setComunicarErroAberto] = useState(false)
   const [connectionDetail, setConnectionDetail] = useState<string | null>(null)
   /**
    * When the connection dropped, for the banner to say "2 min ago".
@@ -1161,9 +1469,18 @@ function Shell({
   const connectionRef = useRef<ConnectionState>("offline")
   connectionRef.current = connection
   const [callChannel, setCallChannel] = useState<string | null>(null)
-  /** The call as a floating popup, chosen by the person — or forced by
-   * leaving the room/tab, which is handled where the dock renders. */
-  const [callPopup, setCallPopup] = useState(false)
+  /** Call joins in flight: a network-change check waits while one runs (a reconnect mid SFU join is Error 401). */
+  const chamadasAEntrar = useRef(0)
+  const juntarAChamada = useCallback(
+    (canal: string, opcoes?: { video?: boolean; room?: string }): Promise<void> => {
+      chamadasAEntrar.current += 1
+      const pedido = opcoes ? bridge.call.join(canal, opcoes) : bridge.call.join(canal)
+      return pedido.finally(() => {
+        chamadasAEntrar.current -= 1
+      })
+    },
+    [bridge],
+  )
   /**
    * "Watch stage only": the call takes the whole window, with no rail, sidebar
    * and member list. Exit with the same button or with Esc, and exits by itself
@@ -1267,6 +1584,23 @@ function Shell({
    */
   /** Per voice room: who is there, and when they last said so. */
   const [vozPorSala, setVozPorSala] = useState<Map<string, Map<string, number>>>(new Map())
+  /**
+   * The AFK room of a community channel, or `null`. The AFK room is not a call
+   * (25/11/2026): whoever sits there is idle, so no banner, count or ring calls
+   * them "in a call". They stay listed under the room in the sidebar.
+   */
+  /**
+   * Bumped when the open channel's rooms change, so everything that asks
+   * `salaAfkDe` recomputes when a room is marked AFK with people already in it.
+   * Without it the in-a-call banner stayed until the next presence update (~47 s).
+   */
+  const [versaoDasSalas, setVersaoDasSalas] = useState(0)
+  const salaAfkDe = useCallback(
+    (canal: string): string | null =>
+      isDirect(canal) || isFeed(canal) ? null : (bridge.channels.rooms?.(canal)?.find((sala) => sala.afk)?.room ?? null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `versaoDasSalas` is the trigger for re-reading the rooms
+    [bridge, versaoDasSalas],
+  )
   /**
    * What each person transmits in each voice room (screen, music), read from the
    * presence announcement (phase 1i). It is what lights the transmission signal
@@ -1485,7 +1819,7 @@ function Shell({
   const outbox = useOutbox(bridge, connection, pushToast, canaisSurdos)
   // Notifications when the app is closed: renewed on each connect and settings change. See `usePushFechada`.
   const avisarDoPush = useCallback((erro: Error) => pushToast(traduzirErro(erro), "error"), [pushToast])
-  usePushFechada(bridge, connection, avisarDoPush)
+  usePushFechada(bridge, connection, avisarDoPush, channels)
 
   /** The send sound plays inside the outbox, when the bridge confirms. See `useOutbox`. */
   const sendMessage = useCallback(
@@ -1768,6 +2102,24 @@ function Shell({
   const entradaNaChamada = callChannel === null ? null : `${callChannel}/${callRoom}`
   const salaAnterior = useRef<string | null>(null)
   const movidoPara = useRef<string | null>(null)
+  /**
+   * Moves and disconnects we sent, waiting for the person to obey (A-014).
+   *
+   * The server echo only says the request left. The person's client obeys on
+   * its own, and it said nothing when it could not. So "You moved X" waits for
+   * X to announce themselves in the destination room (or to leave the call, for
+   * a disconnect). Key: channel and address. `room` null is a disconnect.
+   */
+  const pedidosDeMover = useRef(
+    new Map<string, { room: string | null; feito: string; timer: ReturnType<typeof setTimeout> }>(),
+  )
+  useEffect(() => {
+    const pedidos = pedidosDeMover.current
+    return () => {
+      for (const pedido of pedidos.values()) clearTimeout(pedido.timer)
+      pedidos.clear()
+    }
+  }, [])
   useEffect(() => {
     const antes = salaAnterior.current
     salaAnterior.current = entradaNaChamada
@@ -1905,7 +2257,7 @@ function Shell({
     void bridge.social
       .feedChannel()
       .then((feed) => bridge.channels.members(feed))
-      .then(setMyFeedMembers)
+      .then((lista) => setMyFeedMembers((anterior) => mesmaLista(anterior, lista)))
       .catch(() => {})
   }, [stage, connection, epochTick])
 
@@ -2167,6 +2519,39 @@ function Shell({
   }, [notifications])
 
   /**
+   * Opening the bell marks what it shows as read (27/11/2026), like an open
+   * channel: the badge goes out at once, and what arrives while it stays open is
+   * read too, but only while the page is visible.
+   *
+   * The mark travels to the account's other devices as a synced preference: the
+   * time of the newest entry read. A sibling applies it to its own entries.
+   */
+  const marcaDoSino = Number(useEstadoDaConta().preferencias[PREFERENCIA_SINO_LIDO] ?? 0) || 0
+  const [paginaVisivel, setPaginaVisivel] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
+  useEffect(() => {
+    if (notifAt === null) return
+    const ver = (): void => setPaginaVisivel(document.visibilityState !== "hidden")
+    ver()
+    document.addEventListener("visibilitychange", ver)
+    return () => document.removeEventListener("visibilitychange", ver)
+  }, [notifAt])
+  useEffect(() => {
+    if (notifAt === null || !paginaVisivel || !notifications.some((entry) => !entry.read)) return
+    setNotifications((current) => markAllRead(current))
+    /*
+      `at` is the sender's clock. A sender in the future made the synced mark a
+      future time, and every later entry was read on arrival on every device:
+      the mark never goes past this device's now.
+    */
+    const agora = Date.now()
+    const ultima = notifications.reduce((maior, entry) => (Number.isFinite(entry.at) ? Math.max(maior, Math.min(entry.at, agora)) : maior), 0)
+    if (ultima > marcaDoSino) definirPreferenciaDaConta(PREFERENCIA_SINO_LIDO, String(ultima))
+  }, [notifAt, paginaVisivel, notifications, marcaDoSino])
+  useEffect(() => {
+    if (marcaDoSino > 0) setNotifications((current) => marcarLidasAte(current, marcaDoSino))
+  }, [marcaDoSino, notifications])
+
+  /**
    * Open a conversation, whatever its type, and go to where it lives.
    *
    * The destination comes from the channel ID and nothing else: a two-person
@@ -2230,7 +2615,6 @@ function Shell({
       setCallChannel(null)
       setCallRoom("")
       setParticipants([])
-      setCallPopup(false)
       pushToast(traduzirErro(error), "error")
     })
   }, [pushToast])
@@ -2288,6 +2672,13 @@ function Shell({
   activeRoomsRef.current = activeRooms
   const activeRef = useRef(active)
   activeRef.current = active
+  const propriedadesRef = useRef(propriedades)
+  propriedadesRef.current = propriedades
+  /** The one pending directory reread after live portraits (A-087). */
+  const releituraDoDirectorio = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (releituraDoDirectorio.current !== null) clearTimeout(releituraDoDirectorio.current)
+  }, [])
   const { actividade: actividadeAfk, salaAfk: salaAfkDaChamada } = useSalaAfk({
     bridge,
     callChannel,
@@ -2312,7 +2703,7 @@ function Shell({
       } else {
         pushToast(strings.salaAfk.movido(mudanca.minutos))
       }
-      void bridge.call.join(mudanca.canal, { room: mudanca.para }).catch((error: Error) => {
+      void juntarAChamada(mudanca.canal, { room: mudanca.para }).catch((error: Error) => {
         setAvisoAfk(null)
         pushToast(traduzirErro(error), "error")
       })
@@ -2333,8 +2724,8 @@ function Shell({
     setCallRoom(de)
     // Anyone viewing the AFK room sees their room of origin again.
     setActiveRooms((actual) => ((actual[canal] ?? "") === para ? { ...actual, [canal]: de } : actual))
-    void bridge.call.join(canal, { room: de }).catch((error: Error) => pushToast(traduzirErro(error), "error"))
-  }, [avisoAfk, bridge, pushToast])
+    void juntarAChamada(canal, { room: de }).catch((error: Error) => pushToast(traduzirErro(error), "error"))
+  }, [avisoAfk, juntarAChamada, pushToast])
   const nomeDaSalaDe = (canal: string, sala: string): string =>
     bridge.channels.rooms?.(canal)?.find((cada) => cada.room === sala)?.name ?? strings.salaAfk.voltar
   const avisoAfkDoPainel = avisoAfk
@@ -2484,7 +2875,7 @@ function Shell({
       .members(active)
       .then((list) => {
         if (requestedChannel.current !== requested) return
-        setMembers(list)
+        setMembers((anterior) => mesmaLista(anterior, list))
         setMembersState("ready")
       })
       .catch(() => {
@@ -2949,7 +3340,7 @@ function Shell({
           await bridge.vault.destroy()
           const restantes = bridge.contas ? (await bridge.contas.listar().catch(() => null))?.contas : null
           if (restantes?.some((conta) => conta.temCofre)) {
-            pagina.recarregar()
+            pagina.recarregar("removed-device")
             return "loading" as const
           }
           return "removido" as const
@@ -3080,14 +3471,35 @@ function Shell({
         like in the vault (`upsertDirectory`) and in `useDirectory`.
       */
       if (message.payload.t === "profile") {
-        const incoming = profileFromPayload(message.payload)
+        /*
+          Never the inline portrait (A-087): the wire carries the whole data URL,
+          and kept here it stayed for the session, while the vault keeps only a
+          reference. Keep the known reference, and read the directory again a
+          little later for the new one.
+        */
+        const { avatarDataUrl: inline, ...semRetrato } = profileFromPayload(message.payload)
         setDirectorySeed((antes) => {
           const conhecido = antes.get(message.sender)
-          if (conhecido && (conhecido.updatedAt ?? 0) > (incoming.updatedAt ?? 0)) return antes
+          if (conhecido && (conhecido.updatedAt ?? 0) > (semRetrato.updatedAt ?? 0)) return antes
+          const incoming =
+            inline !== undefined && conhecido?.avatarRef !== undefined
+              ? { ...semRetrato, avatarRef: conhecido.avatarRef, ...(conhecido.avatarMini !== undefined ? { avatarMini: conhecido.avatarMini } : {}) }
+              : semRetrato
           const depois = new Map(antes)
           depois.set(message.sender, incoming)
           return depois
         })
+        if (inline !== undefined && releituraDoDirectorio.current === null) {
+          releituraDoDirectorio.current = setTimeout(() => {
+            releituraDoDirectorio.current = null
+            void bridge.profile
+              .directory()
+              .then((stored) =>
+                setDirectorySeed(new Map(Object.entries(stored).map(([addr, entry]) => [addr, profileFromPayload(entry.payload)]))),
+              )
+              .catch(() => {})
+          }, RELEITURA_DO_DIRECTORIO_MS)
+        }
         return
       }
       // The same message again (telemetry and then server): one line. See `juntarCopiaAoVivo`.
@@ -3108,21 +3520,18 @@ function Shell({
           const lote = porJuntar.current
           porJuntar.current = []
           /*
-            Others' messages enter as a transition: after a return from a
-            minimized window, the backlog of an absence is hundreds of them,
-            and a click right after the return must not wait for that render.
-            React draws the click first and the backlog after, and drops a
-            backlog render that a click interrupts. Our own sends stay urgent:
-            the outbox entry leaves in the same render, or the line blinks.
+            One lane for `messages`, never a transition. Others' batches
+            entered as a transition, while the channel seeds, our own messages
+            and the send echoes entered on the default lane. React re-applied
+            a default update queued behind a pending transition at each render,
+            and each time it made a new array: every effect on `messages` ran
+            at each render. On the desktop that passed React's 50 nested
+            updates (Error 901, React error 185); on the phone list it was an
+            endless render loop. See `App.erro901.test.tsx`.
           */
-          const nossas = lote.some((m) => m.seq < 0 || (notifyRef.current.me !== null && m.sender === notifyRef.current.me))
-          const tectoDe = (channel: string): number => {
-            const carregadas = carregadasAMao.current.get(channel) ?? 0
-            // Loaded by hand: room for what was loaded and for a full bound of arrivals after it.
-            return carregadas > 0 ? 2 * MEMORY_HARD_CAP + carregadas : MEMORY_HARD_CAP
-          }
-          if (lotePorQuadro && !nossas) startTransition(() => setMessages((current) => juntarLote(current, lote, tectoDe)))
-          else setMessages((current) => juntarLote(current, lote, tectoDe))
+          // Loaded by hand: room for what was loaded and for a full bound of arrivals after it.
+          const tectoDe = (channel: string): number => tectoDaMemoria(carregadasAMao.current.get(channel) ?? 0)
+          setMessages((current) => juntarLote(current, lote, tectoDe))
           // Our own sends come back through here (seq -1); the matching outbox
           // entry has served its purpose the moment the real message exists.
           // In the same tick as the list, or the message would blink out for one frame.
@@ -3321,13 +3730,20 @@ function Shell({
     // refreshes on it.
     onEpoch: (channel) => {
       recordDiagnostic({ kind: "epoch", channel })
-      setEpochTick((tick) => tick + 1)
+      // Only the channels the tick re-reads (A-132): the open one, the one whose
+      // properties are open, and the walls (my feed). An epoch elsewhere changes
+      // none of those lists.
+      if (!channel || channel === activeRef.current || channel === propriedadesRef.current || isFeed(channel)) {
+        setEpochTick((tick) => tick + 1)
+      }
       // An epoch is a change in members: who joined a community of ours. See
       // `vigiaDasComunidades` and why it is not `member-joined`.
       lerMembrosDaComunidade(channel, false)
     },
     onConnection: (state, detail) => {
       recordDiagnostic({ kind: "connection", code: state, ...(detail ? { detail } : {}) })
+      // The crash signal's mark keeps this connection's profile counts before a reconnect starts them again.
+      if (state !== "online") captureBeforeReconnect()
       // Both edges start a burst of mechanics — restore, catch-up, welcomes —
       // and the silence window is measured from here.
       if (state === "connecting" || state === "online") router.current.connectedAt = Date.now()
@@ -3561,7 +3977,6 @@ function Shell({
       setCallChannel(null)
       setCallRoom("")
       setParticipants([])
-      setCallPopup(false)
       // The path and the toast are from this call and die with it. Without this, the
       // next call would open with the previous toast on top, talking about people
       // who are gone, and the previous path deciding the words.
@@ -3622,6 +4037,14 @@ function Shell({
     // Track who is in a call, per channel, so a call in progress is visible
     // rather than something you have to be told about out of band.
     onCallActivity: (event) => {
+      // A move or disconnect we sent, now obeyed: only now say it happened.
+      const chaveDoPedido = `${event.channel}\n${event.from}`
+      const pedido = pedidosDeMover.current.get(chaveDoPedido)
+      if (pedido && (pedido.room === null ? !event.joined : event.joined && event.room === pedido.room)) {
+        clearTimeout(pedido.timer)
+        pedidosDeMover.current.delete(chaveDoPedido)
+        pushToast(pedido.feito)
+      }
       // Ring only when a call starts in a channel of ours: the first person in,
       // not us, and not a call this device is already sitting in. Computed off
       // the mirror before the state update, so a re-invoked updater cannot
@@ -3948,38 +4371,38 @@ function Shell({
   useEffect(() => {
     const ouvir = bridge.on.historico
     if (stage !== "ready" || !ouvir) return
-    const mediaDe = (payload: ChatMessage["payload"]): string => {
-      const p = payload as Record<string, unknown>
-      return JSON.stringify([p["attachments"], p["media"], p["links"]])
+    /*
+      One read per channel per `JUNTAR_PAGINAS_MS` (R2A-1): a transfer sends
+      many pages of one channel in a row, and each page read the whole stored
+      channel again. The events of one channel inside the window are one read,
+      with the channel's memory bound as its limit.
+    */
+    const marcados = new Map<string, ReturnType<typeof setTimeout>>()
+    const reler = (channel: string): void => {
+      marcados.delete(channel)
+      const tecto = tectoDaMemoria(carregadasAMao.current.get(channel) ?? 0)
+      void bridge.channels
+        .history(channel, tecto)
+        .then((entries) => {
+          const doCofre = entries.map((entry) => toChatMessage(channel, entry))
+          setMessages((current) => juntarPaginaDoIrmao(current, channel, doCofre, tecto)?.lista ?? current)
+          /*
+            What did not enter is one tap of "load older" away. Read from what
+            memory held before this page, so the updater stays pure: at worst
+            the button shows and its first tap finds the start of the vault.
+          */
+          let maisAntiga = Number.POSITIVE_INFINITY
+          for (const message of messagesRef.current) if (message.channel === channel && message.seq >= 0 && message.seq < maisAntiga) maisAntiga = message.seq
+          const haAntigas = entries.length >= tecto || (maisAntiga !== Number.POSITIVE_INFINITY && doCofre.some((message) => message.seq >= 0 && message.seq < maisAntiga))
+          if (haAntigas) setOlderAvailable((actual) => (actual.get(channel) ? actual : new Map(actual).set(channel, true)))
+        })
+        .catch(() => {
+          // Losing the reread costs the history until the next startup, and not the vault.
+        })
     }
-    return ouvir((evento) => {
+    const parar = ouvir((evento) => {
       for (const channel of evento.canais) {
-        void bridge.channels
-          .history(channel)
-          .then((entries) => {
-            const doCofre = new Map(entries.map((entry) => {
-              const message = toChatMessage(channel, entry)
-              return [keyOf(message), message] as const
-            }))
-            setMessages((current) => {
-              const known = new Set<string>()
-              let mudou = false
-              const trocadas = current.map((message) => {
-                const key = keyOf(message)
-                known.add(key)
-                const novo = message.channel === channel ? doCofre.get(key) : undefined
-                if (!novo || mediaDe(novo.payload) === mediaDe(message.payload)) return message
-                mudou = true
-                return { ...message, payload: novo.payload }
-              })
-              const novas = [...doCofre.entries()].filter(([key]) => !known.has(key)).map(([, message]) => message)
-              if (novas.length === 0 && !mudou) return current
-              return [...novas, ...trocadas]
-            })
-          })
-          .catch(() => {
-            // Losing the reread costs the history until the next startup, and not the vault.
-          })
+        if (!marcados.has(channel)) marcados.set(channel, setTimeout(() => reler(channel), JUNTAR_PAGINAS_MS))
       }
       if (evento.canais.length > 0) refrescarCanais.current()
       if (evento.perfis) {
@@ -3991,6 +4414,10 @@ function Shell({
           .catch(() => {})
       }
     })
+    return () => {
+      parar()
+      for (const marcado of marcados.values()) clearTimeout(marcado)
+    }
   }, [stage])
 
   const refreshChannels = useCallback(async () => {
@@ -4078,14 +4505,14 @@ function Shell({
   const entrarNaChamada = useCallback(
     (channel: string, video = false) => {
       setCallChannel(channel)
-      const pedido = video ? bridge.call.join(channel, { video: true }) : bridge.call.join(channel)
+      const pedido = video ? juntarAChamada(channel, { video: true }) : juntarAChamada(channel)
       void pedido.catch((error: Error) => {
         setCallChannel(null)
         setCallRoom("")
         pushToast(traduzirErro(error), "error")
       })
     },
-    [bridge, pushToast],
+    [juntarAChamada, pushToast],
   )
 
   /** Call a friend: opens the direct conversation and enters its call. */
@@ -4113,9 +4540,24 @@ function Shell({
     first time it appears, whenever that is, and never twice.
   */
   const semeados = useRef(new Set<string>())
+  /**
+   * Channels whose seed is reading now (R2A-2). `enter` and the effect on the
+   * channel list both call `seedStored` when the list arrives, before either
+   * had marked anything, and every channel was read twice.
+   */
+  const aSemear = useRef(new Set<string>())
+  /**
+   * Channels whose seed ended, well or not: until then the open conversation
+   * is still being read and does not say "nobody has written here" (R2A-2).
+   */
+  const [semeadosNoEcra, setSemeadosNoEcra] = useState<ReadonlySet<string>>(() => new Set())
   const seedStored = useCallback(async (list: string[]) => {
-    const novos = list.filter((channel) => !semeados.current.has(channel))
+    const novos = list.filter((channel) => !semeados.current.has(channel) && !aSemear.current.has(channel))
     if (novos.length === 0) return
+    for (const channel of novos) aSemear.current.add(channel)
+    // The open conversation first: it is the one on screen (R2A-2).
+    const aberto = activeRef.current ?? list.find((channel) => !isFeed(channel) && !isDirect(channel)) ?? null
+    const ordem = aberto !== null && novos.includes(aberto) ? [aberto, ...novos.filter((channel) => channel !== aberto)] : novos
     try {
       const stored = await bridge.profile.directory()
       setDirectorySeed(
@@ -4125,49 +4567,71 @@ function Shell({
       // Losing the seed costs display names, not messages: addresses still show.
     }
 
-    const seeded: ChatMessage[] = []
-    const hadStored = new Set<string>()
-    const older = new Map<string, boolean>()
-    for (const channel of novos) {
+    for (const [indice, channel] of ordem.entries()) {
+      // A wall has posts, not chat lines (A-089): its posts are the lines that fill the page.
+      const linha = isFeed(channel) ? "post" : "message"
+      const daConversa = (message: ChatMessage): boolean => message.payload.t === linha
       try {
-        const entries = await bridge.channels.history(channel)
-        // Only counts as seeded after the read runs well: a vault that
-        // failed now tries again on the next list.
-        semeados.current.add(channel)
-        if (entries.length === 0) continue
-        hadStored.add(channel)
-        const { pagina, esgotou } = paginaDoCofre(
-          entries.map((entry) => toChatMessage(channel, entry)),
-          (message) => message.payload.t === "message",
-          MEMORY_PER_CHANNEL,
-        )
-        // Past the vault, the archived conversation (17/11/2026) and the members' past (history-last-100) also count as older.
-        const maisAntigas =
-          !esgotou ||
-          (await bridge.channels.temConversaArquivada?.(channel).catch(() => false)) === true ||
-          (await bridge.channels.hasOlderFromMembers?.(channel).catch(() => false)) === true
-        older.set(channel, maisAntigas)
-        seeded.push(...semVotosAMais(pagina, channel))
         /*
-          The seeded lines can be many more entries (reactions, edits, the state between
-          them): what passes `MEMORY_PER_CHANNEL` raises the channel's bound, as a tap
-          of "load older" does, so the next arrivals do not cut the lines just seeded.
+          One read with a limit (R2A-2): the vault copied every stored entry of
+          every channel to keep the last 100 lines. The limit is a few pages,
+          because reactions and edits ride between the lines; a second, whole
+          read only when those entries did not fill the page and the vault may
+          hold more. A host that ignores the limit answers with everything, as
+          before.
         */
-        const amais = contaNoTecto(pagina) - MEMORY_PER_CHANNEL
-        if (amais > 0) carregadasAMao.current.set(channel, Math.max(carregadasAMao.current.get(channel) ?? 0, amais))
-      } catch {
-        // A channel whose history cannot be read simply starts empty.
+        let entries = await bridge.channels.history(channel, SEED_READ_LIMIT)
+        let lidas = entries.map((entry) => toChatMessage(channel, entry))
+        let { pagina, esgotou } = paginaDoCofre(lidas, daConversa, MEMORY_PER_CHANNEL)
+        // A capped read that came back full may have left older entries in the vault.
+        let cortada = false
+        if (esgotou && entries.length === SEED_READ_LIMIT) {
+          // Still with a limit (A-089): with no limit the vault copies the whole state book.
+          entries = await bridge.channels.history(channel, SEED_READ_LIMIT * 4)
+          lidas = entries.map((entry) => toChatMessage(channel, entry))
+          ;({ pagina, esgotou } = paginaDoCofre(lidas, daConversa, MEMORY_PER_CHANNEL))
+          cortada = entries.length >= SEED_READ_LIMIT * 4
+        }
+        if (entries.length > 0) {
+          // Past the vault, the archived conversation (17/11/2026) and the members' past (history-last-100) also count as older.
+          const maisAntigas =
+            !esgotou ||
+            cortada ||
+            (await bridge.channels.temConversaArquivada?.(channel).catch(() => false)) === true ||
+            (await bridge.channels.hasOlderFromMembers?.(channel).catch(() => false)) === true
+          const linhas = semVotosAMais(pagina, channel)
+          /*
+            The seeded lines can be many more entries (reactions, edits, the state between
+            them): what passes `MEMORY_PER_CHANNEL` raises the channel's bound, as a tap
+            of "load older" does, so the next arrivals do not cut the lines just seeded.
+          */
+          const amais = contaNoTecto(pagina) - MEMORY_PER_CHANNEL
+          if (amais > 0) carregadasAMao.current.set(channel, Math.max(carregadasAMao.current.get(channel) ?? 0, amais))
+          // One state update per channel: the open one draws without waiting for the last (R2A-2).
+          if (linhas.length > 0) {
+            setMessages((current) => {
+              const known = new Set(current.filter((message) => message.channel === channel).map(keyOf))
+              return [...linhas.filter((message) => !known.has(keyOf(message))), ...current]
+            })
+          }
+          // Merge with what was already seeded, do not replace: channels from before
+          // keep the divider and "load older".
+          setSeededChannels((actual) => new Set(actual).add(channel))
+          setOlderAvailable((actual) => new Map(actual).set(channel, maisAntigas))
+        }
+        // Seeded only once its lines are in memory: a channel that failed is read again on the next list.
+        semeados.current.add(channel)
+      } catch (error) {
+        // Not marked: the next list reads it again. One line, with the channel's place and the error's name only.
+        recordDiagnostic({
+          kind: "error",
+          code: "seed-failed",
+          detail: `seed=${indice} msg="${error instanceof Error ? error.name : typeof error}:"`,
+        })
+      } finally {
+        aSemear.current.delete(channel)
+        setSemeadosNoEcra((actual) => new Set(actual).add(channel))
       }
-    }
-    // Merge with what was already seeded, do not replace: channels from before
-    // keep the divider and "load older".
-    setSeededChannels((actual) => (hadStored.size === 0 ? actual : new Set([...actual, ...hadStored])))
-    setOlderAvailable((actual) => (older.size === 0 ? actual : new Map([...actual, ...older])))
-    if (seeded.length > 0) {
-      setMessages((current) => {
-        const known = new Set(current.map(keyOf))
-        return [...seeded.filter((message) => !known.has(keyOf(message))), ...current]
-      })
     }
   }, [])
 
@@ -4183,10 +4647,12 @@ function Shell({
     setConnection((actual) => (actual === "online" ? actual : "offline"))
     setConnectionDetail(traduzirErro(ligacaoFalhou))
     setCaiuEm((antes) => antes ?? Date.now())
+    setLigacaoAcabouNaEntrada(entradaRef.current)
   }, [])
 
   const enter = useCallback(
-    (addr: string, ligacaoFalhou?: Error) => {
+    /** `ligacaoPorAcabar`: the gate entered before `connect()` ended (the unlock). Every other gate waits for it. */
+    (addr: string, ligacaoFalhou?: Error, ligacaoPorAcabar = false) => {
       /*
         The connection that just failed was a revocation: do not enter. The gate
         builds again, stopped and with the message. See `aparelhoRevogadoRef`.
@@ -4207,7 +4673,9 @@ function Shell({
       }
       setAddress(addr)
       setStage("ready")
-      setEntrada((vez) => vez + 1)
+      entradaRef.current += 1
+      setEntrada(entradaRef.current)
+      if (!ligacaoPorAcabar) setLigacaoAcabouNaEntrada(entradaRef.current)
       marcarArranque("app")
       /*
         The first connection failed: the app opens with what the vault has, and the
@@ -4215,9 +4683,11 @@ function Shell({
         when the channel list comes back it is read again (see `refrescarCanais`).
       */
       if (ligacaoFalhou) anotarLigacaoFalhada(ligacaoFalhou)
+      const vez = entradaRef.current
       void refreshChannels()
         .then(seedStored)
         .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+        .finally(() => setSemeadaNaEntrada(vez))
     },
     [refreshChannels, seedStored, pushToast, anotarLigacaoFalhada],
   )
@@ -4281,6 +4751,17 @@ function Shell({
   */
   const escondidaEm = useRef<number | null>(null)
   const congelada = useRef(false)
+  /** When the last network-change check was asked. See `verificarAMudanca`. */
+  const mudancaDeRedeEm = useRef(0)
+  /** Some channel is catching up now (`bridge.on.recuperacao`): a check then waits. */
+  const aRecuperarCanais = useRef(false)
+  useEffect(
+    () =>
+      bridge.on.recuperacao?.(({ canais }) => {
+        aRecuperarCanais.current = canais.length > 0
+      }),
+    [bridge],
+  )
   const verificarOuLigar = useCallback(() => {
     const desde = escondidaEm.current
     escondidaEm.current = null
@@ -4316,19 +4797,45 @@ function Shell({
     const aoFocar = (): void => {
       if (document.visibilityState === "visible") verificarOuLigar()
     }
+    /*
+      The network changed under a live socket: check it now, not after 60 s of
+      silence (A-133). The check counts any frame as proof, so a socket that
+      works stays. Not during a call join or a channel catch-up, at most once per
+      `INTERVALO_DA_MUDANCA_DE_REDE_MS`, and with the session's own deadline.
+    */
+    const rede = (navigator as { connection?: EventTarget & { type?: unknown; effectiveType?: unknown } }).connection
+    let tipoVisto = tipoDaRede(rede)
+    const verificarAMudanca = (): void => {
+      if (connectionRef.current !== "online") return
+      if (chamadasAEntrar.current > 0 || aRecuperarCanais.current) return
+      const agora = Date.now()
+      if (agora - mudancaDeRedeEm.current < INTERVALO_DA_MUDANCA_DE_REDE_MS) return
+      mudancaDeRedeEm.current = agora
+      void bridge.session?.verificarLigacao?.({ silencioMinimoMs: SILENCIO_DA_MUDANCA_DE_REDE_MS }).catch(() => false)
+    }
+    const aoMudarARede = (): void => {
+      const tipo = tipoDaRede(rede)
+      if (tipo === tipoVisto) return
+      tipoVisto = tipo
+      verificarAMudanca()
+    }
     window.addEventListener("online", aoVoltarARede)
+    window.addEventListener("offline", verificarAMudanca)
+    rede?.addEventListener?.("change", aoMudarARede)
     document.addEventListener("visibilitychange", aoVerSe)
     window.addEventListener("pageshow", aoVoltarDaCache)
     document.addEventListener("freeze", aoCongelar)
     window.addEventListener("focus", aoFocar)
     return () => {
       window.removeEventListener("online", aoVoltarARede)
+      window.removeEventListener("offline", verificarAMudanca)
+      rede?.removeEventListener?.("change", aoMudarARede)
       document.removeEventListener("visibilitychange", aoVerSe)
       window.removeEventListener("pageshow", aoVoltarDaCache)
       document.removeEventListener("freeze", aoCongelar)
       window.removeEventListener("focus", aoFocar)
     }
-  }, [stage, verificarOuLigar])
+  }, [stage, verificarOuLigar, bridge])
 
   /*
     The pulse: while the page is in view and connected, every
@@ -4618,6 +5125,9 @@ function Shell({
   const salasEmBruto = useRooms(bridge, active, messages, quemVe)
   // The same lists while nothing changed in them (1.3.15): each message rebuilt them, and the memoized sidebar rendered.
   const salasDoCanal = useMesmoValor(salasEmBruto.rooms)
+  useEffect(() => {
+    setVersaoDasSalas((v) => v + 1)
+  }, [salasDoCanal])
   const roomGroups = useMesmoValor(salasEmBruto.groups)
   const roomsFechadas = useMesmoValor(salasEmBruto.closed)
   const categoriasDeclaradas = useMesmoValor(salasEmBruto.categories)
@@ -5495,7 +6005,7 @@ function Shell({
     if (sala?.kind !== "voice") return
     setCallChannel(active)
     setCallRoom(room)
-    void bridge.call.join(active, { room }).catch((error: Error) => {
+    void juntarAChamada(active, { room }).catch((error: Error) => {
       setCallChannel(null)
       setCallRoom("")
       pushToast(traduzirErro(error), "error")
@@ -5904,16 +6414,34 @@ function Shell({
    * Since 2/11/2026 it sends the command rather than asking: the other person's
    * client obeys only if they have `move` (the session checks), and obeys without
    * asking anything. Remains a convention: an altered client stays where it is.
-   * See `voice.move` in the protocol.
+   * See `voice.move` in the protocol. The channel is the open one, except from a
+   * call card, where the call may be in another channel (1.3.30).
    */
-  const moverPessoa = (who: string, room: string, de?: string): void => {
-    if (!active) return
-    const pedido = bridge.channels.moveVoice?.(active, who, room, de)
+  const moverPessoa = (who: string, room: string, de?: string, canal: string | null = active): void => {
+    if (!canal) return
+    const pedido = bridge.channels.moveVoice?.(canal, who, room, de)
     if (!pedido) return
-    const sala = roomGroups.flatMap((grupo) => grupo.rooms).find((candidata) => candidata.room === room)
+    const sala = voiceRoomsOf(canal).find((candidata) => candidata.room === room)
     void pedido
-      .then(() => pushToast(strings.voiceMove.sent(nameFor(who), sala?.name ?? room)))
+      .then(() => esperarQueObedeca(canal, who, room, strings.voiceMove.sent(nameFor(who), sala?.name ?? room), strings.voiceMove.notMoved(nameFor(who))))
       .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+  }
+
+  /**
+   * After the server echo, wait for the person to obey (A-014). See
+   * `pedidosDeMover`. The wait outlasts the window in which a catching-up
+   * client still obeys (`MOVER_CONFIRMA_EM_MS`). After that, say it did not happen.
+   */
+  const esperarQueObedeca = (canal: string, who: string, room: string | null, feito: string, falhou: string): void => {
+    const chave = `${canal}\n${who}`
+    const antes = pedidosDeMover.current.get(chave)
+    if (antes) clearTimeout(antes.timer)
+    const timer = setTimeout(() => {
+      if (pedidosDeMover.current.get(chave)?.timer !== timer) return
+      pedidosDeMover.current.delete(chave)
+      pushToast(falhou)
+    }, MOVER_CONFIRMA_EM_MS)
+    pedidosDeMover.current.set(chave, { room, feito, timer })
   }
 
   /** "Leave the call": remove someone from the open channel's voice call. */
@@ -5922,7 +6450,7 @@ function Shell({
     const pedido = bridge.channels.disconnectVoice?.(canal, who, de)
     if (!pedido) return
     void pedido
-      .then(() => pushToast(strings.voiceMove.disconnected(nameFor(who))))
+      .then(() => esperarQueObedeca(canal, who, null, strings.voiceMove.disconnected(nameFor(who)), strings.voiceMove.notDisconnected(nameFor(who))))
       .catch((error: Error) => pushToast(traduzirErro(error), "error"))
   }
 
@@ -5930,6 +6458,21 @@ function Shell({
   const salasDeVozDoCanal = roomGroups.flatMap((grupo) =>
     grupo.rooms.filter((sala) => sala.kind === "voice").map((sala) => ({ ...sala, category: grupo.category })),
   )
+
+  /**
+   * The voice rooms of ANY channel, for "Move to" (1.3.30).
+   *
+   * The open channel reads the sidebar tree. Another channel (a call card while
+   * another channel is open) reads the vault, in position order: before this, that
+   * card offered no destination at all.
+   */
+  const voiceRoomsOf = (canal: string): { room: string; name: string; kind: "text" | "voice"; category: string }[] =>
+    canal === active
+      ? salasDeVozDoCanal
+      : (bridge.channels.rooms?.(canal) ?? [])
+          .filter((sala) => sala.kind === "voice")
+          .sort((a, b) => a.position - b.position)
+          .map((sala) => ({ room: sala.room, name: sala.name, kind: sala.kind, category: sala.category }))
 
   /**
    * "Move to" by room (1.2): only destinations where the mover has `move`, and
@@ -6067,20 +6610,7 @@ function Shell({
       entrarNaConversa(conversaAgora, marcaDaSala(lerLidasPorSala(), lerEstadoDaConta().lidas, activoNoEcra, activeRoom))
     }
   }
-  useEffect(() => {
-    // `activoNoEcra`: on the phone, a channel's list is not its conversation (see there).
-    if (!activoNoEcra || isDirect(activoNoEcra) || isFeed(activoNoEcra)) return
-    let at = Date.now()
-    for (const message of messages) {
-      if (message.channel !== activoNoEcra) continue
-      if (salaDeLeitura((message.payload as { room?: string }).room ?? "") !== activeRoom) continue
-      at = Math.max(at, stampOf(message.payload))
-    }
-    lerSala(activoNoEcra, activeRoom, at)
-    // And in the account, for other devices (phase 1i). Only goes up, like the channel's.
-    const chave = chaveDaLidaDaSala(activoNoEcra, activeRoom)
-    if (chave !== null) marcarLido(chave, at)
-  }, [activoNoEcra, activeRoom, messages, salaDeLeitura])
+  useLerSalaAberta(activoNoEcra, activeRoom, messages, salaDeLeitura)
   /**
    * What the sidebar shows next to each channel: the sum of its rooms.
    *
@@ -6950,12 +7480,16 @@ function Shell({
    */
   const emChamada = useCallback(
     (quem: string): boolean => {
-      if (callChannel !== null && (quem === address || participants.some((par) => par.address === quem))) return true
+      // In the AFK room our own call is not a call either.
+      if (callChannel !== null && !chamadaNaSalaAfk && (quem === address || participants.some((par) => par.address === quem))) return true
       const agora = Date.now()
-      for (const laDentro of vozPorSala.values()) if (presencasVivas(laDentro, agora).has(quem)) return true
+      for (const [chave, laDentro] of vozPorSala) {
+        if (ehChaveDaSalaAfk(chave, salaAfkDe)) continue
+        if (presencasVivas(laDentro, agora).has(quem)) return true
+      }
       return false
     },
-    [callChannel, address, participants, vozPorSala],
+    [callChannel, chamadaNaSalaAfk, address, participants, vozPorSala, salaAfkDe],
   )
 
   /** The tooltip must tell whichever truth is in force. */
@@ -7215,7 +7749,7 @@ function Shell({
     setActiveRooms((actual) => ({ ...actual, [canal]: sala }))
     setCallChannel(canal)
     setCallRoom(sala)
-    void bridge.call.join(canal, { room: sala }).catch((error: Error) => {
+    void juntarAChamada(canal, { room: sala }).catch((error: Error) => {
       setCallChannel(null)
       setCallRoom("")
       pushToast(traduzirErro(error), "error")
@@ -7589,17 +8123,18 @@ function Shell({
   const [membrosDasPropriedades, setMembrosDasPropriedades] = useState<string[]>([])
   useEffect(() => {
     if (!propriedades) {
-      setMembrosDasPropriedades([])
+      // Keep the same empty list (A-132): a new `[]` on every epoch changed its identity.
+      setMembrosDasPropriedades((anterior) => (anterior.length === 0 ? anterior : []))
       return
     }
     let vivo = true
     void bridge.channels
       .members(propriedades)
       .then((lista) => {
-        if (vivo) setMembrosDasPropriedades(lista)
+        if (vivo) setMembrosDasPropriedades((anterior) => mesmaLista(anterior, lista))
       })
       .catch(() => {
-        if (vivo) setMembrosDasPropriedades([])
+        if (vivo) setMembrosDasPropriedades((anterior) => (anterior.length === 0 ? anterior : []))
       })
     return () => {
       vivo = false
@@ -7614,10 +8149,11 @@ function Shell({
             address: quem,
             name: nameFor(quem),
             roles: bridge.channels.rolesFor?.(propriedades, quem) ?? [],
+            profile: directory.get(quem),
           }))
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `papeisVersao` is the trigger for re-reading
-    [propriedades, membrosDasPropriedades, nameFor, bridge, papeisVersao],
+    [propriedades, membrosDasPropriedades, nameFor, bridge, papeisVersao, directory],
   )
 
   /**
@@ -7890,18 +8426,51 @@ function Shell({
       if (callChannel === null) return null
       const canal = callChannel
       const de = callRoom ?? ""
-      const porSala = moverPorSala(canal, de, callChannel === active ? salasDeVozDoCanal : [])
+      // The call's channel, not the open one: with another channel open, this was [] and the card offered no room.
+      const porSala = moverPorSala(canal, de, isDirect(canal) ? [] : voiceRoomsOf(canal))
       return {
         pessoa: contextoDaPessoa(quem, callChannel),
         podeMover: !isDirect(callChannel) && porSala.podeMover,
         salaActual: de,
         salasDeVoz: porSala.salasDeVoz,
-        mover: (room: string) => moverPessoa(quem, room, de),
+        mover: (room: string) => moverPessoa(quem, room, de, canal),
         ...(bridge.channels.disconnectVoice && porSala.podeDesligar ? { desligar: () => desligarPessoa(quem, canal, de) } : {}),
       }
     },
-    [callChannel, callRoom, active, salasDeVozDoCanal, contextoDaPessoa, moverPorSala, moverPessoa, desligarPessoa],
+    [callChannel, callRoom, voiceRoomsOf, contextoDaPessoa, moverPorSala, moverPessoa, desligarPessoa],
   )
+
+  /**
+   * The person's menu context with "Move to" when this person is in a voice room
+   * of this channel (1.3.30).
+   *
+   * The member panel (right click and "⋯") and the profile page opened from a message
+   * author built the person menu with no `mover`: the founder saw "Move to" in the
+   * sidebar voice list and on call cards, and not there. The room comes from who is
+   * in voice (`voiceRoomOf`), not from where the click was, so the entry is the
+   * same in every menu. The permission is the same per-room read as the voice list
+   * (`moverPorSala`); a failed guarded read answers "cannot" and is logged as before.
+   */
+  const personContextWithMove = (who: string, canal: string | null): Parameters<typeof itensDaPessoa>[0] => {
+    const person = contextoDaPessoa(who, canal)
+    if (canal === null || isDirect(canal) || isFeed(canal) || who === address) return person
+    const room = voiceRoomOf(canal, who, vozPorSala, Date.now(), {
+      channel: callChannel,
+      room: callRoom,
+      peers: participants,
+    })
+    if (room === null) return person
+    const byRoom = moverPorSala(canal, room, voiceRoomsOf(canal))
+    const inVoice: PersonInVoice = {
+      pessoa: person,
+      podeMover: byRoom.podeMover,
+      salaActual: room,
+      salasDeVoz: byRoom.salasDeVoz,
+      mover: (to) => moverPessoa(who, to, room, canal),
+      ...(bridge.channels.disconnectVoice && byRoom.podeDesligar ? { desligar: () => desligarPessoa(who, canal, room) } : {}),
+    }
+    return withMove(inVoice)
+  }
 
   // The toast layer (ToastProvider, above this component) wraps every stage,
   // gate included: setup failures speak through the same channel as the rest.
@@ -7915,9 +8484,15 @@ function Shell({
    * `null` when there is no call; `""` in a direct conversation, which has no rooms and
    * where the call is the channel itself.
    */
-  const salaDaChamada = useMemo(
-    () => salaDaChamadaDe(active, active !== null && isDirect(active), ringing, vozPorSala, Date.now()),
-    [active, ringing, vozPorSala],
+  /**
+   * Who is in a call per channel, for the "X is in a call / Join" banner, its count
+   * and the channel's call marks: `ringing` without whoever only sits in the AFK
+   * room (25/11/2026). The AFK room is not a call. The voice list under each room
+   * reads `vozPorSala`, so they stay visible there.
+   */
+  const emChamadaPorCanal = useMemo(
+    () => semSalaAfk(ringing, vozPorSala, salaAfkDe, Date.now()),
+    [ringing, vozPorSala, salaAfkDe],
   )
 
   /**
@@ -8236,8 +8811,8 @@ function Shell({
     [categoriasDeclaradas],
   )
   const salaDaChamadaDaBarra = useCallback(
-    (channel: string) => salaUnicaDaChamadaDe(channel, vozPorSala, Date.now()),
-    [vozPorSala],
+    (channel: string) => salaUnicaDaChamadaDe(channel, vozPorSala, Date.now(), salaAfkDe(channel)),
+    [vozPorSala, salaAfkDe],
   )
   const presencaNaVozDaBarra = useCallback(
     (room: string): PresenteNaVoz[] => {
@@ -8413,11 +8988,40 @@ function Shell({
   })
 
   /*
-    After the gate enters, the opening stays over the layout until the session
-    is online and `POST_LOGIN_EXTRA_MS` have passed, capped at
-    `POST_LOGIN_CAP_MS`. A hook, so before the early return.
+    After the gate enters, the opening stays over the layout until the open
+    room is caught up or the connection of this entry ends, capped at
+    `POST_LOGIN_CAP_MS`, and not at all without a network. Hooks, so before the
+    early return.
   */
-  const aSegurarAbertura = usePostLoginHold(entrada, connection === "online")
+  const salaAbertaEmDia = useOpenRoomCaughtUp(bridge, entrada, active)
+  const aSegurarAbertura = usePostLoginHold(entrada, salaAbertaEmDia || ligacaoAcabouNaEntrada === entrada)
+
+  /*
+    The automatic crash signal (`lib/crashSignal.ts`): the phase of this page for
+    its unclean-exit mark, the counts the mark carries, and the signal the last
+    page left, sent once the vault is open and the session online.
+  */
+  useExitPhase(bridge, {
+    ready: stage === "ready",
+    seeded: semeadaNaEntrada === entrada,
+    online: connection === "online",
+    connectEnded: ligacaoAcabouNaEntrada === entrada,
+  })
+  const contagensDoSinal = useRef({ channels: 0, entries: 0 })
+  contagensDoSinal.current = { channels: channels.length, entries: messages.length }
+  useEffect(() => {
+    setCounterSource(() => contagensDoSinal.current)
+    // Optional: the web host counts the profiles its session sends; the desktop host does not.
+    setProfileStatsSource(() => bridge.session.profileSendStats?.())
+    setHostKind(bridge.bugs?.plataforma)
+    return () => {
+      setCounterSource(null)
+      setProfileStatsSource(null)
+    }
+  }, [bridge])
+  useEffect(() => {
+    if (stage === "ready" && connection === "online") void sendCrashSignal(bridge).catch(() => undefined)
+  }, [stage, connection, bridge])
 
   if (stage !== "ready" || aSegurarAbertura) {
     // "ready" here only while the opening holds after entering.
@@ -8523,7 +9127,12 @@ function Shell({
             }}
           />
         ) : (
-          <Unlock key={vezDoPortao} onDone={enter} onLigacaoFalhou={anotarLigacaoFalhada} />
+          <Unlock
+            key={vezDoPortao}
+            onDone={(addr) => enter(addr, undefined, true)}
+            onLigado={() => setLigacaoAcabouNaEntrada(entradaRef.current)}
+            onLigacaoFalhou={anotarLigacaoFalhada}
+          />
         )}
       </>
     )
@@ -8569,7 +9178,7 @@ function Shell({
             .catch((error: Error) => pushToast(traduzirErro(error), "error"))
         }}
         {...(address !== null &&
-        (bridge.channels.permissoes?.em(active, address, { sala: activeRoom }).includes("escrever") ?? true) &&
+        (bridge.channels.permissoes?.em(active, address, { sala: activeRoom })?.includes("escrever") ?? true) &&
         podeCriarVotacoes &&
         bridge.votacoes
           ? { onNova: () => setVotacaoNoCanal(active) }
@@ -8647,9 +9256,9 @@ function Shell({
    * disappeared, and from inside that reads as having left the voice room.
    * That was the bug report.
    *
-   * Four conditions because four are what the panel requires: the destination
-   * shows the conversation, the conversation is the one where the call is happening, the panel
-   * was not pulled out, and nothing is on top of it.
+   * The conditions are what the panel requires: the destination shows the
+   * conversation, the conversation is the one where the call is happening, and
+   * nothing is on top of it.
    */
   /**
    * How the call appears in the open conversation.
@@ -8668,7 +9277,7 @@ function Shell({
           ? "sala"
           : null
   const painelDaChamadaNoEcra =
-    conversaNoEcra && vistaDaChamada !== null && !callPopup && ecraDosTickets === null && ecraDasVotacoes === null && !escolhaNoEcra
+    conversaNoEcra && vistaDaChamada !== null && ecraDosTickets === null && ecraDasVotacoes === null && !escolhaNoEcra
 
   /**
    * Save the written state, with real rollback.
@@ -8709,7 +9318,7 @@ function Shell({
       semTransmitir={callChannel !== null && bridge.channels.mayTransmit?.(callChannel, callRoom) === false}
       setCallChannel={setCallChannel}
       setCallRoom={setCallRoom}
-      ringing={ringing}
+      ringing={emChamadaPorCanal}
       participants={participants}
       localStream={localStream}
       screenStream={screenStream}
@@ -8717,12 +9326,10 @@ function Shell({
       address={address}
       messages={visible}
       pins={fixadasDaSala}
-      callPopup={callPopup}
-      onCallPopup={() => setCallPopup(true)}
       vistaDaChamada={vistaDaChamada}
       tituloDaChamada={callChannel === null ? undefined : (salaDaDoca ?? labelFor(callChannel))}
       soPalco={soPalco}
-      onSoPalco={() => setSoPalco((aberto) => !aberto)}
+      onSoPalco={setSoPalco}
       /* The same two states that the sidebar card draws.
          One source only: the panel shows, never decides. */
       micMuted={micMuted}
@@ -8762,6 +9369,7 @@ function Shell({
         if (active && !isDirect(active)) setConvidar({ channel: active, ...(modo ? { modo } : {}) })
       }}
       hasStoredHistory={active !== null && seededChannels.has(active)}
+      aLerOCofre={active !== null && channels.includes(active) && !semeadosNoEcra.has(active)}
       canLoadOlder={active !== null && olderAvailable.get(active) === true}
       inicioDoAparelho={active !== null && inicioDoAparelho.has(active)}
       onLoadOlder={() =>
@@ -8790,7 +9398,6 @@ function Shell({
       salaAfkAberta={salaAberta?.afk !== undefined}
       chamadaNaSalaAfk={chamadaNaSalaAfk}
       avisoAfk={avisoAfkDoPainel}
-      salaDaChamada={salaDaChamada}
       roleFor={roleFor}
       apelidoDe={apelidoDe}
       menuDaPessoaNaChamada={menuDaPessoaNaChamada}
@@ -8988,7 +9595,7 @@ function Shell({
     return {
       quantas,
       porLer: (porLerNosCanais.get(canalDaLista) ?? 0) > 0,
-      chamada: callChannel === canalDaLista || (ringing.get(canalDaLista)?.size ?? 0) > 0,
+      chamada: callChannel === canalDaLista || (emChamadaPorCanal.get(canalDaLista)?.size ?? 0) > 0,
     }
   }
   /** A pushed screen: the edge that swipes back, and the motion it enters with. */
@@ -9004,11 +9611,16 @@ function Shell({
     social: strings.telemovel.mural,
     config: strings.telemovel.definicoes,
   }
-  /** A screen of "Tu" on the phone: pushed over its list, with the bar back. On a computer, as it is. */
+  /**
+   * A screen of "Tu" on the phone: pushed over its list, with the bar back. On a computer, as it is.
+   * Settings draws its own header with the one back arrow (`onVoltar`), so it gets no second bar.
+   */
   const noTu = (ecra: React.JSX.Element): React.JSX.Element =>
-    telemovel && (view === "perfil" || view === "social" || view === "config")
-      ? empurrado(ecra, <BarraDoTelemovel titulo={nomesDoTu[view]} onVoltar={voltarNoTelemovel} />)
-      : ecra
+    telemovel && view === "config"
+      ? empurrado(ecra)
+      : telemovel && (view === "perfil" || view === "social")
+        ? empurrado(ecra, <BarraDoTelemovel titulo={nomesDoTu[view]} onVoltar={voltarNoTelemovel} />)
+        : ecra
 
   /** The bar of tabs: on a list, never over a conversation or a person's page. */
   const mostrarSeparadores = telemovel && !naConversa && !pessoa
@@ -9031,7 +9643,7 @@ function Shell({
    * and stays there even with the call panel on screen, just without sound. On phone, in Friends (which has no sidebar) and
    * with "Open in a window", it is the compact bar that floats.
    */
-  const docaLateral = ecraLargo && view !== "pessoas" && !callPopup && !soPalco
+  const docaLateral = ecraLargo && view !== "pessoas" && !soPalco
   const docaFlutuante = !docaLateral && !painelDaChamadaNoEcra
   const docaDaChamada = (variante: "flutuante" | "lateral"): React.JSX.Element | null =>
     callChannel === null ? null : (
@@ -9059,7 +9671,6 @@ function Shell({
         /* There is no microphone in the AFK room: the button leaves the dock. */
         {...(chamadaNaSalaAfk ? {} : { onToggleMic: alternarMicrofone })}
         onBack={() => {
-          setCallPopup(false)
           // Go back to where that conversation lives: a two-person call is in
           // Friends, and sending it to "Conversations" opened a call panel without
           // the conversation it belonged to. In a channel, it goes back to the ROOM
@@ -9077,7 +9688,7 @@ function Shell({
     // shows only this.
     <LigacaoContext.Provider value={ligacaoDaFaixa}>
     <FaixaDoFicheiroContext.Provider value={faixaDoFicheiro}>
-    <ErrorBoundary bridge={bridge} connection={connection}>
+    <ErrorBoundary bridge={bridge} connection={connection} boundary="inner">
       {/* Without the channel bar the grid has two columns instead of three: auto
           placement fills them in order, and the destination would end up in the
           236px column with the `1fr` one empty next to it. See `.app.sem-barra`. */}
@@ -9168,6 +9779,17 @@ function Shell({
             <AvisosDoCarril {...avisosDosAmigos} />
           </button>
           <div className="rail-spacer" />
+          {podeComunicarErro && (
+            <button
+              className="rail-btn rail-comunicar-erro"
+              data-tip={strings.comunicarErro.botao}
+              data-tip-side="right"
+              aria-label={strings.comunicarErro.botao}
+              onClick={() => setComunicarErroAberto(true)}
+            >
+              <BugIcon />
+            </button>
+          )}
           <button
             className={view === "config" ? "rail-btn active" : "rail-btn"}
             data-tip={strings.rail.settings}
@@ -9254,7 +9876,7 @@ function Shell({
           presenceHint={presenceHint}
           active={active}
           callChannel={callChannel}
-          ringing={ringing}
+          ringing={emChamadaPorCanal}
           nameFor={nameFor}
           /* The reader does not have to open the channel to see where the
              conversation is. `Date.now()` read in the call, not stored: a stale
@@ -9336,6 +9958,7 @@ function Shell({
             seccao={seccaoConfig}
             /* On the phone the screen itself shows the list of sections (1.3.6). */
             onSeccao={setSeccaoConfig}
+            {...(telemovel ? { onVoltar: voltarNoTelemovel } : {})}
             /* The microphone tests use the call banner, without opening it again. */
             microfoneDaChamada={callChannel !== null ? localStream : null}
             address={address}
@@ -9527,7 +10150,7 @@ function Shell({
               the page stays: close the sheet, go back to it.
             */
             const quem = pessoa.address
-            const base = contextoDaPessoa(quem, pessoa.channel)
+            const base = personContextWithMove(quem, pessoa.channel)
             const fecharE =
               (gesto: () => void): (() => void) =>
               () => {
@@ -9629,7 +10252,6 @@ function Shell({
           })()}
 
         {/* The phone notice: a grid row over a list, only where the tabs are. */}
-        {mostrarSeparadores && <MobileNotice />}
         {/* The phone: the four tabs at the bottom, only on a list (option B). */}
         {mostrarSeparadores && (
           <Separadores actual={separador} avisos={avisosDosSeparadores} onEscolher={escolherSeparador} />
@@ -9696,7 +10318,7 @@ function Shell({
           <ContextMenu
             at={userMenu.at}
             onClose={() => setUserMenu(null)}
-            items={itensDaPessoa(contextoDaPessoa(userMenu.address, userMenu.channel))}
+            items={itensDaPessoa(personContextWithMove(userMenu.address, userMenu.channel))}
           />
         )}
 
@@ -9875,6 +10497,7 @@ function Shell({
           />
         )}
 
+        {comunicarErroAberto && <ComunicarErro bridge={bridge} connection={connection} onClose={() => setComunicarErroAberto(false)} />}
         {editingProfile && (
           <ProfileEditor
             initial={profile}
@@ -10098,6 +10721,7 @@ function Shell({
             alvo={{ canal: aDenunciar.canal ?? "", pessoa: aDenunciar.who }}
             nomeDoAlvo={nameFor(aDenunciar.who)}
             nomeDe={nameFor}
+            perfilDe={(quem) => directory.get(quem)}
             {...(aDenunciar.canal !== null ? { nomeDoCanal: labelFor(aDenunciar.canal) } : {})}
             onClose={() => setADenunciar(null)}
           />
@@ -10368,12 +10992,19 @@ function Shell({
             initial={spaceMeta.get(propriedades) ?? null}
             mayEdit={bridge.channels.mayEdit?.(propriedades) ?? true}
             founder={bridge.channels.founder?.(propriedades) ?? null}
-            onClaim={async () => {
-              await bridge.channels.claimFounder(propriedades)
-              refreshSpaceMeta()
-              fecharPropriedades()
-              pushToast(strings.roomProperties.claimed)
-            }}
+            // Never in the common room (A-018): a newcomer there often has no founder
+            // record yet, and that is not a channel with no owner. Elsewhere the
+            // session asks the server who claimed the channel first.
+            onClaim={
+              oficialFor(propriedades)
+                ? undefined
+                : async () => {
+                    await bridge.channels.claimFounder(propriedades)
+                    refreshSpaceMeta()
+                    fecharPropriedades()
+                    pushToast(strings.roomProperties.claimed)
+                  }
+            }
             omissao={labelFor(propriedades)}
             official={oficialFor(propriedades)}
             roles={papeisDe(propriedades)}

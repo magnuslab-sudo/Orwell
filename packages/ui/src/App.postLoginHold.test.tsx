@@ -3,23 +3,31 @@ import { act, cleanup, render, screen } from "@testing-library/react"
 import type { EnclaveBridge } from "./bridge.js"
 import { App } from "./App.js"
 import { strings } from "./strings.js"
-import { POST_LOGIN_CAP_MS, POST_LOGIN_EXTRA_MS, postLoginHold } from "./hooks/usePostLoginHold.js"
+import { POST_LOGIN_CAP_MS, postLoginHold } from "./hooks/usePostLoginHold.js"
 import { moradaDeTeste } from "../testes/moradas.js"
 
 /**
- * The opening stays after entering until the session is online AND
- * `POST_LOGIN_EXTRA_MS` have passed, whichever comes last, and never longer
- * than `POST_LOGIN_CAP_MS`. The remembered session (the silent unlock) is the
- * entry measured here: it is the one that used to show the layout still
- * connecting.
+ * The opening stays after entering while the catch-up runs, so the open room
+ * opens complete (founder decision, 23/11/2026). It is a cap, never a fixed
+ * delay: it leaves as soon as the open room is caught up (or the whole
+ * `connect()` resolves), at `POST_LOGIN_CAP_MS` at the latest, and it does not
+ * hold at all without a network. The remembered session (the silent unlock) is
+ * the entry measured here: it is the one that enters before the connection.
  */
 
 const EU = "@eu:casa.pt"
 const LAGAR = "!lagar:casa.pt"
+const ADEGA = "!adega:casa.pt"
 
 type Estado = "offline" | "connecting" | "online" | "reconnecting"
 
-function ponte(ligacao: { emitir: ((estado: Estado) => void) | null }, list: ReturnType<typeof vi.fn>): EnclaveBridge {
+interface Controlo {
+  emitir: ((estado: Estado) => void) | null
+  ouvintes: Set<(evento: { canais: string[] }) => void>
+  ligar: { resolver: () => void; rejeitar: (erro: Error) => void } | null
+}
+
+function ponte(ligacao: Controlo, list: ReturnType<typeof vi.fn>): EnclaveBridge {
   return {
     vault: {
       status: async () => ({ exists: true, supportsOsProtection: true }),
@@ -33,8 +41,11 @@ function ponte(ligacao: { emitir: ((estado: Estado) => void) | null }, list: Ret
       create: async () => ({ address: EU, accountId: "eu" }),
     },
     session: {
-      // Never settles, like a socket still in its handshake: the state comes by event.
-      connect: () => new Promise(() => {}),
+      // Settles when the test says, like a catch-up still running: the state comes by event.
+      connect: () =>
+        new Promise<void>((resolver, rejeitar) => {
+          ligacao.ligar = { resolver, rejeitar }
+        }),
       capabilities: async () => ["mls"],
       setVisible: async () => ({ ok: true }),
     },
@@ -87,6 +98,13 @@ function ponte(ligacao: { emitir: ((estado: Estado) => void) | null }, list: Ret
         }
       },
       channels: () => () => {},
+      // Several listen (the opening, the crash signal's phase, the chat screen), like the core's emitter.
+      recuperacao: (handler: (evento: { canais: string[] }) => void) => {
+        ligacao.ouvintes.add(handler)
+        return () => {
+          ligacao.ouvintes.delete(handler)
+        }
+      },
       presence: () => () => {},
       typing: () => () => {},
       buzz: () => () => {},
@@ -112,24 +130,51 @@ async function avancar(ms: number): Promise<void> {
 }
 
 /** Render and run until the gate has entered (`enter` reads the channel list). Time spent here: none. */
-async function entrar(): Promise<{ emitir: (estado: Estado) => void }> {
-  const ligacao: { emitir: ((estado: Estado) => void) | null } = { emitir: null }
-  const list = vi.fn(async () => [LAGAR])
+async function entrar(): Promise<{
+  emitir: (estado: Estado) => void
+  recuperar: (canais: string[]) => void
+  ligado: () => Promise<void>
+  falhou: () => Promise<void>
+}> {
+  const ligacao: Controlo = { emitir: null, ouvintes: new Set(), ligar: null }
+  const list = vi.fn(async () => [LAGAR, ADEGA])
   render(<App bridge={ponte(ligacao, list)} />)
   for (let i = 0; i < 50 && list.mock.calls.length === 0; i++) await avancar(0)
   expect(list).toHaveBeenCalled()
+  // The open room is the first channel of the list.
+  await avancar(0)
   return {
     emitir: (estado) =>
       act(() => {
         ligacao.emitir?.(estado)
       }),
+    recuperar: (canais) =>
+      act(() => {
+        for (const ouvinte of ligacao.ouvintes) ouvinte({ canais })
+      }),
+    ligado: async () => {
+      ligacao.ligar?.resolver()
+      await avancar(0)
+    },
+    falhou: async () => {
+      ligacao.ligar?.rejeitar(new Error("could not reach the homeserver"))
+      await avancar(0)
+    },
+  }
+}
+
+function semRede(): () => void {
+  const antes = Object.getOwnPropertyDescriptor(navigator, "onLine")
+  Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false })
+  return () => {
+    if (antes) Object.defineProperty(navigator, "onLine", antes)
+    else delete (navigator as { onLine?: boolean }).onLine
   }
 }
 
 describe("the opening after entering", () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    postLoginHold.extraMs = POST_LOGIN_EXTRA_MS
     postLoginHold.capMs = POST_LOGIN_CAP_MS
   })
   afterEach(() => {
@@ -139,52 +184,85 @@ describe("the opening after entering", () => {
     postLoginHold.capMs = 0
   })
 
-  it("the numbers: 2 s extra, a 10 s ceiling", () => {
-    expect(POST_LOGIN_EXTRA_MS).toBe(2000)
-    expect(POST_LOGIN_CAP_MS).toBe(10_000)
+  it("the number: a 5 s ceiling, and no fixed wait", () => {
+    expect(POST_LOGIN_CAP_MS).toBe(5_000)
   })
 
-  it("stays at least 2 s more, even when the connection is already there", async () => {
-    const { emitir } = await entrar()
+  it("leaves when the catch-up ends at 300 ms, not later", async () => {
+    const { emitir, ligado } = await entrar()
     emitir("connecting")
-    emitir("online")
     expect(aberturaNoEcra()).toBe(true)
-    await avancar(POST_LOGIN_EXTRA_MS - 1)
+    await avancar(150)
+    emitir("online")
+    await avancar(149)
     expect(aberturaNoEcra()).toBe(true)
     expect(layoutAberto()).toBe(false)
     await avancar(1)
+    await ligado()
     expect(layoutAberto()).toBe(true)
     expect(aberturaNoEcra()).toBe(false)
   })
 
-  it("does not leave before the connection: the connection is last, it decides", async () => {
-    const { emitir } = await entrar()
+  it("leaves when the open room is caught up, while other channels still catch up", async () => {
+    const { emitir, recuperar } = await entrar()
     emitir("connecting")
-    await avancar(POST_LOGIN_EXTRA_MS + 3000)
-    expect(aberturaNoEcra()).toBe(true)
-    expect(layoutAberto()).toBe(false)
     emitir("online")
+    recuperar([ADEGA, LAGAR])
+    await avancar(300)
+    expect(aberturaNoEcra()).toBe(true)
+    recuperar([ADEGA])
     await avancar(0)
     expect(layoutAberto()).toBe(true)
   })
 
-  it("leaves at the ceiling when the connection never comes, with the connecting banner", async () => {
-    const { emitir } = await entrar()
+  it("a channel that is not the open room ending first does not release it", async () => {
+    const { emitir, recuperar } = await entrar()
+    emitir("online")
+    recuperar([ADEGA, LAGAR])
+    recuperar([LAGAR])
+    await avancar(100)
+    expect(aberturaNoEcra()).toBe(true)
+    expect(layoutAberto()).toBe(false)
+  })
+
+  it("leaves at the 5 s ceiling when the catch-up never ends", async () => {
+    const { emitir, recuperar } = await entrar()
     emitir("connecting")
+    emitir("online")
+    recuperar([LAGAR])
     await avancar(POST_LOGIN_CAP_MS - 1)
     expect(aberturaNoEcra()).toBe(true)
     expect(layoutAberto()).toBe(false)
     await avancar(1)
     expect(layoutAberto()).toBe(true)
-    expect(screen.getByRole("button", { name: strings.connection.aLigar })).toBeTruthy()
   })
 
-  it("once open, a drop does not bring the opening back", async () => {
-    const { emitir } = await entrar()
+  it("does not hold without a network", async () => {
+    const repor = semRede()
+    try {
+      await entrar()
+      expect(layoutAberto()).toBe(true)
+      expect(aberturaNoEcra()).toBe(false)
+    } finally {
+      repor()
+    }
+  })
+
+  it("does not hold once the connection failed", async () => {
+    const { emitir, falhou } = await entrar()
+    emitir("connecting")
+    await falhou()
+    expect(layoutAberto()).toBe(true)
+  })
+
+  it("once open, a drop and a new catch-up do not bring the opening back", async () => {
+    const { emitir, ligado, recuperar } = await entrar()
     emitir("online")
-    await avancar(POST_LOGIN_EXTRA_MS)
+    await ligado()
     expect(layoutAberto()).toBe(true)
     emitir("reconnecting")
+    emitir("online")
+    recuperar([LAGAR])
     await avancar(POST_LOGIN_CAP_MS)
     expect(layoutAberto()).toBe(true)
     expect(aberturaNoEcra()).toBe(false)

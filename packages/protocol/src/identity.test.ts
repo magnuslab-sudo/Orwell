@@ -403,3 +403,16 @@ describe("revogação de aparelho", () => {
     expect(verifyDeviceRevocation(ana.publica, aparelho, ana.endereco, new Uint8Array(3))).toBe(false)
   })
 })
+
+describe("the login challenge (S-2, audit of 22/11/2026)", () => {
+  it("signs only a 32-byte challenge, so a server cannot make it sign a device certificate", async () => {
+    const { generateIdentity, parseServerName, signLoginChallenge, deviceCertMessage } = await import("./index.js")
+    const me = generateIdentity(parseServerName("localhost:8448"))
+    const other = generateIdentity(parseServerName("localhost:8448"))
+    expect(signLoginChallenge(me, new Uint8Array(32)).length).toBe(64)
+    const forged = deviceCertMessage(other.deviceSigningPublicKey, me.address)
+    expect(forged.length).not.toBe(32)
+    expect(() => signLoginChallenge(me, forged)).toThrow("the server refused the login")
+    expect(() => signLoginChallenge(me, new Uint8Array(31))).toThrow("the server refused the login")
+  })
+})

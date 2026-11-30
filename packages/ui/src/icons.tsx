@@ -306,16 +306,6 @@ export function SairDoEcraInteiroIcon(props: IconProps): React.JSX.Element {
   )
 }
 
-export function PopOutIcon(props: IconProps): React.JSX.Element {
-  return (
-    <Svg {...props}>
-      <path d="M19.5 13v5a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
-      <path d="M14.5 4.5H20V10" />
-      <path d="M20 4.5 11.5 13" />
-    </Svg>
-  )
-}
-
 /**
  * The Orwell mark: a redacted O.
  *
@@ -385,6 +375,18 @@ export function GearIcon(props: IconProps): React.JSX.Element {
     <Svg {...props}>
       <path d="M9.59 3.02L14.41 3.02L14.80 5.48L16.25 6.31L18.58 5.42L20.98 9.59L19.05 11.17L19.05 12.83L20.98 14.41L18.58 18.58L16.25 17.69L14.80 18.52L14.41 20.98L9.59 20.98L9.20 18.52L7.75 17.69L5.42 18.58L3.02 14.41L4.95 12.83L4.95 11.17L3.02 9.59L5.42 5.42L7.75 6.31L9.20 5.48Z" />
       <circle cx="12" cy="12" r="2.9" />
+    </Svg>
+  )
+}
+
+/** "Report a bug": a small beetle, drawn in the same stroke as the other rail icons. */
+export function BugIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <rect x="7.5" y="8" width="9" height="12" rx="4.5" />
+      <path d="M9.5 8.2V7a2.5 2.5 0 0 1 5 0v1.2" />
+      <path d="M12 12v8" />
+      <path d="M7.5 12H4.5M19.5 12h-3M7.6 16.5l-2.6 1.6M16.4 16.5l2.6 1.6M8.2 9.6L5.5 7.8M15.8 9.6l2.7-1.8" />
     </Svg>
   )
 }

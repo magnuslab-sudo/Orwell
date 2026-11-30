@@ -133,6 +133,34 @@ describe("a ficha de posse (fencing)", () => {
     expect(gravado()).toBe(1)
   })
 
+  /*
+    Review of A-049 (1.3.39): two writers never both write the vault undetected.
+    A second tab that claims the record stops the first at its next write; a
+    writer that never claims one (code from before 20/10/2026) is seen at the
+    owner's next write. Reading only the record on a write (6ab75a50) made the
+    second case pass silently, so that commit is not in 1.3.39.
+  */
+  it("two writers never both write undetected: a new owner stops the old one, a writer without a record stops the owner", async () => {
+    const motivos: Record<string, MotivoDaPerda[]> = { a: [], b: [] }
+    const a = new BrowserVaultBackend({ aoPerderPosse: (motivo) => motivos.a?.push(motivo) })
+    const b = new BrowserVaultBackend({ aoPerderPosse: (motivo) => motivos.b?.push(motivo) })
+    const semFicha = new BrowserVaultBackend()
+
+    await a.assumirPosse("a")
+    await a.write(bytes(1))
+    await b.assumirPosse("b")
+    await expect(a.write(bytes(2))).rejects.toThrow(RECUSA_DE_ESCRITA)
+    expect(motivos.a).toEqual(["outro-dono"])
+    await b.write(bytes(3))
+    expect(gravado()).toBe(3)
+
+    await semFicha.write(bytes(50))
+    await expect(b.write(bytes(4))).rejects.toThrow(RECUSA_DE_ESCRITA)
+    expect(motivos.b).toEqual(["outro-escritor"])
+    // Nobody wrote over the other's state without knowing it.
+    expect(gravado()).toBe(50)
+  })
+
   it("sem ficha assumida (browser sem protecção) escreve como antes", async () => {
     const backend = new BrowserVaultBackend()
     await backend.write(bytes(3))
@@ -207,6 +235,34 @@ describe("um escritor sem ficha (separador com o código de antes)", () => {
     const inicio = performance.now()
     for (let i = 0; i < 100; i++) resumoDoCofre(um.buffer)
     expect(performance.now() - inicio).toBeLessThan(200)
+  })
+
+  /*
+    A read of the vault costs a full copy in a browser (structured clone). The
+    fake copies it too, and counts it: a test can see the reads of each write.
+  */
+  it("the fake copies each vault read and counts its bytes", async () => {
+    const dono = new BrowserVaultBackend()
+    await dono.assumirPosse("dono")
+    await dono.write(new Uint8Array(11_000_000))
+    const antes = { gets: idb.getsDoCofre, bytes: idb.bytesLidos }
+    await dono.write(new Uint8Array(11_000_000))
+    // Today each owner write reads the whole old vault to check the record.
+    expect(idb.getsDoCofre - antes.gets).toBe(1)
+    expect(idb.bytesLidos - antes.bytes).toBeGreaterThanOrEqual(11_000_000)
+  })
+
+  /*
+    The cost the fake now shows. It stays expected to fail until the owner
+    record no longer needs the old vault (A-049). When that lands, this test
+    passes, `it.fails` reports it, and it becomes a plain `it`.
+  */
+  it.fails("N writes of an 11 MB vault do not read the vault back", async () => {
+    const dono = new BrowserVaultBackend()
+    await dono.assumirPosse("dono")
+    const antes = idb.getsDoCofre
+    for (let i = 0; i < 3; i++) await dono.write(new Uint8Array(11_000_000))
+    expect(idb.getsDoCofre - antes).toBe(0)
   })
 
   it("uma ficha da versão anterior (resumo inteiro) continua a valer, e a escrita seguinte passa ao formato novo", async () => {

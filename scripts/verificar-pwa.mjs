@@ -243,14 +243,14 @@ try {
   }
   const antesDosPushes = pedidosAoIndex
   const pt = await avisosDepoisDe("pt")
-  check("push \"pt\": um aviso, «Nova mensagem no Orwell»", pt.length === 1 && pt[0].titulo === "Orwell" && pt[0].corpo === "Nova mensagem no Orwell", JSON.stringify(pt))
+  check("push \"pt\": um aviso, «Nova mensagem ou chamada privada»", pt.length === 1 && pt[0].titulo === "Orwell" && pt[0].corpo === "Nova mensagem ou chamada privada", JSON.stringify(pt))
   check("o aviso do push leva a etiqueta e nenhum data", pt[0]?.etiqueta === "orwell-push" && (pt[0]?.data ?? null) === null)
   const outraVez = await avisosDepoisDe("pt", { fecharAntes: false })
   check("push \"pt\" outra vez: continua um (a etiqueta junta)", outraVez.length === 1, JSON.stringify(outraVez))
   const en = await avisosDepoisDe("en")
-  check("push \"en\": «New message in Orwell»", en.length === 1 && en[0].corpo === "New message in Orwell", JSON.stringify(en))
+  check("push \"en\": «New private message or call»", en.length === 1 && en[0].corpo === "New private message or call", JSON.stringify(en))
   const vazio = await avisosDepoisDe("")
-  check("push vazio: em inglês", vazio.length === 1 && vazio[0].corpo === "New message in Orwell", JSON.stringify(vazio))
+  check("push vazio: em inglês", vazio.length === 1 && vazio[0].corpo === "New private message or call", JSON.stringify(vazio))
   await pagina.reload({ waitUntil: "load" })
   check("depois dos pushes, o index.html continua a vir da rede", pedidosAoIndex - antesDosPushes === 1, `${pedidosAoIndex - antesDosPushes} pedido(s)`)
   check("depois dos pushes, nenhuma resposta veio do Service Worker", doServiceWorker.length === 0)

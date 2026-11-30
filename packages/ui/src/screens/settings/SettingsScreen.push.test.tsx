@@ -8,6 +8,7 @@ import { ToastProvider } from "../../components/Toast.js"
 import { readPrefs, writePrefs } from "../../hooks/usePrefs.js"
 import { definicoesDoPush, usePushFechada } from "../../hooks/usePushFechada.js"
 import { registerSystemNoticeHost } from "../../lib/notifications.js"
+import { lembrarFichasDosCanais } from "../../lib/tipoDoCanal.js"
 import { strings } from "../../strings.js"
 import { SettingsScreen } from "./SettingsScreen.js"
 
@@ -48,7 +49,21 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  lembrarFichasDosCanais({})
 })
+
+/** Two direct conversations, a community channel and a wall, as the vault cards say. */
+const DIRECTA_A = "!da:casa.pt"
+const DIRECTA_B = "!db:casa.pt"
+const COMUNIDADE = "!comunidade:casa.pt"
+const MURAL = "!mural:casa.pt"
+function fichas(...directas: string[]): void {
+  lembrarFichasDosCanais({
+    ...Object.fromEntries(directas.map((canal) => [canal, { tipo: "directa" as const, par: "@x:casa.pt" }])),
+    [COMUNIDADE]: { tipo: "sala" },
+    [MURAL]: { tipo: "mural", dono: "@x:casa.pt" },
+  })
+}
 
 function montar(push: ReturnType<typeof ponteDoPush> | undefined): void {
   const bridge = { applyMediaPrefs: vi.fn(), ...(push ? { push } : {}) } as unknown as EnclaveBridge
@@ -79,7 +94,7 @@ describe("o interruptor", () => {
     await waitFor(() => expect(interruptor()).not.toBeNull())
     expect(interruptor()?.getAttribute("aria-checked")).toBe("false")
     expect(screen.getByText(strings.settings.pushFechadaNota)).toBeTruthy()
-    expect(screen.getByText(strings.settings.pushSalaNota)).toBeTruthy()
+    expect(screen.getByText(strings.settings.pushPrivadasNota)).toBeTruthy()
   })
 
   it.each<Estado>(["sem-servidor", "sem-browser"])("com %s não aparece", async (estado) => {
@@ -144,6 +159,17 @@ describe("ligar e desligar", () => {
     expect(push.ligar.mock.calls[0]?.[0].calarAte).toBeGreaterThan(Date.now())
   })
 
+  it("turning it on subscribes with the direct conversations only, never a community channel", async () => {
+    const user = userEvent.setup()
+    fichas(DIRECTA_B, DIRECTA_A)
+    const push = ponteDoPush()
+    montar(push)
+    await waitFor(() => expect(interruptor()).not.toBeNull())
+    await user.click(interruptor() as HTMLElement)
+    await waitFor(() => expect(push.ligar).toHaveBeenCalledTimes(1))
+    expect(push.ligar.mock.calls[0]?.[0].privados).toEqual([DIRECTA_A, DIRECTA_B])
+  })
+
   it("o browser recusa a subscrição: 791 no ecrã, e fica desligado", async () => {
     // The toggle only shows with the permission granted ("System notifications"
     // asked for it); what the browser can still refuse is the subscription.
@@ -184,20 +210,56 @@ describe("ligar e desligar", () => {
 describe("definicoesDoPush", () => {
   it("Ocupado cala para sempre; uma pausa a correr cala até ao fim; uma passada não cala", () => {
     const agora = 1_000_000
-    expect(definicoesDoPush({ silenciados: [], pausaAte: 0, activity: "ocupado" }, "pt", agora).calarAte).toBe(CALAR_PARA_SEMPRE)
-    expect(definicoesDoPush({ silenciados: [], pausaAte: agora + 5, activity: "online" }, "en", agora)).toEqual({
+    expect(definicoesDoPush({ silenciados: [], pausaAte: 0, activity: "ocupado" }, "pt", [], agora).calarAte).toBe(CALAR_PARA_SEMPRE)
+    expect(definicoesDoPush({ silenciados: [], pausaAte: agora + 5, activity: "online" }, "en", [], agora)).toEqual({
       lingua: "en",
+      privados: [],
       silenciados: [],
       calarAte: agora + 5,
     })
-    expect(definicoesDoPush({ silenciados: [], pausaAte: agora - 5, activity: "online" }, "pt", agora).calarAte).toBe(0)
+    expect(definicoesDoPush({ silenciados: [], pausaAte: agora - 5, activity: "online" }, "pt", [], agora).calarAte).toBe(0)
+  })
+
+  it("privados keeps only the direct conversations, sorted and once each", () => {
+    fichas(DIRECTA_A, DIRECTA_B)
+    const prefs = { silenciados: [], pausaAte: 0, activity: "online" as const }
+    const canais = [COMUNIDADE, DIRECTA_B, MURAL, DIRECTA_A, DIRECTA_B, "!sem-ficha:casa.pt"]
+    expect(definicoesDoPush(prefs, "pt", canais).privados).toEqual([DIRECTA_A, DIRECTA_B])
   })
 })
 
 describe("usePushFechada", () => {
   function correr(push: ReturnType<typeof ponteDoPush>, connection: ConnectionState = "online", avisar = vi.fn()) {
-    return renderHook(({ c }) => usePushFechada({ push }, c, avisar), { initialProps: { c: connection } })
+    return renderHook(({ c }) => usePushFechada({ push }, c, avisar, []), { initialProps: { c: connection } })
   }
+
+  it("on, the subscription lists only the direct conversations, and is sent again when one is added or removed", async () => {
+    writePrefs({ ...readPrefs(), pushFechada: true })
+    fichas(DIRECTA_A)
+    const push = ponteDoPush()
+    const avisar = vi.fn()
+    const { rerender } = renderHook(({ canais }) => usePushFechada({ push }, "online", avisar, canais), {
+      initialProps: { canais: [COMUNIDADE, DIRECTA_A, MURAL] as readonly string[] },
+    })
+    await waitFor(() => expect(push.renovar).toHaveBeenCalledTimes(1))
+    expect(push.renovar.mock.calls[0]?.[0].privados).toEqual([DIRECTA_A])
+
+    // A new direct conversation arrives: its card first, then the list, as in the app.
+    fichas(DIRECTA_A, DIRECTA_B)
+    rerender({ canais: [COMUNIDADE, DIRECTA_A, MURAL, DIRECTA_B] })
+    await waitFor(() => expect(push.renovar).toHaveBeenCalledTimes(2))
+    expect(push.renovar.mock.calls[1]?.[0].privados).toEqual([DIRECTA_A, DIRECTA_B])
+
+    // A new community channel changes nothing: no new subscription.
+    rerender({ canais: [COMUNIDADE, DIRECTA_A, MURAL, DIRECTA_B, "!outra-comunidade:casa.pt"] })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(push.renovar).toHaveBeenCalledTimes(2)
+
+    // The conversation is left: it leaves the list.
+    rerender({ canais: [COMUNIDADE, DIRECTA_B, MURAL] })
+    await waitFor(() => expect(push.renovar).toHaveBeenCalledTimes(3))
+    expect(push.renovar.mock.calls[2]?.[0].privados).toEqual([DIRECTA_B])
+  })
 
   it("desligado, não renova nada, mas fecha os avisos do push ao ligar", async () => {
     const push = ponteDoPush()

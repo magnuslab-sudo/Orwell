@@ -220,6 +220,50 @@ describe("PedidosDeLugar", () => {
     expect(enviados.slice(antes).map((e) => e.canal)).toEqual(["!b"])
   })
 
+  // A-076: a presence a minute made a channel at the 30 min step ask every 30 s.
+  it("member online does not reset the back-off below the current step", () => {
+    const { pedidos, enviados, avancar } = bancada()
+    pedidos.comecar("!a")
+    avancar(31_000 + MINUTO + 2 * MINUTO)
+    expect(enviados).toHaveLength(4)
+    const ultimo = enviados[3]!.em
+    // Somebody heard it, and nobody answered.
+    pedidos.ouvido("!a", true)
+    // The step now is 5 min. Members come online every minute: nothing goes out sooner.
+    for (let i = 0; i < 4; i++) {
+      avancar(MINUTO)
+      pedidos.adiantar(["!a"], { manterDegrau: true })
+    }
+    avancar(REGRAS_DOS_PEDIDOS.adiantamentoMs * 1.2 + 1)
+    expect(enviados).toHaveLength(4)
+    // Its own wait still runs.
+    avancar(5 * MINUTO)
+    expect(enviados).toHaveLength(5)
+    expect(enviados[4]!.em - ultimo).toBeGreaterThanOrEqual(5 * MINUTO)
+  })
+
+  it("a request that nobody else heard: the member coming online can answer it now (1.3.26)", () => {
+    const { pedidos, enviados, avancar } = bancada()
+    pedidos.comecar("!a")
+    avancar(31_000 + MINUTO + 2 * MINUTO)
+    pedidos.ouvido("!a", false)
+    avancar(MINUTO)
+    pedidos.adiantar(["!a"], { manterDegrau: true })
+    avancar(REGRAS_DOS_PEDIDOS.adiantamentoMs * 1.2 + 1)
+    expect(enviados).toHaveLength(5)
+  })
+
+  it("member online after the first request brings the second to 30 s after it, as before", () => {
+    const { pedidos, enviados, avancar } = bancada()
+    pedidos.comecar("!a")
+    avancar(5_000)
+    pedidos.adiantar(["!a"], { manterDegrau: true })
+    avancar(REGRAS_DOS_PEDIDOS.adiantamentoMs * 1.2 + 1)
+    expect(enviados).toHaveLength(1)
+    avancar(30_000 - 5_000 - (REGRAS_DOS_PEDIDOS.adiantamentoMs * 1.2 + 1) + 1)
+    expect(enviados).toHaveLength(2)
+  })
+
   it("limpar() não deixa nada a sair", () => {
     const { pedidos, enviados, avancar } = bancada()
     pedidos.comecar("!a")

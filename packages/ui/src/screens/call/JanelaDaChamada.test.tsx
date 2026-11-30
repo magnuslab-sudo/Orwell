@@ -97,27 +97,39 @@ describe("a janela da chamada", () => {
     expect([...barra.querySelectorAll("button")].at(-1)).toBe(sair)
   })
 
-  it("os gestos do cabeçalho: abrir numa janela, ver só o palco e a conversa da sala", async () => {
-    const popOut = vi.fn()
-    const soPalco = vi.fn()
-    const conversa = vi.fn()
-    render(painel({ onPopOut: popOut, onSoPalco: soPalco, soPalco: true, onConversa: conversa, conversaAberta: false }))
-    await userEvent.click(screen.getByRole("button", { name: strings.call.popOut }))
-    expect(popOut).toHaveBeenCalledTimes(1)
-    const palco = screen.getByRole("button", { name: strings.call.soPalco })
-    expect(palco.getAttribute("aria-pressed")).toBe("true")
-    await userEvent.click(palco)
-    expect(soPalco).toHaveBeenCalledTimes(1)
-    const botaoDaConversa = screen.getByRole("button", { name: strings.call.conversaDaSala })
-    expect(botaoDaConversa.getAttribute("aria-pressed")).toBe("false")
-    await userEvent.click(botaoDaConversa)
-    expect(conversa).toHaveBeenCalledTimes(1)
+  it("the header has no room chat and no separate window: only the stage button, and only with a stage", async () => {
+    const onStageOnly = vi.fn()
+    const sharing = [participant("@kaori:s", { screen: fluxo("ecra-da-kaori"), ecraOferecido: true }), participant("@ruben:s")]
+    const { rerender } = render(painel({ onSoPalco: onStageOnly }))
+    // Nobody shares: there is no stage, so the button is not there.
+    expect(screen.queryByRole("button", { name: strings.call.soPalco })).toBeNull()
+    expect(screen.queryByRole("button", { name: /room chat/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: /open in a window/i })).toBeNull()
+
+    rerender(painel({ onSoPalco: onStageOnly, participants: sharing }))
+    const button = screen.getByRole("button", { name: strings.call.soPalco })
+    expect(button.getAttribute("aria-pressed")).toBe("false")
+    await userEvent.click(button)
+    expect(onStageOnly).toHaveBeenLastCalledWith(true)
+
+    rerender(painel({ onSoPalco: onStageOnly, participants: sharing, soPalco: true }))
+    expect(screen.getByRole("button", { name: strings.call.soPalco }).getAttribute("aria-pressed")).toBe("true")
+    expect(document.querySelector(".call-people")).toBeNull()
+    expect(document.querySelector(".call-corpo.so-palco .call-foco")).toBeTruthy()
+    await userEvent.click(screen.getByRole("button", { name: strings.call.soPalco }))
+    expect(onStageOnly).toHaveBeenLastCalledWith(false)
+  })
+
+  it("stage only with no stage left asks to turn itself off", () => {
+    const onStageOnly = vi.fn()
+    render(painel({ onSoPalco: onStageOnly, soPalco: true }))
+    expect(onStageOnly).toHaveBeenCalledWith(false)
+    expect(document.querySelector(".call-people")).toBeTruthy()
   })
 
   it("sem os gestos, o cabeçalho não desenha botões mortos", () => {
     render(painel({ modo: "faixa" }))
     expect(screen.queryByRole("button", { name: strings.call.soPalco })).toBeNull()
-    expect(screen.queryByRole("button", { name: strings.call.conversaDaSala })).toBeNull()
     expect(screen.getByRole("region", { name: strings.call.vistaAria("voz") }).classList.contains("call-faixa")).toBe(true)
   })
 

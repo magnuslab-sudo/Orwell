@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { BridgeContext } from "../App.js"
 import type { DesfechoDoAnexo, DesfechoDoTrazer, EnclaveBridge } from "../bridge.js"
 import { strings } from "../strings.js"
@@ -242,5 +242,183 @@ describe("com o armazém (Trazer): a frase sabe do autor (16/11/2026)", () => {
     comArmazem({ ok: false, motivo: "sem-irmao" })
     await trazer()
     expect(screen.getByRole("status").textContent).toBe(strings.media.ninguemTem)
+  })
+})
+
+/** The thumbnail the marker carries (fix-feed-thumbs, step 2): drawn in the reserved box, with "Fetch" over it. */
+describe("ImagemAPedido draws the marker's thumbnail", () => {
+  const MINI = "data:image/webp;base64,UklGRg=="
+
+  function comMini(miniInline: NonNullable<MediaItem["miniInline"]>) {
+    const lista: MediaItem[] = [{ evicted: true, name: "foto.png", mediaType: "image/png", w: 1600, h: 1200, miniInline }]
+    const bytes = vi.fn(async () => new Uint8Array([7]))
+    const bridge = {
+      // The fetch never ends here: only the thumbnail is under test.
+      media: { trazer: vi.fn(() => new Promise(() => {})), bytes, fixar: vi.fn(async () => {}), soltar: vi.fn(async () => {}) },
+      channels: { history: vi.fn(async () => []) },
+      on: { media: () => () => {} },
+    } as unknown as EnclaveBridge
+    const vista = render(
+      <BridgeContext.Provider value={bridge}>
+        <AnexosDoItem.Provider value={{ channel: "!lagar:s", alvo: "post-1", lista }}>
+          <PostImages media={lista} onOpen={() => {}} />
+        </AnexosDoItem.Provider>
+      </BridgeContext.Provider>,
+    )
+    return { bytes, ...vista }
+  }
+
+  it("a text thumbnail draws at once in the reserved box, with the Fetch button", () => {
+    comMini(MINI)
+    const img = screen.getByAltText("foto.png")
+    expect(img.getAttribute("src")).toBe(MINI)
+    expect(img.className).toContain("media-mini")
+    expect(img.getAttribute("width")).toBe("1600")
+    expect(img.getAttribute("height")).toBe("1200")
+    expect(screen.getByRole("button", { name: strings.media.trazer })).toBeTruthy()
+  })
+
+  it("a thumbnail by reference is read from the store and drawn", async () => {
+    const { bytes } = comMini({ ref: "mini-da-foto" })
+    await waitFor(() => expect(screen.getByAltText("foto.png").getAttribute("src")).toBeTruthy())
+    expect(bytes).toHaveBeenCalledWith("mini-da-foto")
+  })
+})
+
+/**
+ * The quiet request (fix-feed-thumbs, step 3): an on-demand image asks a
+ * sibling device by itself, once, when it first comes on screen. The feed is
+ * drawn through a catch-up burst: history pages arrive one after the other,
+ * and each one draws the whole feed again with new objects. Members are only
+ * asked on a click (the signal cap).
+ */
+describe("ImagemAPedido asks the sibling when it comes on screen", () => {
+  const vigias: { cb: IntersectionObserverCallback; alvos: Element[] }[] = []
+  class VigiaFalso {
+    alvos: Element[] = []
+    constructor(cb: IntersectionObserverCallback) {
+      vigias.push({ cb, alvos: this.alvos })
+    }
+    observe(alvo: Element): void {
+      this.alvos.push(alvo)
+    }
+    unobserve(): void {}
+    disconnect(): void {
+      this.alvos.length = 0
+    }
+    takeRecords(): IntersectionObserverEntry[] {
+      return []
+    }
+  }
+  /** Everything mounted comes on screen, as a browser reports it. */
+  function entrar(): void {
+    for (const vigia of vigias) {
+      if (vigia.alvos.length === 0) continue
+      vigia.cb(vigia.alvos.map((target) => ({ target, isIntersecting: target.isConnected }) as IntersectionObserverEntry), {} as IntersectionObserver)
+    }
+  }
+  beforeEach(() => {
+    vigias.length = 0
+    vi.stubGlobal("IntersectionObserver", VigiaFalso)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  type Publicacao = { alvo: string; media: MediaItem[] }
+  /** One history page: `n` posts, each with one photo over the page cut (the bare marker). */
+  const pagina = (de: number, n: number): Publicacao[] =>
+    Array.from({ length: n }, (_, i) => ({ alvo: `post-${de + i}`, media: [{ evicted: true, name: `foto-${de + i}.png`, mediaType: "image/png" }] }))
+  /** As the timeline draws it again: new objects each time. */
+  const deNovo = (publicacoes: Publicacao[]): Publicacao[] => publicacoes.map((p) => ({ alvo: p.alvo, media: p.media.map((m) => ({ ...m })) }))
+
+  function Feed({ publicacoes }: { publicacoes: Publicacao[] }) {
+    return (
+      <>
+        {publicacoes.map((p) => (
+          <AnexosDoItem.Provider key={p.alvo} value={{ channel: "!lagar:s", alvo: p.alvo, lista: p.media }}>
+            <PostImages media={p.media} onOpen={() => {}} />
+          </AnexosDoItem.Provider>
+        ))}
+      </>
+    )
+  }
+
+  function ponte(irmao: (alvo: string) => DesfechoDoTrazer) {
+    const trazidos = new Set<string>()
+    const trazer = vi.fn(async (id: { alvo: string }, opcoes?: { soIrmao?: boolean }): Promise<DesfechoDoTrazer> => {
+      const desfecho: DesfechoDoTrazer = opcoes?.soIrmao ? irmao(id.alvo) : { ok: false, motivo: "ninguem" }
+      if (desfecho.ok) trazidos.add(id.alvo)
+      return desfecho
+    })
+    const pedir = vi.fn(async (): Promise<DesfechoDoAnexo> => ({ ok: false, motivo: "ninguem" }))
+    const historia = async () =>
+      [...trazidos].map((alvo) => ({ payload: { t: "post", id: alvo, media: [{ ref: `sha-${alvo}`, name: `${alvo}.png`, mediaType: "image/png", w: 10, h: 10 }] } }))
+    const bridge = {
+      media: { trazer, bytes: vi.fn(async () => new Uint8Array([9])), fixar: vi.fn(async () => {}), soltar: vi.fn(async () => {}) },
+      anexo: { pedir },
+      // After a fetch, the core wrote the entry with the reference.
+      channels: { history: vi.fn(historia) },
+      on: { media: () => () => {} },
+    } as unknown as EnclaveBridge
+    return { bridge, trazer, pedir }
+  }
+
+  async function assentar(): Promise<void> {
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+    })
+  }
+
+  it("through a catch-up burst, each image asks the sibling once, with no click, and draws", async () => {
+    const { bridge, trazer, pedir } = ponte(() => ({ ok: true }))
+    let feed = pagina(1, 3)
+    const { rerender } = render(
+      <BridgeContext.Provider value={bridge}>
+        <Feed publicacoes={feed} />
+      </BridgeContext.Provider>,
+    )
+    // Off screen: nothing is asked.
+    expect(trazer).not.toHaveBeenCalled()
+    act(() => entrar())
+    await assentar()
+    // The burst: a second page, then the same feed drawn again, each time with new objects.
+    feed = [...deNovo(feed), ...pagina(4, 3)]
+    rerender(
+      <BridgeContext.Provider value={bridge}>
+        <Feed publicacoes={feed} />
+      </BridgeContext.Provider>,
+    )
+    act(() => entrar())
+    await assentar()
+    rerender(
+      <BridgeContext.Provider value={bridge}>
+        <Feed publicacoes={deNovo(feed)} />
+      </BridgeContext.Provider>,
+    )
+    act(() => entrar())
+    await assentar()
+
+    expect(trazer).toHaveBeenCalledTimes(6)
+    for (let i = 1; i <= 6; i++) expect(trazer).toHaveBeenCalledWith({ channel: "!lagar:s", alvo: `post-${i}`, indice: 0 }, { soIrmao: true })
+    expect(pedir).not.toHaveBeenCalled()
+    for (let i = 1; i <= 6; i++) await waitFor(() => expect(screen.getByAltText(`post-${i}.png`).getAttribute("src")).toBeTruthy())
+  })
+
+  it("a sibling without it leaves the Fetch button, with no sentence; the click still asks the members", async () => {
+    const { bridge, trazer } = ponte(() => ({ ok: false, motivo: "sem-irmao" }))
+    render(
+      <BridgeContext.Provider value={bridge}>
+        <Feed publicacoes={pagina(1, 1)} />
+      </BridgeContext.Provider>,
+    )
+    act(() => entrar())
+    await assentar()
+    expect(trazer).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole("status")).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(strings.media.trazer) }))
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+    })
+    expect(trazer).toHaveBeenCalledTimes(2)
+    expect(trazer.mock.calls[1]).toEqual([{ channel: "!lagar:s", alvo: "post-1", indice: 0 }])
   })
 })

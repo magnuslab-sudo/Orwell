@@ -22,9 +22,17 @@ export function mostrarFaixa(
   pilula.setAttribute("role", "status")
   pilula.dataset["faixa"] = "versao"
   pilula.style.cssText =
-    "position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom, 0px));transform:translateX(-50%);" +
-    "z-index:9999;box-sizing:border-box;max-width:calc(100vw - 28px);" +
-    "display:flex;gap:10px;align-items:center;padding:8px 8px 8px 14px;border-radius:999px;" +
+    /*
+      Both edges inside the screen and the safe areas, centred by the margins (25/11/2026).
+      Before, left:50% with a shift: a fixed box with no width shrinks to the room left of
+      it, half the screen, and on a 390 px phone the phrase broke word by word inside a
+      tall capsule, with the button pushed out. Round corners, not 999 px: on a phone the
+      pill has two or three lines.
+    */
+    "position:fixed;left:calc(14px + env(safe-area-inset-left, 0px));right:calc(14px + env(safe-area-inset-right, 0px));" +
+    "bottom:calc(14px + env(safe-area-inset-bottom, 0px));margin-left:auto;margin-right:auto;width:fit-content;max-width:560px;" +
+    "z-index:9999;box-sizing:border-box;" +
+    "display:flex;gap:10px;align-items:center;padding:8px 8px 8px 14px;border-radius:20px;" +
     "background:var(--painel-tinta, rgba(12, 17, 35, 0.92));" +
     "border:1px solid color-mix(in srgb, var(--acento, #8be9fd) 30%, transparent);" +
     "box-shadow:0 10px 28px rgba(0, 0, 0, 0.45), 0 0 18px color-mix(in srgb, var(--acento, #8be9fd) 14%, transparent);" +
@@ -46,7 +54,7 @@ export function mostrarFaixa(
   pilula.append(icone)
 
   const frase = document.createElement("span")
-  frase.style.cssText = "min-width:0"
+  frase.style.cssText = "flex:1 1 auto;min-width:0;overflow-wrap:anywhere"
   frase.textContent = texto
   if (detalhe) {
     const pequeno = document.createElement("small")
@@ -61,7 +69,7 @@ export function mostrarFaixa(
     elemento.type = "button"
     elemento.textContent = botao.rotulo
     elemento.style.cssText =
-      "flex:none;border:none;border-radius:999px;padding:6px 12px;cursor:pointer;" +
+      "flex:none;white-space:nowrap;border:none;border-radius:999px;padding:6px 12px;cursor:pointer;" +
       "background:var(--acento, #8be9fd);color:var(--tinta, #080c1a);font:600 13px var(--fonte, system-ui, sans-serif)"
     elemento.onclick = botao.aoCarregar
     pilula.append(elemento)

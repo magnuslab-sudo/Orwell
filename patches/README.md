@@ -13,7 +13,7 @@ uses some of its internals.
 
 ## `ts-mls+1.6.2.patch`
 
-The file carries two fixes.
+The file carries three fixes.
 
 ### 1. A single removal needs an UpdatePath
 
@@ -61,6 +61,26 @@ never revalidate the tree and saw nothing wrong. Tests:
 
 This should be reported upstream to `LukaJCB/ts-mls`: the fix exists in 2.0
 but not in 1.6.x.
+
+### 3. Ed25519 without WebCrypto Ed25519
+
+**The bug.** `makeNobleSignatureImpl.js` sent every Ed25519 sign, verify and
+keygen to `crypto.subtle` whenever `crypto.subtle` existed, with no support
+test. Chrome and Edge before 137, Safari before 17 and Firefox before 129 have
+`subtle` without Ed25519, so every call threw `NotSupportedError`. Such a
+device could not mint key packages (nobody could seat it) and could not verify
+any MLS message.
+
+**The fix.** The patch probes WebCrypto Ed25519 once (import a fixed PKCS#8 key
+and sign) and uses noble when the probe fails. Ed25519 is deterministic, so the
+signatures are the same bytes. The noble path also accepts a 48-byte PKCS#8 key
+(made by WebCrypto keygen) and returns `false` instead of throwing on a
+malformed signature.
+
+X25519 needs no patch: the default suite (X-Wing) uses `@hpke/dhkem-x25519`,
+which is pure JavaScript.
+
+Test: `packages/crypto/src/group.sem-ed25519-nativo.test.ts`.
 
 ## Upgrading clients
 

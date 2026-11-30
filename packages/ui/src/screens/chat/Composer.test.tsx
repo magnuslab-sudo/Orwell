@@ -880,10 +880,10 @@ describe("Composer — votações", () => {
 })
 
 describe("Composer: um separador que já não escreve", () => {
-  function comPonte(escreve: (() => boolean) | undefined, connection: ConnectionState = "online"): void {
+  function comPonte(escreve: (() => boolean) | undefined, connection: ConnectionState = "online", suspensa?: () => boolean): void {
     const ponte = {
       social: { linkPreview: hostPreview },
-      session: escreve ? { escreve } : {},
+      session: escreve ? { escreve, ...(suspensa ? { suspensa } : {}) } : {},
     } as unknown as EnclaveBridge
     render(
       <BridgeContext.Provider value={ponte}>
@@ -906,6 +906,14 @@ describe("Composer: um separador que já não escreve", () => {
     cleanup()
     comPonte(() => true)
     expect((screen.getByPlaceholderText(strings.chat.composerPlaceholder) as HTMLInputElement).disabled).toBe(false)
+  })
+
+  // A-093: an iOS screen lock suspends the writer, and the return resumes it. Not a dead tab.
+  it("a writer suspended for a screen lock keeps the box open, with no stopped-tab sentence", () => {
+    comPonte(() => false, "offline", () => true)
+    const caixa = screen.getByPlaceholderText(strings.connection.composerEspera) as HTMLInputElement
+    expect(caixa.disabled).toBe(false)
+    expect(screen.queryByText(strings.connection.separadorParado)).toBeNull()
   })
 })
 

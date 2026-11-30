@@ -35,12 +35,28 @@ export function cifrarBlob(texto: Uint8Array, k: Uint8Array, n: Uint8Array, sha:
   return blob
 }
 
-/** Throws "media blob is damaged" on a wrong header, an AAD that does not match, or an invalid tag. */
+/**
+ * A failure that says nothing about the blob: no memory for the plaintext
+ * (`RangeError` from an allocation) or a copy between threads that failed
+ * (`DataCloneError`). The blob may be good, so it must not be deleted.
+ */
+export function eFalhaTransitoria(erro: unknown): boolean {
+  if (erro instanceof RangeError) return true
+  const nome = (erro as { name?: unknown } | null)?.name
+  return nome === "DataCloneError" || (erro as { message?: unknown } | null)?.message === "media blob could not be opened now"
+}
+
+/**
+ * Throws "media blob is damaged" on a wrong header, an AAD that does not match,
+ * or an invalid tag. Throws "media blob could not be opened now" on a transient
+ * failure (see `eFalhaTransitoria`): the caller keeps the blob and tries later.
+ */
 export function decifrarBlob(blob: Uint8Array, k: Uint8Array, n: Uint8Array, sha: string, classe: ClasseDoBlob): Uint8Array {
   if (blob.length < CABECALHO.length || CABECALHO.some((byte, i) => blob[i] !== byte)) throw new Error("media blob is damaged")
   try {
     return xchacha20poly1305(k, n, aad(sha, classe)).decrypt(blob.subarray(CABECALHO.length))
-  } catch {
+  } catch (erro) {
+    if (eFalhaTransitoria(erro)) throw new Error("media blob could not be opened now", { cause: erro })
     throw new Error("media blob is damaged")
   }
 }

@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { BridgeContext } from "../App.js"
 import type { DesfechoDoAnexo, DesfechoDoTrazer, EnclaveBridge, IdDoAnexo } from "../bridge.js"
 import { descarregar, descarregarBytes } from "../lib/ficheiros.js"
 import { strings, translateError } from "../strings.js"
 import type { MediaItem } from "../types.js"
 import { dimensoesDaImagem, reserva } from "../lib/dimensoesDaImagem.js"
-import { MediaLazy } from "./MediaLazy.js"
+import { useImagemPequena } from "../hooks/useMedia.js"
+import { MediaLazy, useNoEcra } from "./MediaLazy.js"
 
 /**
  * Which message or post owns the attachments drawn here (S5, §5.4): the
@@ -102,6 +103,8 @@ export function usePedirAnexo(
   trazer: boolean
   estado: Estado
   pedir: () => Promise<MediaItem | null>
+  /** The quiet request to a sibling device only (same account, no member signals). Stable. */
+  pedirDoIrmao: () => Promise<MediaItem | null>
   cancelar: (() => void) | null
 } {
   // Direct context, not `useBridge`, which throws without a provider: this piece
@@ -116,13 +119,19 @@ export function usePedirAnexo(
     `calado`: an automatic retry. The phrase on screen stays while it runs, and
     only an arrival changes it: the screen does not blink to "Asking..." and
     back every time someone connects.
+
+    `soIrmao`: only a sibling device (the request when the image comes on
+    screen). A miss changes nothing on screen, and the members are not asked.
   */
-  const pedir = async (calado = false): Promise<MediaItem | null> => {
+  const pedir = async (calado = false, soIrmao = false): Promise<MediaItem | null> => {
     if (!bridge || !doItem || indice < 0) return null
+    if (soIrmao && !bridge.media) return null
     if (!calado) setEstado({ fase: "a-pedir" })
     const id = { channel: doItem.channel, alvo: doItem.alvo, indice }
     if (bridge.media) {
-      const trazido = await bridge.media.trazer(id).catch((): DesfechoDoTrazer => ({ ok: false, motivo: "ninguem" }))
+      const pedido = soIrmao ? bridge.media.trazer(id, { soIrmao: true }) : bridge.media.trazer(id)
+      const trazido = await pedido.catch((): DesfechoDoTrazer => ({ ok: false, motivo: "ninguem" }))
+      if (!trazido.ok && soIrmao) return null
       if (!trazido.ok) {
         // "sem-irmao" and "ninguem" say the same (R24). The author's state, when the members were asked.
         const falha: Estado =
@@ -140,6 +149,7 @@ export function usePedirAnexo(
         return relido
       }
     }
+    if (soIrmao) return null
     if (!bridge.anexo) {
       if (!calado) setEstado({ fase: "falhou", motivo: "ninguem" })
       return null
@@ -160,6 +170,7 @@ export function usePedirAnexo(
   }
   const pedirRef = useRef(pedir)
   pedirRef.current = pedir
+  const pedirDoIrmao = useCallback(() => pedirRef.current(true, true), [])
   useVoltarAPedir(voltarAPedir ? estado : { fase: "parado" }, pedirRef)
   const cancelar =
     bridge?.anexo?.cancelar && doItem && indice >= 0
@@ -167,7 +178,7 @@ export function usePedirAnexo(
           void bridge.anexo?.cancelar?.({ channel: doItem.channel, alvo: doItem.alvo, indice }).catch(() => false)
         }
       : null
-  return { pode, trazer, estado, pedir: () => pedir(), cancelar }
+  return { pode, trazer, estado, pedir: () => pedir(), pedirDoIrmao, cancelar }
 }
 
 /**
@@ -247,9 +258,44 @@ export function ImagemAPedido({
   className?: string
   onOpen?: ((item: MediaItem) => void) | undefined
 }): React.JSX.Element {
-  const { pode, trazer, estado, pedir, cancelar } = usePedirAnexo(item, { voltarAPedir: true })
+  const { pode, trazer, estado, pedir, pedirDoIrmao, cancelar } = usePedirAnexo(item, { voltarAPedir: true })
+  const [no, visivel] = useNoEcra(false)
+  // The thumbnail the marker carries (text from the wire, or `{ ref }` in the store).
+  const mini = useImagemPequena(item.miniInline, visivel)
+  /*
+    The first time it comes on screen, it asks a sibling device by itself,
+    quietly: the same account, no member signals. Members are asked only on a
+    click (`INTERVALO_ENTRE_TENTATIVAS_MS`).
+  */
+  const jaPediu = useRef(false)
+  useEffect(() => {
+    if (!visivel || jaPediu.current || !pode || !trazer || estado.fase !== "parado") return
+    jaPediu.current = true
+    void pedirDoIrmao()
+  }, [visivel, pode, trazer, estado.fase, pedirDoIrmao])
   const pedirLabel = trazer ? strings.media.trazer : strings.sincronia.anexoPedir
   const aPedirLabel = trazer ? strings.media.aTrazer : strings.sincronia.anexoAPedir
+  if (estado.fase !== "chegou" && mini) {
+    // As `MediaLazy` with the original missing: the sharp thumbnail in the reserved box, "Fetch" over it.
+    return (
+      <span ref={no} className="media-lazy em-falta">
+        <img className="media-mini" src={mini} alt={item.name ?? ""} decoding="async" {...(item.w && item.h ? { width: item.w, height: item.h } : {})} />
+        {pode && (
+          <span className="media-trazer">
+            {estado.fase === "falhou" && (
+              <span className="media-trazer-frase" role="status">
+                {trazer && estado.autorLigado === undefined ? fraseDoTrazerAnexo(estado.motivo, false) : fraseDoMotivo(estado.motivo, false, estado.autorLigado)}
+              </span>
+            )}
+            <button type="button" className="media-trazer-botao" disabled={estado.fase === "a-pedir"} onClick={() => void pedir()}>
+              {estado.fase === "a-pedir" ? aPedirLabel : pedirLabel}
+            </button>
+            {estado.fase === "a-pedir" && cancelar && <Cancelar cancelar={cancelar} />}
+          </span>
+        )}
+      </span>
+    )
+  }
   if (estado.fase === "chegou") {
     // Fetched into the store: the box, the bytes and the thumbnail through `MediaLazy`.
     if (estado.item.ref) return <MediaLazy item={estado.item} onOpen={onOpen} eager />
@@ -266,14 +312,14 @@ export function ImagemAPedido({
   }
   if (!pode) {
     return (
-      <span className={className} role="img" aria-label={strings.media.noutroAparelho}>
+      <span ref={no} className={className} role="img" aria-label={strings.media.noutroAparelho}>
         {strings.media.noutroAparelho}
       </span>
     )
   }
   if (estado.fase === "falhou") {
     return (
-      <span className={`${className} anexo-a-pedido anexo-falhou`}>
+      <span ref={no} className={`${className} anexo-a-pedido anexo-falhou`}>
         <span role="status">{trazer && estado.autorLigado === undefined ? fraseDoTrazerAnexo(estado.motivo, false) : fraseDoMotivo(estado.motivo, false, estado.autorLigado)}</span>
         <TentarOutraVez pedir={pedir} trazer={trazer} />
       </span>
@@ -281,7 +327,7 @@ export function ImagemAPedido({
   }
   if (estado.fase === "a-pedir" && cancelar) {
     return (
-      <span className={`${className} anexo-a-pedido`} aria-busy="true">
+      <span ref={no} className={`${className} anexo-a-pedido`} aria-busy="true">
         <span>{strings.media.noutroAparelho}</span>
         <span className="anexo-a-pedido-accao">{aPedirLabel}</span>
         <Cancelar cancelar={cancelar} />
@@ -290,6 +336,7 @@ export function ImagemAPedido({
   }
   return (
     <button
+      ref={no}
       type="button"
       className={`${className} anexo-a-pedido`}
       disabled={estado.fase === "a-pedir"}

@@ -17,6 +17,14 @@ export type EventMap = { [event: string]: unknown }
 export class Emitter<Events extends EventMap> {
   #listeners = new Map<keyof Events, Set<Listener<never>>>()
 
+  /**
+   * Hears a listener that threw. The other listeners still run, and `emit`
+   * never throws: this only lets the host write it down (the diagnostic log,
+   * and the crash card for React error 185, which a `setState` throws inside a
+   * listener). Without it, the rest of that listener was skipped with no trace.
+   */
+  onListenerError: ((event: string, error: unknown) => void) | null = null
+
   on<K extends keyof Events>(event: K, listener: Listener<Events[K]>): () => void {
     let set = this.#listeners.get(event)
     if (!set) {
@@ -35,8 +43,13 @@ export class Emitter<Events extends EventMap> {
     for (const listener of [...set]) {
       try {
         ;(listener as Listener<Events[K]>)(payload)
-      } catch {
-        // A broken listener is not the emitter's problem to escalate.
+      } catch (error) {
+        // A broken listener must not silence the others: report it, never rethrow.
+        try {
+          this.onListenerError?.(String(event), error)
+        } catch {
+          // The report is help, not a second failure.
+        }
       }
     }
   }

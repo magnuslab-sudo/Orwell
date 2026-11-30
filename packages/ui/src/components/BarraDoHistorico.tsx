@@ -90,12 +90,16 @@ export function BarraDoHistorico({
       </div>
     )
   }
-  if (!estado?.aTrazer || (!estado.inicial && estado.total < 50)) return null
+  // No connection here (23/11/2026): the same bar, still, with the reason instead of "Getting the history".
+  const semLigacao = estado?.razao === "sem-ligacao"
+  if (!(estado?.aTrazer || semLigacao) || (!estado.inicial && estado.total < 50)) return null
   const nasMensagens = estado.feitas < estado.total
   const media = estado.media
-  if (!nasMensagens && (!media || media.total === 0)) return null
+  if (!semLigacao && !nasMensagens && (!media || media.total === 0)) return null
   const notReceived = estado.notReceived ? [strings.sincronia.historyNotReceived(estado.notReceived)] : []
-  const texto = nasMensagens
+  const texto = semLigacao
+    ? strings.sincronia.historyOffline
+    : nasMensagens
     ? [strings.sincronia.historico(estado.feitas, estado.total), ...notReceived].join(" ")
     : [
         strings.sincronia.historicoMedia(media?.feitas ?? 0, media?.total ?? 0),
@@ -107,8 +111,8 @@ export function BarraDoHistorico({
       <span className="barra-sincronia-texto">{texto}</span>
       <progress
         className="barra-sincronia-progresso"
-        max={nasMensagens ? estado.total : (media?.total ?? 1)}
-        value={nasMensagens ? estado.feitas : (media?.feitas ?? 0)}
+        max={nasMensagens || semLigacao ? Math.max(1, estado.total) : (media?.total ?? 1)}
+        value={nasMensagens || semLigacao ? estado.feitas : (media?.feitas ?? 0)}
         aria-label={texto}
       />
     </div>
@@ -127,7 +131,8 @@ export function BarraDoHistorico({
  * paired, the same rule as the progress bar: a small sync shows nothing.
  */
 export function avisoDoHistorico(estado: HistoricoDosIrmaos | null): string | null {
-  if (!estado || estado.aTrazer || !estado.razao) return null
+  // No connection is not a stop: the progress bar stays, still, and says why (`BarraDoHistorico`).
+  if (!estado || estado.aTrazer || !estado.razao || estado.razao === "sem-ligacao") return null
   if (estado.razao === "ilegiveis") {
     const linhas = [
       ...((estado.perdidas ?? 0) > 0 ? [strings.sincronia.historicoPerdidas(estado.perdidas ?? 0)] : []),
@@ -137,8 +142,13 @@ export function avisoDoHistorico(estado: HistoricoDosIrmaos | null): string | nu
     return linhas.length > 0 ? linhas.join(" ") : null
   }
   if (!estado.inicial && estado.total < 50) return null
-  if (estado.faltam !== undefined) return estado.faltam > 0 ? strings.sincronia.historicoEmFalta(estado.faltam) : null
-  if (estado.total > 0) return strings.sincronia.historicoEmFaltaSemNumero
+  // No other device answered (23/11/2026): say what it waits for, not "in a moment".
+  const semIrmao = estado.razao === "sem-irmao"
+  if (estado.faltam !== undefined) {
+    if (estado.faltam <= 0) return null
+    return semIrmao ? strings.sincronia.historyWaitingForDevice(estado.faltam) : strings.sincronia.historicoEmFalta(estado.faltam)
+  }
+  if (estado.total > 0) return semIrmao ? strings.sincronia.historyWaitingForDeviceNoNumber : strings.sincronia.historicoEmFaltaSemNumero
   return estado.razao === "sem-irmao" && estado.inicial ? strings.sincronia.historicoSemIrmao : null
 }
 

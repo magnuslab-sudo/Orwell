@@ -65,6 +65,15 @@ export function haPorSair(entries: readonly OutboxEntry[]): boolean {
   return entries.some((entry) => entry.state !== "failed")
 }
 
+/**
+ * The writer stopped for good (new version, or another tab got the vault). A
+ * suspend for an iOS screen lock or app switch is not this: the page resumes,
+ * and what waits leaves then (A-093).
+ */
+function paradaDeVez(bridge: EnclaveBridge): boolean {
+  return bridge.session?.escreve?.() === false && bridge.session.suspensa?.() !== true
+}
+
 export type OutboxAction =
   | { type: "add"; entry: OutboxEntry }
   | { type: "remove"; id: string }
@@ -195,8 +204,8 @@ export function useOutbox(
         at: Date.now(),
         state: connectionRef.current === "online" ? "sending" : "waiting",
       }
-      // Writer stopped: no wait holds. See the effect below.
-      if (bridge.session?.escreve?.() === false) entry.state = "failed"
+      // Writer stopped for good: no wait holds. See the effect below.
+      if (paradaDeVez(bridge)) entry.state = "failed"
       dispatch({ type: "add", entry })
       if (entry.state === "sending") deliver(entry)
     },
@@ -266,7 +275,7 @@ export function useOutbox(
     on each connection and list change, because the bridge does not notify:
     stopping writing closes the session, and that change brings this back.
   */
-  const parada = (): boolean => bridge.session?.escreve?.() === false
+  const parada = (): boolean => paradaDeVez(bridge)
   useEffect(() => {
     if (!parada()) return
     const presas = entries.filter((entry) => entry.state === "waiting")

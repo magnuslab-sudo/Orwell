@@ -31,6 +31,13 @@ export function tipoNaInterface(channel: string): TipoDoCanal {
   return fichaNaInterface(channel).tipo
 }
 
+/** Every channel whose card says it is a direct conversation, sorted. */
+export function canaisDirectosNaInterface(): string[] {
+  return Object.keys(fichas)
+    .filter((canal) => fichas[canal]?.tipo === "directa")
+    .sort()
+}
+
 /** The feed channel of `owner`, by the cards; `null` if no card says so. */
 export function canalDoMuralNaInterface(dono: string): string | null {
   for (const [canal, ficha] of Object.entries(fichas)) if (ficha.tipo === "mural" && ficha.dono === dono) return canal

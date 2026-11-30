@@ -16,6 +16,8 @@ import {
   CAPACIDADE_BUNDLE,
   CAPACIDADE_EMPARELHAMENTO,
   CAPACIDADE_BUGS,
+  CAPACIDADE_ENVIO_RECUSADO,
+  CAPACIDADE_FIM_DO_RESYNC,
   CAPACIDADE_HISTORICO_RECUSADO,
   CAPACIDADE_SFU,
   PROTOCOL_VERSION,
@@ -697,6 +699,63 @@ describe("gateway", () => {
     claimer.close()
   })
 
+  /*
+    A page cut by bytes says there is more. `more` was `events.length === limit`,
+    so a page cut short by the byte cap would read as the last one, and the
+    client would stop its catch-up with events still on the server.
+  */
+  it("a backfill page cut by bytes keeps more=true, and the next page carries on", async () => {
+    const client = await TestClient.connect(gatewayUrl)
+    const identity = generateIdentity(HOME)
+    expect((await login(client, identity)).t).toBe("auth.ok")
+    const channel = moradaDeSala(HOME)
+    client.send({ t: "channel.subscribe", channels: [channel] })
+    client.send({ t: "channel.send", channel, kind: "application", ciphertext: toBase64(new Uint8Array(16)) })
+    await client.nextOf("channel.event")
+    for (let i = 0; i < 80; i++) {
+      enclave.store.appendEvent({ channel, kind: "application", ciphertext: new Uint8Array(20_000) }, { refundavel: false })
+    }
+
+    client.send({ t: "channel.backfill", channel, afterSeq: -1, limit: 200 })
+    const primeira = await client.nextOf("channel.backfill.page")
+    if (primeira.t !== "channel.backfill.page") throw new Error("not a page")
+    expect(primeira.events.length).toBeLessThan(81)
+    expect(primeira.more).toBe(true)
+
+    // The client keeps asking while `more` is true, and gets every event once.
+    const lidos = primeira.events.map((evento) => evento.seq)
+    for (let pagina = primeira; pagina.more; ) {
+      const ultimo = lidos[lidos.length - 1] ?? -1
+      client.send({ t: "channel.backfill", channel, afterSeq: ultimo, limit: 200 })
+      const seguinte = await client.nextOf("channel.backfill.page")
+      if (seguinte.t !== "channel.backfill.page") throw new Error("not a page")
+      expect(seguinte.events[0]?.seq).toBe(ultimo + 1)
+      lidos.push(...seguinte.events.map((evento) => evento.seq))
+      pagina = seguinte
+    }
+    expect(lidos).toEqual(Array.from({ length: 81 }, (_, i) => i))
+    client.close()
+  })
+
+  // The client pairs a page with its own request by this `ref` (A-011).
+  it("a backfill page echoes the request's ref, and a page asked without one carries none", async () => {
+    const client = await TestClient.connect(gatewayUrl)
+    const identity = generateIdentity(HOME)
+    expect((await login(client, identity)).t).toBe("auth.ok")
+    const channel = moradaDeSala(HOME)
+    client.send({ t: "channel.subscribe", channels: [channel] })
+    client.send({ t: "channel.send", channel, kind: "application", ciphertext: toBase64(new Uint8Array(16)) })
+    await client.nextOf("channel.event")
+
+    client.send({ t: "channel.backfill", channel, afterSeq: -1, limit: 10, ref: "p7" })
+    const comRef = await client.nextOf("channel.backfill.page")
+    expect(comRef.t === "channel.backfill.page" ? comRef.ref : null).toBe("p7")
+    client.send({ t: "channel.backfill", channel, afterSeq: -1, limit: 10 })
+    const semRef = await client.nextOf("channel.backfill.page")
+    expect(semRef.t === "channel.backfill.page" ? semRef.ref : null).toBeUndefined()
+    client.close()
+  })
+
   it("stores nothing but ciphertext for a delivered message", async () => {
     const client = await TestClient.connect(gatewayUrl)
     const identity = generateIdentity(HOME)
@@ -999,6 +1058,77 @@ describe("welcomes zombie", () => {
     host.close()
     late.close()
   }, 20_000)
+})
+
+/**
+ * A-003: every connection got every stored Welcome again, mostly dead, in one
+ * burst in front of the first catch-up pages.
+ */
+describe("welcome.resync sem rajada", () => {
+  const guardarWelcomes = (destinatario: string, quantos: number): { channel: string; seq: number }[] => {
+    const guardados: { channel: string; seq: number }[] = []
+    for (let i = 0; i < quantos; i++) {
+      const guardado = enclave.store.appendEvent(
+        { channel: moradaDeSala(HOME), kind: "welcome", ciphertext: new Uint8Array([i % 256, 7]), recipient: destinatario },
+        { refundavel: false },
+      )
+      if (!guardado.ok) throw new Error("welcome not stored")
+      guardados.push({ channel: guardado.event.channel, seq: guardado.event.seq })
+    }
+    return guardados
+  }
+
+  it("welcome.resync skips Welcomes the client lists as resolved", async () => {
+    const invitee = generateIdentity(HOME)
+    const guardados = guardarWelcomes(invitee.address, 10)
+    const client = await TestClient.connect(gatewayUrl)
+    await login(client, invitee)
+
+    client.send({ t: "welcome.resync", skip: guardados.slice(0, 8) })
+    const chegaram: { channel: string; seq: number }[] = []
+    for (let i = 0; i < 2; i++) {
+      const evento = await client.nextOf("channel.event")
+      chegaram.push({ channel: evento.channel, seq: evento.seq })
+    }
+    expect(chegaram).toHaveLength(2)
+    for (const welcome of guardados.slice(8)) expect(chegaram).toContainEqual(welcome)
+    // Nothing more: the next frame is the pong.
+    client.send({ t: "ping" })
+    expect((await client.next()).t).toBe("pong")
+    client.close()
+  }, 20_000)
+
+  it("welcome.resync paces in batches", async () => {
+    const invitee = generateIdentity(HOME)
+    guardarWelcomes(invitee.address, 200)
+    const client = await TestClient.connect(gatewayUrl)
+    await login(client, invitee)
+    const canal = moradaDeSala(HOME)
+    client.send({ t: "channel.subscribe", channels: [canal] })
+    await client.sync()
+
+    client.send({ t: "welcome.resync" })
+    client.send({ t: "channel.backfill", channel: canal, afterSeq: -1, limit: 50 })
+    let welcomesAntes = 0
+    for (;;) {
+      const frame = await client.next()
+      if (frame.t === "channel.backfill.page") break
+      if (frame.t === "error" && frame.code === "timeout") throw new Error("never received the backfill page")
+      if (frame.t === "channel.event" && frame.kind === "welcome") welcomesAntes++
+    }
+    // One batch at most (`Gateway.LOTE_DE_WELCOMES`), not the whole burst.
+    expect(welcomesAntes).toBeLessThanOrEqual(20)
+
+    // And all 200 still arrive.
+    let welcomes = welcomesAntes
+    while (welcomes < 200) {
+      const frame = await client.next()
+      if (frame.t === "error" && frame.code === "timeout") break
+      if (frame.t === "channel.event" && frame.kind === "welcome") welcomes++
+    }
+    expect(welcomes).toBe(200)
+    client.close()
+  }, 30_000)
 })
 
 describe("invisibilidade", () => {
@@ -1400,6 +1530,51 @@ describe("a tolerância do canal por estrear continua a servir quem cria", () =>
     criador.client.close()
     tardio.client.close()
   }, 20_000)
+
+  /**
+   * Security incident of 30/11/2026: `channel.claim` wrote a claim row for
+   * whoever asked first on a channel already in use, and clients take the
+   * claimant as the founder (A-018). A used channel without a claim keeps none,
+   * and only a seated member may ask about a used channel at all.
+   */
+  it("channel.claim never writes a claim on a channel already in use, seated or not", async () => {
+    const sala = moradaDeSala(HOME)
+    const guardado = enclave.store.appendEvent({ channel: sala, kind: "application", ciphertext: new Uint8Array([1, 2, 3]) }, { refundavel: false })
+    expect(guardado.ok).toBe(true)
+    expect(enclave.store.channelNeverUsed(sala)).toBe(false)
+
+    const estranho = await conta()
+    estranho.client.send({ t: "channel.claim", channel: sala })
+    const recusada = await estranho.client.nextOf("channel.claim.result")
+    expect(recusada.owner).toBe("")
+    expect(recusada.mine).toBe(false)
+    expect(enclave.store.claimantOf(sala)).toBeUndefined()
+
+    const membro = await conta()
+    enclave.store.subscribe(sala, membro.address)
+    membro.client.send({ t: "channel.claim", channel: sala })
+    const doMembro = await membro.client.nextOf("channel.claim.result")
+    expect(doMembro.mine).toBe(false)
+    expect(enclave.store.claimantOf(sala)).toBeUndefined()
+
+    membro.client.send({ t: "channel.owner", channel: sala })
+    expect((await membro.client.nextOf("channel.owner.result")).owner).toBeNull()
+
+    estranho.client.close()
+    membro.client.close()
+  }, 20_000)
+
+  it("a claim written before first use says so in channel.owner.result", async () => {
+    const criador = await conta()
+    const sala = moradaDeSala(HOME)
+    criador.client.send({ t: "channel.claim", channel: sala })
+    expect((await criador.client.nextOf("channel.claim.result")).mine).toBe(true)
+    criador.client.send({ t: "channel.owner", channel: sala })
+    const dono = await criador.client.nextOf("channel.owner.result")
+    expect(dono.owner).toBe(criador.address)
+    expect(dono.desdeOInicio).toBe(true)
+    criador.client.close()
+  }, 20_000)
 })
 
 /**
@@ -1622,6 +1797,269 @@ describe("os tectos por conta", () => {
     const respostas = await escoarAteAoPong(client, pedidos + 20)
     expect(respostas.filter((frame) => frame.t === "channel.backfill.page")).toHaveLength(Gateway.BACKFILLS_POR_MINUTO)
     client.close()
+  }, 30_000)
+
+  /**
+   * A-006: one account downloaded the same history again and again for 11
+   * hours, about 7.5 GiB per hour, and nothing on the server noticed. History
+   * pages now spend a byte budget per account per hour; past it the page is
+   * refused with `retryAfterMs`, and one line goes to the log.
+   */
+  it("backfill is refused with retryAfterMs once an account exceeds its hourly byte budget", async () => {
+    const orcamento = Gateway.HISTORICO_BYTES_POR_HORA
+    const registar = Gateway.registar
+    const linhas: string[] = []
+    Gateway.HISTORICO_BYTES_POR_HORA = 20_000
+    Gateway.registar = (linha) => void linhas.push(linha)
+    try {
+      const client = await TestClient.connect(gatewayUrl)
+      const identity = generateIdentity(HOME)
+      expect((await login(client, identity, [CAPACIDADE_HISTORICO_RECUSADO])).t).toBe("auth.ok")
+      const channel = moradaDeSala(HOME)
+      client.send({ t: "channel.subscribe", channels: [channel] })
+      await client.sync()
+      for (let i = 0; i < 3; i++) {
+        client.send({ t: "channel.send", channel, kind: "application", ciphertext: toBase64(new Uint8Array(4_000).fill(i)) })
+      }
+      await escoarAteAoPong(client, 20)
+
+      // Each page is one event of about 5.4 KB: four pages pass the budget.
+      const pedidos = 10
+      for (let i = 0; i < pedidos; i++) client.send({ t: "channel.backfill", channel, limit: 1 })
+      const paginas = (await escoarAteAoPong(client, pedidos + 10)).filter((frame) => frame.t === "channel.backfill.page")
+      expect(paginas).toHaveLength(pedidos)
+      const servidas = paginas.filter((frame) => frame.t === "channel.backfill.page" && frame.retryAfterMs === undefined)
+      const recusas = paginas.filter((frame) => frame.t === "channel.backfill.page" && frame.retryAfterMs !== undefined)
+      expect(servidas).toHaveLength(4)
+      expect(recusas).toHaveLength(pedidos - 4)
+      for (const recusa of recusas) {
+        if (recusa.t !== "channel.backfill.page") continue
+        expect(recusa.events).toEqual([])
+        expect(recusa.retryAfterMs).toBeGreaterThan(0)
+        expect(recusa.retryAfterMs).toBeLessThanOrEqual(Gateway.JANELA_DO_HISTORICO_MS)
+      }
+      // One line per account and window, not one per refused page.
+      expect(linhas.filter((linha) => linha.includes("history"))).toHaveLength(1)
+      client.close()
+    } finally {
+      Gateway.HISTORICO_BYTES_POR_HORA = orcamento
+      Gateway.registar = registar
+    }
+  }, 30_000)
+
+  it("repeated auth.ok within 10 min trips the reconnect guard", async () => {
+    const limite = Gateway.LOGINS_POR_DEZ_MINUTOS
+    const registar = Gateway.registar
+    const linhas: string[] = []
+    Gateway.LOGINS_POR_DEZ_MINUTOS = 3
+    Gateway.registar = (linha) => void linhas.push(linha)
+    try {
+      const identity = generateIdentity(HOME)
+      for (let i = 0; i < 8; i++) {
+        const client = await TestClient.connect(gatewayUrl)
+        expect((await login(client, identity)).t).toBe("auth.ok")
+        await client.sync()
+        client.close()
+      }
+      // Fires once in the window, at the first login past the limit.
+      expect(linhas.filter((linha) => linha.includes("logins"))).toHaveLength(1)
+    } finally {
+      Gateway.LOGINS_POR_DEZ_MINUTOS = limite
+      Gateway.registar = registar
+    }
+  }, 30_000)
+
+  /**
+   * A-005: the frame cap counted frames, never bytes. One account sent the same
+   * 85.6 KB profile to 100 channels in one minute, and every member device
+   * downloaded each copy again at catch-up. Large application frames now have
+   * their own bucket per account; small frames do not spend it.
+   */
+  it("channel.send refuses large application frames past the per-account byte bucket", async () => {
+    const client = await TestClient.connect(gatewayUrl)
+    const identity = generateIdentity(HOME)
+    expect((await login(client, identity, [CAPACIDADE_ENVIO_RECUSADO])).t).toBe("auth.ok")
+    const channel = moradaDeSala(HOME)
+    client.send({ t: "channel.subscribe", channels: [channel] })
+    await client.sync()
+
+    // The size of the profile with a portrait in the field evidence. Each copy differs,
+    // because the store keeps identical bytes only once.
+    const pedidos = 100
+    for (let i = 0; i < pedidos; i++) {
+      const grande = toBase64(new Uint8Array(85_600).fill(i))
+      client.send({ t: "channel.send", channel, kind: "application", ciphertext: grande, ref: `g${i}` })
+    }
+    // Small frames after the burst still pass: they do not spend the large bucket.
+    for (let i = 0; i < 5; i++) {
+      client.send({ t: "channel.send", channel, kind: "application", ciphertext: toBase64(new Uint8Array([i])), ref: `p${i}` })
+    }
+    const respostas = await escoarAteAoPong(client, pedidos * 2 + 50)
+
+    const recusas = respostas.filter((frame) => frame.t === "channel.rejected")
+    expect(recusas).toHaveLength(pedidos - Gateway.ENVIOS_GRANDES_POR_MINUTO)
+    for (const recusa of recusas) {
+      if (recusa.t !== "channel.rejected") continue
+      expect(recusa.reason).toBe("rate-limited")
+      expect(recusa.retryAfterMs).toBeGreaterThan(0)
+      expect(recusa.ref?.startsWith("g")).toBe(true)
+    }
+    // Every stored event: a page stops at `Store.BYTES_POR_PAGINA` (12 large frames pass 1 MiB), so follow the cut.
+    const gravados: ReturnType<typeof enclave.store.catchUp> = []
+    for (let depois = -1; ; ) {
+      const corte = { cortada: false }
+      const pagina = enclave.store.catchUp(channel, depois, pedidos + 50, identity.address, corte)
+      gravados.push(...pagina)
+      const ultimo = pagina.at(-1)
+      if (!corte.cortada || ultimo === undefined) break
+      depois = ultimo.seq
+    }
+    expect(gravados.filter((event) => event.ciphertext.length > 1_000)).toHaveLength(Gateway.ENVIOS_GRANDES_POR_MINUTO)
+    expect(gravados.filter((event) => event.ciphertext.length <= 1_000)).toHaveLength(5)
+
+    client.close()
+  }, 30_000)
+
+  /** Every stored event of `channel`, following the page cut (`Store.BYTES_POR_PAGINA`). */
+  function todosOsGravados(channel: string, address: string): ReturnType<typeof enclave.store.catchUp> {
+    const gravados: ReturnType<typeof enclave.store.catchUp> = []
+    for (let depois = -1; ; ) {
+      const corte = { cortada: false }
+      const pagina = enclave.store.catchUp(channel, depois, 500, address, corte)
+      gravados.push(...pagina)
+      const ultimo = pagina.at(-1)
+      if (!corte.cortada || ultimo === undefined) break
+      depois = ultimo.seq
+    }
+    return gravados
+  }
+
+  /**
+   * Review of 1.3.35: the large-frame cap (12 per minute) also refused video
+   * parts. A 25 MiB video goes as 25 frames of about 1.4 MB (one 1 MiB part
+   * each, base64 inside the encrypted `typing`), and parts 13 and up were
+   * refused; an old client lost them for good. The whole video, in one minute,
+   * is stored.
+   */
+  it("channel.send stores every part of a 25 MiB video sent in one minute", async () => {
+    const client = await TestClient.connect(gatewayUrl)
+    const identity = generateIdentity(HOME)
+    expect((await login(client, identity, [CAPACIDADE_ENVIO_RECUSADO])).t).toBe("auth.ok")
+    const channel = moradaDeSala(HOME)
+    client.send({ t: "channel.subscribe", channels: [channel] })
+    await client.sync()
+
+    const partes = 25
+    const recusas: ServerFrame[] = []
+    for (let i = 0; i < partes; i++) {
+      client.send({ t: "channel.send", channel, kind: "application", ciphertext: toBase64(new Uint8Array(1_400_000).fill(i)), ref: `v${i}` })
+      // In lockstep, so the test measures the budget and not the socket queue.
+      recusas.push(...(await escoarAteAoPong(client, 50)).filter((frame) => frame.t === "channel.rejected"))
+    }
+    expect(recusas).toEqual([])
+    expect(todosOsGravados(channel, identity.address).filter((event) => event.ciphertext.length > 1_000)).toHaveLength(partes)
+    client.close()
+  }, 60_000)
+
+  /**
+   * The byte budget still binds: a flood of large frames past
+   * `ENVIOS_GRANDES_BYTES_POR_MINUTO` is refused with the time until there is
+   * room, and what was stored stays within the budget.
+   */
+  it("channel.send refuses a flood of large frames past the per-account byte budget, with retryAfterMs", async () => {
+    const client = await TestClient.connect(gatewayUrl)
+    const identity = generateIdentity(HOME)
+    expect((await login(client, identity, [CAPACIDADE_ENVIO_RECUSADO])).t).toBe("auth.ok")
+    const channel = moradaDeSala(HOME)
+    client.send({ t: "channel.subscribe", channels: [channel] })
+    await client.sync()
+
+    // 4 MiB frames: the count guard never binds before the bytes (16 of them fill 64 MiB).
+    const tamanho = 4 * 1024 * 1024
+    const pedidos = 20
+    const recusas: ServerFrame[] = []
+    for (let i = 0; i < pedidos; i++) {
+      client.send({ t: "channel.send", channel, kind: "application", ciphertext: toBase64(new Uint8Array(tamanho).fill(i)), ref: `f${i}` })
+      recusas.push(...(await escoarAteAoPong(client, 50)).filter((frame) => frame.t === "channel.rejected"))
+    }
+    const cabem = Math.floor(64 * 1024 * 1024 / tamanho)
+    expect(recusas).toHaveLength(pedidos - cabem)
+    for (const recusa of recusas) {
+      if (recusa.t !== "channel.rejected") continue
+      expect(recusa.reason).toBe("rate-limited")
+      expect(recusa.retryAfterMs).toBeGreaterThan(0)
+      expect(recusa.retryAfterMs).toBeLessThanOrEqual(60_000)
+    }
+    expect(todosOsGravados(channel, identity.address).filter((event) => event.ciphertext.length > 1_000)).toHaveLength(cabem)
+    client.close()
+  }, 120_000)
+
+  /** `n` pending Welcomes for `address`, each one different. */
+  function welcomesPendentes(address: string, n: number, bytes = 64): void {
+    const canal = moradaDeSala(HOME)
+    for (let i = 0; i < n; i++) {
+      const guardado = enclave.store.appendEvent(
+        { channel: canal, kind: "welcome", ciphertext: new Uint8Array(bytes).fill(i + 1), recipient: address },
+        { refundavel: false },
+      )
+      expect(guardado.ok).toBe(true)
+    }
+  }
+
+  /**
+   * Review of 1.3.36 (S1, security): every `welcome.resync` spawned its own
+   * paced loop holding up to 200 Welcome ciphertexts, so a client that kept
+   * asking grew the server's memory without bound. One loop per connection.
+   */
+  it("repeated welcome.resync keeps one paced loop per connection", async () => {
+    const espera = Gateway.ESPERA_DO_LOTE_MS
+    Gateway.ESPERA_DO_LOTE_MS = 2_000
+    try {
+      const client = await TestClient.connect(gatewayUrl)
+      const identity = generateIdentity(HOME)
+      expect((await login(client, identity)).t).toBe("auth.ok")
+      welcomesPendentes(identity.address, 45)
+      for (let i = 0; i < 10; i++) client.send({ t: "welcome.resync" })
+      await escoarAteAoPong(client, 1_000)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(enclave.gateway.resyncsVivos).toBeLessThanOrEqual(1)
+      client.close()
+    } finally {
+      Gateway.ESPERA_DO_LOTE_MS = espera
+    }
+  }, 30_000)
+
+  /**
+   * Review of 1.3.36 (S3): the client took a `pong` as "every resync Welcome
+   * arrived", but past the first batch of 20 they come after it. The server now
+   * says the end, to a client that announced it.
+   */
+  it("welcome.resync ends with welcome.resync.done after the last Welcome, only for a client that announced it", async () => {
+    const client = await TestClient.connect(gatewayUrl)
+    const identity = generateIdentity(HOME)
+    expect((await login(client, identity, [CAPACIDADE_FIM_DO_RESYNC])).t).toBe("auth.ok")
+    welcomesPendentes(identity.address, 45)
+    client.send({ t: "welcome.resync" })
+    let welcomes = 0
+    let fim: ServerFrame | undefined
+    for (let i = 0; i < 200 && fim === undefined; i++) {
+      const frame = await client.next()
+      if (frame.t === "channel.event" && frame.kind === "welcome") welcomes += 1
+      if (frame.t === "welcome.resync.done") fim = frame
+    }
+    expect(welcomes).toBe(45)
+    expect(fim).toEqual({ t: "welcome.resync.done", count: 45 })
+    client.close()
+
+    const antigo = await TestClient.connect(gatewayUrl)
+    const outra = generateIdentity(HOME)
+    expect((await login(antigo, outra)).t).toBe("auth.ok")
+    welcomesPendentes(outra.address, 3)
+    antigo.send({ t: "welcome.resync" })
+    const respostas = await escoarAteAoPong(antigo, 100)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(respostas.some((frame) => frame.t === "welcome.resync.done")).toBe(false)
+    antigo.close()
   }, 30_000)
 
   /**
@@ -2954,17 +3392,100 @@ describe("gateway: channel.rejoin diz o aparelho que pede", () => {
     await ligPc.sync()
     ligTelemovel.send({ t: "channel.subscribe", channels: [canal] })
     await ligTelemovel.sync()
+    // One key package of its own: a device at 0 is not passed on (A-036).
+    ligTelemovel.send({ t: "keypackage.publish", packages: [toBase64(crypto.getRandomValues(new Uint8Array(32)))], replace: false })
+    await ligTelemovel.sync()
 
     // A `device` from the client is not in the schema: the server never reads one.
     ligTelemovel.send({ t: "channel.rejoin.request", channel: canal })
     const noPc = await ligPc.nextOf("channel.rejoin")
-    expect(noPc).toEqual({ t: "channel.rejoin", channel: canal, address: pc.address, device: toBase64(telemovel.deviceSigningPublicKey) })
+    expect(noPc).toEqual({ t: "channel.rejoin", channel: canal, address: pc.address, device: toBase64(telemovel.deviceSigningPublicKey), ordem: 0 })
     // The asker gets the echo too, with its own key: that is how it knows the echo is its own.
     const eco = await ligTelemovel.nextOf("channel.rejoin")
     expect(eco.device).toBe(toBase64(telemovel.deviceSigningPublicKey))
     expect((await ligTelemovel.nextOf("channel.rejoin.sent")).ouviram).toBe(2)
     ligPc.close()
     ligTelemovel.close()
+  }, 20_000)
+
+  /** Every frame up to the pong of a ping sent now. */
+  async function ateAoPong(client: TestClient): Promise<ServerFrame[]> {
+    client.send({ t: "ping" })
+    const frames: ServerFrame[] = []
+    for (let i = 0; i < 40; i++) {
+      const frame = await client.next()
+      if (frame.t === "pong" || (frame.t === "error" && frame.code === "timeout")) break
+      frames.push(frame)
+    }
+    return frames
+  }
+
+  // A-036: every answerer's claim for that device was certain to come back empty.
+  it("a seat request from a device with an empty pool is not broadcast", async () => {
+    const canal = moradaDeSala(HOME)
+    const pc = generateIdentity(HOME)
+    const telemovel = identityFromPrivateKey(pc.signingPrivateKey, HOME)
+    const ligPc = await TestClient.connect(gatewayUrl)
+    const ligTelemovel = await TestClient.connect(gatewayUrl)
+    await entrarComCadeia(ligPc, pc)
+    await entrarComCadeia(ligTelemovel, telemovel)
+    ligPc.send({ t: "channel.subscribe", channels: [canal] })
+    await ligPc.sync()
+    ligTelemovel.send({ t: "channel.subscribe", channels: [canal] })
+    await ligTelemovel.sync()
+    // The login nudge was the last one in its window: open the window for the one the request sends.
+    const janela = Gateway.AVISO_DE_CHAVES_MS
+    Gateway.AVISO_DE_CHAVES_MS = 0
+    ligTelemovel.send({ t: "channel.rejoin.request", channel: canal })
+    const doTelemovel = await ateAoPong(ligTelemovel).finally(() => {
+      Gateway.AVISO_DE_CHAVES_MS = janela
+    })
+    expect(doTelemovel.find((f) => f.t === "channel.rejoin.sent")).toMatchObject({ ouviram: 0, retryAfterMs: expect.any(Number) })
+    expect(doTelemovel.some((f) => f.t === "channel.rejoin")).toBe(false)
+    expect(doTelemovel.some((f) => f.t === "keypackage.low")).toBe(true)
+    expect((await ateAoPong(ligPc)).some((f) => f.t === "channel.rejoin")).toBe(false)
+
+    // It publishes: the held request goes out, without being sent again.
+    ligTelemovel.send({ t: "keypackage.publish", packages: [toBase64(crypto.getRandomValues(new Uint8Array(32)))], replace: false })
+    await ligTelemovel.sync()
+    expect((await ligPc.nextOf("channel.rejoin")).device).toBe(toBase64(telemovel.deviceSigningPublicKey))
+    // And a new request goes out as before.
+    ligTelemovel.send({ t: "channel.rejoin.request", channel: canal })
+    expect((await ligPc.nextOf("channel.rejoin")).device).toBe(toBase64(telemovel.deviceSigningPublicKey))
+    ligPc.close()
+    ligTelemovel.close()
+  }, 20_000)
+
+  // A-038: the members took turns by tree position, online or not.
+  it("each connection that hears a seat request gets its turn to answer, in address and device order; the asker none", async () => {
+    const canal = moradaDeSala(HOME)
+    const asker = generateIdentity(HOME)
+    const membros = [generateIdentity(HOME), generateIdentity(HOME), generateIdentity(HOME)]
+    // All of them were seated in the channel before.
+    for (const conta of [asker, ...membros]) enclave.store.subscribe(canal, conta.address)
+    const ligAsker = await TestClient.connect(gatewayUrl)
+    await entrarComCadeia(ligAsker, asker)
+    const ligs: TestClient[] = []
+    for (const membro of membros) {
+      const lig = await TestClient.connect(gatewayUrl)
+      await entrarComCadeia(lig, membro)
+      lig.send({ t: "channel.subscribe", channels: [canal] })
+      await lig.sync()
+      ligs.push(lig)
+    }
+    ligAsker.send({ t: "channel.subscribe", channels: [canal] })
+    await ligAsker.sync()
+    ligAsker.send({ t: "keypackage.publish", packages: [toBase64(crypto.getRandomValues(new Uint8Array(32)))], replace: false })
+    await ligAsker.sync()
+
+    ligAsker.send({ t: "channel.rejoin.request", channel: canal })
+    const ordens = await Promise.all(ligs.map(async (lig) => (await lig.nextOf("channel.rejoin")).ordem))
+    const esperado = membros.map((m) => [...membros].sort((a, b) => (a.address < b.address ? -1 : 1)).indexOf(m))
+    expect(ordens).toEqual(esperado)
+    const eco = await ligAsker.nextOf("channel.rejoin")
+    expect("ordem" in eco).toBe(false)
+    expect((await ligAsker.nextOf("channel.rejoin.sent")).ouviram).toBe(4)
+    for (const lig of [ligAsker, ...ligs]) lig.close()
   }, 20_000)
 
   it("sem a cadeia (um cliente antigo): o channel.rejoin sai como antes, sem aparelho", async () => {
@@ -2994,6 +3515,8 @@ describe("gateway: channel.rejoin diz o aparelho que pede", () => {
     await ligPc.sync()
     ligTelemovel.send({ t: "channel.subscribe", channels: [canal] })
     await ligTelemovel.sync()
+    ligTelemovel.send({ t: "keypackage.publish", packages: [toBase64(crypto.getRandomValues(new Uint8Array(32)))], replace: false })
+    await ligTelemovel.sync()
     const prova = assinarPedidoDeLugar(telemovel.deviceSigningPrivateKey, telemovel.deviceSigningPublicKey, canal, pc.address, Date.now())
     ligTelemovel.send({ t: "channel.rejoin.request", channel: canal, prova })
     expect(await ligPc.nextOf("channel.rejoin")).toEqual({
@@ -3002,6 +3525,7 @@ describe("gateway: channel.rejoin diz o aparelho que pede", () => {
       address: pc.address,
       device: toBase64(telemovel.deviceSigningPublicKey),
       prova,
+      ordem: 0,
     })
     ligPc.close()
     ligTelemovel.close()
@@ -3055,6 +3579,43 @@ describe("gateway: tecto dos pedidos de lugar", () => {
     }
     expect(recebidas.filter((t) => t === "channel.rejoin.sent")).toHaveLength(Gateway.PEDIDOS_DE_LUGAR_POR_CANAL)
     lig.close()
+  }, 30_000)
+
+  // A-076: the per-minute caps were far above what a client sends, so they never bound.
+  it("one device in one channel: three requests go out, then one per back-off wait, with retryAfterMs", async () => {
+    const espera = Gateway.PEDIDO_EM_RECUO_MS
+    Gateway.PEDIDO_EM_RECUO_MS = 400
+    try {
+      const canal = moradaDeSala(HOME)
+      const quem = generateIdentity(HOME)
+      const lig = await entrar(quem)
+      lig.send({ t: "channel.subscribe", channels: [canal] })
+      await lig.sync()
+      const recibo = async () => {
+        lig.send({ t: "channel.rejoin.request", channel: canal })
+        return lig.nextOf("channel.rejoin.sent")
+      }
+      for (let i = 0; i < Gateway.PEDIDOS_SEGUIDOS; i++) expect((await recibo()).ouviram).toBe(1)
+      const travado = await recibo()
+      expect(travado.ouviram).toBe(0)
+      expect(travado.retryAfterMs).toBeGreaterThan(0)
+      expect(travado.retryAfterMs).toBeLessThanOrEqual(Gateway.PEDIDO_EM_RECUO_MS)
+      // Another channel of the same device is its own series.
+      const outro = moradaDeSala(HOME)
+      lig.send({ t: "channel.subscribe", channels: [outro] })
+      await lig.sync()
+      lig.send({ t: "channel.rejoin.request", channel: outro })
+      expect((await lig.nextOf("channel.rejoin.sent")).ouviram).toBe(1)
+      // Past the wait, one more goes out, and the next waits again.
+      await new Promise((resolve) => setTimeout(resolve, Gateway.PEDIDO_EM_RECUO_MS + 50))
+      const depois = await recibo()
+      expect(depois.ouviram).toBe(1)
+      expect("retryAfterMs" in depois).toBe(false)
+      expect((await recibo()).retryAfterMs).toBeGreaterThan(0)
+      lig.close()
+    } finally {
+      Gateway.PEDIDO_EM_RECUO_MS = espera
+    }
   }, 30_000)
 
   it("vários canais: um telemóvel novo pede em 57 canais de uma vez, e todos saem", async () => {

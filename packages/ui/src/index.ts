@@ -40,6 +40,9 @@ export type {
 // See `lib/notifications.ts`.
 export { registerSystemNoticeHost } from "./lib/notifications.js"
 export { ehIos } from "./lib/plataforma.js"
+export { recordDiagnostic } from "./lib/diagnostics.js"
+// For `Emitter.onListenerError`: a core event listener that threw (`apps/web/src/bridge.ts`).
+export { aoFalharUmOuvinte } from "./lib/falhas.js"
 // The "Update available" sound, for the "Reload" banner on the web, which lives outside
 // the React tree (`apps/web/src/main.tsx`).
 export { tocarSomDeActualizacao } from "./sons/motor.js"
@@ -68,5 +71,15 @@ export {
   // on the web). It is a live link: the current language is read on each access, like inside
   // this package.
   strings,
+  // An error drawn by the host before the app exists ("this browser blocks
+  // storage", `apps/web/src/storage-check.ts`).
+  translateError,
 } from "./strings.js"
+export { TextoDeErro } from "./components/TextoDeErro.js"
+// The synchronous reads of a host, each one guarded (UX-6).
+export { guardChannelReads } from "./lib/guardedRead.js"
 export type { Lingua, PreferenciaDeLingua } from "./strings.js"
+// Every reload of the page, with its reason and the loop breaker (`lib/reloadPage.ts`), and the start-up loop check.
+export { onReloadLoop, reloadLoopBlocked, reloadPage } from "./lib/reloadPage.js"
+export { noteStart, type ReloadReason } from "./lib/crashSignal.js"
+export { ReloadLoopCard } from "./components/ReloadLoopCard.js"

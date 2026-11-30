@@ -80,6 +80,17 @@ function Harness({
   )
 }
 
+describe("Social — window of the feed (A-153)", () => {
+  it("feed with 200 posts renders at most 30", async () => {
+    const feed = Array.from({ length: 200 }, (_, n) => post(`p${n}`, "@ana:s", { caption: `publicação ${n}` }))
+    const { container } = render(<Harness feed={feed} />)
+    expect(container.querySelectorAll("article").length).toBeLessThanOrEqual(30)
+    expect(screen.getByText("publicação 0")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: strings.social.olderPosts }))
+    expect(container.querySelectorAll("article").length).toBeGreaterThan(30)
+  })
+})
+
 describe("Social — filtro por tag", () => {
   const feed = [
     post("1", "@ana:s", { caption: "post dos gatos", tags: ["gatos"] }),

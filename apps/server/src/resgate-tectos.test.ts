@@ -210,7 +210,10 @@ describe("INV-02: um pedido pendente repetido não se difunde outra vez", () => 
 describe("INV-02: a fila de cada ligação tem tecto", () => {
   it("quem não lê é desligado quando a fila passa o tecto; quem lê recebe tudo, e quem caiu recupera pelo histórico", async () => {
     const tecto = Gateway.FILA_MAXIMA_BYTES
+    const grandes = Gateway.ENVIOS_GRANDES_POR_MINUTO
     Gateway.FILA_MAXIMA_BYTES = 16 * 1024 * 1024
+    // This test measures the queue cap, not the send rate: 64 large frames must all be relayed.
+    Gateway.ENVIOS_GRANDES_POR_MINUTO = 64
     try {
       const { cliente: dono } = await ligar()
       const canal = moradaDeSala(servidor.casa)
@@ -264,7 +267,9 @@ describe("INV-02: a fila de cada ligação tem tecto", () => {
       // In pages of 8 MiB: one page of 64 MiB took longer than the harness waits for a frame on a slow machine.
       let aplicacoes = 0
       let depois = -1
-      for (let volta = 0; volta < 20 && aplicacoes < 64; volta++) {
+      // The server also caps a page by bytes (`Store.BYTES_POR_PAGINA`), so with
+      // events this large a page carries fewer than 8: the loop follows `more`.
+      for (let volta = 0; volta < 200 && aplicacoes < 64; volta++) {
         deVolta.enviar({ t: "channel.backfill", channel: canal, afterSeq: depois, limit: 8 })
         const pagina = await deVolta.proximoDe("channel.backfill.page")
         if (pagina.events.length === 0) break
@@ -274,6 +279,7 @@ describe("INV-02: a fila de cada ligação tem tecto", () => {
       expect(aplicacoes).toBe(64)
     } finally {
       Gateway.FILA_MAXIMA_BYTES = tecto
+      Gateway.ENVIOS_GRANDES_POR_MINUTO = grandes
     }
   }, 120_000)
 })

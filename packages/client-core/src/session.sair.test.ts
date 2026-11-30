@@ -127,7 +127,7 @@ function servidor(opcoes: { semEco?: boolean; recusa?: string } = {}): Reply {
   let seq = 0
   return (frame) => {
     if (frame.t === "hello") return [{ t: "hello.ok", version: 1, capabilities: [] }]
-    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAA" }]
+    if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
     if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
     if (frame.t === "channel.send") {
       if (opcoes.recusa !== undefined && frame.channel === opcoes.recusa) {

@@ -53,6 +53,7 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
     migrarInvites(db)
     migrarChannelActivity(db)
     migrarChannelClaims(db)
+    migrarPushPrivados(db)
     criarIndicesParciaisDeEvents(db)
   })
 
@@ -465,8 +466,9 @@ function criarEsquema(db: DatabaseSync): void {
     -- each push is encrypted to (RFC 8291), so the push service reads nothing.
     --
     -- What this table teaches the operator: which push service each device
-    -- uses, its language, which whole channels that device muted, the pause or
-    -- Busy end, and (from last_push_minute and pushes_dia) roughly when the
+    -- uses, its language, which channels are that account's direct
+    -- conversations (privados, 1.3.38: the only channels that wake the
+    -- device), which whole channels that device muted, the pause or Busy end, and (from last_push_minute and pushes_dia) roughly when the
     -- device was last woken and how often today. Nothing about rooms, senders
     -- or text: those are inside the ciphertext. Deleted when the device is
     -- revoked, when the push service answers 404 or 410, when the browser's
@@ -479,6 +481,7 @@ function criarEsquema(db: DatabaseSync): void {
       auth             BLOB NOT NULL,
       lingua           TEXT NOT NULL,
       silenciados      TEXT NOT NULL,
+      privados         TEXT,
       calar_ate_minute INTEGER NOT NULL DEFAULT 0,
       expires_minute   INTEGER,
       renewed_minute   INTEGER NOT NULL,
@@ -641,6 +644,31 @@ function migrarChannelClaims(db: DatabaseSync): void {
     db.exec("ALTER TABLE channel_claims ADD COLUMN comunidade INTEGER")
   }
   db.exec("CREATE INDEX IF NOT EXISTS channel_claims_by_owner ON channel_claims (owner)")
+  /*
+    `antes_do_uso` (1.3.38): 1 when the claim was written while the channel had
+    never been used, which from 1.3.38 on is the only way one is written. NULL in
+    older rows: nothing proves that claim came before the channel's first use,
+    so a client does not let it replace a founder it already has. See
+    `Store.claimDesdeOInicio`.
+  */
+  if (!colunas.some((coluna) => coluna.name === "antes_do_uso")) {
+    db.exec("ALTER TABLE channel_claims ADD COLUMN antes_do_uso INTEGER")
+  }
+}
+
+/**
+ * The `push_subscriptions.privados` column (1.3.38): the JSON list of the
+ * direct conversations that may wake the device. NULL in rows from before the
+ * column, and NULL reads as an empty list: such a device is not woken until
+ * its client subscribes again, which it does on every connect.
+ *
+ * The same step as `migrarKeyPackages`. Idempotent.
+ */
+function migrarPushPrivados(db: DatabaseSync): void {
+  const colunas = db.prepare("PRAGMA table_info(push_subscriptions)").all() as { name: string }[]
+  if (!colunas.some((coluna) => coluna.name === "privados")) {
+    db.exec("ALTER TABLE push_subscriptions ADD COLUMN privados TEXT")
+  }
 }
 
 export function currentMinute(): number {

@@ -545,4 +545,45 @@ describe("escrever numa conta grande", { timeout: 60_000 }, () => {
     await screen.findByText(`mensagem 299 em ${CANAIS[0]}`)
     expect(caixa().value).toBe("")
   })
+
+  /*
+    catch-up-fast (25/11/2026). A catch-up delivers its lines in slices: the core
+    gives the page a turn every 40 ms, and in Chromium at CPU 4x a slice held
+    about 70 lines (4,283 events in 60 turns, `scripts/catchup-large-room-run.mjs`).
+    The conversation must draw once per slice, never once per line, and the
+    newest line must be readable when the last slice is in. A key in the box
+    during it draws neither the conversation nor the sidebar.
+  */
+  it("a catch-up of 600 lines in 30 slices draws the conversation per slice, not once per line", async () => {
+    await abrir()
+    renders.conversa = 0
+    renders.sidebar = 0
+    for (let fatia = 0; fatia < 30; fatia++) {
+      await act(async () => {
+        for (let i = 0; i < 20; i++) {
+          const n = fatia * 20 + i
+          emitir.current?.({
+            channel: CANAIS[0],
+            sender: MEMBROS[1 + (n % 400)],
+            seq: 1_000 + n,
+            payload: { t: "message", id: `recuperada-${n}`, sentAt: QUANDO + 500_000 + n, body: `recuperada ${n}` },
+          })
+        }
+        // One slice is one task: the next one comes after the page's turn.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+    await screen.findByText("recuperada 599")
+    console.info(`[recuperacao] 600 linhas em 30 fatias: ${renders.conversa} desenhos da conversa, ${renders.sidebar} da barra lateral`)
+    // Two per slice at most (the batch, then what it changes around it), and far
+    // from the 600 that one per line would be.
+    expect(renders.conversa).toBeLessThanOrEqual(2 * 30 + 2)
+    expect(renders.conversa).toBeGreaterThan(0)
+    const conversa = renders.conversa
+    renders.sidebar = 0
+    escrever("ainda a recuperar", { commits: 0, ms: 0 })
+    expect(caixa().value).toBe("ainda a recuperar")
+    expect(renders.conversa).toBe(conversa)
+    expect(renders.sidebar).toBe(0)
+  })
 })
