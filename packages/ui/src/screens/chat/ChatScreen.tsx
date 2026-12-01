@@ -1124,6 +1124,7 @@ export function ChatScreen({
           semTransmitir={semTransmitir}
           selfLabel={profile.displayName || strings.call.selfFallback}
           selfProfile={profile}
+          selfAddress={address ?? undefined}
           nameFor={nameFor}
           directory={directory}
           presenceFor={presenceFor}
@@ -1241,6 +1242,7 @@ export function ChatScreen({
                ask to find it below. See `escritaTrancada`. */
             semCaixaDeEscrita={escritaTrancada !== null && escritaTrancada !== undefined}
             aSincronizar={historicoASincronizar}
+            lacunas={sincronia.estado?.lacunas}
             presenceFor={presenceFor}
             emChamada={emChamada}
             messages={messages}

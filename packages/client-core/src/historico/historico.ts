@@ -524,6 +524,9 @@ export async function descomprimir(bytes: Uint8Array, max = TECTOS_DO_FIO_DO_HIS
   }
 }
 
+/** A part whose bytes already went into the opened response (A-057). */
+const PARTE_JA_ABERTA = new Uint8Array(0)
+
 function juntar(...partes: Uint8Array[]): Uint8Array {
   const total = partes.reduce((soma, parte) => soma + parte.length, 0)
   const saida = new Uint8Array(total)
@@ -1482,13 +1485,18 @@ export class HistoricoEntreAparelhos {
 
   async #abrirResposta<T>(pedinte: SessaoDeQuemPede, chegada: Chegada): Promise<T | null> {
     if (!pedinte.chave) return null
-    const selado = juntar(...(chegada.partes as Uint8Array[]))
-    const aberto = abrirBloco(pedinte.chave, pedinte.s, `r:${chegada.id}`, selado)
+    // A-057: the parts and the sealed copy go before the inflate. A sibling video is one
+    // response of up to 25 MiB, and each copy kept alive across the await is one more.
+    const aberto = abrirBloco(pedinte.chave, pedinte.s, `r:${chegada.id}`, juntar(...(chegada.partes as Uint8Array[])))
+    // Still marked as here: a late copy or a retry tick during the inflate must not ask for them again.
+    chegada.partes.fill(PARTE_JA_ABERTA)
     if (!aberto) return null
-    const texto = await descomprimir(aberto)
+    let texto = await descomprimir(aberto)
     if (!texto) return null
     try {
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(texto)) as T
+      const textoJson = new TextDecoder("utf-8", { fatal: true }).decode(texto)
+      texto = null
+      return JSON.parse(textoJson) as T
     } catch {
       return null
     }
@@ -1678,9 +1686,10 @@ export class HistoricoEntreAparelhos {
         } else if ("v" in item && typeof item.v === "string" && typeof item.b64 === "string") {
           // Video verified by its hash, which is its key: a mismatched video is rejected.
           try {
-            const resumo = toBase64(sha256(base64ParaBytes(item.b64)))
-            if (resumo === item.v) {
-              this.#porta.armazem.guardarVideo(contents, item.v, base64ParaBytes(item.b64), typeof item.at === "number" ? item.at : this.#porta.agora())
+            // Decoded once, for the digest and the store (A-057).
+            const bytes = base64ParaBytes(item.b64)
+            if (toBase64(sha256(bytes)) === item.v) {
+              this.#porta.armazem.guardarVideo(contents, item.v, bytes, typeof item.at === "number" ? item.at : this.#porta.agora())
               chegaram.add(chaveDoItem({ v: item.v }))
             }
           } catch {

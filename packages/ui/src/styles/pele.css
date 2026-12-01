@@ -911,10 +911,31 @@ select option {
   animation-delay: calc(var(--linha, 0) * 110ms);
 }
 
+/* "Did you know?" and the tip of this start (1.3.40), in place of "Opening...".
+   A short measure, centered: a tip is one or two sentences. No animation of its
+   own: the ring already moves, and the tip is there to be read. */
+.abertura-dica {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(34ch, calc(100vw - 2 * var(--space-6)));
+  text-align: center;
+}
+
+.abertura-dica-titulo {
+  margin: 0;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--titulo);
+}
+
 .abertura-texto {
   margin: 0;
   font-size: var(--font-sm);
   letter-spacing: 0.04em;
+  line-height: 1.45;
   color: var(--discreto);
 }
 
@@ -1011,7 +1032,8 @@ select option {
   the copy.
 
   The hold also has an end of its own, kept here and not by the script's timers
-  (21/11/2026): `veil-deadline`, delayed by `VEIL_DEADLINE_MS` (3s), fades the
+  (21/11/2026): `veil-deadline`, delayed by `VEIL_DEADLINE_MS` (3s; longer for
+  the tip hold, through `--veil-deadline`, 1.3.40), fades the
   copy out and the app in even if the tab froze and no timer ever ran. The
   normal exit replaces it before then (`.abertura-a-sair`, a different
   animation name, so it starts from zero). The name does not start with
@@ -1026,7 +1048,15 @@ select option {
   inset: 0;
   z-index: 9000;
   pointer-events: none;
-  animation: veil-deadline 200ms ease-out 3s both;
+  animation: veil-deadline 200ms ease-out var(--veil-deadline, 3s) both;
+}
+
+/* The tip hold (1.3.40): for its 5 s the copy takes the pointer, so a tap skips
+   the wait and does not land on the hidden app below. `:root body >` outranks
+   the Aurora copy of `.abertura-veu`, which sets `pointer-events: none`. */
+:root body > .abertura-veu.abertura-veu-salta {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 body > .abertura-veu {
@@ -1035,7 +1065,7 @@ body > .abertura-veu {
 
 .abertura-a-segurar body > :not(.abertura-veu) {
   opacity: 0;
-  animation: veil-deadline 200ms ease-out 3s reverse both;
+  animation: veil-deadline 200ms ease-out var(--veil-deadline, 3s) reverse both;
 }
 
 @keyframes veil-deadline {

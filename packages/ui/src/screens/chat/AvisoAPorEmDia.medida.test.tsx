@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { renderToStaticMarkup } from "react-dom/server"
-import { chromium, type Browser } from "playwright"
+import { chromium, type Browser, type Page } from "playwright"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { EnclaveBridge } from "../../bridge.js"
 import { BridgeContext } from "../../App.js"
@@ -49,6 +49,27 @@ function pagina(largura: number, tema: "escuro" | "claro"): string {
   return `<!doctype html><html${tema === "claro" ? ' data-theme="claro"' : ""}><head><meta name="viewport" content="width=device-width"><style>${folha}</style></head><body style="margin:0;overflow:hidden">${corpo}</body></html>`
 }
 
+/**
+ * Waits until every finite animation and transition on the page has finished.
+ *
+ * The page's `main` plays `view-in` (200 ms, a 4 px rise) as it appears, and the
+ * notice fades by transition. `getBoundingClientRect` includes transforms, so a
+ * box read while either runs is a frame of the motion, not the layout: under
+ * load the clock of a headless Chromium lags, a fixed wait ended mid-rise, and
+ * the boxes differed by a fraction of a pixel (632 against 631.99997). Waiting
+ * for the animations themselves holds at any load. `getAnimations()` flushes
+ * styles first, so a transition just started by an attribute change is in the
+ * list.
+ */
+async function assentar(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const finitas = document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
+    await Promise.all(finitas.map((a) => a.finished.catch(() => undefined)))
+    // One frame more, so layout and paint read the end state.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+}
+
 let browser: Browser
 beforeAll(async () => {
   browser = await chromium.launch({ headless: true })
@@ -74,6 +95,7 @@ describe("the catching-up notice, measured", () => {
     try {
       await page.setContent(pagina(largura, tema))
       await page.evaluate(() => document.fonts.ready)
+      await assentar(page)
       // Boxes against the conversation's own grid, so a scroll of the harness page cannot pass for a move.
       const caixas = (): Promise<{ composer: number[]; caixa: number[]; timeline: number[]; aviso: number[] }> =>
         page.evaluate(() => {
@@ -93,7 +115,7 @@ describe("the catching-up notice, measured", () => {
         linha.removeAttribute("aria-hidden")
         linha.textContent = texto
       }, strings.chat.aPorEmDia)
-      await page.waitForTimeout(movimento === "reduce" ? 800 : 400)
+      await assentar(page)
       const durante = await caixas()
       const m = await page.evaluate(() => {
         const linha = document.querySelector(".chat-a-recuperar") as HTMLElement
@@ -144,7 +166,7 @@ describe("the catching-up notice, measured", () => {
         linha.removeAttribute("data-visivel")
         linha.setAttribute("aria-hidden", "true")
       })
-      await page.waitForTimeout(movimento === "reduce" ? 800 : 400)
+      await assentar(page)
       const depois = await caixas()
       expect(depois).toEqual(antes)
       expect(await page.evaluate(() => getComputedStyle(document.querySelector(".chat-a-recuperar")!).opacity)).toBe("0")

@@ -45,6 +45,12 @@
  *  - `recusasPorEpoca`: commits refused with `stale-epoch`.
  *  - `avisosSemPublicacao` (24/11/2026): `keypackage.low` frames the connection did not
  *    answer with a `keypackage.publish` within `Gateway.ESPERA_PELA_PUBLICACAO_MS`.
+ *  - `slowDropped` (A-037): connections dropped because their outgoing queue
+ *    passed `Gateway.FILA_MAXIMA_BYTES`. Each one also writes one log line.
+ *  - `historyDeferred` (A-037): history pages answered "retry later" because the
+ *    connection's queue, or the whole process's, was full.
+ *  - `staleMessages` (A-044): application messages refused with `stale-epoch`,
+ *    more than two epochs behind their channel.
  *  - `aparelhosLigadosSemChaves` (24/11/2026), outside `contagens` because it is a
  *    level, not an event: connected devices whose own pool has been at 0 for longer
  *    than `Gateway.SEM_CHAVES_LIGADO_MS`.
@@ -66,6 +72,9 @@ export const ACONTECIMENTOS_DOS_LUGARES = [
   "pedidosSemChaves",
   "reclamacoesDepoisDeRecusa",
   "pedidosEmRecuo",
+  "slowDropped",
+  "historyDeferred",
+  "staleMessages",
 ] as const
 export type AcontecimentoDosLugares = (typeof ACONTECIMENTOS_DOS_LUGARES)[number]
 

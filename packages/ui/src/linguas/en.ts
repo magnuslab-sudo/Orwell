@@ -174,6 +174,41 @@ export const en: Traducao = {
   gate: {
     splashTitle: "Orwell",
     splashBody: "Opening…",
+    /**
+     * "Did you know?" on the opening screen (1.3.40): one tip per start, in a
+     * shuffle-bag order per device (`dicas.ts`). A plain array: adding a tip is
+     * one line here and one in the other catalog, in the same place. Each claim was checked against the code before it shipped.
+     */
+    dicaTitulo: "Did you know?",
+    dicas: [
+      "The server stores your messages encrypted and cannot read them.",
+      "The server does not store who wrote each message.",
+      "Your name and your picture are encrypted. The server does not see them.",
+      "Voice and video calls are end-to-end encrypted, also in group rooms.",
+      "Orwell does not ask for a phone number or an email to create an account.",
+      "Orwell has no ads and does not sell data. There is no data to sell.",
+      "Orwell's code is open (AGPL-3.0). Anyone can read it and check it.",
+      "Orwell's server is in Europe.",
+      "Your account lives on your device. Keep your account file in a safe place.",
+      "You can use the same account on up to 4 devices.",
+      "If you lose all your devices and your account file, no one can recover the account. Not even us.",
+      "In Settings you can see the devices where your account is open.",
+      "In the feed, your posts only show to your friends.",
+      "You can report a problem from inside the app, in Settings.",
+      "Orwell is built as a public service.",
+      "Your messages are encrypted on your device before they leave it.",
+      "Orwell uses MLS, an open standard for group encryption (RFC 9420).",
+      "In group calls, the server only passes encrypted sound and video. It cannot hear or see them.",
+      "Your history is stored encrypted on your devices.",
+      "Your password never leaves your device.",
+      "The app has no trackers and no usage analytics.",
+      "Orwell is independent. It has no investors.",
+      "Anyone can run their own Orwell server.",
+      "To move your account to a new device, use your account file.",
+      "Orwell works in the browser and as an app for Windows and Mac.",
+      "You can change the app language in Settings.",
+      "Found a bug? Report it in the app or on GitHub.",
+    ],
     server: "Server",
     serverInvalid: "This server address is not valid.",
     /** The proof of work of a new account, before its first connection (1.3.26). */
@@ -1248,6 +1283,8 @@ export const en: Traducao = {
   sincronia: {
     lugar: "Chat history is syncing.",
     lugarData: (data: string): string => `You joined on ${data}.`,
+    /** P-06: the marker where events this device could not read were. */
+    lacuna: "Some messages here did not arrive on this device.",
     aReceber: "Receiving the channel…",
     historico: (feitas: number, total: number): string => `Getting the history: ${feitas} of ${total} messages.`,
     historicoMedia: (feitas: number, total: number): string => `Getting the files: ${feitas} of ${total}.`,
@@ -3091,6 +3128,7 @@ export const errosEn: Record<string, FraseDeErro> = {
   "you may not write in this room": "You cannot write in this room. Only some roles write here.",
   "you may not share your screen in this room": "Screen sharing is limited to some roles here. Ask a channel admin to give you this permission.",
   "you may not move people in this channel": "Your role does not let you move people in this channel.",
+  "the server was too busy to take the voice order": "The server is busy. The person did not move. Try again in a minute.",
   "you already administer this channel": "You already administer this channel.",
   "this channel already has an administrator": "This channel already has an administrator.",
   "only an administrator may edit this channel":
@@ -3310,6 +3348,8 @@ export const errosEn: Record<string, FraseDeErro> = {
   "could not share the screen": "Could not share the screen. Check the system permissions.",
   "the system did not give the screen sound":
     "The system did not give the screen sound. The others see the screen, but they do not hear it. On macOS, open System Settings › Privacy & Security › Screen & System Audio Recording, turn on Orwell and open the app again.",
+  "the screen sound would carry the call":
+    "The sound did not go out. Here it also has the call voices, and the others would hear themselves. To send the sound, update the browser or share a tab.",
   "this system cannot share the screen sound":
     "This system does not let you share the screen sound. The others see the screen, but they do not hear it.",
   "the browser did not give the screen sound":

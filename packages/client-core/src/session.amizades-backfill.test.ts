@@ -931,6 +931,34 @@ describe("o livro por confirmar", () => {
     expect(Object.keys(vault.contents.livroPorConfirmar ?? {})).toHaveLength(0)
   }, 120_000)
 
+  /*
+    A-101: the server sends the sender's own connection a slim echo, with no
+    ciphertext. The late echo is still recognized, by its `ref`.
+  */
+  it("a slim echo after the deadline saves the accept by its ref", async () => {
+    const { session, vault, socket, ana } = await comPedido()
+    let retido: Sent | null = null
+    FakeSocket.reply = (frame) => {
+      if (frame.t === "channel.send" && frame.channel === CANAL && frame.kind === "application") {
+        retido = frame
+        return []
+      }
+      return respostaBase(frame)
+    }
+    Session.CONFIRM_MS = 200
+    await expect(session.acceptFriend(CANAL, ana)).rejects.toThrow("the server did not confirm the send")
+    expect(Object.keys(vault.contents.livroPorConfirmar ?? {})).toHaveLength(1)
+
+    const tarde = retido as Sent | null
+    if (!tarde) throw new Error("o aceite não saiu")
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 779, kind: "application", ciphertext: "", ref: tarde.ref, receivedAtMinute: 0 })
+    await assentar(100)
+    await session.flush()
+    expect(session.friendTies().get(ana)?.link).toBe("amigos")
+    expect(entradasDoCanal(vault.contents, CANAL).find((entrada) => entrada.payload.t === "friend.accept")?.seq).toBe(779)
+    expect(Object.keys(vault.contents.livroPorConfirmar ?? {})).toHaveLength(0)
+  }, 120_000)
+
   it("um eco que nunca chegou entra pela recuperação da ligação seguinte", async () => {
     const { session, vault, socket, ana } = await comPedido()
     let retido: Sent | null = null
@@ -1032,5 +1060,63 @@ describe("a mensagem própria e o lote de gravação", () => {
     expect(entradasDoCanal(voltou.vault.contents, CANAL).map((entrada) => entrada.payload["id"])).not.toContain("fantasma-1")
     // And the spent ratchet is on disk: resending encrypts with the next key.
     expect(voltou.vault.contents.groups[CANAL]).not.toBe(grupoAntes)
+  }, 120_000)
+})
+
+/**
+ * A-044: the server refuses an application message 3 or more epochs behind its
+ * channel (`stale-epoch`), for a client that announces it. This client then
+ * catches the channel up and sends the message again, once.
+ */
+describe("a message refused for a stale epoch", () => {
+  it("the client announces it, catches the channel up, and sends the message again", async () => {
+    const { session, socket } = await bentoLigado()
+    const hello = socket.sent.find((frame) => frame.t === "hello")
+    expect(hello?.capabilities).toContain("stale-send-refused")
+    const conversa = await conversaDaAna(socket, [])
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: conversa.welcome, receivedAtMinute: 0 })
+    await assentar(200)
+    expect(session.channels).toContain(CANAL)
+
+    let recusadas = 0
+    FakeSocket.reply = (frame) => {
+      if (frame.t === "channel.send" && frame.channel === CANAL && frame.kind === "application" && recusadas === 0) {
+        recusadas += 1
+        return [{ t: "channel.rejected", channel: CANAL, reason: "stale-epoch", epoch: 9, ref: frame.ref }]
+      }
+      return respostaBase(frame)
+    }
+    const antes = socket.sent.length
+    await session.send(CANAL, { t: "message", id: "atrasada-1", body: "outra vez", sentAt: Date.now(), attachments: [] } as never)
+    await assentar(300)
+
+    const depois = socket.sent.slice(antes)
+    const envios = depois.filter((frame) => frame.t === "channel.send" && frame.channel === CANAL && frame.kind === "application")
+    expect(recusadas).toBe(1)
+    expect(envios).toHaveLength(2)
+    const primeiro = depois.indexOf(envios[0] as Sent)
+    const segundo = depois.indexOf(envios[1] as Sent)
+    const recuperacao = depois.findIndex((frame, i) => i > primeiro && frame.t === "channel.backfill" && frame.channel === CANAL && frame.afterSeq !== undefined)
+    expect(recuperacao).toBeGreaterThan(primeiro)
+    expect(recuperacao).toBeLessThan(segundo)
+  }, 120_000)
+
+  it("a second refusal of the same message is not sent a third time", async () => {
+    const { session, socket } = await bentoLigado()
+    const conversa = await conversaDaAna(socket, [])
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: conversa.welcome, receivedAtMinute: 0 })
+    await assentar(200)
+
+    FakeSocket.reply = (frame) => {
+      if (frame.t === "channel.send" && frame.channel === CANAL && frame.kind === "application") {
+        return [{ t: "channel.rejected", channel: CANAL, reason: "stale-epoch", epoch: 9, ref: frame.ref }]
+      }
+      return respostaBase(frame)
+    }
+    const antes = socket.sent.length
+    await session.send(CANAL, { t: "message", id: "atrasada-2", body: "outra vez", sentAt: Date.now(), attachments: [] } as never)
+    await assentar(600)
+    const envios = socket.sent.slice(antes).filter((frame) => frame.t === "channel.send" && frame.channel === CANAL && frame.kind === "application")
+    expect(envios).toHaveLength(2)
   }, 120_000)
 })

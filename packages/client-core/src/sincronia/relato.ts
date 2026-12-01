@@ -298,6 +298,13 @@ export function aparelhoPeloManifesto(leitura: LeituraDoManifesto, aparelho: str
 /** What the receiver needs to ask the rest of the session. */
 export interface ContextoDaRecepcao {
   canal: string
+  /**
+   * A-075: refuse an item we already hold, or outside the window, before its
+   * signature is checked. For anti-entropy report frames, which replay mostly
+   * known items. Absent: the full path first, so every refusal keeps its exact
+   * reason (the Welcome portrait reports them to the diagnostics).
+   */
+  recusasBaratasPrimeiro?: boolean
   /** The `seq` of the frame that brought the report. A reported item must be earlier than it. */
   seqDaTrama: number
   /** The `seq` of the commit that seated us in this channel (the position rule, section 5.3). */
@@ -370,9 +377,23 @@ export async function receberItem(item: ItemRelatado, contexto: ContextoDaRecepc
   if (!levaAutoria(item.p["t"])) return { ok: false, razao: "tipo" }
   const normalizado = normalizar(item.p)
   if (!normalizado) return { ok: false, razao: "esquema" }
+  const normal = anexosConferidos(normalizado)
+  /*
+    The cheap refusals before the signature (A-075): a replayed frame is mostly
+    items we already have, or outside the window, and each verification costs
+    about a millisecond on the page thread. These refusals can let nothing in, so
+    moving them up only saves work; the same checks run again below, in the old
+    order. A tombstone is left to the full path: an authentic one marks the wall
+    target (`alvoDoMural`) even when we hold it.
+  */
+  const cedo = contexto.recusasBaratasPrimeiro ? contexto.itemDe(item.a, normal as StoredPayload) : null
+  if (contexto.recusasBaratasPrimeiro && cedo && cedo.tipo !== "apagamento") {
+    if (TIPOS_COM_JANELA.has(cedo.tipo) && (item.s < 0 || item.s < contexto.lugar)) return { ok: false, razao: "lugar" }
+    if (contexto.seqDaTrama >= 0 && item.s >= contexto.seqDaTrama) return { ok: false, razao: "servidor-serve" }
+    if (contexto.jaTemos(cedo.chave)) return { ok: false, razao: "ja-temos" }
+  }
   const autoria = await verificarAutoriaNativa(contexto.canal, item.a, normalizado)
   if (!autoria.ok) return { ok: false, razao: "autoria" }
-  const normal = anexosConferidos(normalizado)
   const cadeia = { ...(item.k !== undefined ? { k: item.k } : {}), ...(item.x !== undefined ? { x: item.x } : {}) }
   if (!(await contexto.aparelhoConfiavel(item.a, autoria.aparelho, cadeia))) return { ok: false, razao: "aparelho" }
   if (contexto.bloqueado(item.a)) return { ok: false, razao: "bloqueado" }

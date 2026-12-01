@@ -19,16 +19,27 @@ export const LINHA_DA_TARJA: ReadonlyMap<string, number> = (() => {
   return new Map(MARCA_CHEIA.map((d) => [d, alturas.indexOf(alturaDe(d))]))
 })()
 
-/** The opening text in one language, for the HTML that does not yet know which one. */
-export interface TextoNaLingua {
-  readonly lingua: string
+/** The opening tip on one screen: the "Did you know?" heading and one tip. */
+export interface DicaDaAbertura {
+  readonly titulo: string
   readonly texto: string
+}
+
+/**
+ * The heading and ALL the tips in one language, for the HTML that does not yet
+ * know the language or the tip. `lingua-cedo.ts` picks both before the body
+ * (`<html lang data-dica>`), and the sheet shows the one pair that matches.
+ */
+export interface DicasNaLingua {
+  readonly lingua: string
+  readonly titulo: string
+  readonly dicas: readonly string[]
 }
 
 /**
  * The exact markup that `Splash` draws, minus the emergency exit.
  *
- * With one text, it is character by character `renderToStaticMarkup(<Splash />)`. With several (the `index.html`, which is written before we know the language), each goes in a `<span lang>`, and the stylesheet that the plugin writes hides the ones that are not on the page. The `lingua-cedo.ts` marks the `<html lang>` before the browser reaches the `<body>`, so the first draw already comes out right.
+ * With one tip, it is character by character `renderToStaticMarkup(<Splash />)`. With all of them (the `index.html`, which is written before we know the language or the tip), each goes in a `<span lang data-dica>`, and the stylesheet that the plugin writes hides the ones that are not on the page. The `lingua-cedo.ts` marks `<html lang data-dica>` before the browser reaches the `<body>`, so the first draw already shows the right tip.
  */
 /**
  * The mark's side in px, written on the `<svg>` itself: half of `--abertura-lado`
@@ -38,12 +49,17 @@ export interface TextoNaLingua {
  */
 export const LADO_DA_MARCA = 56
 
-export function aberturaEmHtml(texto: string | readonly TextoNaLingua[]): string {
+export function aberturaEmHtml(dica: DicaDaAbertura | readonly DicasNaLingua[]): string {
   const tarjas = MARCA_CHEIA.map((d) => `<path d="${escapar(d)}" style="--linha:${LINHA_DA_TARJA.get(d) ?? 0}"></path>`).join("")
-  const dito =
-    typeof texto === "string"
-      ? escapar(texto)
-      : texto.map((t) => `<span lang="${escapar(t.lingua)}">${escapar(t.texto)}</span>`).join("")
+  const umaSo = !Array.isArray(dica)
+  const titulo = umaSo
+    ? escapar((dica as DicaDaAbertura).titulo)
+    : (dica as readonly DicasNaLingua[]).map((d) => `<span lang="${escapar(d.lingua)}">${escapar(d.titulo)}</span>`).join("")
+  const texto = umaSo
+    ? escapar((dica as DicaDaAbertura).texto)
+    : (dica as readonly DicasNaLingua[])
+        .flatMap((d) => d.dicas.map((t, i) => `<span lang="${escapar(d.lingua)}" data-dica="${i}">${escapar(t)}</span>`))
+        .join("")
   return (
     '<div class="gate"><div class="abertura">' +
     '<div class="abertura-sinal" aria-hidden="true">' +
@@ -53,15 +69,22 @@ export function aberturaEmHtml(texto: string | readonly TextoNaLingua[]): string
     // fills the window (seven black bars). The sheet's width wins once it loads.
     `<svg class="abertura-marca" width="${LADO_DA_MARCA}" height="${LADO_DA_MARCA}" viewBox="0 0 24 24" fill="currentColor" focusable="false">${tarjas}</svg>` +
     "</div>" +
-    `<p class="abertura-texto">${dito}</p>` +
+    `<div class="abertura-dica"><p class="abertura-dica-titulo">${titulo}</p><p class="abertura-texto">${texto}</p></div>` +
     "</div></div>"
   )
 }
 
-/** Only the texts of each `<span lang>` that are not in the page language. */
-export function folhaDasLinguas(linguas: readonly string[]): string {
-  const minhas = linguas.map((l) => `html[lang="${l}"] .abertura-texto>[lang="${l}"]`).join(",")
-  return `.abertura-texto>[lang]{display:none}${minhas}{display:inline}`
+/**
+ * The sheet that shows, of all the spans in `index.html`, only the heading of the
+ * page language and the tip `<html data-dica>` names. `total` is the number of
+ * tips per language.
+ */
+export function folhaDasLinguas(linguas: readonly string[], total: number): string {
+  const titulos = linguas.map((l) => `html[lang="${l}"] .abertura-dica-titulo>[lang="${l}"]`)
+  const dicas = linguas.flatMap((l) =>
+    Array.from({ length: total }, (_, i) => `html[lang="${l}"][data-dica="${i}"] .abertura-texto>[lang="${l}"][data-dica="${i}"]`),
+  )
+  return `.abertura-dica-titulo>[lang],.abertura-texto>[lang]{display:none}${[...titulos, ...dicas].join(",")}{display:inline}`
 }
 
 function escapar(texto: string): string {

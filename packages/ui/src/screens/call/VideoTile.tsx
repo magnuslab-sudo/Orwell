@@ -1,3 +1,4 @@
+import { estiloDaPessoa } from "../../lib/corDaPessoa.js"
 import { useEffect, useRef } from "react"
 import { useNivelDeVoz } from "../../hooks/useNivelDeVoz.js"
 import { MarcaDeChamada } from "../../components/MarcaDeChamada.js"
@@ -21,6 +22,7 @@ export function VideoTile({
   mostrarVoz = true,
   label,
   endereco,
+  pessoa = endereco,
   connected,
   estado,
   volume = 1,
@@ -64,6 +66,8 @@ export function VideoTile({
   profile?: Profile | undefined
   /** The account, for the name derived from the address to come out discreet (`NomeDePessoa`). */
   endereco?: string | undefined
+  /** The account whose colour the initial takes with no photo (`lib/corDaPessoa.ts`). Our tile passes ours; others default to `endereco`. */
+  pessoa?: string | undefined
   connected: boolean
   /**
    * What to write when `connected` is false, and how much it weighs.
@@ -204,7 +208,7 @@ export function VideoTile({
         (profile?.avatarDataUrl ? (
           <img className="tile-cara" src={profile.avatarDataUrl} alt="" />
         ) : (
-          <span className="tile-initial">{(profile?.displayName?.trim()?.[0] ?? label[0])?.toUpperCase() ?? "?"}</span>
+          <span className="tile-initial" style={estiloDaPessoa(pessoa)}>{(profile?.displayName?.trim()?.[0] ?? label[0])?.toUpperCase() ?? "?"}</span>
         ))}
       <footer className="tile-label">
         {/* Next to the name, before it: this is what you search for in a grid of

@@ -167,6 +167,17 @@ export function epochDeCommit(bytes: Uint8Array, channel: string): number | unde
 }
 
 /**
+ * The epoch of an encrypted application message for THIS CHANNEL, if the frame
+ * is one; otherwise `undefined` (A-044). The epoch of a `PrivateMessage` is in
+ * the clear.
+ */
+export function epochDeMensagem(bytes: Uint8Array, channel: string): number | undefined {
+  const cabecalho = lerCabecalhoMls(bytes)
+  if (cabecalho?.formato !== "private_message" || cabecalho.conteudo !== "application") return undefined
+  return epochDoGrupo(cabecalho, channel)
+}
+
+/**
  * Is this an EXTERNAL commit for this channel, i.e. someone joining through the
  * group info card?
  *

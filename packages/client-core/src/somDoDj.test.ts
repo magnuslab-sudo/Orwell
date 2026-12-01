@@ -161,6 +161,20 @@ describe("capturar uma fonte", () => {
     expect(resultado.som.volumeDaEmissao).toBe(1)
   })
 
+  it("o som do sistema que ainda leva a chamada (sem a restrição) não sai: o eco de 1.3.39", async () => {
+    const imagem = Object.assign(faixaFalsa("video"), { getSettings: () => ({ displaySurface: "monitor" }) })
+    const som = Object.assign(faixaFalsa("audio"), { getSettings: () => ({ restrictOwnAudio: false }) })
+    const { deps, contexto } = montar([imagem, som] as unknown as MediaStreamTrack[])
+    expect(await capturarSomDaFonte("sistema", deps)).toEqual({
+      ok: false,
+      cancelado: false,
+      detail: "the screen sound would carry the call",
+    })
+    expect(som.stop).toHaveBeenCalled()
+    expect(imagem.stop).toHaveBeenCalled()
+    expect(contexto.close).toHaveBeenCalled()
+  })
+
   it("cancelar o selector não é erro", async () => {
     for (const nome of ["NotAllowedError", "AbortError"]) {
       const { deps, contexto } = montar(erro(nome))

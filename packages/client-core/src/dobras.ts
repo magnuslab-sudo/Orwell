@@ -132,6 +132,17 @@ export interface OpcoesDaConversa {
   modera?: ((sender: string) => boolean) | undefined
 }
 
+/**
+ * One judged edit. `rich` is the edit's formatted text as stored (the vault keeps
+ * payloads raw; the reader validates it before drawing), or `undefined` when the
+ * edit carried none: a post's formatting then goes away (`dobrarMural`).
+ */
+interface Edicao {
+  body: string
+  editedAt: number
+  rich: unknown
+}
+
 /** The edits (`edit`, `redact`) of each target, already judged: author only, by server order. */
 function emendasDe(
   ordenadas: readonly EntradaDeDobra[],
@@ -140,11 +151,11 @@ function emendasDe(
 ): {
   apagadas: Set<string>
   moderadas: Set<string>
-  edicoes: Map<string, { body: string; editedAt: number }>
+  edicoes: Map<string, Edicao>
 } {
   const apagadas = new Set<string>()
   const moderadas = new Set<string>()
-  const edicoes = new Map<string, { body: string; editedAt: number }>()
+  const edicoes = new Map<string, Edicao>()
   for (const entrada of ordenadas) {
     const t = entrada.payload.t
     if (t !== "edit" && t !== "redact") continue
@@ -177,7 +188,11 @@ function emendasDe(
     }
     // Server order wins for the last one; two sends from us without `seq` follow
     // the order they left in (see `porOrdemDoServidor`).
-    edicoes.set(alvo, { body: texto(campo(entrada, "body")) ?? "", editedAt: numero(campo(entrada, "editedAt")) ?? 0 })
+    edicoes.set(alvo, {
+      body: texto(campo(entrada, "body")) ?? "",
+      editedAt: numero(campo(entrada, "editedAt")) ?? 0,
+      rich: campo(entrada, "rich"),
+    })
   }
   return { apagadas, moderadas, edicoes }
 }
@@ -257,8 +272,11 @@ function temAnexos(entrada: EntradaDeDobra): boolean {
  */
 function colapsarCopias<E extends EntradaDeDobra>(posts: readonly E[], peso: PesoDosMedia): E[] {
   const porChave = new Map<string, E>()
+  /** The first copy of each post that carries `rich`. */
+  const comRich = new Map<string, E>()
   for (const post of posts) {
     const chave = `${post.sender} ${texto(campo(post, "id")) ?? ""}`
+    if (campo(post, "rich") !== undefined && !comRich.has(chave)) comRich.set(chave, post)
     const guardada = porChave.get(chave)
     if (!guardada) {
       porChave.set(chave, post)
@@ -268,7 +286,19 @@ function colapsarCopias<E extends EntradaDeDobra>(posts: readonly E[], peso: Pes
     const la = entryMediaBytes(post, peso.presente, peso.media)
     if (la > aqui || (la === aqui && !temAnexos(guardada) && temAnexos(post))) porChave.set(chave, post)
   }
-  return [...porChave.values()]
+  /*
+    The richer copy (feed plan, §2.4). An old sibling device of the author
+    republishes the post without `rich` (its schema dropped the field before its
+    vault stored it). Media decide which copy stays, as above; the formatting then
+    comes from the copy that has it, when both say the same caption. Same author
+    and same `id`, so it is the same post: nothing here takes text from anyone else.
+  */
+  return [...porChave].map(([chave, post]) => {
+    const rica = comRich.get(chave)
+    if (!rica || campo(post, "rich") !== undefined) return post
+    if (texto(campo(rica, "caption")) !== texto(campo(post, "caption"))) return post
+    return { ...post, payload: { ...post.payload, rich: campo(rica, "rich") } }
+  })
 }
 
 /**
@@ -307,9 +337,18 @@ export function dobrarMural<E extends EntradaDeDobra>(
     .map((post) => {
       const edicao = edicoes.get(texto(campo(post, "id")) ?? "")
       if (!edicao) return post
+      // An edit without `rich` clears the formatting (§2.4): it came from a client that
+      // did not know it, and its caption is the text the author wants now.
+      const { rich: _antes, ...semRich } = post.payload as Record<string, unknown>
       return {
         ...post,
-        payload: { ...post.payload, caption: edicao.body, tags: etiquetasDe(edicao.body), editedAt: edicao.editedAt },
+        payload: {
+          ...semRich,
+          caption: edicao.body,
+          tags: etiquetasDe(edicao.body),
+          editedAt: edicao.editedAt,
+          ...(edicao.rich !== undefined ? { rich: edicao.rich } : {}),
+        } as unknown as E["payload"],
       }
     })
     .sort((a, b) => (numero(campo(b, "postedAt")) ?? 0) - (numero(campo(a, "postedAt")) ?? 0))
@@ -317,17 +356,60 @@ export function dobrarMural<E extends EntradaDeDobra>(
 
 // ----------------------------------------------------- likes and comments
 
-/** The only two votes that exist. Thumbs up, thumbs down. */
+/** The two thumbs that every version knows. Thumbs up is also Like. */
 export const GOSTO = "👍"
 export const NAO_GOSTO = "👎"
 
 export type Vote = "up" | "down"
+
+/**
+ * The reactions on posts and on comments (1.3.40): the
+ * Facebook set, in this order. Like, Love, Care, Haha, Wow, Sad, Angry.
+ *
+ * Read from 1.3.39, written from 1.4.0. Each is an ordinary `post.reaction` with
+ * this `emoji`; on a comment, `target` is the comment's `id`. A client up to
+ * 1.3.38 counts only thumbs, so it ignores the other six (its fold skips an emoji
+ * that is not a thumb) and keeps whatever thumb the person had.
+ */
+export const REACCOES_DO_MURAL = ["👍", "❤️", "🤗", "😆", "😮", "😢", "😡"] as const
+export type ReaccaoDoMural = (typeof REACCOES_DO_MURAL)[number]
+
+/**
+ * The reactions this version READS: the set, plus thumbs down, which old data
+ * carries (decision 4 takes the button away, not the votes already given).
+ */
+const LEGIVEIS: readonly string[] = [...REACCOES_DO_MURAL, NAO_GOSTO]
+
+/**
+ * A reaction this version reads, normalised, or `null`.
+ *
+ * The heart comes with and without the emoji variation selector, depending on
+ * the keyboard; both are Love. Anything else (an emoji outside the set, an empty
+ * one, text) is not a reaction here, as a non-thumb was not a vote before.
+ */
+export function reaccaoLegivel(emoji: unknown): string | null {
+  if (emoji === "❤") return "❤️"
+  return typeof emoji === "string" && LEGIVEIS.includes(emoji) ? emoji : null
+}
 
 export interface PostComment {
   id: string
   sender: string
   body: string
   postedAt: number
+  /**
+   * The thread this comment hangs under: the `id` of a TOP-LEVEL comment of the
+   * same post, or absent for a top-level comment. Depth is flattened to two
+   * levels: a reply to a reply hangs under the same top-level comment.
+   */
+  parent?: string
+  /**
+   * Who the reply answers, when it answers a reply (so the screen can say "Reply
+   * to <name>"). Absent on top-level comments and on direct replies.
+   */
+  respondeA?: string
+  /** Reactions on this comment, one per person. */
+  reaccoes: FichaDeReaccao[]
 }
 
 export interface PostEngagement {
@@ -335,10 +417,14 @@ export interface PostEngagement {
   down: number
   /** This account's vote, so the thumb shows loaded. */
   mine: Vote | null
+  /** This account's reaction, any of the readable ones, or `null`. */
+  minha: string | null
+  /** The reactions on the post: one per person, the chip with most people first. */
+  reaccoes: FichaDeReaccao[]
   comments: PostComment[]
 }
 
-export const NO_ENGAGEMENT: PostEngagement = { up: 0, down: 0, mine: null, comments: [] }
+export const NO_ENGAGEMENT: PostEngagement = { up: 0, down: 0, mine: null, minha: null, reaccoes: [], comments: [] }
 
 function voteOf(emoji: unknown): Vote | null {
   if (emoji === GOSTO) return "up"
@@ -346,24 +432,89 @@ function voteOf(emoji: unknown): Vote | null {
   return null
 }
 
+/** How deep a `parent` chain is followed before it counts as broken. */
+const PROFUNDIDADE_MAX = 64
+
+/** Each person's current reaction on one target, with the order of their press. */
+type ReaccoesDoAlvo = Map<string, { emoji: string | null; at: number; ordem: number }>
+
+/** The chips of one target: most people first, then the order of the set. */
+function fichasDe(pessoas: ReaccoesDoAlvo | undefined, me: string | null): FichaDeReaccao[] {
+  if (!pessoas) return []
+  const porEmoji = new Map<string, { quem: string; ordem: number }[]>()
+  for (const [quem, { emoji, ordem }] of pessoas) {
+    if (emoji === null) continue
+    const lista = porEmoji.get(emoji) ?? []
+    lista.push({ quem, ordem })
+    porEmoji.set(emoji, lista)
+  }
+  return [...porEmoji]
+    .map(([emoji, lista]) => {
+      const quem = lista.sort((a, b) => a.ordem - b.ordem).map((item) => item.quem)
+      return { emoji, quem, minha: me !== null && quem.includes(me) }
+    })
+    .sort((a, b) => b.quem.length - a.quem.length || LEGIVEIS.indexOf(a.emoji) - LEGIVEIS.indexOf(b.emoji))
+}
+
 /**
- * Likes, dislikes and comments on each post, by its `id`.
+ * The threads of one post's comments (feed plan, §3).
  *
- * One vote per person per post: the higher timestamp of the voter wins, and
- * server order breaks ties. A comment counts once per author and `id`. A comment
- * only goes away if the author deletes it, and the tombstone holds even if it
- * arrives before the comment.
+ * A `parent` that is unknown, deleted, the comment itself, or a comment on
+ * another post makes the comment top-level. A reply to a reply hangs under the
+ * same top-level comment, with `respondeA` saying whom it answers. A loop of
+ * parents (only a hostile writer makes one) is broken by making each comment
+ * in it top-level.
+ */
+function comFios(comentarios: readonly (Omit<PostComment, "parent" | "respondeA"> & { pai?: string })[]): PostComment[] {
+  const porId = new Map<string, (typeof comentarios)[number]>()
+  for (const comentario of comentarios) if (!porId.has(comentario.id)) porId.set(comentario.id, comentario)
+  return comentarios.map(({ pai, ...comentario }) => {
+    const imediato = pai !== undefined ? porId.get(pai) : undefined
+    if (!imediato || imediato.id === comentario.id) return comentario
+    let raiz = imediato
+    const vistos = new Set([comentario.id, imediato.id])
+    for (let passo = 0; passo < PROFUNDIDADE_MAX; passo++) {
+      const acima = raiz.pai !== undefined ? porId.get(raiz.pai) : undefined
+      if (!acima) break
+      if (vistos.has(acima.id)) return comentario
+      vistos.add(acima.id)
+      raiz = acima
+    }
+    return {
+      ...comentario,
+      parent: raiz.id,
+      ...(imediato.id !== raiz.id ? { respondeA: imediato.sender } : {}),
+    }
+  })
+}
+
+/**
+ * Reactions, thumbs and comments on each post, by its `id`.
  *
- * A poll vote (numeric `vote`) is not a thumbs vote: it counts in `dobrarVotos`.
+ * **One reaction per person per target** (post or comment), as in Facebook
+ * (decision 4): the higher timestamp of that person wins, server order breaks
+ * ties, and a removal takes the person's reaction away. With thumbs only, which
+ * is all the data that exists before 1.4.0, this is exactly the old rule, and
+ * `up`, `down` and `mine` come out the same. A reaction from the set replaces the
+ * person's thumb here; a 1.3.38 keeps showing the thumb, because it skips the
+ * reaction (the writer, in 1.4.0, can send the thumb's removal first).
+ *
+ * A comment counts once per author and `id`, and only goes away if the author
+ * deletes it; the tombstone holds even if it arrives before the comment.
+ *
+ * Not reactions: a poll vote (numeric `vote`, counted in `dobrarVotos`), the
+ * reserved staff acts of feed rooms (`pin`, `mod`), and any emoji outside the
+ * readable set.
  */
 export function dobrarEnvolvimento(entradas: readonly EntradaDeDobra[], me: string | null): Map<string, PostEngagement> {
   const ordenadas = porOrdemDoServidor(entradas)
-  /** target → author → { vote, when } */
-  const votes = new Map<string, Map<string, { vote: Vote | null; at: number }>>()
-  const comments = new Map<string, PostComment[]>()
+  /** target → person → current reaction. */
+  const reaccoes = new Map<string, ReaccoesDoAlvo>()
+  const comments = new Map<string, (Omit<PostComment, "parent" | "respondeA" | "reaccoes"> & { pai?: string })[]>()
   /** comment id → who asked to delete it. */
   const redactedBy = new Map<string, Set<string>>()
   const vistos = new Set<string>()
+  let ordem = 0
 
   for (const entrada of ordenadas) {
     const { sender } = entrada
@@ -380,16 +531,18 @@ export function dobrarEnvolvimento(entradas: readonly EntradaDeDobra[], me: stri
 
     if (t === "post.reaction") {
       if (typeof campo(entrada, "vote") === "number") continue
+      if (campo(entrada, "pin") !== undefined || campo(entrada, "mod") !== undefined) continue
       const remove = campo(entrada, "remove") === true
-      const vote = remove ? null : voteOf(campo(entrada, "emoji"))
-      // An emoji that is not a thumbs vote is not a vote.
-      if (vote === null && !remove) continue
-      const perPerson = votes.get(target) ?? new Map<string, { vote: Vote | null; at: number }>()
-      const known = perPerson.get(sender)
+      const emoji = remove ? null : reaccaoLegivel(campo(entrada, "emoji"))
+      if (emoji === null && !remove) continue
+      const pessoas: ReaccoesDoAlvo = reaccoes.get(target) ?? new Map()
+      const known = pessoas.get(sender)
       const at = numero(campo(entrada, "at")) ?? 0
       // Server order: at the same timestamp, the one that arrives later wins.
-      if (!known || at >= known.at) perPerson.set(sender, { vote, at })
-      votes.set(target, perPerson)
+      if (!known || at >= known.at) {
+        pessoas.set(sender, { emoji, at, ordem: known && known.emoji === emoji ? known.ordem : ordem++ })
+      }
+      reaccoes.set(target, pessoas)
       continue
     }
 
@@ -402,29 +555,37 @@ export function dobrarEnvolvimento(entradas: readonly EntradaDeDobra[], me: stri
       const chave = `${sender} ${id}`
       if (vistos.has(chave)) continue
       vistos.add(chave)
+      const pai = texto(campo(entrada, "parent"))
       const list = comments.get(target) ?? []
-      list.push({ id, sender, body, postedAt: numero(campo(entrada, "postedAt")) ?? 0 })
+      list.push({ id, sender, body, postedAt: numero(campo(entrada, "postedAt")) ?? 0, ...(pai !== undefined ? { pai } : {}) })
       comments.set(target, list)
     }
   }
 
+  const idsDeComentarios = new Set<string>()
+  for (const list of comments.values()) for (const comentario of list) idsDeComentarios.add(comentario.id)
+
   const byPost = new Map<string, PostEngagement>()
-  for (const [target, perPerson] of votes) {
+  for (const [target, pessoas] of reaccoes) {
+    // A reaction on a comment is drawn on the comment, not as a post of its own.
+    if (idsDeComentarios.has(target)) continue
     let up = 0
     let down = 0
-    let mine: Vote | null = null
-    for (const [address, { vote }] of perPerson) {
-      if (vote === "up") up += 1
-      if (vote === "down") down += 1
-      if (address === me) mine = vote
+    let minha: string | null = null
+    for (const [address, { emoji }] of pessoas) {
+      if (emoji === GOSTO) up += 1
+      if (emoji === NAO_GOSTO) down += 1
+      if (address === me) minha = emoji
     }
-    byPost.set(target, { up, down, mine, comments: [] })
+    byPost.set(target, { up, down, mine: voteOf(minha), minha, reaccoes: fichasDe(pessoas, me), comments: [] })
   }
   for (const [target, list] of comments) {
-    const kept = list.filter((entry) => !redactedBy.get(entry.id)?.has(entry.sender))
-    const current = byPost.get(target) ?? { up: 0, down: 0, mine: null, comments: [] }
+    const kept = list
+      .filter((entry) => !redactedBy.get(entry.id)?.has(entry.sender))
+      .map((entry) => ({ ...entry, reaccoes: fichasDe(reaccoes.get(entry.id), me) }))
+    const current = byPost.get(target) ?? { ...NO_ENGAGEMENT }
     // In write order, like a conversation. The timestamp is from who wrote it.
-    byPost.set(target, { ...current, comments: kept.sort((a, b) => a.postedAt - b.postedAt) })
+    byPost.set(target, { ...current, comments: comFios(kept.sort((a, b) => a.postedAt - b.postedAt)) })
   }
   return byPost
 }

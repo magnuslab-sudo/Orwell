@@ -46,6 +46,28 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Carmelo 1.3</p>
   <section class="versao">
+    <h2><span class="numero">1.3.40</span> <time class="data" datetime="2026-11-30">November 30, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Default avatars: people without a profile picture show their initial on a colour of their own, the same on every device.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">The start screen shows a &quot;Did you know?&quot; tip, in random order. A tap or a key continues at once.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Screen share and camera default to 720p. 1080p stays available in Settings.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Voice: moving or disconnecting someone from a voice room now waits for the server to confirm it, and tells you when the server was too busy to do it.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Memory: lower memory use when receiving videos and images, and when history moves between your devices.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Server: slow connections receive history in smaller steps instead of being disconnected, and the server uses less memory when it resends channel invitations.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Your own messages come back from the server as a short confirmation instead of a full copy, which saves traffic on large attachments.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Invitations to large channels carry only the most recent profile pictures, so they are smaller and faster.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Profile pictures load a few at a time after unlocking, so large contact lists open more smoothly.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Sync between members does less work per message in large channels.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Posts: formatted text, threaded replies and the new reactions coming in a future update are displayed correctly.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Screen share with sound no longer sends the call's own voices back: the desktop app leaves the call out of the shared audio, and a browser that cannot leave it out sends no sound and shows Error 457.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Chat: gaps in a channel's history are now shown where messages did not arrive on this device, and the note goes away once they arrive.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A message sent while your device was behind the channel is sent again in a form every member can read, instead of being stored unreadable.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Voice: a move that waited while a channel caught up is no longer applied late.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Profile pictures missing on a device are requested again and come back.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Accounts with several devices no longer lose pending channel joins on some of them.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.3.39</span> <time class="data" datetime="2026-11-30">November 30, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Video player: videos in the feed and in chat play in a new player with position, volume, captions and full screen controls, one video at a time.</span></li>

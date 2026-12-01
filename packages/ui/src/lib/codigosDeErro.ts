@@ -249,6 +249,9 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // from other members, and none online answered. 395, far from the numbers branches
   // written at the same time take.
   "no member online has the older messages": 395,
+  // A move or a disconnect the server refused for rate for 30 s (A-070). 396,
+  // next to the other numbers that branches written at the same time do not take.
+  "the server was too busy to take the voice order": 396,
 
   "the call could not be set up on this server": 401,
   "the call has no send path": 402,
@@ -279,6 +282,8 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   "this system cannot share the screen sound": 441,
   // In the browser, the selector's sound box left unticked (2/11/2026).
   "the browser did not give the screen sound": 445,
+  // System audio that would carry the call voices back (the echo, 1.3.40). See `somSemChamada.ts` in core.
+  "the screen sound would carry the call": 457,
   // Music in the call (phase 9, 27/10/2026). See `musica.ts` and `Call.partilharMusica`.
   "this call server does not carry music": 442,
   // The AFK room (2/11/2026). Block 470-479, to avoid collision with screen share audio.

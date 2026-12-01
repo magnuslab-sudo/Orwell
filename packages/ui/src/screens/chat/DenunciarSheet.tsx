@@ -390,7 +390,7 @@ function CartaoDoAlvo({
   const enderecoDoNome = item ? item.autor : alvo.pessoa
   return (
     <div className="denunciar-alvo" data-testid="denunciar-alvo">
-      <Avatar profile={perfilDe?.(enderecoDoNome)} fallback={inicial(nome)} />
+      <Avatar profile={perfilDe?.(enderecoDoNome)} fallback={inicial(nome)} endereco={enderecoDoNome} />
       <div className="denunciar-alvo-texto">
         <p className="denunciar-alvo-cabecalho">
           <strong>
@@ -570,7 +570,7 @@ function ItemDaPrevisualizacao({
   const nome = nomeDe(item.autor)
   return (
     <li className={item.denunciada ? "denunciar-item denunciada" : "denunciar-item"} data-testid="denunciar-item">
-      <Avatar profile={undefined} fallback={inicial(nome)} />
+      <Avatar profile={undefined} fallback={inicial(nome)} endereco={item.autor} />
       <div className="denunciar-item-corpo">
         <p className="denunciar-item-cabecalho">
           <strong>

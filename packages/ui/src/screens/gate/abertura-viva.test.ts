@@ -7,6 +7,7 @@ import { clearDiagnostics, diagnosticsSnapshot } from "../../lib/diagnostics.js"
 import {
   aberturaDesmontou,
   aberturaMontou,
+  DICA_EXTRA_MS,
   esquecerAbertura,
   MINIMO_VISIVEL_MS,
   origemDaAbertura,
@@ -105,6 +106,94 @@ describe("a fase da abertura", () => {
     const el = comAnimacoes(splash(), outra)
     aberturaMontou(el)
     expect(outra.startTime).toBe(5)
+  })
+})
+
+function splashComDica(): HTMLElement {
+  const gate = document.createElement("div")
+  gate.className = "gate"
+  gate.innerHTML =
+    '<div class="abertura"><span class="abertura-anel"></span><div class="abertura-dica"><p class="abertura-dica-titulo">Sabias que…</p><p class="abertura-texto">Uma dica.</p></div></div>'
+  return gate
+}
+
+/** Mount and unmount the last splash, and let the exit begin. */
+async function sairCom(ultimo: HTMLElement): Promise<HTMLElement> {
+  aberturaMontou(ultimo)
+  aberturaDesmontou(ultimo)
+  await depoisDoCommit()
+  return document.querySelector<HTMLElement>(".abertura-veu")!
+}
+
+describe("a dica fica mais 5 s (1.3.40)", () => {
+  const segura = (): boolean => document.documentElement.classList.contains("abertura-a-segurar")
+
+  it("depois de pronto, a dica segura mais DICA_EXTRA_MS, e o prazo da folha vai com ela", async () => {
+    await sairCom(splashComDica())
+    expect(DICA_EXTRA_MS).toBe(5000)
+    // The CSS end of the hold moves past the tip time, or the sheet would cut it at 3 s.
+    expect(document.documentElement.style.getPropertyValue("--veil-deadline")).toBe(
+      `${(MINIMO_VISIVEL_MS + DICA_EXTRA_MS + VEIL_DEADLINE_MS) / 1000}s`,
+    )
+    vi.advanceTimersByTime(MINIMO_VISIVEL_MS + DICA_EXTRA_MS - 1)
+    expect(segura()).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(document.documentElement.classList.contains("abertura-a-sair")).toBe(true)
+    vi.advanceTimersByTime(SAIDA_MS)
+    expect(document.querySelector(".abertura-veu")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--veil-deadline")).toBe("")
+  })
+
+  it("um toque salta a espera da dica, e o toque fica no véu (não na app escondida)", async () => {
+    const veu = await sairCom(splashComDica())
+    expect(veu.inert).toBe(false)
+    expect(veu.classList.contains("abertura-veu-salta")).toBe(true)
+    vi.advanceTimersByTime(1000)
+    expect(segura()).toBe(true)
+    veu.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    expect(segura()).toBe(false)
+    expect(document.documentElement.classList.contains("abertura-a-sair")).toBe(true)
+    expect(veu.inert).toBe(true)
+    expect(veu.classList.contains("abertura-veu-salta")).toBe(false)
+  })
+
+  it("uma tecla salta a espera, e não chega à app", async () => {
+    await sairCom(splashComDica())
+    const naApp = vi.fn()
+    document.body.addEventListener("keydown", naApp)
+    const tecla = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true })
+    document.body.dispatchEvent(tecla)
+    expect(segura()).toBe(false)
+    expect(tecla.defaultPrevented).toBe(true)
+    expect(naApp).not.toHaveBeenCalled()
+    // After the skip, keys reach the app again.
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }))
+    expect(naApp).toHaveBeenCalledOnce()
+  })
+
+  it("só a primeira saída da página espera pela dica: um splash mais tarde (desbloquear) sai como antes", async () => {
+    await sairCom(splashComDica())
+    vi.advanceTimersByTime(MINIMO_VISIVEL_MS + DICA_EXTRA_MS + SAIDA_MS)
+    expect(document.querySelector(".abertura-veu")).toBeNull()
+
+    await sairCom(splashComDica())
+    expect(document.documentElement.style.getPropertyValue("--veil-deadline")).toBe("")
+    // The opening was seen long ago: this exit fades at once, with no tip wait.
+    vi.advanceTimersByTime(0)
+    expect(document.documentElement.classList.contains("abertura-a-sair")).toBe(true)
+  })
+
+  it("com movimento reduzido a dica espera o mesmo e esbate mais devagar (nada pára)", async () => {
+    reduzido = true
+    await sairCom(splashComDica())
+    vi.advanceTimersByTime(MINIMO_VISIVEL_MS + DICA_EXTRA_MS)
+    expect(document.documentElement.style.getPropertyValue("--abertura-saida")).toBe(`${SAIDA_REDUZIDA_MS}ms`)
+  })
+
+  it("um splash sem dica não espera mais", async () => {
+    await sairCom(splash())
+    vi.advanceTimersByTime(MINIMO_VISIVEL_MS)
+    expect(document.documentElement.classList.contains("abertura-a-sair")).toBe(true)
   })
 })
 
@@ -308,9 +397,10 @@ describe("o prazo do véu na folha (pele.css)", () => {
     declaracoes(nome, seletor, false).find((d) => d.prop === "animation")?.value
 
   it("o véu e a app por baixo têm um fim próprio, em VEIL_DEADLINE_MS, com o esbatimento de SAIDA_MS", () => {
-    expect(animacao("pele.css", ".abertura-veu")).toBe(`veil-deadline ${SAIDA_MS}ms ease-out ${VEIL_DEADLINE_MS / 1000}s both`)
+    // The delay is a variable: the tip hold (1.3.40) moves it; its default is VEIL_DEADLINE_MS.
+    expect(animacao("pele.css", ".abertura-veu")).toBe(`veil-deadline ${SAIDA_MS}ms ease-out var(--veil-deadline, ${VEIL_DEADLINE_MS / 1000}s) both`)
     expect(animacao("pele.css", ".abertura-a-segurar body > :not(.abertura-veu)")).toBe(
-      `veil-deadline ${SAIDA_MS}ms ease-out ${VEIL_DEADLINE_MS / 1000}s reverse both`,
+      `veil-deadline ${SAIDA_MS}ms ease-out var(--veil-deadline, ${VEIL_DEADLINE_MS / 1000}s) reverse both`,
     )
   })
 

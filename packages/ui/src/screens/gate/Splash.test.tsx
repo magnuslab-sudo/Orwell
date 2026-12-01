@@ -30,10 +30,12 @@ describe("o splash", () => {
     expect(SAIDA_DE_EMERGENCIA_MS).toBe(30_000)
   })
 
-  it('antes da saída mostra só "A abrir…", sem botão nem aviso', () => {
+  it('antes da saída mostra "Sabias que…" e uma dica, sem botão nem aviso (1.3.40)', () => {
     render(<Splash />)
     act(() => vi.advanceTimersByTime(SAIDA_DE_EMERGENCIA_MS - 1))
-    expect(screen.getByText(strings.gate.splashBody)).toBeTruthy()
+    expect(screen.getByText(strings.gate.dicaTitulo)).toBeTruthy()
+    expect(strings.gate.dicas).toContain(document.querySelector(".abertura-texto")?.textContent)
+    expect(screen.queryByText(strings.gate.splashBody)).toBeNull()
     expect(screen.queryByRole("button")).toBeNull()
     expect(screen.queryByRole("status")).toBeNull()
     expect(document.body.textContent).not.toMatch(/demor/i)
@@ -44,7 +46,7 @@ describe("o splash", () => {
     act(() => vi.advanceTimersByTime(SAIDA_DE_EMERGENCIA_MS))
     const link = screen.getByRole("button", { name: strings.errors.reload })
     expect(link.className).toContain("gate-link")
-    expect(screen.getByText(strings.gate.splashBody)).toBeTruthy()
+    expect(screen.getByText(strings.gate.dicaTitulo)).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/demor/i)
   })
 
@@ -74,7 +76,10 @@ describe("o splash", () => {
     swap was no longer invisible.
   */
   it("é a mesma marcação que o index.html traz escrita, carácter a carácter", () => {
-    expect(renderToStaticMarkup(<Splash />)).toBe(aberturaEmHtml(strings.gate.splashBody))
+    const html = renderToStaticMarkup(<Splash />)
+    const dica = strings.gate.dicas[Number(document.documentElement.dataset["dica"])] ?? ""
+    expect(dica).not.toBe("")
+    expect(html).toBe(aberturaEmHtml({ titulo: strings.gate.dicaTitulo, texto: dica }))
   })
 
   /*
@@ -83,7 +88,7 @@ describe("o splash", () => {
     quarter of a second. The size goes in the markup; the sheet's wins after.
   */
   it("a marca traz o tamanho na própria marcação, igual ao que a folha lhe dá", () => {
-    expect(aberturaEmHtml("x")).toContain(`<svg class="abertura-marca" width="${LADO_DA_MARCA}" height="${LADO_DA_MARCA}"`)
+    expect(aberturaEmHtml({ titulo: "t", texto: "x" })).toContain(`<svg class="abertura-marca" width="${LADO_DA_MARCA}" height="${LADO_DA_MARCA}"`)
     const meu = expect.getState().testPath
     if (!meu) throw new Error("sem caminho do teste")
     const tokens = readFileSync(join(dirname(meu), "..", "..", "styles", "tokens.css"), "utf8")
@@ -91,14 +96,21 @@ describe("o splash", () => {
     expect(LADO_DA_MARCA).toBe(lado / 2)
   })
 
-  it("no index.html o texto vai em todas as línguas, e a folha mostra só o da página", () => {
+  it("no index.html o título e todas as dicas vão em todas as línguas, e a folha mostra só a dica da página", () => {
     const html = aberturaEmHtml([
-      { lingua: "pt", texto: "A abrir…" },
-      { lingua: "en", texto: "Opening…" },
+      { lingua: "pt", titulo: "Sabias que…", dicas: ["Um.", "Dois."] },
+      { lingua: "en", titulo: "Did you know?", dicas: ["One.", "Two."] },
     ])
-    expect(html).toContain('<p class="abertura-texto"><span lang="pt">A abrir…</span><span lang="en">Opening…</span></p>')
-    expect(folhaDasLinguas(["pt", "en"])).toBe(
-      '.abertura-texto>[lang]{display:none}html[lang="pt"] .abertura-texto>[lang="pt"],html[lang="en"] .abertura-texto>[lang="en"]{display:inline}',
+    expect(html).toContain(
+      '<div class="abertura-dica"><p class="abertura-dica-titulo"><span lang="pt">Sabias que…</span><span lang="en">Did you know?</span></p>' +
+        '<p class="abertura-texto"><span lang="pt" data-dica="0">Um.</span><span lang="pt" data-dica="1">Dois.</span>' +
+        '<span lang="en" data-dica="0">One.</span><span lang="en" data-dica="1">Two.</span></p></div>',
+    )
+    expect(folhaDasLinguas(["pt", "en"], 2)).toBe(
+      ".abertura-dica-titulo>[lang],.abertura-texto>[lang]{display:none}" +
+        'html[lang="pt"] .abertura-dica-titulo>[lang="pt"],html[lang="en"] .abertura-dica-titulo>[lang="en"],' +
+        'html[lang="pt"][data-dica="0"] .abertura-texto>[lang="pt"][data-dica="0"],html[lang="pt"][data-dica="1"] .abertura-texto>[lang="pt"][data-dica="1"],' +
+        'html[lang="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"],html[lang="en"][data-dica="1"] .abertura-texto>[lang="en"][data-dica="1"]{display:inline}',
     )
   })
 })

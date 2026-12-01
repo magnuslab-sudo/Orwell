@@ -968,7 +968,7 @@ export function Social({
           return (
             <article key={`${post.channel}:${post.payload.id}`} className="card post">
               <header>
-                <Avatar profile={author} fallback={post.sender[1] ?? "?"} presence={presenceFor?.(post.sender)} presenceTitle={presenceHint} />
+                <Avatar profile={author} fallback={post.sender[1] ?? "?"} endereco={post.sender} presence={presenceFor?.(post.sender)} presenceTitle={presenceHint} />
                 <div className="post-who">
                   <button
                     type="button"

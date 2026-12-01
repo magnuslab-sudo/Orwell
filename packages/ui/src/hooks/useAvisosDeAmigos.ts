@@ -19,6 +19,8 @@ export interface AvisoDeAmigo {
   cara?: string | undefined
   /** One or two letters. Empty in quiet mode: a person icon shows instead. */
   iniciais: string
+  /** The friend's account: the initials sit on that person's colour (`lib/corDaPessoa.ts`). Absent in quiet mode. */
+  pessoa?: string | undefined
   /** The button: "Open chat", "Join", "View", "Open". */
   rotulo: string
   fazer: () => void

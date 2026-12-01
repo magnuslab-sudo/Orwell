@@ -89,9 +89,20 @@ const VERSAO_DAS_IMPRESSOES = 1
   verify there; live, MLS authenticates the sender and authorship is not read. Proven in
   `payload.votacao.autoria.test.ts`.
 */
+/*
+  `post`, `edit`, `post.comment` and `post.reaction` changed 30/11/2026 without bumping the
+  version (the feed reader, 1.3.39): `post` and `edit` gained `rich`, `post.comment` gained
+  `parent` and a reserved `rich`, and `post.reaction` gained the reserved `pin` and `mod` of
+  community feed rooms. All optional, with no default value. A payload without them (every
+  one that exists today) signs the same in 1.3.38 and here. One WITH them, relayed (not live)
+  to a 1.3.38, does not verify there, and a copy relayed BY a 1.3.38 verifies nowhere (its
+  vault kept the stripped payload); live, MLS authenticates the sender and authorship is not
+  read. Option (c) of §2.5 of the feed plan. Proven against the 1.3.38 schema in
+  `payload.feed.autoria.test.ts`.
+*/
 const IMPRESSOES: Record<string, string> = {
   message: "c7fa31b65b1aeb29",
-  edit: "5ae46d1ab1677ffc",
+  edit: "1940427184df0101",
   redact: "6d8d79dd33db05b9",
   reaction: "8e9e01afa380db2a",
   "space.meta": "8496af12b04aa1af",
@@ -99,9 +110,9 @@ const IMPRESSOES: Record<string, string> = {
   "channel.category": "723d670c93969e71",
   "role.define": "802a74f1a7f15f2b",
   "role.assign": "349bc31e5a3e17b6",
-  post: "5e4df6a1613b8dd7",
-  "post.comment": "d690361043385a6e",
-  "post.reaction": "455fd49290b2a60a",
+  post: "f5069e900a75d3eb",
+  "post.comment": "cc3bb9c4293c6d4e",
+  "post.reaction": "c93ac8dd89e70899",
   "room.created": "0072be3f8a6078ca",
   profile: "4d894679ccc4fce5",
 }

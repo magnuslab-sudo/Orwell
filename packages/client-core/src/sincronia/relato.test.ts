@@ -116,6 +116,29 @@ describe("receber um relato (as regras do §4.5, §5.3, §7)", () => {
     expect(await receberItem(relato(mensagemDaAna()), contexto({ bloqueado: () => true }))).toEqual({ ok: false, razao: "bloqueado" })
   })
 
+  it("A-075: a replayed frame verifies no signature for an item we already have", async () => {
+    let verificacoes = 0
+    const contar = contexto({
+      recusasBaratasPrimeiro: true,
+      jaTemos: () => true,
+      aparelhoConfiavel: async () => {
+        verificacoes += 1
+        return true
+      },
+    })
+    // Its authorship is broken on purpose: had it been verified, the answer would be "autoria".
+    const item = relato(mensagemDaAna())
+    const quebrado = { ...item, p: { ...item.p, body: "outra coisa" } }
+    expect(await receberItem(quebrado, contar)).toEqual({ ok: false, razao: "ja-temos" })
+    expect(await receberItem(relato(mensagemDaAna(), 9), contar)).toEqual({ ok: false, razao: "lugar" })
+    expect(await receberItem(relato(mensagemDaAna(), 100), contar)).toEqual({ ok: false, razao: "servidor-serve" })
+    expect(verificacoes).toBe(0)
+    // A new item is still verified before it passes.
+    expect(await receberItem(quebrado, contexto({ recusasBaratasPrimeiro: true }))).toEqual({ ok: false, razao: "autoria" })
+    // Without the flag (the Welcome portrait), the full path first: the exact reason stays.
+    expect(await receberItem(quebrado, contexto({ jaTemos: () => true }))).toEqual({ ok: false, razao: "autoria" })
+  })
+
   it("a lápide é absorvente: o que o cofre tem apagado pelo autor não volta por relato (revisão de S4, achado 2)", async () => {
     const cofre = newVaultContents()
     const post = comAutoria(CANAL, { t: "post", id: "post-apagado", postedAt: 1, caption: "apagada" } as never, ana) as unknown as StoredPayload

@@ -62,9 +62,12 @@ import {
   CAPACIDADE_ESTREIA_DA_DIRECTA,
   CAPACIDADE_DONO_DO_CANAL,
   CAPACIDADE_FIM_DO_RESYNC,
+  CAPACIDADE_ECO_MAGRO,
+  CAPACIDADE_ENVIO_ATRASADO,
   CAPACIDADE_LIGACOES_CURTAS,
   CAPACIDADE_SINAL_EFEMERO,
   CAPACIDADE_SINAL_PARA,
+  CARTAO_MAX_CARACTERES,
   eCodigoCurto,
   EXTENSAO_PERFIS_A_PEDIDO,
   lerRetrato,
@@ -98,7 +101,7 @@ import {
 import { origemDoServidorDe } from "./relato.js"
 import { enviarBug } from "./bugs.js"
 import type { DadosDoPush } from "./push.js"
-import { escolherFundador, montarRetrato, ordemDeAplicacao, perfisParaRelatar, type RetratoMontado } from "./retrato.js"
+import { escolherFundador, inflarPerfisQueCabem, montarRetrato, ordemDeAplicacao, perfisParaRelatar, type RetratoMontado } from "./retrato.js"
 import { HistoricoEntreAparelhos, planoDeTextoACorrer, type DesfechoDoIrmao, type EventoDoHistorico, type PortaDoHistorico } from "./historico/historico.js"
 import { HistoricoDosMembros, leSala, type EstatisticasDosMembros, type LoadOlderResult, type PortaDosMembros } from "./historico/membros.js"
 import { PassagemDaChaveDaConta } from "./chaveDaConta.js"
@@ -112,6 +115,7 @@ import {
   type ResumoNivel0,
 } from "./sincronia/resumo.js"
 import { comAnexo, type SincroniaDoCanal } from "./sincronia/instantaneo.js"
+import type { Folha } from "./sincronia/eleicao.js"
 import {
   accountIdFromSigningKey,
   fromBase64,
@@ -536,6 +540,10 @@ const GARANTIAS_DO_CLIENTE = [
   CAPACIDADE_HISTORICO_RECUSADO,
   // 1.3.38: this client waits for the end of a `welcome.resync` before resetting its key ring.
   CAPACIDADE_FIM_DO_RESYNC,
+  // A-101: this client takes its own sends back without the ciphertext, and finds a late ledger act by its `ref`.
+  CAPACIDADE_ECO_MAGRO,
+  // A-044: this client reads a message refused for a stale epoch, catches the channel up and sends it again.
+  CAPACIDADE_ENVIO_ATRASADO,
   // 1.3.26: this client solves the proof of work, and understands the new-account refusals.
   CAPACIDADE_PROVA_DE_TRABALHO,
   CAPACIDADE_LIMITES_DE_CONTA_NOVA,
@@ -690,6 +698,13 @@ const VOZ_REPETE_ATE_MS = 5_000
 const MOVER_RECENTE_MS = 20_000
 
 /**
+ * How long a live `voice.move` may wait at the channel gate and still count as
+ * live (A-120). The same five seconds as `VOZ_REPETE_ATE_MS`: past that a voice
+ * signal is stale, and the move must pass `MOVER_RECENTE_MS` by its own `at`.
+ */
+const VOZ_RETIDA_ATE_MS = 5_000
+
+/**
  * A send worth retrying after a rate rejection. Live write signal and buzz are
  * not: a minute later they mean nothing. Channel exit is not either: the caller
  * waits for the receipt of the `ref` that exited.
@@ -708,6 +723,20 @@ function repeteSeRecusado(payload: Payload, agora = Date.now()): boolean {
   }
   return true
 }
+
+/**
+ * A move or a disconnect: an order to another person's call (A-070).
+ *
+ * It waits for the server echo, like the ledger, so the mover is told "moved"
+ * only when the server took the order. Refused for rate, it goes again at the
+ * front of the channel queue with a new `at`, until `PRAZO_DA_ORDEM_DE_VOZ_MS`.
+ */
+function eOrdemDeVoz(payload: Payload): boolean {
+  return payload.t === "voice.move"
+}
+
+/** The error of a voice order the server did not take in time. See `PRAZO_DA_ORDEM_DE_VOZ_MS`. */
+const ERRO_ORDEM_DE_VOZ_SEM_LUGAR = "the server was too busy to take the voice order"
 
 /** The server rejected the send because the account hit the per-minute cap. It was not stored. */
 class EnvioRecusadoPorRitmo extends Error {
@@ -758,6 +787,8 @@ type Reenviavel = {
   /** When it was first rejected; `null` while it has not been. See `PRAZO_DOS_REENVIOS_MS`. */
   primeiraRecusa: number | null
   vida: number
+  /** Already refused once for a stale epoch and sent again (A-044): a second such refusal is final. */
+  atrasada?: boolean
 } & (
   | { tipo: "payload"; payload: Payload; livro: { resolver: (enviado: Enviado) => void; rejeitar: (erro: Error) => void } | null }
   | { tipo: "welcome"; welcome: { bytes: Uint8Array; recipient: string } }
@@ -999,6 +1030,28 @@ const semReenvio = (): Reenvio => ({ falhas: 0, retido: false })
  * @param lidoAntesDaLigacao the channel's `lastSeq` when the connection started.
  */
 /**
+ * The leaves of a ratchet tree with their device keys, as the anti-entropy and the
+ * members history read them (A-127). Cached by the tree object: an MLS tree never
+ * changes in place (each commit makes a new one), so the same tree gives the same
+ * list. In the common room every signal and every presence frame asked for this
+ * list, and each time it decoded about 900 credentials again. Frozen: a caller
+ * that sorts it in place would change it for everyone.
+ */
+const folhasPorArvore = new WeakMap<GroupSession["state"]["ratchetTree"], readonly Folha[]>()
+export function folhasDaArvore(arvore: GroupSession["state"]["ratchetTree"]): Folha[] {
+  const ja = folhasPorArvore.get(arvore)
+  if (ja) return ja as Folha[]
+  const folhas: Folha[] = []
+  for (const [indice, address] of memberAddresses(arvore)) {
+    const chave = deviceKeyAtLeaf(arvore, indice)
+    if (chave) folhas.push(Object.freeze({ indice, address: String(address), aparelho: toBase64(chave) }))
+  }
+  Object.freeze(folhas)
+  folhasPorArvore.set(arvore, folhas)
+  return folhas
+}
+
+/**
  * F10: the accounts in a channel whose profile is requested, in order.
  *
  * Those with no profile in the directory, and those with only what a twin device
@@ -1010,8 +1063,15 @@ export function contasSemPerfil(
   contas: Iterable<string>,
   eu: string,
   directory: Readonly<Record<string, { parcial?: true }>>,
+  /**
+   * A-091: the portrait is referenced but its blob is not in the store (an import
+   * without images, a killed tab, a failed write). Counts as `parcial`.
+   */
+  retratoSemBlob: (conta: string) => boolean = () => false,
 ): string[] {
-  return [...contas].filter((conta) => conta !== eu && (directory[conta] === undefined || directory[conta].parcial === true)).sort()
+  return [...contas]
+    .filter((conta) => conta !== eu && (directory[conta] === undefined || directory[conta].parcial === true || retratoSemBlob(conta)))
+    .sort()
 }
 
 /**
@@ -1828,6 +1888,8 @@ export const MAX_SEALED_BYTES = 11 * 1024 * 1024
 
 /** A stable, machine-readable name for a status, for coalescing and the log. */
 export type StatusCode =
+  /** A-085: the common room card is over the schema cap and was not sent. For the log; the `detail` has the size. */
+  | "cartao-grande"
   /**
    * The common room held a message of a new account (1.3.26): one message every
    * N seconds there. The `detail` is N. The message goes out by itself.
@@ -1903,6 +1965,8 @@ export type StatusCode =
   | "commit-unconfirmed"
   /** The server rejected our sends for rate limiting; the sends wait and retry. See `#aoRecusaPorRitmo`. */
   | "send-rate-limited"
+  /** The server refused one of our messages: its epoch is too far behind the channel (A-044). Log only. */
+  | "send-stale-epoch"
   /** The server rejected one of our cards because it is from an epoch that has already passed. */
   | "groupinfo-rejected"
   /** A card entry brought the old leaf of this device. See `joinChannelExternally`. */
@@ -6395,7 +6459,37 @@ What was left behind:
     this.#guardarPorGastar(address, manifesto, commitou ? pacotes.filter((p) => !usados.has(p.deviceKey)) : pacotes)
     // Outside the queue: the republishes that this triggers call `send`, which goes back to the
     // queue. See the same note in `#unseat`.
-    if (commitou) this.#announceLocalEpoch(channel, estadoNoRetrato ? "entregue" : undefined)
+    if (commitou) {
+      this.#lugarDado(channel, address)
+      this.#announceLocalEpoch(channel, estadoNoRetrato ? "entregue" : undefined)
+    }
+  }
+
+  /**
+   * When this device last gave someone a seat, by `channel|address`. Memory only.
+   *
+   * A seat just given has not been heard from yet, and that silence says nothing:
+   * the person has not opened the Welcome. Without this, a new friendship reseated
+   * the friend at once. Both sides seat each other; the friend's Welcome to their
+   * own feed reaches us and reconciles the pair (F9); the repair found our new seat
+   * silent, with others heard in the feed, and called it dead. The reseat rekeyed
+   * the feed and threw away the Welcome on its way, and what went out in between
+   * (the shown friends list, the republished posts) did not reach the friend.
+   * Seen in `session.publicacoes` "chega a quem entra no feed depois de ela existir".
+   */
+  readonly #lugaresDados = new Map<string, number>()
+  /** How long a seat this device gave is too new to be judged dead. Static for tests. */
+  static LUGAR_NOVO_MS = 60_000
+
+  #lugarDado(channel: string, address: string): void {
+    const agora = Date.now()
+    for (const [chave, em] of this.#lugaresDados) if (agora - em >= Session.LUGAR_NOVO_MS) this.#lugaresDados.delete(chave)
+    this.#lugaresDados.set(`${channel}|${address}`, agora)
+  }
+
+  #lugarNovo(channel: string, address: string): boolean {
+    const em = this.#lugaresDados.get(`${channel}|${address}`)
+    return em !== undefined && Date.now() - em < Session.LUGAR_NOVO_MS
   }
 
   /**
@@ -6460,11 +6554,8 @@ What was left behind:
     */
     const contents = this.vault.contents
     const membros = [...new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))]
-    const directory = { ...contents.directory }
-    for (const membro of membros) {
-      const guardado = directory[membro]
-      if (membro !== eu && guardado) directory[membro] = { ...guardado, payload: await this.#inflarParaOFio(guardado.payload) }
-    }
+    // Only the portraits that can go whole (A-065): the rest go light, from their `{ ref }`.
+    const directory = await inflarPerfisQueCabem(contents, channel, membros, eu, (payload) => this.#inflarParaOFio(payload))
     const letreiro = contents.spaceMeta[channel]
     const spaceMeta = letreiro ? { ...contents.spaceMeta, [channel]: { ...letreiro, payload: await this.#inflarParaOFio(letreiro.payload) } } : contents.spaceMeta
     const conteudo: VaultContents = { ...contents, directory, spaceMeta }
@@ -6884,6 +6975,11 @@ What was left behind:
           atual = await atual.repeticao
         }
       }
+      // A voice order is not ledger: the echo only says it reached the server (A-070).
+      if (eOrdemDeVoz(payload)) {
+        if (channel !== this.canalDaConta) this.emit("message", { channel, seq: -1, sender: this.identity.address, payload })
+        return atual.ref
+      }
       if (atual.marca) this.#largarMarcaDoLivro(atual.marca)
       this.#recordPayload(channel, seq, this.identity.address, payload)
       await this.flush()
@@ -6919,6 +7015,11 @@ What was left behind:
     const reenvio = repeticao !== null
     const efemero = payload.t === "typing" || payload.t === "buzz"
     const doLivro = !efemero && (isFriendPayload(payload) || isInvitePayload(payload))
+    // A voice order sent again after a rate refusal leaves with the time it leaves:
+    // the receiver reads `at` to tell an order from history (A-070, `MOVER_RECENTE_MS`).
+    // The first send keeps the caller's `at`.
+    const ordemDeVoz = eOrdemDeVoz(payload)
+    if (ordemDeVoz && reenvio) payload = { ...payload, at: Date.now() } as Payload
     try {
       // Read HERE INSIDE: whoever waited its turn must encrypt from the ratchet
       // that the previous send left, not the one it saw when it arrived.
@@ -7011,16 +7112,17 @@ What was left behind:
       const ref = this.#markOwn()
       // The wait is logged BEFORE the frame goes out, as in `#publicarCommit`: a
       // fast echo cannot arrive at a map where no one is waiting yet.
-      const recibo = doLivro ? this.#confirmado(ref, channel) : null
+      const recibo = doLivro || ordemDeVoz ? this.#confirmado(ref, channel) : null
+      if (marca) this.#lembrarMarcaDoLivro(ref, marca)
       if (chave !== null && marcaDoEco !== null) this.#ecos.set(ref, { channel, chave, marca: marcaDoEco })
       // What retries if the server refuses it by rate. The channel send does not:
       // whoever asks for it waits for this `ref`'s receipt and learns the result.
       // The ledger does, and whoever waits for its receipt also waits for the
       // retry (`repeticao`).
       let repeticaoDoLivro: Promise<Enviado> | null = null
-      if (repeteSeRecusado(payload)) {
+      if (ordemDeVoz || repeteSeRecusado(payload)) {
         let livro: Extract<Reenviavel, { tipo: "payload" }>["livro"] = null
-        if (doLivro) {
+        if (doLivro || ordemDeVoz) {
           repeticaoDoLivro = new Promise<Enviado>((resolver, rejeitar) => {
             livro = { resolver, rejeitar }
           })
@@ -7035,6 +7137,7 @@ What was left behind:
           ordem: repeticao?.ordem ?? this.#proximaOrdem(),
           primeiraRecusa: repeticao?.primeiraRecusa ?? null,
           vida,
+          ...(repeticao?.atrasada ? { atrasada: true } : {}),
         })
       }
       try {
@@ -7053,6 +7156,7 @@ What was left behind:
           this.#ownRefs.delete(ref)
         }
         // Did not go out: no echo to recognize.
+        this.#marcasDoLivroPorRef.delete(ref)
         if (marca) this.#largarMarcaDoLivro(marca)
         if (marcaDoEco) this.#largarEnvioPorConfirmar(marcaDoEco)
         this.#ecos.delete(ref)
@@ -7111,6 +7215,16 @@ What was left behind:
    * Static for tests to shorten it.
    */
   static PRAZO_DOS_REENVIOS_MS = 10 * 60_000
+
+  /**
+   * How long a move or a disconnect refused for rate keeps trying (A-070).
+   *
+   * The mover waits with no answer while it tries. Thirty seconds covers most of
+   * the server's one-minute window; after that the mover reads an error and can
+   * click again, instead of a move that runs a minute after it was given.
+   * Static for tests to shorten it.
+   */
+  static PRAZO_DA_ORDEM_DE_VOZ_MS = 30_000
 
   /**
    * Random jitter added to each pause, in ms.
@@ -7405,7 +7519,14 @@ What was left behind:
         this.emit("status", { detail: `${channel}: ${motivo}`, level: "error", code: "send-rate-limited", route: "log", channel })
         continue
       }
-      if (entrada.tipo === "payload" && !repeteSeRecusado(entrada.payload)) {
+      if (entrada.tipo === "payload" && eOrdemDeVoz(entrada.payload)) {
+        // A voice order goes again while the mover still waits, then the mover is told (A-070).
+        if (Date.now() - (entrada.primeiraRecusa ?? Date.now()) > Session.PRAZO_DA_ORDEM_DE_VOZ_MS) {
+          vez.largar()
+          entrada.livro?.rejeitar(new Error(ERRO_ORDEM_DE_VOZ_SEM_LUGAR, { cause: { channel } }))
+          continue
+        }
+      } else if (entrada.tipo === "payload" && !repeteSeRecusado(entrada.payload)) {
         // The voice that's no longer fresh: replaying it now would lie (see `VOZ_REPETE_ATE_MS`).
         vez.largar()
         entrada.livro?.rejeitar(new Error("too late to repeat"))
@@ -7513,6 +7634,57 @@ What was left behind:
   }
 
   /**
+   * The server refused an application message of ours: the channel is more than
+   * two epochs ahead of it, and nobody could open it (A-044).
+   *
+   * It was stored before, and this device never knew. Now: the send is not
+   * done (its marks go, whoever waits for its receipt learns why), the channel
+   * catches up, and the message goes out again, encrypted at the new epoch,
+   * at the front of the channel queue. Once: a second refusal of the same
+   * message is final, so a device the channel removed does not loop.
+   */
+  #aoEnvioAtrasado(channel: string, ref: string, epoca: number | undefined): void {
+    this.#ownRefs.delete(ref)
+    this.#marcasDoLivroPorRef.delete(ref)
+    const eco = this.#ecos.get(ref)
+    if (eco) {
+      this.#ecos.delete(ref)
+      this.#largarEnvioPorConfirmar(eco.marca)
+    }
+    const repetir = this.#reenviaveis.get(ref)
+    this.#reenviaveis.delete(ref)
+    const outraVez = repetir !== undefined && repetir.vida === this.#vida && !repetir.atrasada
+    this.#confirmacoes.get(ref)?.reject(outraVez ? new EnvioRecusadoPorRitmo(0) : new EpocaVelhaNoServidor(epoca))
+    if (repetir && !outraVez && repetir.tipo === "payload") repetir.livro?.rejeitar(new EpocaVelhaNoServidor(epoca))
+    this.emit("status", {
+      detail: `${channel}: o servidor recusou uma mensagem de uma epoch passada (o canal vai na ${epoca ?? "?"})${outraVez ? "; recupero o canal e envio-a outra vez" : ""}`,
+      level: outraVez ? "info" : "error",
+      code: "send-stale-epoch",
+      route: "log",
+      channel,
+    })
+    this.#libertarVezDe(ref)
+    if (!outraVez) return
+    const vida = this.#vida
+    void this.#catchUp([channel])
+      .catch(() => {})
+      .then(() => {
+        if (vida !== this.#vida) {
+          if (repetir.tipo === "payload") repetir.livro?.rejeitar(new EpocaVelhaNoServidor(epoca))
+          return
+        }
+        repetir.atrasada = true
+        repetir.primeiraRecusa ??= Date.now()
+        const fila = this.#porRepetir.get(channel) ?? []
+        const lugar = fila.findIndex((outra) => outra.ordem > repetir.ordem)
+        if (lugar < 0) fila.push(repetir)
+        else fila.splice(lugar, 0, repetir)
+        this.#porRepetir.set(channel, fila)
+        this.#agendarDreno(channel)
+      })
+  }
+
+  /**
    * The echoes we wait for live, by the `ref` the send left with (S1).
    *
    * Memory only: if the connection drops before the echo, the mark in the vault
@@ -7593,6 +7765,34 @@ What was left behind:
     if (!marcas || Object.keys(marcas).length === 0) return false
     const marca = resumoDoLivro(bytes)
     const guardado = marcas[marca]
+    if (!guardado || guardado.channel !== channel) return false
+    this.#largarMarcaDoLivro(marca)
+    this.#recordPayload(channel, seq, this.identity.address, guardado.payload as unknown as Payload)
+    void this.flush().catch(() => {})
+    return true
+  }
+
+  /**
+   * The ledger mark of each ledger send, by its `ref`, until its echo (A-101).
+   * A slim echo has no bytes to digest. Bounded: an echo lost with its socket
+   * leaves an entry, and the oldest go first.
+   */
+  #marcasDoLivroPorRef = new Map<string, string>()
+  static readonly MARCAS_DO_LIVRO_POR_REF_MAXIMO = 1_000
+
+  #lembrarMarcaDoLivro(ref: string, marca: string): void {
+    this.#marcasDoLivroPorRef.set(ref, marca)
+    while (this.#marcasDoLivroPorRef.size > Session.MARCAS_DO_LIVRO_POR_REF_MAXIMO) {
+      const primeira = this.#marcasDoLivroPorRef.keys().next().value
+      if (primeira === undefined) break
+      this.#marcasDoLivroPorRef.delete(primeira)
+    }
+  }
+
+  /** `#reconhecerLivroNosso` for a slim echo: the ledger act with this mark, saved with this `seq`. */
+  #reconhecerLivroPorMarca(channel: string, seq: number, marca: string): boolean {
+    if (!this.vault.unlocked || seq < 0) return false
+    const guardado = this.vault.contents.livroPorConfirmar?.[marca]
     if (!guardado || guardado.channel !== channel) return false
     this.#largarMarcaDoLivro(marca)
     this.#recordPayload(channel, seq, this.identity.address, guardado.payload as unknown as Payload)
@@ -11185,7 +11385,7 @@ What was left behind:
       const grupo = this.#groups.get(channel)
       if (!grupo) continue
       const contas = new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))
-      const emFalta = contasSemPerfil(contas, this.identity.address, this.vault.contents.directory)
+      const emFalta = contasSemPerfil(contas, this.identity.address, this.vault.contents.directory, (conta) => this.#retratoSemBlob(conta))
       if (emFalta.length === 0) continue
       /*
         The `pp` request first (1.3.26): one relay with the latest signed profile
@@ -14343,7 +14543,19 @@ What was left behind:
         a seat if it does not arrive. Only a feed with no history at all is born
         here.
         */
-      if (this.#cofreConheceOCanal(channel)) {
+      /*
+        Nor a feed a sibling told us about (`fichasDosCanais`, from the pairing
+        snapshot or `estado.fichas`). The snapshot does not carry the feed's anchor,
+        and a feed with no posts has no history either, so a phone paired a moment
+        ago passed the check above and created its own group at epoch 0: the
+        friend repair (F9) ran on the phone's first Welcome, before the phone's
+        own seat in the feed. The server refused its commit for the epoch, and
+        since 1.3.39 (A-039) a device refused right after a claim for its own
+        account gets no packages of that account for 10 minutes: the account
+        channel, which the phone may be the one to create, waited that long.
+        Seen in `session.perfis-entre-aparelhos.rede` "um amigo muda o nome".
+      */
+      if (this.#cofreConheceOCanal(channel) || (this.vault.unlocked && this.vault.contents.fichasDosCanais?.[channel] !== undefined)) {
         await this.#esperarPeloGrupo(channel)
         if (!this.#groups.has(channel)) throw new Error("this device does not know the account feed yet")
         return channel
@@ -16543,6 +16755,8 @@ What was left behind:
     const group = this.#groups.get(channel)
     if (!group || ![...memberAddresses(group.state.ratchetTree).values()].includes(address as UserAddress)) return null
     if (hasTransmitted(this.vault.contents, channel, address)) return (await this.#haLugarPorDar(group, address)) ? null : "live"
+    // A seat we gave a moment ago: no proof either way yet. See `#lugaresDados`.
+    if (this.#lugarNovo(channel, address)) return "unproven"
     return hasTransmitterEvidence(this.vault.contents, channel) ? null : "unproven"
   }
 
@@ -16845,14 +17059,7 @@ What was left behind:
       },
       folhas: (canal) => {
         const g = grupo(canal)
-        if (!g) return []
-        const arvore = g.state.ratchetTree
-        const folhas = []
-        for (const [indice, address] of memberAddresses(arvore)) {
-          const chave = deviceKeyAtLeaf(arvore, indice)
-          if (chave) folhas.push({ indice, address: String(address), aparelho: toBase64(chave) })
-        }
-        return folhas
+        return g ? folhasDaArvore(g.state.ratchetTree) : []
       },
       viva: (canal, folha) => this.#anti.folhaViva(folha),
       derivarChave: async (canal) => {
@@ -17259,6 +17466,13 @@ What was left behind:
 
   async #recolher(origem: string): Promise<void> {
     const { ditos, lidos, vistos } = await this.#lerCaixaSemMarcar(origem)
+    /*
+      An empty inbox, with nothing told before and no copy waiting: the write below
+      would change nothing, and it is a whole-vault write, 5 s after every connection
+      and then every hour. On a phone that is 0.5 to 1 s of work for nothing, and it
+      landed in the window of `session.repair-no-writes.rede`.
+    */
+    if (lidos.length === 0 && ditos.length === 0 && this.vault.contents.copiasPorAbrir === undefined) return
     const novas: DenunciaRecebida[] = []
     for (const item of lidos) {
       if (item.tipo !== "copia" || !item.conteudo) continue
@@ -17394,14 +17608,7 @@ What was left behind:
       membros: (canal) => this.membersOf(canal).map(String),
       folhas: (canal) => {
         const g = grupo(canal)
-        if (!g) return []
-        const arvore = g.state.ratchetTree
-        const folhas = []
-        for (const [indice, address] of memberAddresses(arvore)) {
-          const chave = deviceKeyAtLeaf(arvore, indice)
-          if (chave) folhas.push({ indice, address: String(address), aparelho: toBase64(chave) })
-        }
-        return folhas
+        return g ? folhasDaArvore(g.state.ratchetTree) : []
       },
       epocaAtual: (canal) => {
         const g = grupo(canal)
@@ -17595,13 +17802,27 @@ What was left behind:
       if (conta === eu || !membros.has(conta)) continue
       const guardado = diretorio[conta]
       const semNome = !guardado?.payload["displayName"]
-      if (!semNome && !(comRetrato && guardado?.parcial === true)) continue
+      if (!semNome && !(comRetrato && (guardado?.parcial === true || this.#retratoSemBlob(conta)))) continue
       fila ??= new Map()
       fila.set(conta, !semNome)
       this.#perfisAPedir.set(channel, fila)
       if (!this.#perfisPedidosDesde.has(`${channel}|${conta}`)) this.#perfisPedidosDesde.set(`${channel}|${conta}`, Date.now())
     }
     this.#pedirPerfisAPedir(channel)
+  }
+
+  /**
+   * A-091: the directory names a portrait for this account, and its blob is neither
+   * in the store nor queued for it. An import without images, a tab killed before the
+   * store queue drained, or a failed write leave this; the entry is not `parcial`, so
+   * nothing asked for it again and the face stayed initials for good. Only with the
+   * store open: a closed store knows nothing yet.
+   */
+  #retratoSemBlob(conta: string): boolean {
+    if (!this.vault.unlocked || !this.#armazem.aberto) return false
+    const perfil = this.vault.contents.directory[conta]
+    const sha = perfil ? shasDosRetratos(perfil.payload)[0] : undefined
+    return sha !== undefined && !this.#armazem.tem(sha) && !this.#armazem.naFila(sha)
   }
 
   #pedirPerfisAPedir(channel: string): void {
@@ -17614,7 +17835,7 @@ What was left behind:
     const directorio = this.vault.unlocked ? this.vault.contents.directory : {}
     for (const [conta, soRetrato] of fila) {
       // A portrait that came meanwhile (another channel, the sibling history) is not asked for (A-115).
-      const veio = soRetrato && directorio[conta] !== undefined && directorio[conta].parcial !== true
+      const veio = soRetrato && directorio[conta] !== undefined && directorio[conta].parcial !== true && !this.#retratoSemBlob(conta)
       if (!elegiveis.has(conta) || veio) fila.delete(conta)
     }
     if (fila.size === 0) {
@@ -17760,6 +17981,30 @@ What was left behind:
   #absorverEntrada<E extends { payload: StoredPayload }>(contents: VaultContents, entrada: E): E {
     const payload = this.#absorver(contents, entrada.payload)
     return payload === entrada.payload ? entrada : { ...entrada, payload }
+  }
+
+  /**
+   * A-063: what the interface gets for a payload `#recordPayload` just queued. The
+   * media go to the store now, not at the drain, and the interface gets `{ ref }`
+   * as the vault reads give it (`#paraOEcra`), not the inline bytes it would keep
+   * for the life of the page. The queued copy takes the absorbed payload, so the
+   * drain does not absorb it twice. With the store closed or sealed, the payload
+   * stays as it came, and the drain marks it to migrate as before.
+   */
+  #paraOEcraDoQueFicouNaFila(payload: Payload, historiaDesde: number, diretorioDesde: number): Payload {
+    if (!this.vault.unlocked || !this.#armazem.aberto || this.#armazem.selado) return payload
+    const queChegou = payload as unknown as StoredPayload
+    const absorvido = this.#absorver(this.vault.contents, queChegou)
+    if (absorvido === queChegou) return payload
+    for (let i = historiaDesde; i < this.#pendingHistory.length; i++) {
+      const naFila = this.#pendingHistory[i]!
+      if (naFila.entry.payload === queChegou) naFila.entry = { ...naFila.entry, payload: absorvido }
+    }
+    for (let i = diretorioDesde; i < this.#pendingDirectory.length; i++) {
+      const naFila = this.#pendingDirectory[i]!
+      if (naFila.payload === queChegou) naFila.payload = absorvido
+    }
+    return this.#paraOEcra(absorvido) as unknown as Payload
   }
 
   /** The own portrait (`avatarDataUrl`) moves to the store: it becomes `avatarRef`. */
@@ -18489,9 +18734,17 @@ What was left behind:
     return this.#videos.estado(sha)
   }
 
-  /** The bytes of a video (from memory or vault), or `null`. */
-  bytesDoVideo(sha: string): Uint8Array | null {
-    return this.#videos.bytes(sha)
+  /**
+   * The bytes of a video, wherever this device holds them (memory, the store or
+   * the legacy vault), or `null`.
+   *
+   * Asynchronous since 1.3.40: a received video leaves memory once the store
+   * holds it (A-081), so the synchronous read (memory and vault only) gave the
+   * player `null` for every video that had arrived and been stored. The bridges
+   * hand this to the player (`video.bytes`).
+   */
+  async bytesDoVideo(sha: string): Promise<Uint8Array | null> {
+    return this.#videos.bytesInteiros(sha)
   }
 
   // ------------------------------------------------- snapshot and interface (S5)
@@ -18571,7 +18824,24 @@ What was left behind:
 
   /** The sync state of a channel, with whether its past is arriving now (`passado`). */
   #estadoDaSincroniaDe(canal: string): SincroniaDoCanal {
-    return { ...this.#anti.estadoDoCanal(canal), passado: this.#canaisComPassado().has(canal) }
+    const lacunas = this.vault.unlocked ? (this.vault.contents.lacunas?.[canal] ?? []).map((lacuna) => lacuna.seq) : []
+    return {
+      ...this.#anti.estadoDoCanal(canal),
+      passado: this.#canaisComPassado().has(canal),
+      ...(lacunas.length > 0 ? { lacunas } : {}),
+    }
+  }
+
+  /** P-06: the recorded gaps of these channels changed; the conversation redraws its markers. */
+  #notarLacunas(canais: Iterable<string>): void {
+    const lista = [...new Set(canais)]
+    if (lista.length === 0) return
+    queueMicrotask(() => {
+      for (const canal of lista) {
+        if (canal === this.canalDaConta || !this.#groups.has(canal)) continue
+        this.emit("sincronia", this.#estadoDaSincroniaDe(canal))
+      }
+    })
   }
 
   /**
@@ -18672,6 +18942,7 @@ What was left behind:
     if (relatoJaGuardado(this.vault.contents, canal, seq, autor, payload as unknown as StoredPayload)) return
     const ocupado = seq >= 0 && entradasDoCanal(this.vault.contents, canal).some((entrada) => entrada.seq === seq)
     const antes = this.#pendingHistory.length
+    const diretorioAntes = this.#pendingDirectory.length
     // No server minute on a report: judged by this device's clock (`votacaoPedePoder`).
     const semVotacao = this.#votacaoSemPoder(canal, autor, payload)
     if (ocupado) this.#recordPayload(canal, -1, autor, payload, seq - 1, semVotacao)
@@ -18684,11 +18955,12 @@ What was left behind:
     for (let i = antes; i < this.#pendingHistory.length; i++) this.#pendingHistory[i]!.entry.relatada = true
     // The author sent nothing now: a report does not prove their place works.
     this.#pendingTransmitters.pop()
+    const noEcra = this.#paraOEcraDoQueFicouNaFila(payload, antes, diretorioAntes)
     this.emit("message", {
       channel: canal,
       seq,
       sender: autor as UserAddress,
-      payload: this.#comMencoesConferidas(canal, autor, semVotacao ? semPollNoEcra(semMarcaDoFio(payload)) : semMarcaDoFio(payload)),
+      payload: this.#comMencoesConferidas(canal, autor, semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra)),
     })
   }
 
@@ -22213,7 +22485,7 @@ What was left behind:
    * The `minuto` travels with them because that is what the server says about the age of the
    * event, and that is how a gap knows when it expires. See `#anotarLacuna`.
    */
-  #retidasAoVivo = new Map<string, Map<number, { kind: string; ciphertext: string; minuto: number }>>()
+  #retidasAoVivo = new Map<string, Map<number, { kind: string; ciphertext: string; minuto: number; chegou: number }>>()
 
   /** Bytes of `ciphertext` retained per channel. See `RETIDAS_BYTES_POR_CANAL`. */
   #bytesRetidos = new Map<string, number>()
@@ -22269,7 +22541,7 @@ What was left behind:
     minuto: number,
   ): boolean {
     if (kind === "welcome" || !this.#portaoFechado(channel)) return false
-    const retidas = this.#retidasAoVivo.get(channel) ?? new Map<number, { kind: string; ciphertext: string; minuto: number }>()
+    const retidas = this.#retidasAoVivo.get(channel) ?? new Map<number, { kind: string; ciphertext: string; minuto: number; chegou: number }>()
     /*
       The SAME `seq` twice counts ONCE, and the sum of bytes must know it.
 
@@ -22342,7 +22614,8 @@ What was left behind:
       this.#buracoAoVivo(channel, maisAntigo)
       return true
     }
-    retidas.set(seq, { kind, ciphertext, minuto })
+    // `chegou`: when it reached the gate. A voice order held long is no longer live (A-120).
+    retidas.set(seq, { kind, ciphertext, minuto, chegou: Date.now() })
     this.#retidasAoVivo.set(channel, retidas)
     this.#bytesRetidos.set(channel, noCanal + bytes)
     return true
@@ -22459,7 +22732,7 @@ What was left behind:
           */
           const adiar = trama.kind === "application"
           if (adiar) adiadas = true
-          await this.#aplicarAoVivo(channel, seq, trama.kind, trama.ciphertext, trama.minuto, semAncora, adiar)
+          await this.#aplicarAoVivo(channel, seq, trama.kind, trama.ciphertext, trama.minuto, semAncora, adiar, Date.now() - trama.chegou)
           addCatchUpCost("drain.frame", costNow() - largarDesde)
           /*
             It moves when it touched, and only then.
@@ -22666,6 +22939,7 @@ What was left behind:
    * use `PODA_DE_LACUNAS`, the same number the home server uses by default.
    */
   #escreverLacunas(contents: VaultContents): void {
+    const antes = contents.lacunas
     const porCanal = { ...(contents.lacunas ?? {}) }
     for (const { channel, seq, minuto } of this.#lacunasPorGravar) {
       const lista = porCanal[channel] ?? []
@@ -22686,6 +22960,12 @@ What was left behind:
 
     if (Object.keys(porCanal).length > 0) contents.lacunas = porCanal
     else delete contents.lacunas
+    const mudaram = new Set([...Object.keys(antes ?? {}), ...Object.keys(porCanal)])
+    for (const canal of [...mudaram]) {
+      const seqs = (lista: { seq: number }[] | undefined): string => (lista ?? []).map((lacuna) => lacuna.seq).join(",")
+      if (seqs(antes?.[canal]) === seqs(porCanal[canal])) mudaram.delete(canal)
+    }
+    this.#notarLacunas(mudaram)
   }
 
   /** Days of retention to assume when the server does not announce them. See `#escreverLacunas`. */
@@ -22824,6 +23104,7 @@ What was left behind:
       else delete contents.lacunas[channel]
       if (Object.keys(contents.lacunas).length === 0) delete contents.lacunas
     })
+    this.#notarLacunas([channel])
   }
 
   /** A live frame applied with the anchor held. `prova`: see `Desfecho`. */
@@ -23233,6 +23514,7 @@ What was left behind:
     seq: number,
     aoVivo = false,
     minuto?: number,
+    retidaMs = 0,
   ): Promise<Desfecho> {
     let bytes: Uint8Array
     try {
@@ -23255,7 +23537,7 @@ What was left behind:
 
     try {
       const desfecho: { prova: boolean; saltado?: boolean } = { prova: false }
-      await this.#applyEvent(channel, kind, bytes, seq, aoVivo, desfecho, minuto)
+      await this.#applyEvent(channel, kind, bytes, seq, aoVivo, desfecho, minuto, retidaMs)
       if (desfecho.prova) return "prova"
       // Three outcomes, not two: see `Outcome`. What didn't read and should have
       // opened isn't "read".
@@ -25082,6 +25364,9 @@ What was left behind:
 
   static readonly CARTAO_ATRASO_MS = 1_500
 
+  /** The schema cap of a card (`CARTAO_MAX_CARACTERES`), as a static for tests. See `#publicarCartao`. */
+  static CARTAO_MAX_CARACTERES = CARTAO_MAX_CARACTERES
+
   async #publicarCartao(canal: string): Promise<void> {
     if (canal !== this.#commonRoom) return
     const grupo = this.#groups.get(canal)
@@ -25100,7 +25385,24 @@ What was left behind:
     const epoca = epochOf(grupo)
     if (this.#cartaoPublicadoNaEpoca === epoca) return
     this.#cartaoPublicadoNaEpoca = epoca
-    this.#send({ t: "channel.groupinfo.put", channel: canal, info: toBase64(await publishableGroupInfo(grupo)) })
+    const info = toBase64(await publishableGroupInfo(grupo))
+    /*
+      A-085: the card carries the whole ratchet tree and grows with the room. Over
+      the schema cap the server refuses it as a bad frame; sending it costs the
+      upload for nothing and says nothing. Not sent, and named in the log, with
+      the size, so the ceiling is seen before joins by card stop.
+    */
+    if (info.length > Session.CARTAO_MAX_CARACTERES) {
+      this.emit("status", {
+        detail: `${canal}: the common room card has ${info.length} characters, over the cap of ${Session.CARTAO_MAX_CARACTERES}; not sent`,
+        level: "error",
+        code: "cartao-grande",
+        route: "log",
+        channel: canal,
+      })
+      return
+    }
+    this.#send({ t: "channel.groupinfo.put", channel: canal, info })
     /*
       The room has a card now: this device just put one. What `hello.ok` said at
       connection time is old news from here on (20/11/2026). A member that came in
@@ -25252,6 +25554,8 @@ What was left behind:
     desfecho?: { prova: boolean; saltado?: boolean },
     /** The server minute for this event (`receivedAtMinute`). Only Welcome uses it: it is the time of the seat. */
     minuto?: number,
+    /** How long a live frame waited at the gate (A-120). See `VOZ_RETIDA_ATE_MS`. */
+    retidaMs = 0,
   ): Promise<void> {
     if (kind === "welcome") {
       await this.#acceptWelcome(channel, ciphertext, seq, minuto)
@@ -25615,7 +25919,16 @@ None of this touches the deafness counter: whoever reads it is the next
         */
         const moverRecente =
           result.payload.t === "voice.move" && Math.abs(Date.now() - result.payload.at) <= MOVER_RECENTE_MS
-        if (seq >= 0 && (aoVivo || moverRecente)) {
+        /*
+          A move held at the closed gate while the channel caught up was obeyed
+          when the gate opened, however long it had waited, and every repeated
+          order ran in turn (A-120). Held past `VOZ_RETIDA_ATE_MS`, it is read as
+          catch-up reads it: obeyed only while its own `at` is recent. The wait
+          is measured on this device, so a sender clock that is off does not
+          drop a move that arrived live.
+        */
+        const vivo = aoVivo && !(result.payload.t === "voice.move" && retidaMs > VOZ_RETIDA_ATE_MS)
+        if (seq >= 0 && (vivo || moverRecente)) {
           /*
             Move and disconnect only obey the sender (2/11/2026, "like in
             Discord"). The request runs without asking the moved person anything,
@@ -25824,6 +26137,8 @@ None of this touches the deafness counter: whoever reads it is the next
       if (seq >= 0 && result.sender === this.identity.address) this.#ouviuIrmaoArrumar(channel, seq, result.payload)
       if (seq >= 0) this.#ouviuCaudaDaArrumacao(channel, result.sender, result.payload)
       const gravarDesde = aoVivo ? 0 : costNow()
+      const historiaDesde = this.#pendingHistory.length
+      const diretorioDesde = this.#pendingDirectory.length
       const gravou = this.#recordPayload(channel, seq, result.sender, result.payload, undefined, semVotacao, minuto)
       if (!aoVivo) addCatchUpCost("record", costNow() - gravarDesde)
       if (!gravou) return
@@ -25861,11 +26176,12 @@ None of this touches the deafness counter: whoever reads it is the next
           .catch(() => {})
       }
       const emitirDesde = aoVivo ? 0 : costNow()
+      const noEcra = this.#paraOEcraDoQueFicouNaFila(result.payload, historiaDesde, diretorioDesde)
       this.emit("message", {
         channel,
         seq,
         sender: result.sender,
-        payload: this.#comMencoesConferidas(channel, result.sender, semVotacao ? semPollNoEcra(semMarcaDoFio(result.payload)) : semMarcaDoFio(result.payload)),
+        payload: this.#comMencoesConferidas(channel, result.sender, semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra)),
         ...(aoVivo ? { aoVivo: true as const } : {}),
         ...(cargosNovos.length > 0 ? { cargosNovos } : {}),
       })
@@ -26708,6 +27024,11 @@ None of this touches the deafness counter: whoever reads it is the next
     // Another refusal of our send: it was not accepted, but got a reply. Slow mode moves to the next (S6); slow mode stays.
     if (frame.t === "channel.rejected" && frame.ref !== undefined) this.#libertarVezDe(frame.ref)
 
+    if (frame.t === "channel.rejected" && frame.reason === "stale-epoch" && frame.ref !== undefined && !this.#refsDeHandshake.has(frame.ref)) {
+      // Not a commit: an application message too far behind the channel (A-044).
+      this.#aoEnvioAtrasado(frame.channel, frame.ref, frame.epoch)
+      return
+    }
     if (frame.t === "channel.rejected" && frame.reason === "stale-epoch") {
       /*
         Our commit arrived late to the epoch: another won it. No place is lost, and we do not tell the person, it is mechanics that `#commitar` solves on its own. Only the send with this `ref` learns it; others in the channel do not.
@@ -26843,11 +27164,18 @@ None of this touches the deafness counter: whoever reads it is the next
         this.#ecos.delete(frame.ref)
         this.#confirmarEco(eco.channel, eco.chave, frame.seq, eco.marca)
       }
+      const marcaDoLivro = this.#marcasDoLivroPorRef.get(frame.ref)
+      this.#marcasDoLivroPorRef.delete(frame.ref)
       if (espera) espera.resolve(frame.seq)
       // No one waiting: the timeout passed. If it was from the log, save it now (I3).
-      else if (frame.kind === "application") this.#reconhecerLivroNosso(frame.channel, frame.seq, fromBase64(frame.ciphertext))
+      // A slim echo (A-101) has no bytes: the act is found by the mark kept for its `ref`.
+      else if (frame.kind === "application" && frame.ciphertext === "") {
+        if (marcaDoLivro !== undefined) this.#reconhecerLivroPorMarca(frame.channel, frame.seq, marcaDoLivro)
+      } else if (frame.kind === "application") this.#reconhecerLivroNosso(frame.channel, frame.seq, fromBase64(frame.ciphertext))
       return
     }
+    // A slim echo of a send this session no longer knows: nothing to open (A-101).
+    if (frame.ref && frame.ciphertext === "") return
 
     /*
       The gate comes before applying, not after.
@@ -26893,6 +27221,8 @@ None of this touches the deafness counter: whoever reads it is the next
     minuto: number,
     semAncora = false,
     adiar = false,
+    /** How long the frame waited at the gate. See `VOZ_RETIDA_ATE_MS`. */
+    retidaMs = 0,
   ): Promise<void> {
     /*
       A frame from a channel we do not yet have: the Welcome is on its way or
@@ -26903,7 +27233,7 @@ None of this touches the deafness counter: whoever reads it is the next
       with the opaque address, without it the room has no name).
     */
     if (kind !== "welcome" && !this.#groups.has(channel)) return
-    const recusa = await this.#applyEventSafely(channel, kind, ciphertext, seq, true, minuto)
+    const recusa = await this.#applyEventSafely(channel, kind, ciphertext, seq, true, minuto, retidaMs)
     /*
       The anchor moves past unread frames but never over ones that have not
       arrived.

@@ -205,6 +205,13 @@ export interface SincroniaDoCanal {
    * core before D2: no marker.
    */
   passado?: boolean
+  /**
+   * P-06: the `seq` of each recorded gap in this channel, oldest first: events this
+   * device could not read and will not get again by itself (`lacunas` in the vault).
+   * The conversation draws a marker there. Absent when there are none, and from an
+   * older core.
+   */
+  lacunas?: number[]
 }
 
 /**

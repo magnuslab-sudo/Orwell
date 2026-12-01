@@ -363,10 +363,10 @@ export const MessageRow = memo(function MessageRow({
           aria-hidden="true"
           onClick={() => onOpenAuthor(message.sender)}
         >
-          <Avatar profile={profile} fallback={message.sender[1] ?? "?"} presence={presence} emChamada={emChamada} />
+          <Avatar profile={profile} fallback={message.sender[1] ?? "?"} endereco={message.sender} presence={presence} emChamada={emChamada} />
         </button>
       ) : (
-        <Avatar profile={profile} fallback={message.sender[1] ?? "?"} presence={presence} emChamada={emChamada} />
+        <Avatar profile={profile} fallback={message.sender[1] ?? "?"} endereco={message.sender} presence={presence} emChamada={emChamada} />
       )}
       <div className="message-body">
         {/* The original's quote, on top of everything: it is the context for the
@@ -824,7 +824,7 @@ function LinhaDeCitacao({
   return (
     <button type="button" className="message-citacao" aria-label={strings.respostas.irPara(nome)} onClick={() => onIr(id)}>
       <span className="message-citacao-cara" aria-hidden="true">
-        <Avatar profile={perfil} fallback={autor?.[1] ?? "?"} />
+        <Avatar profile={perfil} fallback={autor?.[1] ?? "?"} endereco={autor} />
       </span>
       <span className="message-citacao-nome">
         {/* The visible reason a reply to me is lit: it pinged me. Without the "@",
@@ -948,6 +948,7 @@ function TimelineInteira({
   semCaixaDeEscrita = false,
   lugar = null,
   aSincronizar = false,
+  lacunas,
   presenceFor,
   emChamada,
   onResponder,
@@ -992,6 +993,11 @@ function TimelineInteira({
    * `useSincronia().aSincronizar`, the same condition the members column uses.
    */
   aSincronizar?: boolean | undefined
+  /**
+   * P-06: the `seq` of each recorded gap in this channel (`SincroniaDoCanal.lacunas`):
+   * events this device could not read. One marker goes where they were. Absent: none.
+   */
+  lacunas?: readonly number[] | undefined
   /**
    * The state of each person, for the face ring. Absent: faces have no ring,
    * because this screen does not know the state and grey would say "offline".
@@ -1161,6 +1167,29 @@ function TimelineInteira({
     if (indice === 0 && canLoadOlder) return null
     return indice
   }, [lugar, messages, canLoadOlder, me])
+  /**
+   * P-06: where the gap markers go, as message indices (the marker sits before
+   * that message; `messages.length` is the end). The first message with a `seq`
+   * after the gap. Gaps next to each other give one marker. A gap above the
+   * oldest message shown is not drawn while older messages can still load: its
+   * place is not on screen yet.
+   */
+  const indicesDasLacunas = useMemo(() => {
+    const indices = new Set<number>()
+    if (!lacunas || lacunas.length === 0) return indices
+    for (const seq of lacunas) {
+      const indice = messages.findIndex((message) => message.seq > seq)
+      if (indice === 0 && canLoadOlder) continue
+      indices.add(indice === -1 ? messages.length : indice)
+    }
+    return indices
+  }, [lacunas, messages, canLoadOlder])
+  const marcaDaLacuna = (chave: string): React.JSX.Element => (
+    <div key={`lacuna-${chave}`} className="timeline-lugar timeline-lacuna" role="note">
+      <span className="timeline-lugar-texto">{strings.sincronia.lacuna}</span>
+    </div>
+  )
+
   const marcaDoLugar = lugar && aSincronizar ? (
     <div className="timeline-lugar" role="note" data-lugar={lugar.seq}>
       <span className="timeline-lugar-texto">{strings.sincronia.lugar}</span>
@@ -1899,7 +1928,14 @@ function TimelineInteira({
         const chave = chaveDe(message)
         const bloco = blocos[i]
         // Swallowed by the folded line above it. The place marker, if it falls here, still shows.
-        if (bloco === "dentro") return index === indiceDoLugar ? <Fragment key={`lugar-${chave}`}>{marcaDoLugar}</Fragment> : null
+        if (bloco === "dentro") {
+          return index === indiceDoLugar || indicesDasLacunas.has(index) ? (
+            <Fragment key={`lugar-${chave}`}>
+              {indicesDasLacunas.has(index) && marcaDaLacuna(chave)}
+              {index === indiceDoLugar && marcaDoLugar}
+            </Fragment>
+          ) : null
+        }
         const pedido = pedidoDe?.(message) ?? null
         const acesa = mencaoAcesa(message)
         /* The quote, stored as plain values for the line's memo. */
@@ -1998,11 +2034,12 @@ function TimelineInteira({
           )
         // The place marker (S5), where we came in: also in the flow.
         const comLugar =
-          index !== indiceDoLugar ? (
+          index !== indiceDoLugar && !indicesDasLacunas.has(index) ? (
             comPorLer
           ) : (
             <Fragment key={`lugar-${chave}`}>
-              {marcaDoLugar}
+              {indicesDasLacunas.has(index) && marcaDaLacuna(chave)}
+              {index === indiceDoLugar && marcaDoLugar}
               {comPorLer}
             </Fragment>
           )
@@ -2017,6 +2054,7 @@ function TimelineInteira({
           </Fragment>
         )
       })}
+      {indicesDasLacunas.has(messages.length) && marcaDaLacuna("fim")}
       {indiceDoLugar !== null && indiceDoLugar === messages.length && marcaDoLugar}
 
       {/* Our own sends still in flight (dimmed, clock in the gutter) or failed (red mark, retry and discard inline). They sit after the confirmed messages because that is where they will land once the send lands.

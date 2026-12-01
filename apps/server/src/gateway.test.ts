@@ -18,6 +18,7 @@ import {
   CAPACIDADE_BUGS,
   CAPACIDADE_ENVIO_RECUSADO,
   CAPACIDADE_FIM_DO_RESYNC,
+  CAPACIDADE_ECO_MAGRO,
   CAPACIDADE_HISTORICO_RECUSADO,
   CAPACIDADE_SFU,
   PROTOCOL_VERSION,
@@ -1129,6 +1130,104 @@ describe("welcome.resync sem rajada", () => {
     expect(welcomes).toBe(200)
     client.close()
   }, 30_000)
+
+  /*
+    A-042: the resync read and encoded all of its up to 200 Welcomes (20 MB for
+    the heaviest account in production) before the first one went out, and the
+    paced loop kept them alive for up to a minute. Now each Welcome is read when
+    it is sent. The proof: a Welcome pruned while the resync runs is not sent.
+  */
+  it("welcome.resync reads each Welcome only when it sends it", async () => {
+    const lote = Gateway.LOTE_DE_WELCOMES
+    const espera = Gateway.ESPERA_DO_LOTE_MS
+    Gateway.LOTE_DE_WELCOMES = 1
+    Gateway.ESPERA_DO_LOTE_MS = 200
+    try {
+      const invitee = generateIdentity(HOME)
+      const canal = moradaDeSala(HOME)
+      const guardar = (i: number): void => {
+        const guardado = enclave.store.appendEvent(
+          { channel: canal, kind: "welcome", ciphertext: new Uint8Array([i, 9]), recipient: invitee.address },
+          { refundavel: false },
+        )
+        if (!guardado.ok) throw new Error("welcome not stored")
+      }
+      for (let i = 0; i < 3; i++) guardar(i)
+      const client = await TestClient.connect(gatewayUrl)
+      await login(client, invitee, [CAPACIDADE_FIM_DO_RESYNC])
+
+      client.send({ t: "welcome.resync" })
+      const primeiro = await client.nextOf("channel.event")
+      expect(primeiro.kind).toBe("welcome")
+      // Five newer Welcomes, and the hourly prune: the three older ones are gone.
+      for (let i = 3; i < 8; i++) guardar(i)
+      enclave.store.pruneSupersededWelcomes()
+
+      let depois = 0
+      for (;;) {
+        const frame = await client.next()
+        if (frame.t === "welcome.resync.done") {
+          expect(frame.count).toBe(1)
+          break
+        }
+        if (frame.t === "error" && frame.code === "timeout") throw new Error("never received welcome.resync.done")
+        if (frame.t === "channel.event") depois++
+      }
+      expect(depois).toBe(0)
+      client.close()
+    } finally {
+      Gateway.LOTE_DE_WELCOMES = lote
+      Gateway.ESPERA_DO_LOTE_MS = espera
+    }
+  }, 20_000)
+})
+
+/*
+  A-101: every send came back whole to its sender, so every upload from a phone
+  was also downloaded again, and thrown away.
+*/
+describe("slim echo", () => {
+  it("sender with slim-echo capability gets an empty ciphertext echo, and the others the full event", async () => {
+    const conta = generateIdentity(HOME)
+    const canal = moradaDeSala(HOME)
+    const autor = await TestClient.connect(gatewayUrl)
+    await login(autor, conta, [CAPACIDADE_ECO_MAGRO])
+    autor.send({ t: "channel.subscribe", channels: [canal] })
+    await autor.sync()
+    const outro = await TestClient.connect(gatewayUrl)
+    await login(outro, conta)
+    outro.send({ t: "channel.subscribe", channels: [canal] })
+    await outro.sync()
+
+    const bytes = toBase64(new Uint8Array(4096).fill(3))
+    autor.send({ t: "channel.send", channel: canal, kind: "application", ciphertext: bytes, ref: "slim-1" })
+    const eco = await autor.nextOf("channel.event")
+    expect(eco.ref).toBe("slim-1")
+    expect(eco.ciphertext).toBe("")
+    expect(eco.seq).toBeGreaterThanOrEqual(0)
+    const cheio = await outro.nextOf("channel.event")
+    expect(cheio.seq).toBe(eco.seq)
+    expect(cheio.ciphertext).toBe(bytes)
+    // One echo, not two: the next frame is the pong.
+    autor.send({ t: "ping" })
+    expect((await autor.next()).t).toBe("pong")
+    autor.close()
+    outro.close()
+  }, 20_000)
+
+  it("a sender without the capability still gets the full echo", async () => {
+    const conta = generateIdentity(HOME)
+    const canal = moradaDeSala(HOME)
+    const autor = await TestClient.connect(gatewayUrl)
+    await login(autor, conta)
+    autor.send({ t: "channel.subscribe", channels: [canal] })
+    await autor.sync()
+    const bytes = toBase64(new Uint8Array(64).fill(5))
+    autor.send({ t: "channel.send", channel: canal, kind: "application", ciphertext: bytes, ref: "full-1" })
+    const eco = await autor.nextOf("channel.event")
+    expect(eco.ciphertext).toBe(bytes)
+    autor.close()
+  }, 20_000)
 })
 
 describe("invisibilidade", () => {

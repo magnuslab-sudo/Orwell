@@ -214,6 +214,15 @@ describe("revisão de S6: a troca de conta (achado 3)", () => {
     await ana!.vault.unlock("frase-passe-de-teste")
     expect(ana!.session.loadIdentity().address).toBe(bia!.address)
     await ana!.session.connect()
+    /*
+      The import empties the groups by design and asks the members for a seat,
+      so the channel comes back only when Dora seats this device. Up to 1.3.38
+      that request was relayed before the imported device had published key
+      packages: Dora's claim came back empty ("reseat-failed: no key package"),
+      and the channel never came back within the wait (4 of 8 runs red on
+      1.3.38). The server now holds the request until the device publishes
+      (fe802335, 1.3.39); with that commit reverted this wait fails 6 of 6.
+    */
     await ate(() => ana!.session.connection === "online" && ana!.session.channels.includes(canal), "a Bia está ligada na sessão que era da Ana")
 
     // After the pause, with room to spare: none of that goes out, from anyone.

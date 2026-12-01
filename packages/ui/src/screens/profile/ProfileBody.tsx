@@ -1,3 +1,4 @@
+import { estiloDaPessoa } from "../../lib/corDaPessoa.js"
 import { useMemo, useState } from "react"
 import { bioVisivel } from "@enclave/client-core"
 import type { Profile } from "../../bridge.js"
@@ -118,7 +119,7 @@ export function ProfileBody({
   return (
     <>
       <section className="profile-head">
-        <span className="profile-avatar">
+        <span className="profile-avatar" style={cara ? undefined : estiloDaPessoa(address)}>
           {cara ? (
             <img src={cara} alt="" />
           ) : (

@@ -3,6 +3,7 @@ import { CapacidadesDeAparelho, PAYLOADS_DE_ESTADO } from "./estado.js"
 import { Autoria, ItemRelatado, RelatosNoFio } from "./autoria.js"
 import { ParteDeVideo, PartesDoVideo, PosterDoVideo } from "./video.js"
 import { TECTO_DO_NOME_DA_MUSICA } from "./musica.js"
+import { RichDoc } from "./rich.js"
 
 /**
  * The plaintext layer — everything here lives *inside* an MLS application
@@ -981,6 +982,20 @@ export type TicketMark = z.infer<typeof TicketMark>
 export const TICKET_STATES = ["open", "working", "closed"] as const
 export type TicketState = (typeof TICKET_STATES)[number]
 
+/**
+ * A staff pin on a post in a community feed room (feed plan, §12). Reserved:
+ * read-tolerant, not written. `pinned: false` takes the pin away.
+ */
+export const PostPin = z.object({ pinned: z.boolean() })
+export type PostPin = z.infer<typeof PostPin>
+
+/** The staff actions on a post in a community feed room (feed plan, §12). Reserved. */
+export const ACCOES_DE_MODERACAO_DO_MURAL = ["hide", "unhide", "lock-comments", "unlock-comments"] as const
+
+/** A staff moderation act on a post in a community feed room. Reserved: read-tolerant, not written. */
+export const PostMod = z.object({ action: z.enum(ACCOES_DE_MODERACAO_DO_MURAL) })
+export type PostMod = z.infer<typeof PostMod>
+
 export const Payload = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("message"),
@@ -1106,6 +1121,16 @@ export const Payload = z.discriminatedUnion("t", [
      * that against the sender authenticated by MLS (`dobras.ts`).
      */
     closePoll: z.literal(true).optional().catch(undefined),
+    /**
+     * The formatted text of an edited POST (feed plan, §2.4). See `rich.ts`.
+     *
+     * `body` stays the full reading (`captionDoRich`), so a client without this
+     * field reads the edit as always. The rule on read: an edit WITHOUT `rich`
+     * clears the stored formatting of the post, because an old client, or an
+     * old sibling device of the author, edited the caption and knew nothing of
+     * the formatting; its caption wins (`dobrarMural`).
+     */
+    rich: RichDoc.optional().catch(undefined),
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
   }),
@@ -2388,6 +2413,17 @@ export const Payload = z.discriminatedUnion("t", [
      * reemission, and someone arriving would see the post without the poll it is.
      */
     poll: Poll.optional().catch(undefined),
+    /**
+     * The formatted text of the post (feed plan, §2.2). See `rich.ts`.
+     *
+     * `caption` stays the full plain reading, written from this by
+     * `captionDoRich`: a client without the field drops it and reads the caption.
+     * Not with `poll`: a reader that can draw the poll ignores this.
+     *
+     * Written from 1.4.0 on. Read from 1.3.39, one release ahead of any writer,
+     * so most readers already draw it when the first formatted post is sent.
+     */
+    rich: RichDoc.optional().catch(undefined),
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
   }),
@@ -2409,6 +2445,21 @@ export const Payload = z.discriminatedUnion("t", [
     target: MessageId,
     postedAt: Timestamp,
     body: z.string().max(2200),
+    /**
+     * The comment this one replies to, by its `id` (feed plan, §2.2).
+     *
+     * A client without the field shows the reply as a flat comment, which is
+     * what it was before. A `parent` that is unknown, deleted, or a comment on
+     * another post makes the reply top-level, and replies to replies are drawn
+     * in the same thread (`dobrarEnvolvimento`).
+     */
+    parent: MessageId.optional().catch(undefined),
+    /**
+     * Reserved: formatted text for comments (`rich.ts`). Not written in 1.4.0
+     * (posts only); in the schema now so that the day it is
+     * written, readers already keep it and the signed form already covers it.
+     */
+    rich: RichDoc.optional().catch(undefined),
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
   }),
@@ -2482,6 +2533,20 @@ export const Payload = z.discriminatedUnion("t", [
      * discarded by the reader, which has the options in front of it.
      */
     vote: z.number().int().nonnegative().optional().catch(undefined),
+    /**
+     * Reserved for feed rooms in communities (feed plan, §12): staff pins the
+     * post `target`, or takes the pin away. Not written yet.
+     *
+     * A field here and not a `post.pin` type, for the reason this file always
+     * gives: an unknown `t` fails the union in every client in production.
+     * `emoji` goes empty, so an old client's thumbs fold ignores it, as it
+     * ignores a vote. Who pinned is the sender authenticated by MLS, never a
+     * field; the receiver judges it against the room permissions
+     * (`permissoesEm`), failing closed. `at` makes the latest act win.
+     */
+    pin: PostPin.optional().catch(undefined),
+    /** Reserved, with `pin`: staff moderation of the post `target` (§12). Not written yet. */
+    mod: PostMod.optional().catch(undefined),
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
   }),

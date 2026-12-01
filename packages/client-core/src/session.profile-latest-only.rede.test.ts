@@ -199,6 +199,34 @@ describe("profiles: the latest version only (1.3.26)", () => {
   }, 120_000)
 })
 
+describe("a portrait reference without its blob (A-091)", () => {
+  it("a complete profile whose portrait blob is gone is asked again, and the portrait comes back", async () => {
+    const contas = await contasDeTeste(servidor, ["Ana", "Bruno", "Carla"], { salaComum: false })
+    abertas.push(...contas)
+    const [ana, bruno, carla] = contas as [ContaDeTeste, ContaDeTeste, ContaDeTeste]
+    await comRetrato(contas)
+    const canal = await canalComTodos(servidor, ana, [bruno, carla])
+    const shaDaCarla = (): string | undefined => {
+      const avatar = bruno.vault.contents.directory[carla.address]?.payload["avatar"] as { ref?: unknown } | undefined
+      return typeof avatar?.ref === "string" ? avatar.ref : undefined
+    }
+    await ate(() => {
+      const sha = shaDaCarla()
+      return sha !== undefined && bruno.session.armazem.tem(sha)
+    }, "Bruno has Carla's portrait in the store")
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+
+    // What an import without images, a killed tab or a failed write leaves: the reference, no blob, and no `parcial`.
+    const sha = shaDaCarla()!
+    await bruno.session.armazem.apagar([sha])
+    expect(bruno.session.armazem.tem(sha)).toBe(false)
+    expect(bruno.vault.contents.directory[carla.address]?.parcial).not.toBe(true)
+
+    bruno.session.pedirPerfisDe(canal, [ana.address, carla.address])
+    await ate(() => bruno.session.armazem.tem(shaDaCarla() ?? ""), "Bruno has Carla's portrait back", 30_000)
+  }, 120_000)
+})
+
 describe("one portrait ask per account (A-115)", () => {
   it("one portrait ask per account across channels", async () => {
     const contas = await contasDeTeste(servidor, ["Ana", "Bruno"], { salaComum: false })

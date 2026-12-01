@@ -60,28 +60,19 @@ jobs:
         run: npx playwright install-deps chromium
 
       - name: Test suites
-        # The same loop as `npm test`, with one file left out (see "Known
-        # unstable test") and the CPU timing tests skipped (see "Timing tests").
+        # The same loop as `npm test`, with the CPU timing tests skipped (see
+        # "Timing tests").
         env:
           ORWELL_SEM_TESTES_DE_TEMPO: "1"
         run: |
           falhados=""
           for pacote in packages/protocol packages/crypto packages/client-core apps/server packages/ui apps/web apps/client apps/site; do
-            npx vitest run --root "$pacote" --exclude '**/session.perfis-entre-aparelhos.rede.test.ts' || falhados="$falhados $pacote"
+            npx vitest run --root "$pacote" || falhados="$falhados $pacote"
           done
           if [ -n "$falhados" ]; then
             echo "Packages with failing tests:$falhados" >&2
             exit 1
           fi
-
-      - name: Known unstable test (profiles across devices)
-        # session.perfis-entre-aparelhos.rede.test.ts (two devices of one
-        # account exchanging profiles over a real local server) fails about half
-        # the time, on the released code as well. The cause is not found yet. It
-        # runs here with retries, so the log still shows it, but it does not fail
-        # the build. When it is fixed, move it back into the step above.
-        continue-on-error: true
-        run: npx vitest run --root packages/client-core src/session.perfis-entre-aparelhos.rede.test.ts --retry 2
 
       - name: Timing tests
         # Tests that measure this machine's CPU against a real-time budget

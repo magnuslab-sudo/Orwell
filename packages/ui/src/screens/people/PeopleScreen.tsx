@@ -221,6 +221,7 @@ export function PeopleScreen({
       <Avatar
         profile={profile}
         fallback={profile.displayName[0] ?? address[1] ?? "?"}
+        endereco={address}
         presence={presenceFor?.(address)}
         presenceTitle={presenceHint}
         emChamada={emChamada?.(address)}
@@ -310,7 +311,7 @@ export function PeopleScreen({
                           stay out of reach. */}
                       <PedidoCard
                         className="pedido-em-lista"
-                        cara={<Avatar profile={directory.get(request.peer)} fallback={request.peer[1] ?? "?"} />}
+                        cara={<Avatar profile={directory.get(request.peer)} fallback={request.peer[1] ?? "?"} endereco={request.peer} />}
                         titulo={strings.people.wantsToBeFriends(nome)}
                         estado={request.note ?? strings.people.requestWaits}
                         aceitar={strings.people.accept}
@@ -344,7 +345,7 @@ export function PeopleScreen({
                   const nome = nameFor?.(pedido.peer) || directory.get(pedido.peer)?.displayName || nomeEmFalta(pedido.peer)
                   return (
                     <li key={`${pedido.channel}:${pedido.peer}`} className="person-row">
-                      <Avatar profile={directory.get(pedido.peer)} fallback={pedido.peer[1] ?? "?"} />
+                      <Avatar profile={directory.get(pedido.peer)} fallback={pedido.peer[1] ?? "?"} endereco={pedido.peer} />
                       <div className="person-labels">
                         {onOpenProfile ? (
                           <button

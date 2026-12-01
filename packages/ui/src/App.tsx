@@ -7846,6 +7846,7 @@ function Shell({
         onde: discreto || tipo === "online" ? undefined : (comunidade ?? undefined),
         cara: discreto ? undefined : perfil?.avatarDataUrl,
         iniciais: discreto ? "" : (nome.trim()[0] ?? "?").toUpperCase(),
+        pessoa: discreto ? undefined : quem,
         rotulo,
         fazer: abrir,
       })

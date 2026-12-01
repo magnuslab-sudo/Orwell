@@ -15,7 +15,7 @@ import {
 } from "@enclave/protocol"
 import { randomBytes } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import { epochDeCartao, epochDeCommit } from "./cabecalho-mls.js"
+import { epochDeCartao, epochDeCommit, epochDeMensagem } from "./cabecalho-mls.js"
 import { currentMinute, currentSecond, type StoredEvent } from "./db.js"
 import { gerarConviteDeRegisto, hashDoConviteDeRegisto } from "./registo.js"
 
@@ -673,7 +673,7 @@ export class Store {
       ciphertext: Uint8Array
       recipient?: string | undefined
     },
-    politica: { refundavel: boolean },
+    politica: { refundavel: boolean; recusarAtrasadas?: boolean },
   ): EventoGuardado {
     // Recipient only on a Welcome. A directed event reaches only the address it names,
     // and backfill shows it only to that address: on a Welcome that is what we want; on
@@ -703,6 +703,18 @@ export class Store {
         }
         this.#gravarEpoch(input.channel, proxima)
         this.#descartarCartaoVencido(input.channel, proxima)
+      } else if (politica.recusarAtrasadas && input.kind === "application") {
+        /*
+          An application message more than `EPOCHS_QUE_SE_ABREM` behind the
+          channel opens for nobody (A-044): refused, so its sender learns it and
+          catches up. Only with memory of the channel's epoch, and only for a
+          caller that asks (a client that reads the refusal).
+        */
+        const daMensagem = epochDeMensagem(input.ciphertext, input.channel)
+        const atual = daMensagem === undefined ? undefined : this.epochDoCanal(input.channel)
+        if (daMensagem !== undefined && atual !== undefined && atual - daMensagem > Store.EPOCHS_QUE_SE_ABREM) {
+          return { ok: false as const, reason: "stale-epoch" as const, epoch: atual }
+        }
       }
 
       // Never below the floor retention left behind (`expireEvents`): a `seq` that
@@ -941,7 +953,14 @@ export class Store {
   }
 
   /**
-   * The Welcomes past the latest `WELCOMES_GUARDADOS` for each recipient and channel.
+   * The Welcomes past the latest `WELCOMES_GUARDADOS` for each recipient and
+   * channel, times the devices of that account (A-104).
+   *
+   * The recipient is the account, and all its devices shared the five: a burst
+   * of seats for the other devices evicted an offline device's Welcome within
+   * minutes. The server cannot tell from the Welcome which device it seats, so
+   * the cap grows with the devices on record (at most `APARELHOS_POR_CONTA`).
+   * Rows at or below the first five are kept without the device count.
    *
    * Read from the `events_welcomes` partial index alone, in one pass (1.3.26). It was a
    * `DELETE ... NOT IN (correlated subquery)` that, for every Welcome, walked the
@@ -952,12 +971,13 @@ export class Store {
    */
   static readonly SQL_DOS_WELCOMES_A_PODAR = `
     SELECT channel, seq FROM (
-      SELECT channel, seq,
+      SELECT channel, seq, recipient,
              ROW_NUMBER() OVER (PARTITION BY recipient, channel ORDER BY seq DESC) AS ordem
         FROM events
        WHERE kind = 'welcome' AND recipient IS NOT NULL
-    )
-    WHERE ordem > ${WELCOMES_GUARDADOS}`
+    ) AS w
+    WHERE ordem > ${WELCOMES_GUARDADOS}
+      AND ordem > ${WELCOMES_GUARDADOS} * (SELECT MAX(1, COUNT(*)) FROM devices AS d WHERE d.address = w.recipient)`
 
   /**
    * Directed welcomes waiting for one address, across every channel.
@@ -997,6 +1017,18 @@ export class Store {
       JOIN events AS e ON e.channel = r.channel AND e.seq = r.seq
      ORDER BY r.ordem ASC, r.seq DESC`
 
+  /** The same rank and cut as `SQL_DOS_WELCOMES_PENDENTES`, from the index alone: no ciphertext. */
+  static readonly SQL_DAS_CHAVES_DOS_WELCOMES_PENDENTES = `
+    SELECT channel, seq FROM (
+      SELECT channel, seq,
+             ROW_NUMBER() OVER (PARTITION BY channel ORDER BY seq DESC) AS ordem
+        FROM events
+       WHERE recipient = ? AND kind = 'welcome'
+         AND (channel || '|' || seq) NOT IN (SELECT value FROM json_each(?))
+    )
+    ORDER BY ordem ASC, seq DESC
+    LIMIT ?`
+
   pendingWelcomes(forAddress: string, limit: number, skip: readonly { channel: string; seq: number }[] = []): StoredEvent[] {
     const saltar = JSON.stringify(skip.map((welcome) => `${welcome.channel}|${welcome.seq}`))
     const rows = this.#db
@@ -1020,6 +1052,39 @@ export class Store {
   }
 
   /**
+   * Which Welcomes `pendingWelcomes` would return, in its order, without their bytes (A-042).
+   *
+   * `welcome.resync` sends them in paced batches for up to a minute. Read whole,
+   * up to 200 ciphertexts (20 MB for the heaviest account in production) stayed
+   * in memory for all of that time. It reads each one with `pendingWelcome`
+   * just before it sends it.
+   */
+  pendingWelcomeKeys(forAddress: string, limit: number, skip: readonly { channel: string; seq: number }[] = []): { channel: string; seq: number }[] {
+    const saltar = JSON.stringify(skip.map((welcome) => `${welcome.channel}|${welcome.seq}`))
+    return this.#db.prepare(Store.SQL_DAS_CHAVES_DOS_WELCOMES_PENDENTES).all(forAddress, saltar, limit) as { channel: string; seq: number }[]
+  }
+
+  /** One pending Welcome for this address, or `undefined` if it is gone (pruned since `pendingWelcomeKeys`). */
+  pendingWelcome(forAddress: string, channel: string, seq: number): StoredEvent | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT channel, seq, kind, ciphertext, recipient, received_minute
+           FROM events
+          WHERE channel = ? AND seq = ? AND kind = 'welcome' AND recipient = ?`,
+      )
+      .get(channel, seq, forAddress) as LinhaDeEvento | undefined
+    if (!row) return undefined
+    return {
+      channel: row.channel,
+      seq: row.seq,
+      kind: row.kind,
+      ciphertext: toBase64(row.ciphertext),
+      recipient: row.recipient,
+      receivedAtMinute: row.received_minute,
+    }
+  }
+
+  /**
    * The most ciphertext one `channel.backfill` page carries, counted as base64 on the wire.
    *
    * Rows were the only bound (up to 200), and a page of a channel full of images
@@ -1029,6 +1094,9 @@ export class Store {
    * `corte.cortada` tells the gateway to say `more`.
    */
   static BYTES_POR_PAGINA = 1024 * 1024
+
+  /** How many past epochs a member can still open: `retainKeysForEpochs` in `packages/crypto/src/suite.ts` (A-044). */
+  static readonly EPOCHS_QUE_SE_ABREM = 2
 
   catchUp(
     channel: string,

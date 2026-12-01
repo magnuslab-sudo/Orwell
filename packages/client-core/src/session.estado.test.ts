@@ -1220,6 +1220,24 @@ describe("o pedido de lugar diz o aparelho: o irmão desligado fica (C1, 1.3.25)
       30_000,
     )
     await ate(async () => (await folhasDe(ana, CANAL, ana.address)).length === 3, "as três folhas na sala", 30_000)
+    /*
+      The PC has read what the siblings said on entering. Three leaves in the tree is
+      not that: under load the PC was still opening the phone's first frames when the
+      record below was cleared, and that same session, already disconnected, then
+      wrote "phone seen here" again into the shared vault. A sibling seen in the
+      channel is never taken out by this path (`#repararAparelhosDaConta`), so the
+      test measured a vault the case is not about.
+    */
+    await ate(() => {
+      const vistos = ana.vault.contents.aparelhoVistoNoCanal?.[CANAL] ?? {}
+      const fim = (rele.eventos.get(CANAL) ?? []).length - 1
+      return (
+        vistos[tablet.deviceKey] !== undefined &&
+        vistos[telemovel.deviceKey] !== undefined &&
+        (ana.vault.contents.lastSeq[CANAL] ?? -1) >= fim &&
+        !ana.session.aRecuperar(CANAL)
+      )
+    }, "o PC ler a entrada do tablet e do telemóvel", 30_000)
     tablet.session.disconnect()
     // The second case of the 1.3.20 review: a vault with no record of who was seen here.
     await ana.vault.update((contents) => {

@@ -103,6 +103,7 @@ export function MentionPicker({
                     <Avatar
                       profile={directory?.get(candidato.address)}
                       fallback={candidato.name.slice(0, 1)}
+                      endereco={candidato.address}
                       presence={presenceFor?.(candidato.address)}
                       emChamada={emChamada?.(candidato.address)}
                     />

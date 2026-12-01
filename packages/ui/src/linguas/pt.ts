@@ -274,6 +274,41 @@ export const pt = {
   gate: {
     splashTitle: "Orwell",
     splashBody: "A abrir…",
+    /**
+     * "Did you know?" on the opening screen (1.3.40): one tip per start, in a
+     * shuffle-bag order per device (`dicas.ts`). A plain array: adding a tip is
+     * one line here and one in the other catalog, in the same place. The same order as `en.ts`.
+     */
+    dicaTitulo: "Sabias que…",
+    dicas: [
+      "O servidor guarda as tuas mensagens cifradas e não as consegue ler.",
+      "O servidor não guarda quem escreveu cada mensagem.",
+      "O teu nome e a tua foto vão cifrados. O servidor não os vê.",
+      "As chamadas de voz e vídeo são cifradas de ponta a ponta, também nas salas de grupo.",
+      "Para criar conta, o Orwell não pede número de telefone nem email.",
+      "O Orwell não tem anúncios e não vende dados. Não há dados para vender.",
+      "O código do Orwell é aberto (AGPL-3.0). Qualquer pessoa o pode ler e verificar.",
+      "O servidor do Orwell está na Europa.",
+      "A tua conta vive no teu aparelho. Guarda o ficheiro de conta num sítio seguro.",
+      "Podes usar a mesma conta em até 4 aparelhos.",
+      "Se perderes todos os aparelhos e o ficheiro de conta, ninguém consegue recuperar a conta. Nem nós.",
+      "Em Definições vês os aparelhos que têm a tua conta aberta.",
+      "No feed, as tuas publicações só aparecem aos teus amigos.",
+      "Podes reportar um problema a partir da própria app, em Definições.",
+      "O Orwell é feito como um serviço público.",
+      "As tuas mensagens são cifradas no teu aparelho antes de saírem dele.",
+      "O Orwell usa MLS, um padrão aberto de cifra para grupos (RFC 9420).",
+      "Nas chamadas de grupo, o servidor só passa som e imagem cifrados. Não os consegue ouvir nem ver.",
+      "O teu histórico fica guardado cifrado nos teus aparelhos.",
+      "A tua palavra-passe nunca sai do teu aparelho.",
+      "A app não tem rastreadores nem estatísticas de uso.",
+      "O Orwell é independente. Não tem investidores.",
+      "Qualquer pessoa pode correr o seu próprio servidor Orwell.",
+      "Para passar a conta para um aparelho novo, usa o ficheiro de conta.",
+      "O Orwell funciona no browser e como app para Windows e Mac.",
+      "Podes mudar a língua da app em Definições.",
+      "Encontraste um erro? Reporta-o na app ou no GitHub.",
+    ],
     server: "Servidor",
     serverInvalid: "Este endereço de servidor não é válido.",
 
@@ -2415,6 +2450,8 @@ export const pt = {
     /** The marker in the conversation, where the seat is. It does not appear in the feed. */
     lugar: "O histórico está a sincronizar.",
     lugarData: (data: string): string => `Entraste a ${data}.`,
+    /** P-06: the marker where events this device could not read were. */
+    lacuna: "Algumas mensagens daqui não chegaram a este aparelho.",
     /** The thin bar while the channel reaches whoever joined late. It goes away by itself. */
     aReceber: "A receber o canal…",
     /**
@@ -5093,6 +5130,7 @@ export const errosPt: Record<string, FraseDeErro> = {
   "you may not write in this room": "Não podes escrever nesta sala. Só alguns cargos escrevem aqui.",
   "you may not share your screen in this room": "Neste canal, só alguns cargos podem partilhar o ecrã. Pede a um administrador do canal que te dê esta permissão.",
   "you may not move people in this channel": "O teu papel não te deixa mover pessoas neste canal.",
+  "the server was too busy to take the voice order": "O servidor está ocupado. A pessoa não mudou. Tenta outra vez daqui a um minuto.",
   "you already administer this channel": "Já administras este canal.",
   "this channel already has an administrator": "Este canal já tem quem o administre.",
   "only an administrator may edit this channel": "Só quem administra este canal pode mudar as propriedades e as salas.",
@@ -5315,6 +5353,8 @@ export const errosPt: Record<string, FraseDeErro> = {
   "could not share the screen": "Não foi possível partilhar o ecrã. Verifica as permissões do sistema.",
   "the system did not give the screen sound":
     "O sistema não deu o som do ecrã. Os outros vêem o ecrã, mas não o ouvem. No macOS, abre Definições do Sistema › Privacidade e segurança › Gravação de ecrã e áudio do sistema, liga o Orwell e abre a app outra vez.",
+  "the screen sound would carry the call":
+    "O som não saiu. Aqui leva também as vozes da chamada, e os outros iam ouvir-se a si mesmos. Para enviar o som, actualiza o browser ou partilha um separador.",
   "this system cannot share the screen sound":
     "Este sistema não deixa partilhar o som do ecrã. Os outros vêem o ecrã, mas não o ouvem.",
   "the browser did not give the screen sound":

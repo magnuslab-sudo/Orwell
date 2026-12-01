@@ -14,6 +14,7 @@ import { NomeDePessoa } from "../../components/NomeDePessoa.js"
 export function CallChip({
   label,
   endereco,
+  pessoa = endereco,
   profile,
   texto,
   tom = "activo",
@@ -38,6 +39,8 @@ export function CallChip({
   label: string
   /** The test, so the name taken from the address comes out discreet (`NomeDePessoa`). Our card does not pass it. */
   endereco?: string | undefined
+  /** The account whose colour the face takes with no photo (`lib/corDaPessoa.ts`). Our card passes ours; others default to `endereco`. */
+  pessoa?: string | undefined
   profile: Profile | undefined
   /**
    * The person's state, which drives the ring color. Absent means connected: green
@@ -222,6 +225,7 @@ export function CallChip({
             <Avatar
               profile={profile}
               fallback={label[0] ?? "?"}
+              endereco={pessoa}
               presence={presence ?? (tom === "activo" ? "active" : "idle")}
               emChamada
             />

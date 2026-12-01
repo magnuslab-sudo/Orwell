@@ -326,7 +326,7 @@ function RoomRow({
                     column. Being in a voice room means being
                     in a call by definition, and the room already says that; the
                     ring was extra noise in a short list. */}
-                <Avatar profile={quem.profile} fallback={quem.name[0] ?? "?"} />
+                <Avatar profile={quem.profile} fallback={quem.name[0] ?? "?"} endereco={quem.address} />
                 <span className="voice-member-name">{quem.name}</span>
                 {quem.transmite && <MarcaDeTransmissao transmite={quem.transmite} />}
                 {/* The call marks, live (12/11/2026): the same ones as the member list. */}

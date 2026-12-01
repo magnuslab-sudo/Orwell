@@ -374,14 +374,15 @@ export class VideosDaSessao {
     }
   }
 
-  /** Store in the store; without it, in the vault, only if it fits: a video that does not fit is not even turned into base64. */
-  async #guardarNoCofre(sha: string, bytes: Uint8Array, tipo?: string): Promise<void> {
-    if (this.#porta.guardarNoArmazem) {
-      await this.#porta.guardarNoArmazem(sha, bytes, tipo).catch(() => false)
-      return
-    }
-    if (caracteresDeBase64(bytes.length) > VIDEO_NO_COFRE_MAX_CARACTERES) return
+  /**
+   * Store in the store; without it, in the vault, only if it fits: a video that does not fit is not even turned into base64.
+   * Says whether the store holds it now (the vault path says `false`: its reads decode into memory anyway).
+   */
+  async #guardarNoCofre(sha: string, bytes: Uint8Array, tipo?: string): Promise<boolean> {
+    if (this.#porta.guardarNoArmazem) return await this.#porta.guardarNoArmazem(sha, bytes, tipo).catch(() => false)
+    if (caracteresDeBase64(bytes.length) > VIDEO_NO_COFRE_MAX_CARACTERES) return false
     await this.#porta.guardarNoCofre(sha, bytesParaBase64(bytes)).catch(() => false)
+    return false
   }
 
   /** A publication arrived in `channel`: its videos are now expected. */
@@ -444,6 +445,8 @@ export class VideosDaSessao {
         juntos.set(bocado, onde)
         onde += bocado.length
       }
+      // A-081: the parts are in `juntos` now. Not kept alive while the video is hashed and stored.
+      montagem.partes = []
       if ((await resumoDoVideo(juntos)) === sha) inteiro = juntos
     } catch {
       // No memory to assemble: same as bytes that don't match.
@@ -454,8 +457,11 @@ export class VideosDaSessao {
       return
     }
     for (const [outra, outraMontagem] of this.#montagens) if (outraMontagem.sha === sha) this.#montagens.delete(outra)
+    // In memory while it is stored, so parts from another device do not assemble it again.
     this.#memoria.guardar(sha, inteiro)
-    await this.#guardarNoCofre(sha, inteiro)
+    // A-081: once the store holds it, memory lets it go. Every member assembles every posted
+    // video, and nobody played this one: play reads it from the store (`bytesInteiros`).
+    if (await this.#guardarNoCofre(sha, inteiro)) this.#memoria.apagar(sha)
     this.#porta.emitir({ sha, fase: "pronto" })
     this.#porta.aoChegar?.(canal, sha, true, aparelho)
   }
@@ -515,7 +521,14 @@ export class VideosDaSessao {
     } catch {
       // A damaged blob (Erro 522) is a video this device does not have.
     }
-    if (doArmazem) this.#memoria.guardar(sha, doArmazem)
+    /*
+      Kept in memory for the next play only while a live publication still uses
+      the video. A read that races the deletion of its post (the blob is collected
+      a moment after the post goes) would otherwise put the video back in memory
+      for the rest of the session, and `estado` would say "ready" for a video
+      nobody can see any more.
+    */
+    if (doArmazem && videoEmUso(this.#porta.conteudo(), sha)) this.#memoria.guardar(sha, doArmazem)
     return doArmazem
   }
 

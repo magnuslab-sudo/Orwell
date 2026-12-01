@@ -170,7 +170,7 @@ function desenharArvore(
   })
 }
 
-function desenharTexto(
+export function desenharTexto(
   children: string,
   nameFor: ((address: string) => string) | undefined,
   onMention: ((address: string) => void) | undefined,

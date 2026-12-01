@@ -5,6 +5,7 @@ import {
   permissaoDeEcra,
   reduzirFontes,
   escolhaDoEcra,
+  LOOPBACK_SEM_A_APP,
   somDoSistema,
   temPortaoDeEcra,
   USAR_SELECTOR_DO_SISTEMA,
@@ -234,12 +235,14 @@ describe("a escolha do som do sistema", () => {
     transmitted by default too". No checkbox anymore: system audio goes
     whenever the system provides it.
   */
-  it("onde o sistema o dá, vai o loopback, sem caixa nenhuma a marcar", () => {
+  it("onde o sistema o dá, vai o loopback SEM a app (a voz da chamada fica de fora), sem caixa nenhuma a marcar", () => {
+    // The echo of 1.3.39: plain "loopback" carried the call voices back to everyone.
+    expect(LOOPBACK_SEM_A_APP).toBe("loopbackWithoutChrome")
     expect(escolhaDoEcra({ id: "screen:0:0", nome: "Ecrã 1" }, "loopback")).toEqual({
       video: { id: "screen:0:0", name: "Ecrã 1" },
-      audio: "loopback",
+      audio: "loopbackWithoutChrome",
     })
-    expect(escolhaDoEcra({ id: "window:12:0", nome: "Editor" }, "loopback")).toHaveProperty("audio", "loopback")
+    expect(escolhaDoEcra({ id: "window:12:0", nome: "Editor" }, "loopback")).toHaveProperty("audio", "loopbackWithoutChrome")
   })
 
   it("onde o sistema não o dá, vai só a imagem", () => {
@@ -250,6 +253,6 @@ describe("a escolha do som do sistema", () => {
 
   it("uma interface antiga que mande som: false não cala o som", () => {
     const antiga: EscolhaDeEcra = { id: "screen:0:0", nome: "Ecrã 1", som: false }
-    expect(escolhaDoEcra(antiga, "loopback")).toHaveProperty("audio", "loopback")
+    expect(escolhaDoEcra(antiga, "loopback")).toHaveProperty("audio", "loopbackWithoutChrome")
   })
 })

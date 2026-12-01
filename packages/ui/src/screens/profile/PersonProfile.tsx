@@ -1,3 +1,4 @@
+import { estiloDaPessoa } from "../../lib/corDaPessoa.js"
 import { useEffect, useId, useRef, useState } from "react"
 import { bioVisivel } from "@enclave/client-core"
 import { LinhaDoEstado } from "../../components/LinhaDoEstado.js"
@@ -320,7 +321,7 @@ export function PersonProfile({
         ) : (
           <>
             <section className="pessoa-cabeca">
-              <span className="profile-avatar pessoa-avatar">
+              <span className="profile-avatar pessoa-avatar" style={cara ? undefined : estiloDaPessoa(address)}>
                 {cara ? (
                   <img src={cara} alt="" />
                 ) : (

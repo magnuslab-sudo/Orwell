@@ -558,4 +558,31 @@ describe("a sessão e o armazém de media", () => {
     soltar()
     await publicacao.catch(() => {})
   }, 60_000)
+
+  it("a live image and a live portrait reach the interface as references, not inline bytes (A-063)", async () => {
+    const [ana, bruno] = await contas("Ana", "Bruno")
+    const canal = await canalComTodos(servidor, ana!, [bruno!])
+    const vistas: { t: unknown; payload: Record<string, unknown> }[] = []
+    bruno!.session.on("message", (evento) => {
+      const payload = evento.payload as unknown as Record<string, unknown>
+      vistas.push({ t: payload["t"], payload })
+    })
+    const bytes = png(640, 480, 60_000)
+    await ana!.session.send(canal, mensagem("the barn", dataUrl(bytes)))
+    await ate(() => vistas.some((v) => v.payload["body"] === "the barn"), "Bruno hears the message")
+    const anexo = (vistas.find((v) => v.payload["body"] === "the barn")!.payload["attachments"] as Record<string, unknown>[])[0]!
+    expect(anexo["inline"]).toBeUndefined()
+    expect(anexo).toMatchObject({ ref: expect.any(String), w: 640, h: 480 })
+    // The interface loads the bytes by the reference, from the store.
+    expect(await noArmazem(bruno!, anexo["ref"] as string)).toBe(b64(bytes))
+    // The queued copy was absorbed once: the vault holds the same reference.
+    await ate(() => shaDe(bruno!, canal, "the barn") === anexo["ref"], "the vault keeps the same reference")
+
+    const retrato = dataUrl(png(96, 96, 3_000))
+    await ana!.session.updateProfile({ displayName: "Ana", donations: [], avatarDataUrl: retrato })
+    await ate(() => vistas.some((v) => v.t === "profile" && v.payload["avatar"] !== undefined), "Bruno hears the profile")
+    const avatar = vistas.find((v) => v.t === "profile" && v.payload["avatar"] !== undefined)!.payload["avatar"] as Record<string, unknown>
+    expect(avatar["inline"]).toBeUndefined()
+    expect(avatar["ref"]).toBe(ana!.vault.contents.profile.avatarRef)
+  }, 60_000)
 })

@@ -26,6 +26,7 @@ import {
 
 const AMIGOS = 5
 const aberturaAntes = Session.ABERTURA_ASSENTE_MS
+const lugarNovoAntes = Session.LUGAR_NOVO_MS
 let servidor: ServidorDeTeste
 const abertas: ContaDeTeste[] = []
 beforeAll(async () => {
@@ -59,6 +60,40 @@ async function escritasAteAssentar(conta: ContaDeTeste, desde: number, quietoMs 
   return conta.backend.escritas - desde
 }
 
+/**
+ * Waits until the setup's own work is over, on the conditions that end it.
+ *
+ * "No vault write for 1.5 s" alone was not enough under load: work armed by the
+ * setup on longer timers still landed in the measured window. Each account's
+ * profile goes out 5 s after `updateProfile` (`ESPERA_PARA_PUBLICAR_O_PERFIL_MS`),
+ * and its `profile` records reach the owner; the owner joins each friend's feed
+ * with a catch-up (`room.created`, `channel.meta`, `profile`) whose batch is
+ * written up to 10 s later (`JANELA_DA_RECUPERACAO_MS`). So: every profile is
+ * out, the owner reads every friend's feed and every friend the owner's, no
+ * account is catching up, every account has written what it holds, and only
+ * then the owner's vault must stay still.
+ */
+async function assentarTudo(dono: ContaDeTeste, amigas: readonly ContaDeTeste[]): Promise<void> {
+  const todas = [dono, ...amigas]
+  await ate(() => todas.every((conta) => !conta.session.perfilPorPublicar), "every profile is out", 60_000)
+  await ate(
+    () =>
+      amigas.every(
+        (amiga) =>
+          dono.session.channels.includes(amiga.session.feedChannel) && amiga.session.channels.includes(dono.session.feedChannel),
+      ),
+    "the owner reads every friend's feed, and every friend the owner's",
+    60_000,
+  )
+  await ate(
+    () => todas.every((conta) => conta.session.channels.every((canal) => !conta.session.aRecuperar(canal))),
+    "no account is catching up",
+    60_000,
+  )
+  for (const conta of todas) await conta.session.flush()
+  await escritasAteAssentar(dono, dono.backend.escritas)
+}
+
 describe("friend repair without whole-vault writes", { timeout: 240_000 }, () => {
   let dono: ContaDeTeste
   let feed: string
@@ -76,8 +111,7 @@ describe("friend repair without whole-vault writes", { timeout: 240_000 }, () =>
       "every friend is heard in the owner's feed",
       60_000,
     )
-    await dono.session.flush()
-    await escritasAteAssentar(dono, dono.backend.escritas)
+    await assentarTudo(dono, amigas)
     const seat = vi.spyOn(dono.session, "seat")
     const antes = dono.backend.escritas
 
@@ -110,6 +144,8 @@ describe("friend repair without whole-vault writes", { timeout: 240_000 }, () =>
 
   it("with dead seats, one connection repairs at most REPARACOES_POR_LIGACAO of them", async () => {
     Session.ABERTURA_ASSENTE_MS = 0
+    // The seats were given seconds ago, in the setup: the dead ones here are made, not new.
+    Session.LUGAR_NOVO_MS = 0
     // Every friend but one looks never heard from: the seat is dead, and the repair is real.
     await dono.vault.update((contents) => {
       contents.transmitters = { ...contents.transmitters, [feed]: [amigas[0]!.address] }
@@ -127,5 +163,6 @@ describe("friend repair without whole-vault writes", { timeout: 240_000 }, () =>
     expect(seat.mock.calls.length).toBe(primeira)
     seat.mockRestore()
     Session.ABERTURA_ASSENTE_MS = aberturaAntes
+    Session.LUGAR_NOVO_MS = lugarNovoAntes
   })
 })

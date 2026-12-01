@@ -857,6 +857,83 @@ The account has one password, and it opens the account on each of its devices.
 - **What it costs.** A password learned on one device opens the vault files of
   the others.
 
+## The sender's echo without its bytes (`slim-echo`, from 1.3.40)
+
+A client that announces `slim-echo` gets its own application messages back
+with `ciphertext: ""`: the `seq`, the `ref` and the channel. Its other devices
+and every other connection get the full event; commits keep the full echo.
+
+- **Why.** The sender already holds what it sent; the full echo doubled the
+  download of every large message.
+- **How the sender recognises it.** By the ledger mark it kept for that `ref`
+  (at most 1000, in memory). A slim echo with an unknown `ref` is dropped and
+  never reaches MLS; the catch-up still recognises the send by its bytes.
+- **What a lying server can do.** Nothing new. An empty echo only confirms a
+  send, which it could always confirm, drop or delay. An empty ciphertext is
+  never decrypted, and the server already knew which connection sent which `ref`.
+
+## Messages too far behind the channel (`stale-send-refused`, from 1.3.40)
+
+A client that announces `stale-send-refused` has an application message
+refused with `stale-epoch` when the channel is more than two epochs ahead of
+the message (the window members keep keys for). Before, the server stored a
+message no member could open. The client catches up, encrypts again and sends
+once more; a second refusal is final, so a removed device cannot loop.
+
+- **What the server reads.** The epoch in the plaintext header of an MLS
+  `PrivateMessage` (RFC 9420), and nothing else. Federation does not apply the
+  rule, and a client without the capability keeps the old behaviour.
+- **What a lying server can do.** Refuse a message as stale when it is not; the
+  client resends once, then shows the send failed. It could always refuse or
+  drop a message, and a refused message is never stored.
+
+## Gaps in a channel's history shown on screen (from 1.3.40)
+
+Events a device could not read are kept in its vault (`lacunas`) and asked for
+again, as before. From 1.3.40 the conversation shows one note where they were:
+"Some messages here did not arrive on this device." The note goes when the gap
+heals. The list is local only; no frame carries it. A server that withholds
+events, or skips `seq` numbers, now leaves a visible mark; it gains no power.
+
+## Structured formatting in posts (read from 1.3.40, written from 1.4.0)
+
+A post or an edit can carry a formatted copy of its caption (`rich`,
+`packages/protocol/src/rich.ts`): typed blocks and runs with marks, one of twelve
+named colours and an optional link. A comment can carry a reply target.
+
+- **Inside the ciphertext**, in types every client knows (`post`, `edit`,
+  `post.comment`): no new frame, routing field or read signal. Capped at 24 KiB
+  of JSON.
+- **Never markup.** A schema-checked tree drawn by a whitelist switch
+  (`TextoRico.tsx`) into React elements: no HTML string and no style from the
+  payload. Unknown kinds, marks or colours draw as plain text.
+- **No free colour.** Each theme sets the pixel value of the twelve names, and a
+  test proves 4.5:1 contrast on every surface in all three themes.
+- **Links.** `http` or `https` with a host only, checked by the schema and again
+  by the reader; opened with `noopener noreferrer`. The address shows on hover,
+  focus and long press, and screen readers hear it. New accounts keep plain-text
+  links (`semLigacoes`).
+- **Old clients** drop `rich` and show the caption, built from the document with
+  every link written as `text (address)`.
+- **The device signature (accepted limit).** An older schema drops the new
+  fields, so a formatted post, edit or reply relayed (not live) to 1.3.39 or older
+  does not verify there and is dropped as one relay item; it never marks a
+  channel deaf. Live, MLS authenticates the sender. Readers ship two releases
+  before any writer.
+- **Old sibling devices.** An edit without `rich` clears the formatting; a
+  republication without it does not remove the formatting of another copy.
+
+## Reactions and replies on the friends feed (read from 1.3.40, written from 1.4.0)
+
+Reactions (Like, Love, Care, Haha, Wow, Sad, Angry) and replies are messages in
+the author's feed group, like comments: everyone in it sees who reacted with what
+and who replied to whom. No anonymous reaction and no hidden count; counts are
+computed on each device, so devices with different history can differ. The newest
+reaction of each person wins; a client up to 1.3.39 counts only thumbs. Staff
+pins and moderation (`pin`, `mod`) are in the schema but ignored by every fold;
+their authority will be checked by receivers against room permissions, failing
+closed.
+
 ## Other known limits
 
 - **Removal is forward-only.** A removed member keeps what it already received.

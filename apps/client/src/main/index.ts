@@ -787,12 +787,12 @@ function hardenSession(): void {
         no others) and `escolhaDoEcra`. Where it's not available, sharing goes silent
         and the call says so (error 441).
 
-        Electron 43 has no way to remove the app's own audio from the `loopback`
-        (neither in `desktopCapturer` nor in this handler). The `restrictOwnAudio` in
-        the request is the right ask, and the picker warns whoever checks the box
-        that the call's voice might be in there.
+        The audio device is the loopback WITHOUT this app (`LOOPBACK_SEM_A_APP`):
+        the call voices this window plays stay out of the share, and nobody hears
+        themselves back (the echo bug of 1.3.39).
       */
-      callback(escolhaDoEcra(fonte, somDoSistema(process.platform, release())))
+      // Electron types list only "loopback" and "loopbackWithMute"; it passes any string through as the device id.
+      callback(escolhaDoEcra(fonte, somDoSistema(process.platform, release())) as unknown as Electron.Streams)
     })
 
     /**

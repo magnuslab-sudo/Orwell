@@ -68,6 +68,15 @@ export interface ChatMessage {
     /** For "message": the message this replies to, by id. See `lib/respostas.ts`. */
     replyTo?: string
     caption?: string
+    /**
+     * For "post" and "edit": the formatted text (`RichDoc`, see `rich.ts` in the
+     * protocol). `unknown` on purpose: the vault stores payloads raw, and the
+     * reader validates it (`lerRich`) before drawing; anything that does not
+     * pass is ignored and `caption` is drawn.
+     */
+    rich?: unknown
+    /** For "post.comment": the comment this one replies to, by id. */
+    parent?: string
     /** For "post": the name given to it, when it was given one. */
     title?: string
     postedAt?: number

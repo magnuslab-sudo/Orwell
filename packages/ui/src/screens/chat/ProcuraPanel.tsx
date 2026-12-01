@@ -162,6 +162,7 @@ export function ProcuraPanel({
                   <Avatar
                     profile={directory.get(achado.sender)}
                     fallback={achado.sender[1] ?? "?"}
+                    endereco={achado.sender}
                     presence={presenceFor?.(achado.sender)}
                     emChamada={emChamada?.(achado.sender)}
                   />

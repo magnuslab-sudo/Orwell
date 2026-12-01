@@ -158,7 +158,7 @@ export function PostEngagement({
             <ul className="comment-list">
               {comments.map((entry) => (
                 <li key={entry.id} className="comment">
-                  <Avatar profile={directory.get(entry.sender)} fallback={entry.sender[1] ?? "?"} />
+                  <Avatar profile={directory.get(entry.sender)} fallback={entry.sender[1] ?? "?"} endereco={entry.sender} />
                   <div className="comment-body">
                     <span className="comment-who">
                       <span className="comment-name">

@@ -223,3 +223,98 @@ describe("os avisos do carril", () => {
     }
   })
 })
+
+/**
+ * The twelve post colours (1.3.40), in the three themes.
+ *
+ * A post names a colour (`RichDoc`, `rich.ts` in the protocol) and the theme
+ * paints it with `--tinta-<name>`. Each must pass 4.5:1 on every surface a post
+ * can sit on: the card and the raised card, the hovered card, the conversation
+ * well, menus and sheets, and the column backgrounds. Aurora does not redefine
+ * them; it inherits the dark values, measured here on its own surfaces, the
+ * translucent ones laid over its darkest and its lightest solid ground.
+ */
+describe("as doze cores das publicações", () => {
+  const CORES = ["red", "orange", "amber", "green", "teal", "cyan", "blue", "indigo", "violet", "pink", "brown", "grey"]
+  const ler = (relativo: string): string =>
+    readFileSync(fileURLToPath(new URL(relativo, import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+  const raizDaAurora = (folha: string): Map<string, string> => {
+    const raiz = ':root[data-theme="aurora"]:root {'
+    const inicio = folha.indexOf(raiz)
+    if (inicio < 0) return new Map()
+    const abre = folha.indexOf("{", inicio)
+    return valores(folha.slice(abre + 1, folha.indexOf("}", abre)))
+  }
+  const auroraGerada = raizDaAurora(ler("./aurora.gen.css"))
+  const auroraMao = raizDaAurora(ler("./aurora.css"))
+  const aurora = new Map([...escuro, ...auroraGerada, ...auroraMao])
+
+  /** A surface as `#rrggbb`, following `var()`; translucent `rgba()` laid over `chao`. */
+  function superficie(tema: Map<string, string>, nome: string, chao: Rgb): Rgb {
+    let valor = tema.get(nome) ?? ""
+    for (let passo = 0; passo < 8; passo++) {
+      const m = /^var\((--[a-z0-9-]+)\)$/.exec(valor)
+      if (!m) break
+      valor = tema.get(m[1] as string) ?? ""
+    }
+    const rgba = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(valor)
+    if (rgba) {
+      const a = rgba[4] === undefined ? 1 : Number(rgba[4])
+      return [0, 1, 2].map((i) => Number(rgba[i + 1]) * a + (chao[i] as number) * (1 - a)) as unknown as Rgb
+    }
+    const m = /^#([0-9a-f]{6})$/i.exec(valor)
+    if (!m) throw new Error(`${nome} não é uma cor que se meça: ${valor}`)
+    const n = Number.parseInt(m[1] as string, 16)
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255] as const
+  }
+
+  it("os três blocos de tema têm as doze, e nenhum valor livre", () => {
+    for (const tema of [escuro, claroEscolhido, claroDoSistema]) {
+      for (const cor of CORES) expect(tema.get(`--tinta-${cor}`), cor).toMatch(/^#[0-9a-f]{6}$/i)
+    }
+    // Aurora was read (its own surfaces, not the dark ones) and inherits the dark values.
+    expect(auroraGerada.get("--bg-raised")).toBe("#131a33")
+    for (const cor of CORES) {
+      expect(auroraGerada.has(`--tinta-${cor}`)).toBe(false)
+      expect(auroraMao.has(`--tinta-${cor}`)).toBe(false)
+    }
+  })
+
+  describe.each([
+    ["escuro", escuro],
+    ["claro", claro],
+  ] as const)("no tema %s", (_nome, tema) => {
+    it.each(CORES)("--tinta-%s passa 4,5:1 sobre todas as superfícies", (cor) => {
+      for (const s of SUPERFICIES) {
+        expect(contraste(hex(tema, `--tinta-${cor}`), hex(tema, s)), `${cor} sobre ${s}`).toBeGreaterThanOrEqual(4.5)
+      }
+    })
+  })
+
+  describe("no tema aurora", () => {
+    const SOLIDAS = ["--fundo", "--vidro-solido", "--bg-main", "--bg-raised", "--bg-hover"]
+    const TRANSLUCIDAS = ["--vidro", "--poco", "--flutuante", "--painel-tinta", "--painel-claro", "--painel-poco", "--painel-interior"]
+    const chaos = SOLIDAS.map((s) => superficie(aurora, s, [0, 0, 0]))
+    const maisClaro = chaos.reduce((a, b) => (luminancia(b) > luminancia(a) ? b : a))
+    const maisEscuro = chaos.reduce((a, b) => (luminancia(b) < luminancia(a) ? b : a))
+
+    it.each(CORES)("--tinta-%s passa 4,5:1 sobre todas as superfícies", (cor) => {
+      const tinta = hex(aurora, `--tinta-${cor}`)
+      for (const s of SOLIDAS) {
+        expect(contraste(tinta, superficie(aurora, s, maisEscuro)), `${cor} sobre ${s}`).toBeGreaterThanOrEqual(4.5)
+      }
+      for (const s of TRANSLUCIDAS) {
+        for (const chao of [maisEscuro, maisClaro]) {
+          expect(contraste(tinta, superficie(aurora, s, chao)), `${cor} sobre ${s}`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+  })
+
+  it("a folha do texto rico pinta cada nome com o seu token, e o alto contraste com a cor do sistema", () => {
+    const folha = ler("./textoRico.css")
+    for (const cor of CORES) expect(folha).toMatch(new RegExp(`\\.tinta-${cor}\\s*\\{\\s*color:\\s*var\\(--tinta-${cor}\\);`))
+    expect(folha).toMatch(/@media \(forced-colors: active\)\s*\{\s*\.tinta-rica\s*\{\s*color:\s*CanvasText;/)
+    expect(folha).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+  })
+})

@@ -206,6 +206,16 @@ describe("a third device of the account, by import, in every channel", () => {
     await dizer(bruno, comum, "before")
     await ate(() => corpos(novo, comum).includes("before"), "the imported device reads the common room", 30_000)
 
+    // The epoch of the common room on the computer and on the imported device, as each applies it.
+    const epocas = new Map<ContaDeTeste, string>()
+    for (const conta of [ana, novo]) {
+      conta.session.on("epoch", (evento) => {
+        if (evento.channel === comum) epocas.set(conta, evento.epoch)
+      })
+    }
+    const voltasPeloCartao = (): number => novo.avisos.filter((aviso) => aviso === "rejoin-resync").length
+    const voltasAntes = voltasPeloCartao()
+
     // The imported device loses, for good, the commit of Dora's entry: deaf there.
     perda.aPerderCommits = true
     const [dora] = await contasDeTeste(servidor, ["Dora"])
@@ -223,16 +233,26 @@ describe("a third device of the account, by import, in every channel", () => {
     const falar = setInterval(() => void dizer(ana, comum, `ana ${i++}`).catch(() => {}), 3_000)
     try {
       await ate(() => novo.avisos.includes("channel-deaf"), "the imported device knows it is deaf", 90_000, 250)
-      const marca = `after ${Date.now()}`
+      /*
+        Back by the card: its own external commit, with the resync of its dead leaf,
+        and the computer in the epoch that commit made. The mark is written only
+        then. Written the moment the device knew it was deaf, it could go out in the
+        epoch just before the card's commit, an epoch the imported device never
+        held: the device came back and read everything after it, and the one
+        message the test looked for was the one it can never open.
+      */
       await ate(
         () => {
-          if (!corpos(ana, comum).includes(marca)) void dizer(ana, comum, marca).catch(() => {})
-          return corpos(novo, comum).includes(marca)
+          const doNovo = epocas.get(novo)
+          return voltasPeloCartao() > voltasAntes && doNovo !== undefined && epocas.get(ana) === doNovo
         },
-        "the imported device reads the common room again",
+        "the imported device is back by the card, and the computer is in its epoch",
         120_000,
-        3_000,
+        250,
       )
+      const marca = `after ${Date.now()}`
+      await dizer(ana, comum, marca)
+      await ate(() => corpos(novo, comum).includes(marca), "the imported device reads the common room again", 30_000)
     } finally {
       clearInterval(falar)
     }

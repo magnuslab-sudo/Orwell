@@ -1,4 +1,5 @@
 import type { Profile } from "../bridge.js"
+import { estiloDaPessoa } from "../lib/corDaPessoa.js"
 import { strings } from "../strings.js"
 
 /**
@@ -39,12 +40,18 @@ export function atributosDoAnel(
 export function Avatar({
   profile,
   fallback,
+  endereco,
   presence,
   presenceTitle,
   emChamada = false,
 }: {
   profile: Profile | undefined
   fallback: string
+  /**
+   * The person's account address: with no photo, the initial sits on this
+   * person's own colour (`lib/corDaPessoa.ts`). Absent, the brand fill.
+   */
+  endereco?: string | null | undefined
   /** The person's state. Unknown: the screen does not know it, and the face has no ring. */
   presence?: "active" | "away" | "busy" | "idle" | undefined
   /** Overrides the default (derived-mode) tooltip when presence is live. */
@@ -79,9 +86,15 @@ export function Avatar({
 
   return (
     <span className="avatar-wrap" {...anel}>
-      <span className="message-avatar">
-        {profile?.avatarDataUrl ? <img src={profile.avatarDataUrl} alt="" /> : inicial.toUpperCase()}
-      </span>
+      {profile?.avatarDataUrl ? (
+        <span className="message-avatar">
+          <img src={profile.avatarDataUrl} alt="" />
+        </span>
+      ) : (
+        <span className="message-avatar" style={estiloDaPessoa(endereco)}>
+          {inicial.toUpperCase()}
+        </span>
+      )}
       {presence && (
         <span
           className={`presence-dot${presence === "idle" ? "" : ` ${presence}`}`}

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { cleanup, render, screen } from "@testing-library/react"
 import { Avatar, atributosDoAnel, estadoDoAnel } from "./Avatar.js"
+import { corDaPessoa } from "../lib/corDaPessoa.js"
 
 afterEach(cleanup)
 
@@ -93,5 +94,44 @@ describe("Avatar — o anel de presença", () => {
     expect(atributosDoAnel("ocupado", false)).toEqual({ "data-anel": "ocupado" })
     expect(atributosDoAnel("ocupado", true)).toEqual({ "data-anel": "ocupado", "data-em-chamada": "" })
     expect(estadoDoAnel(undefined)).toBe("offline")
+  })
+})
+
+/**
+ * The default avatar: the initial on a colour per person (1.3.40).
+ * jsdom does not resolve `var()`, so the test reads the slot the style names;
+ * the colours themselves are measured in `coresDasPessoas.contraste.test.ts`.
+ */
+describe("Avatar — a cor de cada pessoa", () => {
+  const cara = (container: HTMLElement): HTMLElement => container.querySelector(".message-avatar") as HTMLElement
+
+  it("sem foto, a inicial fica na cor da pessoa, tirada do endereço", () => {
+    const { container } = render(<Avatar profile={undefined} fallback="a" endereco="@ana" />)
+
+    expect(cara(container).style.background).toBe(`var(--pessoa-${corDaPessoa("@ana")})`)
+    expect(cara(container).style.color).toBe("var(--tinta-da-pessoa)")
+  })
+
+  it("duas pessoas sem foto com cores diferentes não pintam a mesma cara", () => {
+    const outra = ["@bruno", "@carla", "@duarte", "@eva"].find((x) => corDaPessoa(x) !== corDaPessoa("@ana"))
+    expect(outra).toBeDefined()
+    const um = render(<Avatar profile={undefined} fallback="a" endereco="@ana" />)
+    const dois = render(<Avatar profile={undefined} fallback="b" endereco={outra} />)
+
+    expect(cara(um.container).style.background).not.toBe(cara(dois.container).style.background)
+  })
+
+  it("com foto, a cara não leva cor: o recorte redondo não deixa ver fundo nenhum", () => {
+    const { container } = render(
+      <Avatar profile={{ displayName: "Ana", donations: [], avatarDataUrl: "data:image/png;base64,AA==" }} fallback="a" endereco="@ana" />,
+    )
+
+    expect(cara(container).getAttribute("style")).toBeNull()
+  })
+
+  it("sem endereço (a pré-visualização de alguém que não existe) fica a cor da marca", () => {
+    const { container } = render(<Avatar profile={undefined} fallback="a" />)
+
+    expect(cara(container).getAttribute("style")).toBeNull()
   })
 })

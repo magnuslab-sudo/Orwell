@@ -87,6 +87,7 @@ describe("a câmara escolhida", () => {
   it('vai com `exact`, e em "auto" vai sozinha', async () => {
     const call = new Call(ponte())
     call.videoDeviceId = "cam-1"
+    call.videoQuality = "auto"
     await call.join(CANAL, { video: true })
 
     expect(captura.pedidos).toHaveLength(1)
@@ -107,8 +108,16 @@ describe("a câmara escolhida", () => {
     })
   })
 
-  it("sem escolha, a câmara é a do sistema", async () => {
+  it("sem escolha, a câmara é a do sistema, a 720p (1.3.40)", async () => {
     const call = new Call(ponte())
+    await call.join(CANAL, { video: true })
+
+    expect(captura.pedidos[0]?.video).toEqual({ width: { ideal: 1280 }, height: { ideal: 720 } })
+  })
+
+  it('sem escolha e em "auto", a câmara é a do sistema e o browser escolhe o tamanho', async () => {
+    const call = new Call(ponte())
+    call.videoQuality = "auto"
     await call.join(CANAL, { video: true })
 
     expect(captura.pedidos[0]?.video).toBe(true)

@@ -1,3 +1,4 @@
+import { estiloDaPessoa } from "../../lib/corDaPessoa.js"
 import { useEffect, useId, useState } from "react"
 import { BIO_MAX, cortarBio } from "@enclave/client-core"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
@@ -199,7 +200,7 @@ export function ProfileEditor({
 
       <div className="sheet-body">
         <div className="avatar-row">
-          <div className="avatar-preview">
+          <div className="avatar-preview" style={cara ? undefined : estiloDaPessoa(address)}>
             {cara ? (
               <img src={cara} alt="" />
             ) : (

@@ -255,6 +255,82 @@ async function dois(opcoes: { brunoAntigo?: boolean; aliceAntiga?: boolean } = {
 
 // -------------------------------------------------------------------- testes
 
+/** A track that reports settings, like a real Chromium one. */
+function faixaComAjustes(kind: "audio" | "video", id: string, ajustes: Record<string, unknown>): MediaStreamTrack {
+  return { ...faixa(kind, id), getSettings: () => ajustes } as unknown as MediaStreamTrack
+}
+
+/** The audio places of the first connection that received a track. */
+function somEnviado(): (MediaStreamTrack | null)[] {
+  const ligacao = FakePeerConnection.instances[0]!
+  return ligacao.transceivers.filter((t) => t.kind === "audio" && !t.porAddTrack).map((t) => t.sender.faixa)
+}
+
+describe("o eco: o som partilhado nunca leva a chamada (1.3.40)", () => {
+  it("ecrã inteiro com o som do sistema SEM a restrição: o som não sai, a imagem segue, e a pessoa sabe porquê", async () => {
+    const { alice } = await dois()
+    const som = faixaComAjustes("audio", "ecra-a", { restrictOwnAudio: false })
+    captura = () =>
+      new FluxoFalso([faixaComAjustes("video", "ecra-v", { displaySurface: "monitor" }), som], "ecra-local") as unknown as MediaStream
+    const erros: string[] = []
+    alice.on("error", (evento) => erros.push(evento.detail))
+
+    expect(await alice.startScreenShare()).toBe(true)
+
+    expect(erros).toEqual(["the screen sound would carry the call"])
+    expect(som.stop).toHaveBeenCalled()
+    expect(somEnviado().every((f) => f === null)).toBe(true)
+    expect(alice.somDoEcra).toBeNull()
+  })
+
+  it("uma janela com a restrição aplicada: o som sai", async () => {
+    const { alice } = await dois()
+    captura = () =>
+      new FluxoFalso(
+        [faixaComAjustes("video", "ecra-v", { displaySurface: "window" }), faixaComAjustes("audio", "ecra-a", { restrictOwnAudio: true })],
+        "ecra-local",
+      ) as unknown as MediaStream
+    expect(await alice.startScreenShare()).toBe(true)
+    expect(somEnviado().map((f) => f?.id)).toContain("ecra-a")
+  })
+
+  it("um separador leva só o som dele: sai, mesmo sem a restrição", async () => {
+    const { alice } = await dois()
+    captura = () =>
+      new FluxoFalso(
+        [faixaComAjustes("video", "ecra-v", { displaySurface: "browser" }), faixaComAjustes("audio", "ecra-a", {})],
+        "ecra-local",
+      ) as unknown as MediaStream
+    expect(await alice.startScreenShare()).toBe(true)
+    expect(somEnviado().map((f) => f?.id)).toContain("ecra-a")
+  })
+
+  it("o microfone nunca vai no lugar do som do ecrã", async () => {
+    const { alice } = await dois()
+    expect(await alice.startScreenShare()).toBe(true)
+    const enviados = somEnviado().filter((f) => f !== null).map((f) => f!.id)
+    expect(enviados).toEqual(["ecra-a"])
+    expect(enviados).not.toContain("mic")
+  })
+})
+
+describe("o tamanho do ecrã: 720p por omissão (1.3.40)", () => {
+  it("a câmara também: sem ninguém escolher, pede 720p, e 1080p continua a poder escolher-se", () => {
+    const chamada = new Call(ponte(ALICE))
+    expect(chamada.videoQuality).toBe("720p")
+    chamada.videoQuality = "1080p"
+    expect(chamada.videoQuality).toBe("1080p")
+  })
+
+  it("pede no máximo 1280x720, a 30 imagens por segundo", async () => {
+    const { alice } = await dois()
+    await alice.startScreenShare()
+    expect(pedidos[0]).toMatchObject({
+      video: { width: { max: 1280 }, height: { max: 720 }, frameRate: { ideal: 30, max: 30 } },
+    })
+  })
+})
+
 describe("o pedido ao browser", () => {
   it("pede o som do ecrã, sem o tratamento da voz, e oferece a caixa do som do sistema", async () => {
     const { alice } = await dois()

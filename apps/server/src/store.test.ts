@@ -212,6 +212,32 @@ describe("welcomes pendentes", () => {
     expect(pendentes.map((e) => e.ciphertext)).toContain("AQEB")
   })
 
+  /*
+    A-104: five per account and channel, shared by all the account's devices. A
+    burst of seats for its other devices evicted an offline device's Welcome in
+    minutes. Now five per device of the account.
+  */
+  it("an account with four devices keeps five Welcomes per device in a channel", () => {
+    for (let d = 0; d < 4; d++) store.registerDevice(QUEM, new Uint8Array(32).fill(d + 1))
+    const guardar = (i: number): void => {
+      store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([i, 4]), recipient: QUEM }, { refundavel: false })
+    }
+    for (let i = 0; i < 20; i++) guardar(i)
+    expect(store.pruneSupersededWelcomes()).toBe(0)
+    expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(20)
+    guardar(20)
+    expect(store.pruneSupersededWelcomes()).toBe(1)
+    expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(20)
+  })
+
+  it("an account with no device on record still keeps five Welcomes in a channel", () => {
+    for (let i = 0; i < 7; i++) {
+      store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([i, 0]), recipient: QUEM }, { refundavel: false })
+    }
+    expect(store.pruneSupersededWelcomes()).toBe(2)
+    expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(5)
+  })
+
   it("continua a não devolver welcomes de outras pessoas", () => {
     store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([9]), recipient: "@outro:teste" }, { refundavel: false })
     expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(0)

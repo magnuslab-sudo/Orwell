@@ -1837,3 +1837,168 @@ describe("páginas de recuperação que chegam tarde", () => {
     }
   }, 30_000)
 })
+
+describe("voice orders: moves and disconnects", () => {
+  const prazoDaOrdem = Session.PRAZO_DA_ORDEM_DE_VOZ_MS
+
+  afterEach(() => {
+    Session.PRAZO_DA_ORDEM_DE_VOZ_MS = prazoDaOrdem
+  })
+
+  const dormir = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+  async function ateQue(predicado: () => boolean, prazoMs: number): Promise<void> {
+    const fim = Date.now() + prazoMs
+    while (!predicado() && Date.now() < fim) await dormir(20)
+  }
+
+  const ePedidoDeRecuperacao = (frame: Sent, canal: string): boolean =>
+    frame.t === "channel.backfill" && frame.channel === canal && typeof frame.afterSeq === "number" && Number(frame.limit) > 1
+
+  /** A catch-up page with nothing after the anchor: the channel is up to date. */
+  const paginaVazia = (canal: string, frame: Sent): unknown => ({
+    t: "channel.backfill.page",
+    channel: canal,
+    more: false,
+    events: [],
+    ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+  })
+
+  /** A channel founded by `dono`, with Bento invited, and a way for `dono` to say more in Bento's epoch. */
+  async function canalDoDono(canal: string): Promise<{ welcome: string; dono: string; dizer: (payload: Payload) => Promise<string> }> {
+    const dono = generateIdentity(CASA)
+    let grupo = await createChannel(dono, canal)
+    const pacote = keyPackagesPublicados(FakeSocket.last as FakeSocket)[0]
+    if (!pacote) throw new Error("falta o key package do Bento")
+    const convite = await addMembers(grupo, [decodeKeyPackage(pacote)])
+    grupo = convite.session
+    const dizer = async (payload: Payload): Promise<string> => {
+      const dito = await encryptPayload(grupo, payload)
+      grupo = dito.session
+      return toBase64(dito.ciphertext)
+    }
+    return { welcome: toBase64(convite.welcome), dono: dono.address, dizer }
+  }
+
+  const sendsDeAplicacao = (socket: FakeSocket, canal: string): number =>
+    socket.sent.filter((frame) => frame.t === "channel.send" && frame.channel === canal && frame.kind === "application").length
+
+  /** Bento in a channel he founded, caught up and quiet, and the server refusing the next `recusas` sends for rate. */
+  async function bentoFundador(retryAfterMs: number): Promise<{ session: Session; socket: FakeSocket; recusar: (quantas: number) => void }> {
+    const { session, vault, socket } = await bentoLigado()
+    const canal = await canalDoDono(CANAL)
+    let recusas = 0
+    FakeSocket.reply = (frame) => {
+      if (frame.t === "channel.send" && frame.channel === CANAL && frame.kind === "application" && recusas > 0) {
+        recusas -= 1
+        return [{ t: "channel.rejected", channel: CANAL, reason: "rate-limited", retryAfterMs, ...(frame.ref !== undefined ? { ref: frame.ref } : {}) }]
+      }
+      const base = respostaBase(frame)
+      if (base) return base
+      if (ePedidoDeRecuperacao(frame, CANAL)) return [paginaVazia(CANAL, frame)]
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => session.channels.includes(CANAL) && !session.aRecuperar(CANAL), 5_000)
+    await vault.update((contents) => {
+      contents.channelFounder[CANAL] = { address: session.identity.address, seq: 1 }
+    })
+    expect(session.mayMoveIn(CANAL, "a", "b")).toBe(true)
+    // What the join itself sends (profile, announcements) goes out first.
+    await dormir(1_500)
+    return { session, socket, recusar: (quantas) => (recusas = quantas) }
+  }
+
+  it("a move refused for rate is sent again and resolves only on the server echo (A-070)", async () => {
+    const { session, socket, recusar } = await bentoFundador(6_000)
+    recusar(1)
+    const antes = sendsDeAplicacao(socket, CANAL)
+    const desde = Date.now()
+    let resolvidaEm: number | null = null
+    const movida = session.moveVoice(CANAL, "@carla:localhost:8448", "b", "a").then(() => (resolvidaEm = Date.now() - desde))
+    await dormir(1_000)
+    // Refused, and not yet sent again: the mover is not told "moved".
+    expect(resolvidaEm).toBeNull()
+    await movida
+    // The server's wait was 6 s, past the 5 s a voice signal stays fresh: it is sent again anyway.
+    expect(sendsDeAplicacao(socket, CANAL) - antes).toBe(2)
+    expect(resolvidaEm as unknown as number).toBeGreaterThanOrEqual(5_500)
+  }, 30_000)
+
+  it("a disconnect the server keeps refusing past the deadline rejects, and is not said to be done (A-070)", async () => {
+    Session.PRAZO_DA_ORDEM_DE_VOZ_MS = 2_000
+    const { session, recusar } = await bentoFundador(800)
+    recusar(100)
+    await expect(session.disconnectVoice(CANAL, "@carla:localhost:8448", "a")).rejects.toThrow("the server was too busy to take the voice order")
+  }, 30_000)
+
+  it("a move held at a closed gate for more than a few seconds is obeyed only while its own time is recent (A-120)", async () => {
+    const { session, vault, socket } = await bentoLigado()
+    const canal = await canalDoDono(CANAL)
+    await vault.update((contents) => {
+      contents.channelFounder[CANAL] = { address: canal.dono, seq: 1 }
+    })
+    const eu = session.identity.address
+    const ordens = [
+      // Said 25 s ago and held at the gate: an old order, not obeyed.
+      await canal.dizer({ t: "voice.move", subject: eu, room: "b", de: "a", at: Date.now() - 25_000 } as Payload),
+      await canal.dizer({ t: "voice.move", subject: eu, room: "", desligar: true, de: "b", at: Date.now() - 24_000 } as Payload),
+      // Said now: still an order when the gate opens.
+      await canal.dizer({ t: "voice.move", subject: eu, room: "c", de: "a", at: Date.now() } as Payload),
+    ]
+    const pedidos: Sent[] = []
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (ePedidoDeRecuperacao(frame, CANAL)) pedidos.push(frame)
+      return undefined
+    }
+    const obedecidas: string[] = []
+    session.on("voice", (evento) => {
+      if (evento.channel === CANAL && evento.payload.t === "voice.move") obedecidas.push(evento.payload.room)
+    })
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => pedidos.length > 0, 5_000)
+    // The orders arrive live while the channel's catch-up page is still out: they wait at the gate.
+    for (const [i, ciphertext] of ordens.entries()) {
+      socket.empurrar({ t: "channel.event", channel: CANAL, seq: 1 + i, kind: "application", ciphertext, receivedAtMinute: 0 })
+    }
+    await dormir(6_000)
+    expect(obedecidas).toEqual([])
+    // The page the server built before the orders: nothing after the anchor.
+    const pedido = pedidos[0] as Sent
+    socket.empurrar(paginaVazia(CANAL, pedido))
+    await ateQue(() => (vault.contents.lastSeq[CANAL] ?? -1) >= 3, 5_000)
+    await dormir(200)
+    expect(obedecidas).toEqual(["c"])
+  }, 30_000)
+
+  it("a move held at the gate for a moment is obeyed as live, whatever its own clock says (A-120)", async () => {
+    const { session, vault, socket } = await bentoLigado()
+    const canal = await canalDoDono(CANAL)
+    await vault.update((contents) => {
+      contents.channelFounder[CANAL] = { address: canal.dono, seq: 1 }
+    })
+    // The sender's clock is 40 s behind: a live order still counts.
+    const ordem = await canal.dizer({ t: "voice.move", subject: session.identity.address, room: "b", de: "a", at: Date.now() - 40_000 } as Payload)
+    const pedidos: Sent[] = []
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (ePedidoDeRecuperacao(frame, CANAL)) pedidos.push(frame)
+      return undefined
+    }
+    const obedecidas: string[] = []
+    session.on("voice", (evento) => {
+      if (evento.channel === CANAL && evento.payload.t === "voice.move") obedecidas.push(evento.payload.room)
+    })
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => pedidos.length > 0, 5_000)
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 1, kind: "application", ciphertext: ordem, receivedAtMinute: 0 })
+    await dormir(300)
+    socket.empurrar(paginaVazia(CANAL, pedidos[0] as Sent))
+    await ateQue(() => (vault.contents.lastSeq[CANAL] ?? -1) >= 1, 5_000)
+    await dormir(200)
+    expect(obedecidas).toEqual(["b"])
+  }, 30_000)
+})

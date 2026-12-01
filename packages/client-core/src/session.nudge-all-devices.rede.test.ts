@@ -53,6 +53,26 @@ describe("a nudge reaches every device of both accounts", () => {
     for (const device of [anaPhone, bruno!, brunoPhone]) {
       await ate(() => device.session.channels.includes(dm), `${device.nome} is in the direct conversation`, 60_000)
     }
+    /*
+      Being in the channel is not being able to feel a nudge. A nudge is felt only
+      live (`aoVivo`): one read in a catch-up page is history and never shakes, by
+      design. Right after the pairings the devices are still reading the
+      conversation's first page, and a Welcome superseded by the next device's
+      commit is replaced by a new seat. A nudge sent then is read in that
+      catch-up on some device and, rightly, not felt (seen under load: the send
+      left with Bruno's devices still catching up, then "welcome-dead"). So the
+      test first sends a message every device must read, and waits until each
+      has it and none is catching up: from then on the conversation is live
+      on all four.
+    */
+    await ana!.session.send(dm, { t: "message", body: "ready", sentAt: Date.now(), id: "ready-nudge-0001" } as never)
+    for (const device of [anaPhone, bruno!, brunoPhone]) {
+      await ate(
+        () => device.session.history(dm).some((e) => e.payload["id"] === "ready-nudge-0001") && !device.session.aRecuperar(dm),
+        `${device.nome} reads the conversation live`,
+        60_000,
+      )
+    }
     const onAna = nudgesFelt(ana!)
     const onAnaPhone = nudgesFelt(anaPhone)
     const onBruno = nudgesFelt(bruno!)

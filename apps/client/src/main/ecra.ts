@@ -168,10 +168,31 @@ export interface EscolhaDeEcra {
 export function escolhaDoEcra(
   escolha: EscolhaDeEcra,
   som: "loopback" | null,
-): { video: { id: string; name: string }; audio?: "loopback" } {
+): { video: { id: string; name: string }; audio?: typeof LOOPBACK_SEM_A_APP } {
   const video = { id: escolha.id, name: escolha.nome }
-  return som ? { video, audio: som } : { video }
+  return som ? { video, audio: LOOPBACK_SEM_A_APP } : { video }
 }
+
+/**
+ * The system audio WITHOUT this app's own sound: the call voices stay out.
+ *
+ * The echo bug of 1.3.39: plain `loopback` is everything the computer plays,
+ * the call included, and everyone heard themselves back. Chromium has a second
+ * loopback device, `loopbackWithoutChrome` (`media::AudioDeviceDescription::
+ * kLoopbackWithoutChromeId`), that leaves out the browser's own process tree:
+ * on Windows a WASAPI process loopback that excludes the app, on macOS 14.2+
+ * a CoreAudio tap that excludes it. In Electron that tree is Orwell.
+ *
+ * Electron 43 already swaps `loopback` for this device when the renderer asks
+ * with `restrictOwnAudio` (`DisplayMediaDeviceChosen`, on Windows and macOS).
+ * We name it here directly so the result does not depend on that flag reaching
+ * the main process: any string Electron receives in `audio` becomes the device
+ * id. Its types list only `loopback` and `loopbackWithMute`; `index.ts` casts.
+ *
+ * The cost: the app's own sounds (a GIF with sound, the music player) do not
+ * go in the share either. They have their own tracks in the call.
+ */
+export const LOOPBACK_SEM_A_APP = "loopbackWithoutChrome" as const
 
 /**
  * Capture sources, trimmed to what crosses the IPC boundary.

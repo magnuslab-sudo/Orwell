@@ -60,6 +60,7 @@ export function CallPanel({
   semTransmitir = false,
   selfLabel,
   selfProfile: perfilProprio,
+  selfAddress,
   nameFor,
   directory,
   micMuted = false,
@@ -105,6 +106,8 @@ export function CallPanel({
   semTransmitir?: boolean | undefined
   selfLabel: string
   selfProfile: Profile
+  /** Our account: our face takes our colour with no photo, as everywhere else (`lib/corDaPessoa.ts`). */
+  selfAddress?: string | undefined
   nameFor: (sender: string) => string
   /**
    * Each person's state and ours, for the ring color on tiles. They come from
@@ -504,6 +507,7 @@ export function CallPanel({
             <span className="call-person">
               <CallChip
                 label={selfLabel}
+                pessoa={selfAddress}
                 profile={selfProfile}
                 /* Our card says "you", except when there's something about us that only we
                    can know: the resolution going down. */
@@ -689,7 +693,7 @@ export function CallPanel({
       {/* The audio boxes, always mounted and always hidden. Camera images go to the
           cards above. `muted` always on ours (echo), and `micCalado` per state. */}
       <div className={showingVideo ? "call-video com-imagem" : "call-video hidden"}>
-        <VideoTile stream={localStream} muted micCalado={muted} mostrarVoz={false} label={selfLabel} profile={selfProfile} connected proprio />
+        <VideoTile stream={localStream} muted micCalado={muted} mostrarVoz={false} label={selfLabel} pessoa={selfAddress} profile={selfProfile} connected proprio />
         {/* `muted` on the element, not `volume={0}`: per-person volume is a choice we
             want to keep intact when sound returns. See `VideoTile`. */}
         {participants.map((participant) => (

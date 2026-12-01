@@ -279,7 +279,7 @@ function MemberPanelInteira({
       (presenca === "busy" ? strings.activity.busy : presenca === "away" ? strings.activity.away : "")
     const labels = (
       <>
-        <Avatar profile={profile} fallback={member[1] ?? "?"} presence={presenca}
+        <Avatar profile={profile} fallback={member[1] ?? "?"} endereco={member} presence={presenca}
           presenceTitle={presenceHint}
           emChamada={emChamada?.(member)}
         />

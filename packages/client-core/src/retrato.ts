@@ -2,6 +2,7 @@ import {
   ANEXO_DO_PERFIL,
   assinarAutoria,
   partirRetrato,
+  RETRATO_MAX_BYTES,
   verificarAutoria,
   type CandidatoDoRetrato,
   type ItemRelatado,
@@ -118,6 +119,51 @@ function perfilAssinado(conteudo: VaultContents, canal: string, membro: string):
   const mural = autoria.mural ? conteudo.muraisDosOutros?.[membro] : undefined
   if (autoria.mural && !mural) return null
   return verificado(canal, membro, { ...base, ...(mural ? { mural } : {}), autoria: autoria.autoria } as unknown as StoredPayload)
+}
+
+/**
+ * The vault's directory with the portrait bytes put back only for the members
+ * whose profile can go whole in the Welcome portrait (A-065).
+ *
+ * Every member's portrait was decrypted from the store (about 51 MB for 400
+ * members) for a portrait capped at `RETRATO_MAX_BYTES`, which keeps about two
+ * of them whole. Now: only profiles with this channel's authorship (the others
+ * never go), newest first, as `partirRetrato` orders them, and only until the
+ * next one would pass the cap. The rest keep their `{ ref }`, which the portrait
+ * sends in the light shape, verified all the same.
+ */
+export async function inflarPerfisQueCabem(
+  conteudo: VaultContents,
+  canal: string,
+  membros: readonly string[],
+  eu: string,
+  inflar: (payload: StoredPayload) => Promise<StoredPayload>,
+  tecto: number = RETRATO_MAX_BYTES,
+): Promise<VaultContents["directory"]> {
+  const directory = { ...conteudo.directory }
+  const autorias = conteudo.autoriasDosPerfis?.[canal] ?? {}
+  const candidatos: { membro: string; versao: number }[] = []
+  for (const membro of new Set(membros)) {
+    const guardado = directory[membro]
+    const autoria = autorias[membro]
+    if (membro === eu || !guardado || !autoria || guardado.payload["updatedAt"] !== autoria.u) continue
+    const retrato = guardado.payload[ANEXO_DO_PERFIL] as Record<string, unknown> | undefined
+    if (!retrato || typeof retrato !== "object" || typeof retrato["ref"] !== "string") continue
+    const versao = guardado.payload["updatedAt"]
+    candidatos.push({ membro, versao: typeof versao === "number" ? versao : 0 })
+  }
+  // Stable: equal versions keep the members' order, as in `partirRetrato`.
+  candidatos.sort((a, b) => b.versao - a.versao)
+  let total = 0
+  for (const { membro } of candidatos) {
+    const guardado = directory[membro]
+    if (!guardado) continue
+    const inflado = await inflar(guardado.payload)
+    total += JSON.stringify(inflado).length
+    if (total > tecto) break
+    directory[membro] = { ...guardado, payload: inflado }
+  }
+  return directory
 }
 
 /**

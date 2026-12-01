@@ -53,6 +53,33 @@ function shaDoRetrato(perfil: Profile): string | null {
   return perfil.avatarMini ?? perfil.avatarRef
 }
 
+/** How many directory portraits are read from the store at once (A-144). */
+export const RETRATOS_EM_PARALELO = 4
+
+/**
+ * A small queue for the portrait reads (A-144). A heavy account has about 780
+ * people in its directory, and each portrait is one store read plus a decrypt on
+ * the page thread: all of them at once, right after unlock and during catch-up,
+ * was a burst of hundreds of reads in flight. Now at most `RETRATOS_EM_PARALELO`.
+ */
+let retratosEmCurso = 0
+const retratosEmEspera: (() => void)[] = []
+function lerRetrato<T>(ler: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const correr = (): void => {
+      retratosEmCurso += 1
+      ler()
+        .then(resolve, reject)
+        .finally(() => {
+          retratosEmCurso -= 1
+          retratosEmEspera.shift()?.()
+        })
+    }
+    if (retratosEmCurso < RETRATOS_EM_PARALELO) correr()
+    else retratosEmEspera.push(correr)
+  })
+}
+
 /**
  * The directory portraits that are in the media store (Task 10): each `sha` is
  * asked for once through the session cache, stays held while the directory
@@ -78,7 +105,7 @@ function useRetratos(perfis: ReadonlyMap<string, Profile>): ReadonlyMap<string, 
     const shas = chave.split(" ")
     for (const sha of shas) {
       cacheDeMedia.prender(sha)
-      void cacheDeMedia.obter(sha, "", (s) => media.bytes(s)).then((url) => {
+      void cacheDeMedia.obter(sha, "", (s) => lerRetrato(() => media.bytes(s))).then((url) => {
         if (!vivo || !url) return
         setResolvidos((antes) => (antes.get(sha) === url ? antes : new Map(antes).set(sha, url)))
       })

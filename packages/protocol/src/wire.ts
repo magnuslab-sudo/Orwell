@@ -297,6 +297,26 @@ export const CAPACIDADE_DONO_DO_CANAL = "dono-do-canal"
 export const CAPACIDADE_FIM_DO_RESYNC = "welcome-resync-done"
 
 /**
+ * The client takes a slim echo of its own send (A-101): the sending connection
+ * gets the `channel.event` with its `ref` and an empty `ciphertext`; every other
+ * connection gets the full event. The full echo sent every upload from a phone
+ * back down to it, and the client threw the bytes away. A late echo of a ledger
+ * act is recognized by its `ref`. Only to a client that announces this.
+ */
+export const CAPACIDADE_ECO_MAGRO = "slim-echo"
+
+/**
+ * The client reads a refused application message (A-044): an application
+ * message 3 or more epochs behind its channel is refused with
+ * `channel.rejected` `stale-epoch` and the channel's epoch, instead of being
+ * stored and fanned out. Members keep keys for 2 past epochs, so it opened for
+ * nobody, and the sender never knew. The client then catches up the channel and
+ * sends the message again, once. Only for a client that announces this: an
+ * older one keeps the old behavior.
+ */
+export const CAPACIDADE_ENVIO_ATRASADO = "stale-send-refused"
+
+/**
  * The server accepts opaque addresses (`!<40 base32>:<servidor>`, see
  * `eMoradaOpaca`) and arbitrates their first use: first come, first served (1.0
  * "Arca", slice 4).

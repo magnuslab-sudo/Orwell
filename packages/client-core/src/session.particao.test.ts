@@ -553,6 +553,28 @@ describe("M4: o cartão da sala comum", () => {
     expect(await ate(() => socket.sent.some((frame) => frame.t === "channel.groupinfo.put"), Session.CARTAO_ATRASO_MS + 3_000)).toBe(true)
   }, 60_000)
 
+  it("A-085: a card over the schema cap is not sent, and the log names it", async () => {
+    const { session, estados } = await bentoEmDoisCanais()
+    session.disconnect()
+    await assentar(50)
+    const tecto = Session.CARTAO_MAX_CARACTERES
+    Session.CARTAO_MAX_CARACTERES = 16
+    try {
+      guiao.salaComum = SALA
+      guiao.capacidades = ["common-room-groupinfo"]
+      guiao.temCartao = false
+      await session.connect()
+      expect(await ate(() => estados.some((estado) => estado.code === "cartao-grande"), Session.CARTAO_ATRASO_MS + 3_000)).toBe(true)
+      const socket = FakeSocket.ultimo as FakeSocket
+      expect(socket.sent.filter((frame) => frame.t === "channel.groupinfo.put")).toHaveLength(0)
+      const aviso = estados.find((estado) => estado.code === "cartao-grande")
+      expect(aviso?.route).toBe("log")
+      expect(aviso?.channel).toBe(SALA)
+    } finally {
+      Session.CARTAO_MAX_CARACTERES = tecto
+    }
+  }, 60_000)
+
   it("um cartão recusado por velho vai só para o diagnóstico, e não faz a sala parecer perdida", async () => {
     const { estados } = await bentoEmDoisCanais()
     const socket = FakeSocket.ultimo as FakeSocket

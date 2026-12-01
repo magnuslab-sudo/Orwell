@@ -24,6 +24,8 @@ import {
   CAPACIDADE_ESTREIA_DA_DIRECTA,
   CAPACIDADE_DONO_DO_CANAL,
   CAPACIDADE_FIM_DO_RESYNC,
+  CAPACIDADE_ECO_MAGRO,
+  CAPACIDADE_ENVIO_ATRASADO,
   CAPACIDADE_LIGACOES_CURTAS,
   CAPACIDADE_MEMBROS_DO_CANAL,
   CAPACIDADE_BUGS,
@@ -222,6 +224,10 @@ interface Connection {
   historicoRecusado: boolean
   /** Whether this connection announced `CAPACIDADE_FIM_DO_RESYNC`: only these get `welcome.resync.done`. */
   fimDoResync: boolean
+  /** Whether this connection announced `CAPACIDADE_ECO_MAGRO`: its own application messages come back without the ciphertext (A-101). */
+  ecoMagro: boolean
+  /** Whether this connection announced `CAPACIDADE_ENVIO_ATRASADO`: its application messages too far behind are refused (A-044). */
+  envioAtrasado: boolean
   /** The `welcome.resync` being sent on this connection, if any: one at a time. See `#enviarWelcomesPendentes`. */
   resync: { cancelado: boolean; acordar?: () => void } | null
   /**
@@ -709,6 +715,8 @@ export class Gateway {
       envioRecusado: false,
       historicoRecusado: false,
       fimDoResync: false,
+      ecoMagro: false,
+      envioAtrasado: false,
       resync: null,
       cofreCifrado: false,
       manifestoAoVivo: false,
@@ -1290,6 +1298,8 @@ export class Gateway {
         connection.envioRecusado = frame.capabilities?.includes(CAPACIDADE_ENVIO_RECUSADO) ?? false
         connection.historicoRecusado = frame.capabilities?.includes(CAPACIDADE_HISTORICO_RECUSADO) ?? false
         connection.fimDoResync = frame.capabilities?.includes(CAPACIDADE_FIM_DO_RESYNC) ?? false
+        connection.ecoMagro = frame.capabilities?.includes(CAPACIDADE_ECO_MAGRO) ?? false
+        connection.envioAtrasado = frame.capabilities?.includes(CAPACIDADE_ENVIO_ATRASADO) ?? false
         connection.cofreCifrado = frame.capabilities?.includes(CAPACIDADE_COFRE_CIFRADO) ?? false
         connection.manifestoAoVivo = frame.capabilities?.includes(CAPACIDADE_MANIFESTO_AO_VIVO) ?? false
         connection.cardMissing = frame.capabilities?.includes(CAPABILITY_CARD_MISSING) ?? false
@@ -1474,6 +1484,28 @@ export class Gateway {
             events: [],
             more: true,
             retryAfterMs,
+            ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+          })
+          return
+        }
+        /*
+          A full socket queue gets "retry later", not one more page (A-037). On a
+          slow link each page came after the client's 10 s wait, the client asked
+          for the next ones anyway, and every page was written behind the others
+          until the queue reached `FILA_MAXIMA_BYTES` and the phone was dropped,
+          again at each reconnect. The same when all the queues of this process
+          together pass `FILA_DO_PROCESSO_BYTES`. A client that does not read the
+          refusal gets silence, as for the rate cap above.
+        */
+        if (connection.socket.bufferedAmount > Gateway.FILA_DO_HISTORICO_BYTES || this.#bytesEmFila() > Gateway.FILA_DO_PROCESSO_BYTES) {
+          this.lugares.notar("historyDeferred")
+          if (!connection.historicoRecusado) return
+          this.#send(connection, {
+            t: "channel.backfill.page",
+            channel: frame.channel,
+            events: [],
+            more: true,
+            retryAfterMs: Gateway.ESPERA_DA_FILA_MS,
             ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
           })
           return
@@ -2297,7 +2329,7 @@ export class Gateway {
           if (connection.fimDoResync) this.#send(connection, { t: "welcome.resync.done", count: 0 })
           return
         }
-        await this.#enviarWelcomesPendentes(connection, this.store.pendingWelcomes(connection.address as string, 200, frame.skip ?? []))
+        await this.#enviarWelcomesPendentes(connection, this.store.pendingWelcomeKeys(connection.address as string, 200, frame.skip ?? []))
         return
 
       case "presence.set": {
@@ -3999,6 +4031,15 @@ export class Gateway {
    */
   static FILA_MAXIMA_BYTES = 64 * 1024 * 1024
   /**
+   * Above this much in a connection's queue, a history page is not written: the
+   * client is told to retry later (A-037). A few seconds of a slow phone link.
+   */
+  static FILA_DO_HISTORICO_BYTES = 4 * 1024 * 1024
+  /** Above this much in all the queues of this process together, no connection gets a history page (A-037). */
+  static FILA_DO_PROCESSO_BYTES = 256 * 1024 * 1024
+  /** The `retryAfterMs` of a history page refused for a full queue. */
+  static ESPERA_DA_FILA_MS = 2_000
+  /**
    * Unused key packages an account can have waiting.
    *
    * The client keeps twenty and goes up to forty before refilling. Five
@@ -4457,8 +4498,11 @@ export class Gateway {
         A client that lost the group asks for a seat
         (`channel.rejoin.request`, slice 3); a locked channel is unlocked with
         `scripts/destrancar-canal.mjs`.
+
+        An application message too far behind is refused for a client that
+        reads the refusal (A-044, `CAPACIDADE_ENVIO_ATRASADO`).
       */
-      { refundavel: false },
+      { refundavel: false, recusarAtrasadas: connection.envioAtrasado },
     )
 
     // A commit for an epoch the channel has already left: reported only to its
@@ -4478,7 +4522,10 @@ export class Gateway {
       return
     }
     if (!guardado.ok) {
-      if (guardado.reason === "stale-epoch") {
+      // An application message too far behind (A-044) is counted on its own: it
+      // is not a commit, so it is not a seat refusal and holds no claim (1.3.39).
+      if (guardado.reason === "stale-epoch" && frame.kind === "application") this.lugares.notar("staleMessages")
+      else if (guardado.reason === "stale-epoch") {
         this.lugares.recusaPorEpoca(connection.id)
         const aparelho = this.#chaveDoAparelho(connection)
         const ultima = this.#ultimaReclamacao.get(aparelho)
@@ -4558,7 +4605,6 @@ export class Gateway {
       receivedAtMinute: stored.receivedAtMinute,
       ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
     }
-    this.broadcast(frame.channel, eco, frame.recipient)
     /*
       The echo is the verdict, and the sender must get it, never silence.
 
@@ -4568,8 +4614,19 @@ export class Gateway {
       this connection yet. The send was accepted and broadcast to the others;
       the author was left without the only answer it waits for. The addressed
       Welcome still gets no echo, as always.
+
+      A client that takes a slim echo (A-101) gets its own application message
+      without the ciphertext, which it already has: the others get the full
+      event. Commits keep the full echo.
     */
-    if (frame.recipient === undefined && !connection.channels.has(frame.channel)) this.#send(connection, eco)
+    const ecoMagro = connection.ecoMagro && frame.kind === "application" && frame.recipient === undefined
+    if (ecoMagro) {
+      this.broadcast(frame.channel, eco, undefined, connection)
+      this.#send(connection, { ...eco, ciphertext: "" })
+    } else {
+      this.broadcast(frame.channel, eco, frame.recipient)
+      if (frame.recipient === undefined && !connection.channels.has(frame.channel)) this.#send(connection, eco)
+    }
 
     // After the echo: a closed phone is woken only for a message the channel accepted.
     if (frame.kind === "application" && frame.recipient === undefined) this.acordarAparelhos(frame.channel, connection.address)
@@ -4651,12 +4708,12 @@ export class Gateway {
     this.#cardWatches.clear()
   }
 
-  broadcast(channel: string, message: ServerFrame, recipient?: string | undefined): number {
+  broadcast(channel: string, message: ServerFrame, recipient?: string | undefined, excepto?: Connection): number {
     let servidas = 0
     // Serialised once for every recipient, and only if there is one (12/11/2026): 34 % less CPU on a large commit to 400 sockets.
     let texto: string | null = null
     for (const connection of this.#connections) {
-      if (!connection.address) continue
+      if (!connection.address || connection === excepto) continue
 
       if (recipient) {
         if (connection.address !== recipient || connection.janela !== null) continue
@@ -5344,7 +5401,7 @@ export class Gateway {
    * yields to the other frames of the connection and waits for an empty queue.
    * Stops when the socket closes.
    */
-  async #enviarWelcomesPendentes(connection: Connection, eventos: StoredEvent[]): Promise<void> {
+  async #enviarWelcomesPendentes(connection: Connection, eventos: { channel: string; seq: number }[]): Promise<void> {
     /*
       One resync at a time per connection (review of 1.3.36, security): each
       request spawned its own loop holding up to 200 Welcome ciphertexts, so a
@@ -5376,10 +5433,11 @@ export class Gateway {
 
   async #enviarWelcomesEmLotes(
     connection: Connection,
-    eventos: StoredEvent[],
+    eventos: { channel: string; seq: number }[],
     esta: { cancelado: boolean; acordar?: () => void },
     inicio: number,
   ): Promise<void> {
+    let enviados = 0
     for (let i = 0; i < eventos.length; i++) {
       if (i > 0 && i % Gateway.LOTE_DE_WELCOMES === 0) {
         let fila = connection.socket.bufferedAmount
@@ -5400,7 +5458,12 @@ export class Gateway {
         } while (connection.socket.bufferedAmount > 0)
       }
       if (esta.cancelado || connection.socket.readyState !== 1) return
-      const event = eventos[i] as StoredEvent
+      // Read now, not with the list (A-042): one ciphertext in memory at a time.
+      const chave = eventos[i] as { channel: string; seq: number }
+      const event = this.store.pendingWelcome(connection.address as string, chave.channel, chave.seq)
+      // Pruned since the list was read: a newer Welcome of that channel replaced it.
+      if (!event) continue
+      enviados += 1
       this.#send(connection, {
         t: "channel.event",
         channel: event.channel,
@@ -5411,7 +5474,7 @@ export class Gateway {
       })
     }
     // The end, said (S3 of the review of 1.3.36). Only when every Welcome went out: a cut resync says nothing.
-    if (connection.fimDoResync) this.#send(connection, { t: "welcome.resync.done", count: eventos.length })
+    if (connection.fimDoResync) this.#send(connection, { t: "welcome.resync.done", count: enviados })
   }
 
   /**
@@ -5425,10 +5488,22 @@ export class Gateway {
     if (socket.readyState !== 1) return
     if (socket.bufferedAmount > Gateway.FILA_MAXIMA_BYTES) {
       this.#metricasDosEnvios.lenta(Date.now())
+      // Seen by the operator (A-037): a log line, and the count in `GET /_interno/canais`.
+      this.lugares.notar("slowDropped")
+      Gateway.registar(
+        `enclave: slow-connection: dropped account ${connection.address === null ? "none" : Gateway.#curta(connection.address)} with ${socket.bufferedAmount} bytes queued`,
+      )
       socket.terminate()
       return
     }
     socket.send(texto)
+  }
+
+  /** The bytes waiting in the outgoing queues of all connections of this process (A-037). */
+  #bytesEmFila(): number {
+    let total = 0
+    for (const connection of this.#connections) total += connection.socket.bufferedAmount
+    return total
   }
 
   get connectionCount(): number {

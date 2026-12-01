@@ -150,6 +150,8 @@ function respostaBase(frame: Sent): unknown[] | undefined {
 
 let abertas: Session[] = []
 const estados: { code?: string; channel?: string; detail: string }[] = []
+/** The `sincronia` events, for the gap markers in the conversation (P-06). */
+const sincronias: { channel: string; lacunas?: number[] }[] = []
 
 async function assentar(vezes = 60): Promise<void> {
   for (let i = 0; i < vezes; i++) await new Promise((resolve) => setTimeout(resolve, 0))
@@ -161,6 +163,7 @@ function dormir(ms: number): Promise<void> {
 
 function escutar(session: Session): void {
   session.on("status", (estado) => estados.push(estado))
+  session.on("sincronia", (estado) => sincronias.push(estado))
 }
 
 async function bentoLigado(backend: MemoryBackend): Promise<{ session: Session; vault: Vault; socket: FakeSocket }> {
@@ -276,6 +279,7 @@ beforeEach(() => {
   FakeSocket.last = null
   abertas = []
   estados.length = 0
+  sincronias.length = 0
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeSocket
 })
 
@@ -366,6 +370,9 @@ describe("a lista de lacunas", () => {
 
       const lacunas = (vault.contents.lacunas?.[CANAL] ?? []).map((lacuna) => lacuna.seq)
       expect(lacunas).toEqual([2, 3])
+      // P-06: the interface is told, and the channel state carries them, for the marker in the conversation.
+      expect(session.estadoDaSincronia().find((estado) => estado.channel === CANAL)?.lacunas).toEqual([2, 3])
+      expect(sincronias.filter((estado) => estado.channel === CANAL).at(-1)?.lacunas).toEqual([2, 3])
 
       // The diagnostic with a name, with channel and `seq`, and in the log not in a bubble.
       const saltadas = estados.filter((estado) => estado.code === "epoca-saltada")

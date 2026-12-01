@@ -1,4 +1,5 @@
 import { Emitter } from "./emitter.js"
+import { somDaCapturaLevaAChamada } from "./somSemChamada.js"
 
 /**
  * CAPTURED sources from the DJ: a browser tab, system audio, or a window.
@@ -235,16 +236,25 @@ export async function capturarSomDaFonte(
     return { ok: false, cancelado: false, detail: "could not capture this sound source", nome: nome || String(erro) }
   }
 
-  // The image out first, before anything else. Its name stays when it has one.
+  // The image out first, before anything else. Its name stays when it has one, and
+  // its surface is read before it stops: it says whether the sound is system audio.
   const imagens = fluxo.getVideoTracks()
   const etiqueta = nomeDaOrigem(imagens[0]?.label)
+  const [som, ...outros] = fluxo.getAudioTracks()
+  const levaAChamada = som ? somDaCapturaLevaAChamada(imagens[0], som) : false
   for (const imagem of imagens) imagem.stop()
 
-  const [som, ...outros] = fluxo.getAudioTracks()
   for (const outro of outros) outro.stop()
   if (!som) {
     largarContexto()
     return { ok: false, cancelado: false, detail: "the chosen source gave no sound" }
+  }
+  // System audio that still holds the call voices: sent as music, everyone hears
+  // themselves back. See `somSemChamada.ts`.
+  if (levaAChamada) {
+    som.stop()
+    largarContexto()
+    return { ok: false, cancelado: false, detail: "the screen sound would carry the call" }
   }
 
   const volumeDaEmissao = Math.min(1, Math.max(0, Number.isFinite(opcoes.volumeDaEmissao) ? (opcoes.volumeDaEmissao as number) : 1))

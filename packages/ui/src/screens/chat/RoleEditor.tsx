@@ -840,7 +840,7 @@ function LinhaDoMembro({
 }): React.JSX.Element {
   return (
     <li className="cargos-membro">
-      <Avatar profile={membro.profile} fallback={membro.name[0] ?? "?"} />
+      <Avatar profile={membro.profile} fallback={membro.name[0] ?? "?"} endereco={membro.address} />
       <span className="cargos-membro-nome" title={membro.address}>
         {membro.name}
       </span>

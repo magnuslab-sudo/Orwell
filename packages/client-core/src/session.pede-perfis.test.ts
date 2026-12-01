@@ -51,4 +51,10 @@ describe("contasSemPerfil", () => {
     const diretorio = { "@ana:s": {}, "@bruno:s": { parcial: true as const } }
     expect(contasSemPerfil(["@eu:s", "@carla:s", "@bruno:s", "@ana:s"], "@eu:s", diretorio)).toEqual(["@bruno:s", "@carla:s"])
   })
+
+  it("A-091: a complete profile whose portrait blob is missing counts as missing too", () => {
+    const diretorio = { "@ana:s": {}, "@dora:s": {} }
+    const semBlob = (conta: string): boolean => conta === "@dora:s"
+    expect(contasSemPerfil(["@eu:s", "@ana:s", "@dora:s"], "@eu:s", diretorio, semBlob)).toEqual(["@dora:s"])
+  })
 })

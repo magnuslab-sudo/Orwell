@@ -4,6 +4,7 @@ import { strings } from "../../strings.js"
 import { MARCA_CHEIA } from "../../marca.gen.js"
 import { LADO_DA_MARCA, LINHA_DA_TARJA } from "./abertura-marcacao.js"
 import { aberturaDesmontou, aberturaMontou, origemDaAbertura } from "./abertura-viva.js"
+import { dicaDestaAbertura } from "./dicas.js"
 import { reloadPage } from "../../lib/reloadPage.js"
 
 /**
@@ -20,7 +21,12 @@ import { reloadPage } from "../../lib/reloadPage.js"
 export const SAIDA_DE_EMERGENCIA_MS = 30_000
 
 /**
- * The opening screen: the mark, a spinning ring and "Opening...".
+ * The opening screen: the mark, a spinning ring and a "Did you know?" tip.
+ *
+ * One tip per start (`dicas.ts`), the same on every splash of the page. It
+ * replaced "Opening..." in 1.3.40: the ring already says the app is working.
+ * After the app is ready the tip stays on screen 5 s longer, and a tap or a key
+ * skips that wait (`abertura-viva.ts`, `DICA_EXTRA_MS`).
  *
  * The animation is pure CSS (`pele.css`, gate section): the banners of the
  * redrawn O light up top to bottom and the ring spins slowly. No JavaScript
@@ -71,7 +77,10 @@ export function Splash({
             ))}
           </svg>
         </div>
-        <p className="abertura-texto">{strings.gate.splashBody}</p>
+        <div className="abertura-dica">
+          <p className="abertura-dica-titulo">{strings.gate.dicaTitulo}</p>
+          <p className="abertura-texto">{strings.gate.dicas[dicaDestaAbertura(strings.gate.dicas.length)] ?? ""}</p>
+        </div>
         {passou && (
           <button type="button" className="gate-link abertura-saida" onClick={onRecarregar}>
             {strings.errors.reload}

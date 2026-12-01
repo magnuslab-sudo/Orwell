@@ -1,0 +1,97 @@
+/* The formatted text of a post (`screens/social/TextoRico.tsx`, feed plan §4.10).
+
+   Sizes come from the type scale, colours from the twelve `--tinta-<name>`
+   tokens in `tokens.css`, never from the payload. `forced-colors` (Windows
+   high contrast) paints every post colour in the system text colour: the colour
+   is the author's decoration and carries no meaning of its own. */
+
+/* Space between blocks by gap, not margins: no first or last block to undo. */
+.texto-rico {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.texto-rico .rico-paragrafo,
+.texto-rico .rico-grande,
+.texto-rico .rico-titulo,
+.texto-rico ul,
+.texto-rico ol,
+.texto-rico .rico-citacao {
+  margin: 0;
+}
+
+.texto-rico .rico-grande {
+  font-size: var(--font-lg);
+  line-height: 1.4;
+}
+
+.texto-rico .rico-titulo {
+  font-size: var(--font-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.texto-rico ul,
+.texto-rico ol {
+  padding-left: 1.4em;
+}
+
+.texto-rico .rico-citacao {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--line-forte, var(--line));
+  color: var(--secundario, inherit);
+}
+
+.texto-rico u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.tinta-red { color: var(--tinta-red); }
+.tinta-orange { color: var(--tinta-orange); }
+.tinta-amber { color: var(--tinta-amber); }
+.tinta-green { color: var(--tinta-green); }
+.tinta-teal { color: var(--tinta-teal); }
+.tinta-cyan { color: var(--tinta-cyan); }
+.tinta-blue { color: var(--tinta-blue); }
+.tinta-indigo { color: var(--tinta-indigo); }
+.tinta-violet { color: var(--tinta-violet); }
+.tinta-pink { color: var(--tinta-pink); }
+.tinta-brown { color: var(--tinta-brown); }
+.tinta-grey { color: var(--tinta-grey); }
+
+@media (forced-colors: active) {
+  .tinta-rica {
+    color: CanvasText;
+  }
+}
+
+/* A link with its own text shows its destination on hover, focus and a long
+   press. Under the link, never over the text after it. */
+.ligacao-rica {
+  position: relative;
+}
+
+.ligacao-rica-destino {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  max-width: min(360px, 80vw);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--flutuante);
+  color: var(--texto);
+  box-shadow: var(--sombra-1);
+  font-size: var(--font-sm);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.ligacao-rica-destino[hidden] {
+  display: none;
+}

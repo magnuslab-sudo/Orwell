@@ -38,3 +38,26 @@ describe("os retratos pelo armazém de media", () => {
     expect(self.profile.avatarDataUrl).toBeUndefined()
   })
 })
+
+describe("A-144: the directory portraits at unlock", () => {
+  it("reads at most a few portraits at a time, and still resolves every one", async () => {
+    const sufixo = Math.random().toString(36).slice(2)
+    let emCurso = 0
+    let maximo = 0
+    const bytes = vi.fn(async () => {
+      emCurso += 1
+      maximo = Math.max(maximo, emCurso)
+      await new Promise((resolve) => setTimeout(resolve, 2))
+      emCurso -= 1
+      return new Uint8Array([1, 2])
+    })
+    const bridge = { media: { bytes, fixar: vi.fn(), soltar: vi.fn() }, on: {} } as unknown as EnclaveBridge
+    const seed = new Map<string, Profile>()
+    for (let i = 0; i < 60; i++) seed.set(`@p${i}:s`, { displayName: `P${i}`, donations: [], avatarRef: `r-${i}-${sufixo}` })
+    const embrulho = ({ children }: { children: ReactNode }) => <BridgeContext.Provider value={bridge}>{children}</BridgeContext.Provider>
+    const { result } = renderHook(() => useDirectory([], seed), { wrapper: embrulho })
+    await waitFor(() => expect([...result.current.directory.values()].every((perfil) => perfil.avatarDataUrl)).toBe(true))
+    expect(bytes).toHaveBeenCalledTimes(60)
+    expect(maximo).toBeLessThanOrEqual(4)
+  })
+})

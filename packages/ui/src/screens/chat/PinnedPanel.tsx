@@ -118,7 +118,7 @@ export function PinnedPanel({
             const texto = corpo || (anexos.length > 0 ? "" : strings.chat.pinnedNoText)
             return (
               <li key={fixada.id} className={fixada.id === realcada ? "pinned-row realcada" : "pinned-row"}>
-                <Avatar profile={directory.get(fixada.sender)} fallback={fixada.sender[1] ?? "?"} />
+                <Avatar profile={directory.get(fixada.sender)} fallback={fixada.sender[1] ?? "?"} endereco={fixada.sender} />
                 <div className="pinned-corpo">
                   <span className="pinned-autor">
                     <NomeDePessoa nome={nameFor(fixada.sender)} endereco={fixada.sender} />

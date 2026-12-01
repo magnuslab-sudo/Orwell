@@ -74,7 +74,7 @@ export function QuemReagiu({
           <ul className="quem-reagiu-pessoas" role="tabpanel" aria-label={strings.reaccoes.lista(actual.emoji)}>
             {actual.quem.map((quem) => (
               <li key={quem} className="quem-reagiu-pessoa">
-                <Avatar profile={directory.get(quem)} fallback={quem[1] ?? "?"} />
+                <Avatar profile={directory.get(quem)} fallback={quem[1] ?? "?"} endereco={quem} />
                 <span className="quem-reagiu-nome">
                   <NomeDePessoa nome={nameFor(quem)} endereco={quem} />
                 </span>

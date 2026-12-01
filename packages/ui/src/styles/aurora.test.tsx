@@ -91,6 +91,38 @@ function comAFilaDoNome(folha: string): string {
 `
 }
 
+/**
+ * Default avatars (1.3.40): a face with no photo sits on the
+ * person's own colour, set inline (`lib/corDaPessoa.ts`) from tokens 1.3.19
+ * did not have. The reference gets those tokens (the dark values, which Aurora
+ * inherits) and the round face of the call tile, so the comparison is about
+ * the same faces; everything else on them still comes from 1.3.19.
+ */
+function comAsCoresDasPessoas(folha: string): string {
+  const raiz = /:root\s*\{([^}]*)\}/.exec(ler("./tokens.css").replace(/\/\*[\s\S]*?\*\//g, ""))?.[1] ?? ""
+  const tokens = [...raiz.matchAll(/(--(?:tinta-[a-z]+|pessoa-\d+|tinta-da-pessoa)):\s*([^;]+);/g)].map((m) => `${m[1]}: ${m[2]};`)
+  return `${folha}
+:root { ${tokens.join(" ")} }
+.tile-initial[style] { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; }
+`
+}
+
+/**
+ * The opening's "Did you know?" block (1.3.40) took the place of "Opening...".
+ * 1.3.19 had no such block: the reference gets the block's rules as they are
+ * today, so the comparison is about the same screen, and the mark, the ring
+ * and the text colour still come from 1.3.19.
+ */
+function comADica(folha: string): string {
+  const hoje = postcss.parse(ler("./pele.css"))
+  const regras: string[] = []
+  hoje.walkRules((regra) => {
+    if (regra.parent?.type !== "root") return
+    if (regra.selectors.some((s) => s === ".abertura-dica" || s === ".abertura-dica-titulo" || s === ".abertura-texto")) regras.push(regra.toString())
+  })
+  return `${folha}\n${regras.join("\n")}\n`
+}
+
 const EU = "@eu:s"
 const OUTRA = "@outra:s"
 const PNG = `data:image/png;base64,${Buffer.from(
@@ -261,6 +293,24 @@ async function medir(page: Page, folha: string, html: string, tema: string | nul
   await page.setContent(
     `<!doctype html><html${tema ? ` data-theme="${tema}"` : ""}><head><style>${folha}</style></head><body>${html}</body></html>`,
   )
+  /*
+    The motion is settled before anything is read. Faces and panels play entrance
+    animations (a fade, a rise) as the page appears, so a computed opacity read
+    while one runs is a frame of it: under load the two pages were sampled at
+    different points of the same fade, and the comparison failed on a value that
+    is not a style ("opacity sampled mid-transition", 1.3.34 report). A finite
+    animation is finished at once, so its end state (the style itself) is read;
+    an endless one (a pulse, a wave) is stopped at its start, the same moment on
+    both pages. The animation names and durations are still compared.
+  */
+  await page.evaluate(() => {
+    for (const animacao of document.getAnimations()) {
+      if (animacao.effect?.getTiming().iterations === Number.POSITIVE_INFINITY) {
+        animacao.pause()
+        animacao.currentTime = 0
+      } else animacao.finish()
+    }
+  })
   return page.evaluate((propriedades) => {
     const fora: Record<string, string> = {}
     const todos = [document.documentElement, document.body, ...document.body.querySelectorAll("*")]
@@ -288,7 +338,7 @@ afterAll(async () => {
 })
 
 describe("o tema Aurora é a 1.3.19", () => {
-  const referencia = comAFilaDoNome(comACaixaDeTexto(folhaDa1319()))
+  const referencia = comADica(comAsCoresDasPessoas(comAFilaDoNome(comACaixaDeTexto(folhaDa1319()))))
   const hoje = folhaDeHoje()
 
   it.each(Object.keys(FIXTURAS))("%s: as mesmas cores, contornos, sombras, letra e caixas", async (nome) => {

@@ -1,5 +1,80 @@
 [
   {
+    "versao": "1.3.40",
+    "nome": "Carmelo",
+    "data": "2026-11-30",
+    "itens": [
+      {
+        "tipo": "nova",
+        "texto": "Default avatars: people without a profile picture show their initial on a colour of their own, the same on every device."
+      },
+      {
+        "tipo": "nova",
+        "texto": "The start screen shows a \"Did you know?\" tip, in random order. A tap or a key continues at once."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Screen share and camera default to 720p. 1080p stays available in Settings."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Voice: moving or disconnecting someone from a voice room now waits for the server to confirm it, and tells you when the server was too busy to do it."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Memory: lower memory use when receiving videos and images, and when history moves between your devices."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Server: slow connections receive history in smaller steps instead of being disconnected, and the server uses less memory when it resends channel invitations."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Your own messages come back from the server as a short confirmation instead of a full copy, which saves traffic on large attachments."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Invitations to large channels carry only the most recent profile pictures, so they are smaller and faster."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Profile pictures load a few at a time after unlocking, so large contact lists open more smoothly."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Sync between members does less work per message in large channels."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Posts: formatted text, threaded replies and the new reactions coming in a future update are displayed correctly."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Screen share with sound no longer sends the call's own voices back: the desktop app leaves the call out of the shared audio, and a browser that cannot leave it out sends no sound and shows Error 457."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Chat: gaps in a channel's history are now shown where messages did not arrive on this device, and the note goes away once they arrive."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A message sent while your device was behind the channel is sent again in a form every member can read, instead of being stored unreadable."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Voice: a move that waited while a channel caught up is no longer applied late."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Profile pictures missing on a device are requested again and come back."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Accounts with several devices no longer lose pending channel joins on some of them."
+      }
+    ]
+  },
+  {
     "versao": "1.3.39",
     "nome": "Carmelo",
     "data": "2026-11-30",

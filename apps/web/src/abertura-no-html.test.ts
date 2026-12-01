@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { aberturaEmHtml } from "../../../packages/ui/src/screens/gate/abertura-marcacao.js"
+import { en } from "../../../packages/ui/src/linguas/en.js"
+import { pt } from "../../../packages/ui/src/linguas/pt.js"
 import { aberturaNoHtml } from "../abertura-no-html.js"
 
 /**
@@ -40,10 +42,30 @@ describe("o splash no index.html", () => {
     const { html } = await correr()
     expect(html).toContain(
       `<div id="root">${aberturaEmHtml([
-        { lingua: "pt", texto: "A abrir…" },
-        { lingua: "en", texto: "Opening…" },
+        { lingua: "pt", titulo: pt.gate.dicaTitulo, dicas: pt.gate.dicas },
+        { lingua: "en", titulo: en.gate!.dicaTitulo!, dicas: en.gate!.dicas! },
       ])}</div>`,
     )
+  })
+
+  it("o guião escolhe a dica desta abertura pelo saco do aparelho, e escreve-a no <html> (1.3.40)", async () => {
+    const { guiao } = await correr()
+    const dados = new Map<string, string>()
+    const dicas: string[] = []
+    for (let i = 0; i < pt.gate.dicas.length * 2; i += 1) {
+      const html = { lang: "pt", dataset: {} as Record<string, string> }
+      const correrGuiao = new Function("document", "navigator", "localStorage", "window", guiao) as (...a: unknown[]) => void
+      correrGuiao(
+        { documentElement: html },
+        { languages: ["en"], language: "en" },
+        { getItem: (k: string) => dados.get(k) ?? null, setItem: (k: string, v: string) => void dados.set(k, v) },
+        { location: { href: "https://orwell.pt/app/" } },
+      )
+      dicas.push(html.dataset["dica"] ?? "")
+    }
+    // Every tip once in the first cycle: the build told the script how many there are.
+    expect(new Set(dicas.slice(0, pt.gate.dicas.length)).size).toBe(pt.gate.dicas.length)
+    for (let i = 1; i < dicas.length; i += 1) expect(dicas[i]).not.toBe(dicas[i - 1])
   })
 
   it("a língua marca-se por um ficheiro, nunca por um guião inline (a política não o deixa)", async () => {
@@ -55,7 +77,9 @@ describe("o splash no index.html", () => {
     // Classic and synchronous: no `type="module"`, no `defer`, no `async`.
     expect(Object.keys(guioes[0]?.attrs ?? {})).toEqual(["src"])
     expect(guiao).toContain("document.documentElement.lang=")
-    expect(guiao.length).toBeLessThan(2_000)
+    // Small, because it blocks the first paint. It grew past 2 000 with the
+    // "Did you know?" shuffle bag (1.3.40, `dicas.ts`): about 2.9 KB minified.
+    expect(guiao.length).toBeLessThan(3_500)
   })
 
   it("o nome do guião tem hash e não tem 'index-', que é o que o version-watch procura", async () => {
@@ -69,7 +93,8 @@ describe("o splash no index.html", () => {
     const { tags } = await correr()
     const folha = tags.find((t) => t.tag === "style")
     expect(folha?.injectTo).toBe("head")
-    expect(folha?.children).toContain('html[lang="en"] .abertura-texto>[lang="en"]')
+    expect(folha?.children).toContain('html[lang="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"]')
+    expect(folha?.children).toContain('html[lang="en"] .abertura-dica-titulo>[lang="en"]')
   })
 
   it("o guião marca a língua pela regra do arranque: o endereço, a escolha guardada, o sistema, e inglês", async () => {

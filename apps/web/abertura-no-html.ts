@@ -33,10 +33,15 @@ import { aberturaEmHtml, folhaDasLinguas } from "../../packages/ui/src/screens/g
  */
 export function aberturaNoHtml(): Plugin {
   const entrada = fileURLToPath(new URL("./src/lingua-cedo.ts", import.meta.url))
-  const textos = LINGUAS.map(({ codigo }) => ({
+  // "Did you know?" and every tip, in every language (1.3.40). `lingua-cedo.ts`
+  // picks the language and the tip before the body; the sheet shows that one.
+  const dicas = LINGUAS.map(({ codigo }) => ({
     lingua: codigo,
-    texto: (codigo === "en" ? en.gate?.splashBody : undefined) ?? pt.gate.splashBody,
+    titulo: (codigo === "en" ? en.gate?.dicaTitulo : undefined) ?? pt.gate.dicaTitulo,
+    dicas: (codigo === "en" ? en.gate?.dicas : undefined) ?? pt.gate.dicas,
   }))
+  const numeroDeDicas = pt.gate.dicas.length
+  if (dicas.some((d) => d.dicas.length !== numeroDeDicas)) throw new Error("abertura: as línguas não têm o mesmo número de dicas")
   let guiao = ""
   let ficheiro = ""
   let base = "/"
@@ -55,6 +60,9 @@ export function aberturaNoHtml(): Plugin {
         target: "es2019",
         platform: "browser",
         legalComments: "none",
+        // How many tips there are, for the shuffle bag (`dicas.ts`): the catalog
+        // arrays stay the one list, and the script stays small.
+        define: { __NUMERO_DE_DICAS__: String(numeroDeDicas) },
         write: false,
       })
       guiao = saida.outputFiles[0]?.text ?? ""
@@ -80,9 +88,9 @@ export function aberturaNoHtml(): Plugin {
         : undefined
       if (contexto?.bundle && !aurora) throw new Error("abertura: o bundle não tem a folha da Aurora (styles-aurora.css)")
       return {
-        html: html.replace(vazio, `<div id="root">${aberturaEmHtml(textos)}</div>`),
+        html: html.replace(vazio, `<div id="root">${aberturaEmHtml(dicas)}</div>`),
         tags: [
-          { tag: "style", children: folhaDasLinguas(textos.map((t) => t.lingua)), injectTo: "head" },
+          { tag: "style", children: folhaDasLinguas(dicas.map((t) => t.lingua), numeroDeDicas), injectTo: "head" },
           {
             tag: "script",
             attrs: { src: `${base}${ficheiro}`, ...(aurora ? { "data-folha-aurora": `${base}${aurora.fileName}` } : {}) },

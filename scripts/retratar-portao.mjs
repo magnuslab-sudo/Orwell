@@ -229,7 +229,7 @@ try {
     await page.locator(".abertura").waitFor({ timeout: 30_000 })
     await page.evaluate(() => document.fonts.ready)
     const texto = await page.locator(".abertura").innerText()
-    check('a abertura diz "A abrir…"', texto.includes("A abrir…"), texto.replace(/\s+/g, " "))
+    check('a abertura diz "Sabias que…" e uma dica (1.3.40)', texto.includes("Sabias que…"), texto.replace(/\s+/g, " "))
     check("e não diz que demora", !/demor/i.test(texto))
     check("sem o link antes dos 30 s", (await page.getByRole("button", { name: "Recarregar" }).count()) === 0)
     const fotogramas = []

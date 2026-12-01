@@ -218,6 +218,7 @@ function DirectRow({
         <Avatar
           profile={perfil}
           fallback={nome[0] ?? "?"}
+          endereco={quem}
           presence={quem ? presenceFor?.(quem) : undefined}
           presenceTitle={presenceHint}
           emChamada={quem ? emChamada?.(quem) : false}

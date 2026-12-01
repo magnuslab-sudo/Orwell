@@ -28,6 +28,14 @@ export const MINIMO_VISIVEL_MS = 600
  */
 export const VEIL_DEADLINE_MS = 3000
 
+/**
+ * How much longer the "Did you know?" tip stays after the app is ready: 5 s
+ * (1.3.40), so the tip can be read. Only on the first exit of the page, which
+ * is the start; a tap, a click or a key skips it. The real loading is never
+ * skipped: this wait only begins when the next screen is ready below.
+ */
+export const DICA_EXTRA_MS = 5000
+
 /** The margin past the normal exit after which a page that comes back cleans up at once. */
 const VEIL_SLACK_MS = 500
 
@@ -42,6 +50,12 @@ let temporizadores: ReturnType<typeof setTimeout>[] = []
 let veilUpAt: number | null = null
 let holdEndedAt: number | null = null
 let exitDueAt: number | null = null
+/** The CSS end of this hold, in ms: `VEIL_DEADLINE_MS`, or longer for the tip hold. */
+let prazoDoVeu = VEIL_DEADLINE_MS
+/** Whether this page already gave the tip its extra time. */
+let dicaJaEsperou = false
+/** Ends the tip hold now (a tap or a key), or nothing when no tip hold runs. */
+let saltarDica: (() => void) | null = null
 
 /** The clock for animations: the document's, or the page's where the document does not exist. */
 function agora(): number {
@@ -104,7 +118,7 @@ function reportLongVeil(endedBy: string): void {
   const now = Date.now()
   const veilMs = now - veilUpAt
   const holdMs = (holdEndedAt ?? now) - veilUpAt
-  if (veilMs <= VEIL_DEADLINE_MS && holdMs <= VEIL_DEADLINE_MS) return
+  if (veilMs <= prazoDoVeu && holdMs <= prazoDoVeu) return
   recordDiagnostic({
     kind: "status",
     code: "opening-veil-long",
@@ -116,6 +130,7 @@ function reportLongVeil(endedBy: string): void {
 function arrumarSaida(endedBy = "timer"): void {
   for (const t of temporizadores) clearTimeout(t)
   temporizadores = []
+  pararDeOuvirOSalto()
   veu?.remove()
   veu = null
   if (typeof document === "undefined") return
@@ -124,8 +139,27 @@ function arrumarSaida(endedBy = "timer"): void {
     listenForPageBack(false)
   }
   veilUpAt = holdEndedAt = exitDueAt = null
+  prazoDoVeu = VEIL_DEADLINE_MS
   document.documentElement.classList.remove("abertura-a-segurar", "abertura-a-sair")
   document.documentElement.style.removeProperty("--abertura-saida")
+  document.documentElement.style.removeProperty("--veil-deadline")
+}
+
+/** A key on the tip hold skips it, and goes nowhere else: the app below is still hidden. */
+function teclaSaltaDica(evento: KeyboardEvent): void {
+  if (!saltarDica) return
+  evento.preventDefault()
+  evento.stopPropagation()
+  saltarDica()
+}
+
+function pararDeOuvirOSalto(): void {
+  saltarDica = null
+  if (typeof window !== "undefined") window.removeEventListener("keydown", teclaSaltaDica, true)
+  if (veu) {
+    veu.classList.remove("abertura-veu-salta")
+    veu.inert = true
+  }
 }
 
 /**
@@ -172,28 +206,54 @@ function sair(copia: HTMLElement): void {
     timer runs.
   */
   const html = document.documentElement
+  /*
+    The tip hold (1.3.40): the first exit of the page, with a tip on the copy,
+    stays `DICA_EXTRA_MS` longer. Its CSS end moves with it, set BEFORE the
+    classes go on, because an animation reads its delay when it starts.
+  */
+  const comDica = !dicaJaEsperou && copia.querySelector(".abertura-dica") !== null
+  if (comDica) dicaJaEsperou = true
+  const espera = Math.max(0, origemDaAbertura() + MINIMO_VISIVEL_MS - agora()) + (comDica ? DICA_EXTRA_MS : 0)
+  prazoDoVeu = comDica ? espera + VEIL_DEADLINE_MS : VEIL_DEADLINE_MS
+  if (comDica) html.style.setProperty("--veil-deadline", `${prazoDoVeu / 1000}s`)
   html.classList.add("abertura-a-segurar")
-  const espera = Math.max(0, origemDaAbertura() + MINIMO_VISIVEL_MS - agora())
   const esbate = movimentoReduzido() ? SAIDA_REDUZIDA_MS : SAIDA_MS
   veilUpAt = Date.now()
   exitDueAt = veilUpAt + espera + esbate + VEIL_SLACK_MS
   listenForPageBack(true)
-  temporizadores.push(
-    setTimeout(() => {
-      holdEndedAt = Date.now()
-      // Late past the CSS deadline (a tab that froze and woke): the stylesheet has
-      // already faded the copy out and the app in. Fading again would hide the app
-      // and bring it back.
-      if (veilUpAt !== null && holdEndedAt - veilUpAt >= VEIL_DEADLINE_MS) {
-        arrumarSaida("late-timer")
-        return
-      }
-      html.style.setProperty("--abertura-saida", `${esbate}ms`)
-      html.classList.remove("abertura-a-segurar")
-      html.classList.add("abertura-a-sair")
-      temporizadores.push(setTimeout(arrumarSaida, esbate))
-    }, espera),
-  )
+  const acabarEspera = (): void => {
+    pararDeOuvirOSalto()
+    holdEndedAt = Date.now()
+    // Late past the CSS deadline (a tab that froze and woke): the stylesheet has
+    // already faded the copy out and the app in. Fading again would hide the app
+    // and bring it back.
+    if (veilUpAt !== null && holdEndedAt - veilUpAt >= prazoDoVeu) {
+      arrumarSaida("late-timer")
+      return
+    }
+    html.style.setProperty("--abertura-saida", `${esbate}ms`)
+    html.classList.remove("abertura-a-segurar")
+    html.classList.add("abertura-a-sair")
+    temporizadores.push(setTimeout(arrumarSaida, esbate))
+  }
+  const temporizadorDaEspera = setTimeout(acabarEspera, espera)
+  temporizadores.push(temporizadorDaEspera)
+  if (comDica) {
+    /*
+      A tap, a click or a key ends the tip hold now. The copy takes the pointer
+      for this time only (not inert, `abertura-veu-salta`), so the tap lands on
+      it and not on the hidden app below; the key is caught before the app.
+    */
+    saltarDica = () => {
+      clearTimeout(temporizadorDaEspera)
+      temporizadores = temporizadores.filter((t) => t !== temporizadorDaEspera)
+      acabarEspera()
+    }
+    copia.inert = false
+    copia.classList.add("abertura-veu-salta")
+    copia.addEventListener("pointerdown", () => saltarDica?.(), { once: true })
+    window.addEventListener("keydown", teclaSaltaDica, true)
+  }
 }
 
 /** Tests only: the module state resets to a fresh page. */
@@ -201,4 +261,5 @@ export function esquecerAbertura(): void {
   arrumarSaida("reset")
   montados = 0
   origem = null
+  dicaJaEsperou = false
 }

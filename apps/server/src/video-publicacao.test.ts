@@ -115,7 +115,7 @@ describe("o vídeo de uma publicação, entre duas sessões", () => {
 
     expect(progresso).toEqual([1, 2, 3])
     await ate(() => bruno!.session.estadoDoVideo(sha).fase === "pronto", "o vídeo chega inteiro ao Bruno", 30_000)
-    const recebidos = bruno!.session.bytesDoVideo(sha)
+    const recebidos = await bruno!.session.bytesDoVideo(sha)
     expect(recebidos).not.toBeNull()
     expect(await resumoDoVideo(recebidos!)).toBe(sha)
     expect(recebidos!.length).toBe(bytes.length)
@@ -220,7 +220,7 @@ describe("o vídeo a pedido (S5)", () => {
     const inicio = Date.now()
     const desfecho = await carla!.session.pedirAnexo(feed, id, 0)
     expect(desfecho.ok).toBe(true)
-    const recebidos = carla!.session.bytesDoVideo(sha)
+    const recebidos = await carla!.session.bytesDoVideo(sha)
     expect(recebidos).not.toBeNull()
     expect(await resumoDoVideo(recebidos!)).toBe(sha)
     console.log(`MEDIDA-VIDEO ${JSON.stringify({ cenario: "s5-3MB", ms: Date.now() - inicio })}`)
@@ -274,7 +274,7 @@ describe("revisão do vídeo (26/10/2026)", () => {
 
     const desfecho = await carla!.session.pedirAnexo(canal, id, 0)
     expect(desfecho.ok).toBe(true)
-    const recebidos = carla!.session.bytesDoVideo(sha)
+    const recebidos = await carla!.session.bytesDoVideo(sha)
     expect(recebidos).not.toBeNull()
     expect(await resumoDoVideo(recebidos!)).toBe(sha)
   }, 180_000)
@@ -300,7 +300,7 @@ describe("revisão do vídeo (26/10/2026)", () => {
     await ateQue(async () => !(await mediaNoAparelho(ana!, sha)).blob, "o blob sai do armazém da Ana", 30_000)
     expect(await mediaNoAparelho(ana!, sha)).toEqual({ referencia: false, blob: false, bytes: null })
     expect(ana!.vault.contents.videos?.[sha]).toBeUndefined()
-    expect(ana!.session.bytesDoVideo(sha)).toBeNull()
+    expect(await ana!.session.bytesDoVideo(sha)).toBeNull()
     expect(await (await recarregar(ana!)).session.bytesDeMedia(sha)).toBeNull()
   }, 60_000)
 
@@ -319,7 +319,7 @@ describe("revisão do vídeo (26/10/2026)", () => {
     await ateQue(async () => !(await mediaNoAparelho(ana!, sha)).blob, "e do da Ana", 30_000)
     expect(await mediaNoAparelho(bruno!, sha)).toEqual(fora)
     expect(await mediaNoAparelho(ana!, sha)).toEqual(fora)
-    expect(bruno!.session.bytesDoVideo(sha)).toBeNull()
+    expect(await bruno!.session.bytesDoVideo(sha)).toBeNull()
     expect(await (await recarregar(bruno!)).session.bytesDeMedia(sha)).toBeNull()
   }, 90_000)
 
@@ -338,7 +338,13 @@ describe("revisão do vídeo (26/10/2026)", () => {
     await expect(
       ana!.session.publicarVideo("vai falhar", [], {}, { bytes, name: "x.mp4", mediaType: "video/mp4", duration: 3 }),
     ).rejects.toThrow("the video upload failed")
-    expect(ana!.session.bytesDoVideo(sha)).toBeNull()
+    /*
+      The bytes leave with the publication. Since 1.3.40 the read also sees the
+      media store, where the video lives while its post references it: the blob
+      goes when the post's deletion is applied and the store is collected, a
+      moment after the throw, not in the same tick.
+    */
+    await ateQue(async () => (await ana!.session.bytesDoVideo(sha)) === null, "os bytes do vídeo falhado saem do aparelho")
     const primeira = publicacoes(ana!, feed)[0]?.["id"]
     await ate(
       () => bruno!.session.history(feed).some((e) => e.payload.t === "redact" && e.payload["target"] === primeira),
@@ -371,7 +377,7 @@ describe("revisão do vídeo (26/10/2026)", () => {
     await expect(segundo).rejects.toThrow("a video upload is already in progress")
     await primeiro
     expect(publicacoes(ana!, feed).map((p) => p["caption"])).toEqual(["o primeiro"])
-    expect(ana!.session.bytesDoVideo(sha)).not.toBeNull()
+    expect(await ana!.session.bytesDoVideo(sha)).not.toBeNull()
     await ate(() => bruno!.session.estadoDoVideo(sha).fase === "pronto", "o vídeo chega ao Bruno", 30_000)
   }, 60_000)
 
@@ -393,7 +399,7 @@ describe("revisão do vídeo (26/10/2026)", () => {
     await ateQue(async () => !(await mediaNoAparelho(ana!, sha)).blob, "o blob sai do armazém da Ana", 30_000)
     expect(await mediaNoAparelho(ana!, sha)).toEqual({ referencia: false, blob: false, bytes: null })
     expect(ana!.vault.contents.videos?.[sha]).toBeUndefined()
-    expect(ana!.session.bytesDoVideo(sha)).toBeNull()
+    expect(await ana!.session.bytesDoVideo(sha)).toBeNull()
     expect(await (await recarregar(ana!)).session.bytesDeMedia(sha)).toBeNull()
   }, 60_000)
 
@@ -463,7 +469,7 @@ describe.skipIf(!process.env["MEDIR_VIDEO"])("medidas (MEDIR_VIDEO=1)", () => {
     const { sha, envioMs } = await emBruto(ana!, feed, bytes)
     await ate(() => bruno!.session.estadoDoVideo(sha).fase === "pronto", "o vídeo chega inteiro", 300_000)
     const recebidoMs = Date.now() - inicio
-    expect(await resumoDoVideo(bruno!.session.bytesDoVideo(sha)!)).toBe(sha)
+    expect(await resumoDoVideo((await bruno!.session.bytesDoVideo(sha))!)).toBe(sha)
 
     const base = new DatabaseSync(servidor.baseDeDados, { readOnly: true })
     const linhas = base

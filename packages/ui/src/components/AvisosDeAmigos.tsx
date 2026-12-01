@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react"
 import type { AvisoDeAmigo, AvisoNaPilha } from "../hooks/useAvisosDeAmigos.js"
 import { PersonIcon } from "../icons.js"
+import { estiloDaPessoa } from "../lib/corDaPessoa.js"
 import { AVISO_DO_AMIGO_MS } from "../lib/notifications.js"
 import { strings } from "../strings.js"
 
@@ -128,11 +129,17 @@ function CardDeAmigo({
         onFechar(aviso.id)
       }}
     >
-      <span className="aviso-amigo-cara" aria-hidden="true">
+      <span
+        className="aviso-amigo-cara"
+        aria-hidden="true"
+        style={aviso.cara && !semCara ? undefined : aviso.iniciais ? estiloDaPessoa(aviso.pessoa) : undefined}
+      >
         {aviso.cara && !semCara ? (
           <img src={aviso.cara} alt="" onError={() => setSemCara(true)} />
         ) : aviso.iniciais ? (
-          <span className="aviso-amigo-iniciais">{aviso.iniciais}</span>
+          <span className="aviso-amigo-iniciais" style={estiloDaPessoa(aviso.pessoa)}>
+            {aviso.iniciais}
+          </span>
         ) : (
           <PersonIcon size={22} />
         )}

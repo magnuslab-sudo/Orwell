@@ -218,7 +218,7 @@ export function NotificationPanel({
                   return (
                     <li key={chave} className="notif-sucessao">
                       <div className="notif-row unread">
-                        <Avatar profile={directory.get(oferta.para)} fallback={oferta.para[1] ?? "?"} />
+                        <Avatar profile={directory.get(oferta.para)} fallback={oferta.para[1] ?? "?"} endereco={oferta.para} />
                         <span className="notif-labels">
                           <span className="notif-text">{strings.notifCenter.sucessao(nomeVisivel(nameFor(oferta.de)), nomeVisivel(para))}</span>
                           <span className="notif-text">
@@ -274,6 +274,7 @@ export function NotificationPanel({
                                 <Avatar
                                   profile={directory.get(entry.actor)}
                                   fallback={entry.actor[1] ?? "?"}
+                                  endereco={entry.actor}
                                   presence={presenceFor?.(entry.actor)}
                                   emChamada={emChamada?.(entry.actor)}
                                 />

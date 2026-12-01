@@ -1,3 +1,4 @@
+import { estiloDaPessoa } from "../../lib/corDaPessoa.js"
 import { useEffect, useRef, useState } from "react"
 import type { Activity, ConnectionState, Profile } from "../../bridge.js"
 import { Andante } from "../../components/Andante.js"
@@ -324,7 +325,7 @@ export function CartaoDaConta({
         onMouseLeave={() => onLatenciaHover?.(false)}
       >
         <span className="me-avatar" {...atributosDoAnel(estadoDoAnelProprio, emChamada)}>
-          <span className="avatar">
+          <span className="avatar" style={cara ? undefined : estiloDaPessoa(address)}>
             {cara ? (
               <img src={cara} alt="" />
             ) : (

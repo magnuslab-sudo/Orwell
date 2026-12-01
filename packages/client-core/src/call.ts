@@ -27,6 +27,7 @@ import { Emitter } from "./emitter.js"
 import { chaveDoErroDoBrowser } from "./erros-do-browser.js"
 import { RecusaDoSistema, type DispositivoRecusado } from "./recusa-do-sistema.js"
 import { CifraDeMedia, cifraDeMediaEmFalta, type MaterialDeChave } from "./media-sframe.js"
+import { somDaCapturaLevaAChamada } from "./somSemChamada.js"
 
 /**
  * A refusal or failure mid-call, stated as an `error` event.
@@ -1001,7 +1002,12 @@ export class Call extends Emitter<CallEvents> {
       })
   }
 
-  videoQuality: "auto" | "360p" | "720p" | "1080p" = "auto"
+  /**
+   * The camera resolution asked for. 720p by default (1.3.40), the same default
+   * as the interface (`usePrefs`): a host that never sets it no longer lets the
+   * browser pick. The higher option stays selectable.
+   */
+  videoQuality: "auto" | "360p" | "720p" | "1080p" = "720p"
 
   /**
    * Which camera to open. Empty means "whatever the system picks".
@@ -3633,7 +3639,7 @@ export class Call extends Emitter<CallEvents> {
       fluxo = await media.getDisplayMedia({
         video: {
           /*
-            Thirty frames per second, capped at Full HD.
+            Thirty frames per second, capped at 720p (it was Full HD until 1.3.40).
 
             It was fifteen until November 2, 2026, thinking of text and code,
             which change in jumps. It is 30 now ("I want 30 fps"): a game
@@ -3643,8 +3649,9 @@ export class Call extends Emitter<CallEvents> {
             Voice has priority over screen (`prioridade.ts`).
           */
           frameRate: { ideal: 30, max: 30 },
-          width: { max: 1920 },
-          height: { max: 1080 },
+          // 720p by default (1.3.40): `TAMANHO_DO_ECRA`.
+          width: { max: TAMANHO_DO_ECRA.largura },
+          height: { max: TAMANHO_DO_ECRA.altura },
         },
         /*
           SCREEN AUDIO, requested. It was `audio: false`, and that was the bug of
@@ -3824,6 +3831,19 @@ export class Call extends Emitter<CallEvents> {
     if (som && som.readyState === "ended") {
       this.emit("diagnostic", { code: "call-ecra-som-terminado" })
       this.emit("error", { detail: "the system did not give the screen sound" })
+      return null
+    }
+    if (som && somDaCapturaLevaAChamada(fluxo.getVideoTracks()[0], som)) {
+      /*
+        System audio that still holds the call voices (the echo bug of 1.3.39):
+        a screen or a window whose loopback the browser did not restrict to
+        other sounds. Sent, everyone hears themselves back. The audio stops
+        here and never reaches a sender; the image goes on. See `somSemChamada.ts`.
+      */
+      som.stop()
+      fluxo.removeTrack?.(som)
+      this.emit("diagnostic", { code: "call-ecra-som-levava-a-chamada" })
+      this.emit("error", { detail: "the screen sound would carry the call" })
       return null
     }
     if (som) {
@@ -6252,6 +6272,13 @@ function novoJoinId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12))
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
+
+/**
+ * The size of a screen share: 720p (1.3.40), a cap and not a request. The
+ * capture keeps the shape of the screen and is scaled down to fit inside this
+ * box. There is no setting for it yet; changing these two numbers is enough.
+ */
+export const TAMANHO_DO_ECRA = { largura: 1280, altura: 720 } as const
 
 /** Resolution requested from the browser. It gives what it can, never more than this. */
 function videoConstraints(quality: "auto" | "360p" | "720p" | "1080p"): MediaTrackConstraints {

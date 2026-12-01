@@ -3557,6 +3557,7 @@ export class AntiEntropia {
     for (const item of relatos.itens) {
       const veredicto = await receberItem(item, {
         canal,
+        recusasBaratasPrimeiro: true,
         seqDaTrama,
         lugar,
         janela,

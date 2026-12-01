@@ -8,6 +8,7 @@ import { nomeEmFalta } from "../../lib/format.js"
 import { LinkPreview } from "./LinkPreview.js"
 import { Votacao } from "../../components/Votacao.js"
 import { votacaoDe, type Apuramento } from "../../lib/votacoes.js"
+import { richDoPayload, TextoRico } from "./TextoRico.js"
 
 /**
  * Everything a post says — caption, images, link cards, tags — in one place,
@@ -50,6 +51,12 @@ export function PostBody({
    * carries the question and the options in full. See `corpoDaVotacao`.
    */
   const votacao = useMemo(() => votacaoDe(payload), [payload])
+  /**
+   * The formatted text, when the post carries a readable one (from 1.4.0 on).
+   * Anything else, including a document this version cannot read, draws the
+   * caption, which is the full plain reading of the same text.
+   */
+  const rico = useMemo(() => richDoPayload(payload), [payload])
   return (
     <>
       {/* Only the title that was actually given. Trimming the first words of the
@@ -60,7 +67,12 @@ export function PostBody({
       {/* The caption, except when a poll card says the same thing: a poll's caption
           IS the poll written out, and it exists for those who cannot draw it.
           Those who draw it read it once. */}
-      {payload.caption && !votacao && (
+      {rico && !votacao && (
+        <div className="post-caption">
+          <TextoRico doc={rico} />
+        </div>
+      )}
+      {payload.caption && !votacao && !rico && (
         <p className="post-caption">
           <RichText>{payload.caption}</RichText>
         </p>
