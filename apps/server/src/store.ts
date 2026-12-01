@@ -118,6 +118,8 @@ export interface PaginaDoCofre {
 
 /** How many welcomes to keep per user and channel. See `pruneSupersededWelcomes`. */
 const WELCOMES_GUARDADOS = 5
+/** See `Store.WELCOMES_POR_APARELHO`. */
+const WELCOMES_POR_APARELHO = 2
 
 /**
  * The rounding of the `seq` floor (`Store.SEQ_FLOOR_STEP`). A module constant because
@@ -672,6 +674,8 @@ export class Store {
       kind: string
       ciphertext: Uint8Array
       recipient?: string | undefined
+      /** The device a Welcome seats (A-104). Only on a Welcome. */
+      device?: string | undefined
     },
     politica: { refundavel: boolean; recusarAtrasadas?: boolean },
   ): EventoGuardado {
@@ -680,7 +684,7 @@ export class Store {
     // a commit it would be a commit that counts for the channel epoch but other members
     // never see, and on a message a channel with gaps nobody knows about. No client
     // sends it; it is refused without touching the database.
-    if (input.recipient !== undefined && input.kind !== "welcome") {
+    if ((input.recipient !== undefined || input.device !== undefined) && input.kind !== "welcome") {
       return { ok: false, reason: "recipient-not-welcome" }
     }
 
@@ -733,9 +737,9 @@ export class Store {
 
       this.#db
         .prepare(
-          "INSERT INTO events (channel, seq, kind, ciphertext, recipient, received_minute) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT INTO events (channel, seq, kind, ciphertext, recipient, received_minute, device) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(input.channel, seq, input.kind, input.ciphertext, input.recipient ?? null, minute)
+        .run(input.channel, seq, input.kind, input.ciphertext, input.recipient ?? null, minute, input.device ?? null)
       // A new Welcome invites the account again, also one that had left (P7).
       if (input.kind === "welcome" && input.recipient) {
         this.#db.prepare("DELETE FROM canal_saidas WHERE channel = ? AND address = ?").run(input.channel, input.recipient)
@@ -971,13 +975,21 @@ export class Store {
    */
   static readonly SQL_DOS_WELCOMES_A_PODAR = `
     SELECT channel, seq FROM (
-      SELECT channel, seq, recipient,
-             ROW_NUMBER() OVER (PARTITION BY recipient, channel ORDER BY seq DESC) AS ordem
+      SELECT channel, seq, recipient, device,
+             ROW_NUMBER() OVER (PARTITION BY recipient, channel, device ORDER BY seq DESC) AS ordem
         FROM events
        WHERE kind = 'welcome' AND recipient IS NOT NULL
     ) AS w
-    WHERE ordem > ${WELCOMES_GUARDADOS}
-      AND ordem > ${WELCOMES_GUARDADOS} * (SELECT MAX(1, COUNT(*)) FROM devices AS d WHERE d.address = w.recipient)`
+    WHERE (w.device IS NOT NULL AND ordem > ${WELCOMES_POR_APARELHO})
+       OR (w.device IS NULL AND ordem > ${WELCOMES_GUARDADOS}
+           AND ordem > ${WELCOMES_GUARDADOS} * (SELECT MAX(1, COUNT(*)) FROM devices AS d WHERE d.address = w.recipient))`
+
+  /**
+   * Welcomes kept per device of an account and channel, when the claimer named
+   * the device (A-104 full, 1.3.43). Each seat of one device makes one, and only
+   * the newest can open: two cover a seat that raced a second one.
+   */
+  static readonly WELCOMES_POR_APARELHO = WELCOMES_POR_APARELHO
 
   /**
    * Directed welcomes waiting for one address, across every channel.
@@ -1010,6 +1022,7 @@ export class Store {
             FROM events
            WHERE recipient = ? AND kind = 'welcome'
              AND (channel || '|' || seq) NOT IN (SELECT value FROM json_each(?))
+             AND (device IS NULL OR ?3 IS NULL OR device = ?3)
         )
         ORDER BY ordem ASC, seq DESC
         LIMIT ?
@@ -1025,15 +1038,20 @@ export class Store {
         FROM events
        WHERE recipient = ? AND kind = 'welcome'
          AND (channel || '|' || seq) NOT IN (SELECT value FROM json_each(?))
+         AND (device IS NULL OR ?3 IS NULL OR device = ?3)
     )
     ORDER BY ordem ASC, seq DESC
     LIMIT ?`
 
-  pendingWelcomes(forAddress: string, limit: number, skip: readonly { channel: string; seq: number }[] = []): StoredEvent[] {
+  /**
+   * `device` (A-104): the asking device's key. Its Welcomes and the untagged ones
+   * come; the ones another device was named for do not. Absent: all of them.
+   */
+  pendingWelcomes(forAddress: string, limit: number, skip: readonly { channel: string; seq: number }[] = [], device?: string): StoredEvent[] {
     const saltar = JSON.stringify(skip.map((welcome) => `${welcome.channel}|${welcome.seq}`))
     const rows = this.#db
       .prepare(Store.SQL_DOS_WELCOMES_PENDENTES)
-      .all(forAddress, saltar, limit) as {
+      .all(forAddress, saltar, device ?? null, limit) as {
       channel: string
       seq: number
       kind: string
@@ -1059,9 +1077,14 @@ export class Store {
    * in memory for all of that time. It reads each one with `pendingWelcome`
    * just before it sends it.
    */
-  pendingWelcomeKeys(forAddress: string, limit: number, skip: readonly { channel: string; seq: number }[] = []): { channel: string; seq: number }[] {
+  pendingWelcomeKeys(
+    forAddress: string,
+    limit: number,
+    skip: readonly { channel: string; seq: number }[] = [],
+    device?: string,
+  ): { channel: string; seq: number }[] {
     const saltar = JSON.stringify(skip.map((welcome) => `${welcome.channel}|${welcome.seq}`))
-    return this.#db.prepare(Store.SQL_DAS_CHAVES_DOS_WELCOMES_PENDENTES).all(forAddress, saltar, limit) as { channel: string; seq: number }[]
+    return this.#db.prepare(Store.SQL_DAS_CHAVES_DOS_WELCOMES_PENDENTES).all(forAddress, saltar, device ?? null, limit) as { channel: string; seq: number }[]
   }
 
   /** One pending Welcome for this address, or `undefined` if it is gone (pruned since `pendingWelcomeKeys`). */

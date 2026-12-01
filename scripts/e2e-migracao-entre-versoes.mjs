@@ -14,7 +14,8 @@
  *     Bruno seated; Ana pairs a second device on the OLD core.
  *  2. Ana's first device updates: its vault bytes open in THIS core, on a backend
  *     with group records. `restore` moves the groups into the store (the JSON
- *     keeps none, the vault is version 4, every channel has a record).
+ *     keeps none, the vault is version 5, every channel has a record under an
+ *     opaque name (1.3.43; version 4 with readable names in 1.3.41 and 1.3.42).
  *  3. The updated device reads and writes in the channel and the direct; Bruno
  *     (old) and Ana's old sibling read it, and it reads them.
  *  4. Reloaded again from its disk (groups only in the store), it still talks.
@@ -197,7 +198,8 @@ try {
     const nova = await updated(backend)
     check(`${tag}: every group restores after the update`, nova.restored.failed.length === 0 && nova.restored.restored.includes(channel) && nova.restored.restored.includes(dm))
     check(`${tag}: the vault JSON keeps no group, the store has them`, Object.keys(nova.vault.contents.groups).length === 0 && backend.registos.size >= 2)
-    check(`${tag}: the vault on disk is version 4`, fileVersion(backend.bytes) === 4)
+    check(`${tag}: the vault on disk is version 5`, fileVersion(backend.bytes) === 5)
+    check(`${tag}: no record name on disk names a channel`, [...backend.registos.keys()].every((nome) => !nome.includes(channel) && !nome.includes(dm)))
 
     // 3. Around it, nothing changed.
     await nova.session.send(channel, line(`depois ${tag}`))

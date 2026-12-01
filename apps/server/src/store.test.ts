@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ed25519 } from "@noble/curves/ed25519.js"
 import { sha256 } from "@noble/hashes/sha2.js"
-import { deviceManifestMessage, generateIdentity, parseServerName, signDeviceManifest, toBase64, VERSAO_MAXIMA } from "@enclave/protocol"
+import { deviceManifestMessage, fromBase64, generateIdentity, parseServerName, signDeviceManifest, toBase64, VERSAO_MAXIMA } from "@enclave/protocol"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { openDatabase } from "./db.js"
 import { Store } from "./store.js"
@@ -236,6 +236,43 @@ describe("welcomes pendentes", () => {
     }
     expect(store.pruneSupersededWelcomes()).toBe(2)
     expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(5)
+  })
+
+  /*
+    A-104 full (1.3.43): the claimer names the device a Welcome seats. Kept per
+    device, the newest WELCOMES_POR_APARELHO, so a burst for device 1 never evicts
+    device 2's. Rows with no device (an older claimer) keep the stopgap rule.
+  */
+  it("a burst of Welcomes for one device does not evict another device's Welcome", () => {
+    const d1 = toBase64(new Uint8Array(32).fill(1))
+    const d2 = toBase64(new Uint8Array(32).fill(2))
+    store.registerDevice(QUEM, fromBase64(d1))
+    store.registerDevice(QUEM, fromBase64(d2))
+    store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([2, 2]), recipient: QUEM, device: d2 }, { refundavel: false })
+    for (let i = 0; i < 30; i++) {
+      store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([1, i]), recipient: QUEM, device: d1 }, { refundavel: false })
+    }
+    store.pruneSupersededWelcomes()
+    const doD2 = store.pendingWelcomes(QUEM, 200, [], d2)
+    expect(doD2.map((w) => w.ciphertext)).toEqual([toBase64(new Uint8Array([2, 2]))])
+    const doD1 = store.pendingWelcomes(QUEM, 200, [], d1)
+    expect(doD1).toHaveLength(Store.WELCOMES_POR_APARELHO)
+    // Without a device (an older client asks): every Welcome of the account.
+    expect(store.pendingWelcomes(QUEM, 200)).toHaveLength(Store.WELCOMES_POR_APARELHO + 1)
+  })
+
+  it("the store can read one device's Welcomes and the untagged ones (the gateway's resync reads them all)", () => {
+    const d1 = toBase64(new Uint8Array(32).fill(1))
+    const d2 = toBase64(new Uint8Array(32).fill(2))
+    store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([7]), recipient: QUEM }, { refundavel: false })
+    store.appendEvent({ channel: CANAL, kind: "welcome", ciphertext: new Uint8Array([8]), recipient: QUEM, device: d2 }, { refundavel: false })
+    expect(store.pendingWelcomes(QUEM, 200, [], d1).map((w) => w.ciphertext)).toEqual([toBase64(new Uint8Array([7]))])
+    expect(store.pendingWelcomeKeys(QUEM, 200, [], d2)).toHaveLength(2)
+  })
+
+  it("a device on a non-Welcome event is refused", () => {
+    const r = store.appendEvent({ channel: CANAL, kind: "application", ciphertext: new Uint8Array([1]), device: toBase64(new Uint8Array(32)) }, { refundavel: false })
+    expect(r).toMatchObject({ ok: false, reason: "recipient-not-welcome" })
   })
 
   it("continua a não devolver welcomes de outras pessoas", () => {

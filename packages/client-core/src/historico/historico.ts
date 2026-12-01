@@ -13,6 +13,7 @@ import {
 } from "@enclave/crypto"
 import { canonicoTolerante, fromBase64, toBase64, verify } from "@enclave/protocol"
 import { soInlineOuEvicted } from "../armazem/referencias.js"
+import { ClienteDeBlobs, type PortaDosBlobs } from "../transporte/blobs.js"
 import { chaveDoEvento } from "../dobras.js"
 import {
   base64ParaBytes,
@@ -177,6 +178,14 @@ export const TECTOS_DO_FIO_DO_HISTORICO = {
   partesPorJanela: 32,
   /** A windowed response waits this long without a part before asking again: one minute of the budget, and some. */
   esperaEntreJanelasMs: 65_000,
+  /**
+   * A sealed response above this many bytes goes through the server's blob store
+   * when both sides can (A-058): 4 parts or more. Smaller ones stay on signals,
+   * where they cost less than a token and two HTTP requests.
+   */
+  blobAPartirDe: 32 * 1024,
+  /** After a failed blob response, sessions ask for parts for this long. */
+  semBlobAposFalhaMs: 10 * 60_000,
   /** The text of a response, after decompression, at most. */
   descomprimidoMax: 64 * 1024 * 1024,
   /** `trazerUm` gives up after this, if no sibling has just answered. */
@@ -253,6 +262,8 @@ export interface PortaDoHistorico {
    * opened bytes, so the signal is not decrypted twice. `true` if it was taken.
    */
   outroSinal?(aberto: Uint8Array, remetente: string, epoca: bigint): Promise<boolean>
+  /** The server's blob store (A-058). Absent or off: every response goes in parts, as before. */
+  blobs?: PortaDosBlobs
 }
 
 /** What the history between siblings needs from the media store. */
@@ -369,6 +380,18 @@ interface Cabecalho {
    * the missing parts, as before.
    */
   w?: number
+  /**
+   * On `hi` (1.3.43, A-058): the requester reads responses from the server's blob
+   * store. Only then may the responder answer with `b`. An older responder ignores it.
+   */
+  hb?: 1
+  /**
+   * On `hr` (1.3.43, A-058): the sealed response is in the blob store at this
+   * address, `z` bytes, and this signal has no body. The responder sends it
+   * before the upload ends; the requester waits for the upload and reads it.
+   */
+  b?: string
+  z?: number
   /** On `hx` with an `id` (23/11/2026): why the responder cannot answer that request. A code, for the log. */
   r?: "unreadable-request" | "bad-request" | "page-failed" | "too-large" | "locked"
 }
@@ -388,6 +411,8 @@ interface PedidoEmCurso {
   desde: number
   /** The connection came back: the next step sends it again, and that send is not a try. */
   reenviar?: true
+  /** The response is coming from the blob store (A-058): the download has its own deadline, so no repeat. */
+  aDescarregar?: true
 }
 
 interface Chegada {
@@ -430,6 +455,8 @@ interface SessaoDeQuemResponde {
   ultimo: number
   /** Only for a freshly paired requester (`ini` on `hi`): what went, against the inventory. */
   envio?: EnvioDoHistorico
+  /** The requester reads the blob store (`hb` on `hi`). */
+  blob?: true
 }
 
 const MAGIA = 0x48
@@ -489,6 +516,11 @@ function desembrulhar(bytes: Uint8Array): { cabecalho: Cabecalho; corpo: Uint8Ar
   } catch {
     return null
   }
+}
+
+/** The cap of the history responses kept for a retry, on this device (A-082): 16 MiB on a computer, 8 MiB on a phone. */
+export function tectoDasGuardadas(): number {
+  return Math.min(TECTOS_DO_FIO_DO_HISTORICO.guardadasBytes, orcamentoDeMemoria().tecto("guardadas"))
 }
 
 /** Compress (deflate) when the platform supports it. First byte indicates: 1 compressed, 0 raw. */
@@ -604,10 +636,21 @@ export class HistoricoEntreAparelhos {
   /** The `trazerUm` items that arrived while a plan had no media list yet: they join it when it comes. */
   readonly #avulsos: ItemDeMediaDoIrmao[] = []
   /** For tests: how many signals went out and came in. */
-  readonly estatisticas = { enviados: 0, recebidos: 0, recusados: 0, ilegiveis: 0, pedidos: 0, respostas: 0, descartados: 0, sessoes: 0, mediaPerdida: 0, pagesLost: 0 }
+  readonly estatisticas = { enviados: 0, recebidos: 0, recusados: 0, ilegiveis: 0, pedidos: 0, respostas: 0, descartados: 0, sessoes: 0, mediaPerdida: 0, pagesLost: 0, blobsEnviados: 0, blobsRecebidos: 0, blobsFalhados: 0 }
 
   constructor(porta: PortaDoHistorico) {
     this.#porta = porta
+    this.#blobs = porta.blobs ? new ClienteDeBlobs(porta.blobs) : null
+  }
+
+  /** The blob store client (A-058), or `null` without a port. */
+  readonly #blobs: ClienteDeBlobs | null
+  /** A blob response failed here: the next sessions ask for parts until then (epoch ms). */
+  #semBlobAte = 0
+
+  /** This device may ask for responses through the blob store now. */
+  #leBlobs(): boolean {
+    return this.#blobs !== null && this.#porta.blobs?.ligado() === true && this.#porta.agora() >= this.#semBlobAte
   }
 
   // ----------------------------------------------------------- connection
@@ -1184,7 +1227,15 @@ export class HistoricoEntreAparelhos {
     this.#ultimoHi = agora
     const inicial = this.#porta.conteudo()?.historico?.inicial !== undefined
     await this.#enviar(
-      { v: 1, k: "hi", s: sessao.s, ap: this.#meuAparelho(), x: toBase64(sessao.par.publica), ...(inicial ? { ini: 1 as const } : {}) },
+      {
+        v: 1,
+        k: "hi",
+        s: sessao.s,
+        ap: this.#meuAparelho(),
+        x: toBase64(sessao.par.publica),
+        ...(inicial ? { ini: 1 as const } : {}),
+        ...(this.#leBlobs() ? { hb: 1 as const } : {}),
+      },
       new Uint8Array(0),
     )
   }
@@ -1198,6 +1249,7 @@ export class HistoricoEntreAparelhos {
       parts already on their way, and spent the tries (21/11/2026, layer C).
     */
     const espera = pedinte.chegada?.janela !== undefined ? Math.max(t.esperaDaRespostaMs, t.esperaEntreJanelasMs) : t.esperaDaRespostaMs
+    if (pedido.aDescarregar) return
     if (agora - Math.max(pedido.enviadoEm, pedido.ultimaParte) < espera) return
     if (pedido.reenviar) {
       // Our connection came back: send again, without spending a try.
@@ -1427,6 +1479,10 @@ export class HistoricoEntreAparelhos {
     // `hr`: a response to the current request.
     const pedido = pedinte.pedido
     if (!pedido || cabecalho.id !== pedido.id || cabecalho.ap !== pedinte.com) return
+    if (typeof cabecalho.b === "string") {
+      await this.#respostaDoBlob(pedinte, pedido, cabecalho.b, cabecalho.z)
+      return
+    }
     if (pedinte.chegada && pedinte.chegada.n < n) pedinte.chegada = undefined
     pedinte.chegada ??= { id: pedido.id, n, partes: new Array<Uint8Array | undefined>(n), recebidas: 0 }
     // Only a part that was missing counts. A late copy of a part already held (a resend
@@ -1455,6 +1511,50 @@ export class HistoricoEntreAparelhos {
       this.#aoResposta(pedido.corpo, resposta)
     } catch (error) {
       // A page this device cannot merge is a failure of that page, not a silent retry forever.
+      if (pedido.corpo.t !== "pagina") throw error
+      this.#falhouOPedido(pedido, "merge-failed")
+    }
+    await this.#proximoPedido(pedinte)
+  }
+
+  /**
+   * A response in the blob store (A-058): download it while the responder uploads,
+   * then open it as if every part had come. A failed download drops the session and
+   * turns the blob store off here for a while: the next session asks for parts.
+   */
+  async #respostaDoBlob(pedinte: SessaoDeQuemPede, pedido: PedidoEmCurso, sha: string, z: number | undefined): Promise<void> {
+    if (pedido.aDescarregar || !this.#blobs || typeof z !== "number") return
+    pedido.aDescarregar = true
+    pedido.ultimaParte = this.#porta.agora()
+    this.#progrediu()
+    const bytes = await this.#blobs.descarregar(sha, z, undefined, {
+      esperarPeloEnvio: true,
+      aoProgresso: () => {
+        pedido.ultimaParte = this.#porta.agora()
+        this.#moved()
+      },
+    })
+    if (this.#pedinte !== pedinte || pedinte.pedido !== pedido) return
+    delete pedido.aDescarregar
+    if (!bytes) {
+      this.#semBlobAte = this.#porta.agora() + TECTOS_DO_FIO_DO_HISTORICO.semBlobAposFalhaMs
+      this.estatisticas.blobsFalhados += 1
+      this.#pedinte = null
+      this.#ultimoHi = 0
+      return
+    }
+    this.estatisticas.blobsRecebidos += 1
+    const resposta = await this.#abrirResposta<unknown>(pedinte, { id: pedido.id, n: 1, partes: [bytes], recebidas: 1 })
+    pedinte.chegada = undefined
+    pedinte.pedido = undefined
+    if (resposta === null) {
+      this.#falhouOPedido(pedido, "unreadable")
+      return
+    }
+    this.estatisticas.respostas += 1
+    try {
+      this.#aoResposta(pedido.corpo, resposta)
+    } catch (error) {
       if (pedido.corpo.t !== "pagina") throw error
       this.#falhouOPedido(pedido, "merge-failed")
     }
@@ -1857,7 +1957,7 @@ export class HistoricoEntreAparelhos {
         : envioAnterior
           ? { ...envioAnterior, mensagens: { ...envioAnterior.mensagens, total: Math.max(total, envioAnterior.mensagens.feitas) } }
           : { mensagens: { feitas: 0, total }, fotografias: null }
-    this.#respostas.set(cabecalho.s, { chave, para: cabecalho.ap, ultimo: agora, ...(envio ? { envio } : {}) })
+    this.#respostas.set(cabecalho.s, { chave, para: cabecalho.ap, ultimo: agora, ...(envio ? { envio } : {}), ...(cabecalho.hb === 1 ? { blob: true as const } : {}) })
     if (envio) this.#dizer([])
     const x = toBase64(par.publica)
     // An inventory too large for the wire goes again without the conversation bitsets (`q`): the count is then not exact, but the history comes.
@@ -2021,7 +2121,27 @@ export class HistoricoEntreAparelhos {
     if (!sessao) return true
     const texto = await comprimir(new TextEncoder().encode(JSON.stringify(resposta)))
     const selado = selarBloco(sessao.chave, s, `r:${id}`, texto)
+    if (k === "hr" && sessao.blob && selado.length > TECTOS_DO_FIO_DO_HISTORICO.blobAPartirDe && this.#porta.blobs?.ligado()) {
+      return this.#responderPorBlob(s, para, id, selado)
+    }
     return this.#mandarPartes(s, k, para, id, selado, x, TECTOS_DO_FIO_DO_HISTORICO.bytesPorParte)
+  }
+
+  /**
+   * A response through the blob store (A-058): the address goes first, in one signal,
+   * and the upload runs while the requester waits for it. The bytes are the sealed
+   * response, the same that would go in parts: the server sees ciphertext under the
+   * session key. A failed upload is silence to the requester, which then asks for
+   * parts in its next session.
+   */
+  async #responderPorBlob(s: string, para: string, id: string, selado: Uint8Array): Promise<boolean> {
+    const blobs = this.#blobs as ClienteDeBlobs
+    const sha = toBase64(sha256(selado))
+    await this.#enviar({ v: 1, k: "hr", s, ap: this.#meuAparelho(), para, id, i: 0, n: 1, b: sha, z: selado.length }, new Uint8Array(0))
+    const enviado = await blobs.enviar(selado)
+    if (enviado) this.estatisticas.blobsEnviados += 1
+    else this.estatisticas.blobsFalhados += 1
+    return true
   }
 
   /**
@@ -2078,7 +2198,7 @@ export class HistoricoEntreAparelhos {
     let maisNova = true
     for (const [chave, guardada] of [...this.#guardadas].reverse()) {
       bytes += guardada.bytes
-      if (agora - guardada.em > TECTOS_DO_FIO_DO_HISTORICO.guardadasMs || (!maisNova && bytes > TECTOS_DO_FIO_DO_HISTORICO.guardadasBytes)) {
+      if (agora - guardada.em > TECTOS_DO_FIO_DO_HISTORICO.guardadasMs || (!maisNova && bytes > tectoDasGuardadas())) {
         this.#guardadas.delete(chave)
       }
       maisNova = false

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { comprimir, descomprimir } from "./historico/historico.js"
+import { comprimir, descomprimir, tectoDasGuardadas } from "./historico/historico.js"
 import { definirPerfilDeMemoria, OrcamentoDeMemoria } from "./orcamentoDeMemoria.js"
-import { MemoriaDeVideos } from "./videos.js"
+import { MemoriaDeVideos, MONTAGENS_BYTES, tectoDasMontagens } from "./videos.js"
 
 /** The subsystems that follow the device's memory budget (A-082), one per test. */
 
@@ -39,6 +39,14 @@ describe("adoption of the memory budget", () => {
     memoria.guardar("b", new Uint8Array(20 * MIB))
     expect(memoria.obter("a")).toBeNull()
     expect(pequeno.uso().total).toBe(20 * MIB)
+  })
+
+  it("video assemblies and kept history responses (1.3.43): today's caps on a computer, smaller on a phone", () => {
+    expect(tectoDasMontagens()).toBe(MONTAGENS_BYTES)
+    expect(tectoDasGuardadas()).toBe(16 * MIB)
+    definirPerfilDeMemoria("telemovel")
+    expect(tectoDasMontagens()).toBe(MONTAGENS_BYTES / 2)
+    expect(tectoDasGuardadas()).toBe(8 * MIB)
   })
 
   it("history inflate: 10 MiB of text opens on a computer and is refused on a phone", async () => {

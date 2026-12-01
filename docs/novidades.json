@@ -1,5 +1,40 @@
 [
   {
+    "versao": "1.3.43",
+    "nome": "Carmelo",
+    "data": "2026-12-01",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "History between your own devices is much faster. Photos and videos now go through the server as encrypted files instead of small pieces. A newly paired device that used to wait minutes for a few photos now gets them in seconds."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "When you ask another member for an image you are missing, it comes to you alone as an encrypted file. It is no longer posted to the whole channel."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "In direct calls between two devices, the connection setup is no longer stored in the channel's history."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The files that hold your channels on this device no longer show which channels they are. Older versions cannot open this device's data after the update."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Desktop app: the account opens without freezing the window, also with a large history."
+      },
+      {
+        "tipo": "fix",
+        "texto": "An account with several devices no longer loses an offline device's invitation to a channel when many invitations arrive for its other devices."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Federation: a person on another server can now be added to a channel. Their invitation never reached their server before."
+      }
+    ]
+  },
+  {
     "versao": "1.3.42",
     "nome": "Carmelo",
     "data": "2026-12-01",

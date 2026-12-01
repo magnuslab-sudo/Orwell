@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { fromBase64, toBase64 } from "@enclave/protocol"
 import { CofreComGrupos } from "../../testes/cofreComGrupos.js"
 import { Vault, versaoLegivel } from "../vault.js"
-import { chaveDoRegisto, FORMA_INTEIRA, temGrupo } from "./armazemDeGrupos.js"
+import { chaveDoRegisto, FORMA_INTEIRA, nomeDoRegisto, temGrupo, type GruposNoArmazem } from "./armazemDeGrupos.js"
 import { migrarGrupos } from "./migracao.js"
 
 /**
@@ -54,15 +54,17 @@ async function gruposLidos(vault: Vault): Promise<Record<string, string>> {
 }
 
 describe("the move of the groups into the store", () => {
-  it("moves every group out of the JSON, byte for byte, and writes the vault as version 4", async () => {
+  it("moves every group out of the JSON, byte for byte, and writes the vault as version 5 (opaque names)", async () => {
     const { backend, inline } = await cofreAntigo(5)
     expect(versaoNoDisco(backend)).toBe(3)
     const vault = await abrir(backend)
     expect(await migrarGrupos(vault)).toEqual({ feito: "movidos", canais: 5 })
     expect(vault.contents.groups).toEqual({})
     expect(vault.contents.migracaoDosGrupos).toBeUndefined()
-    expect(versaoNoDisco(backend)).toBe(4)
+    expect(versaoNoDisco(backend)).toBe(5)
     expect(backend.registos.size).toBe(5)
+    // No record name on disk says which channel it holds.
+    for (const nome of backend.registos.keys()) expect(nome).not.toContain("sala")
 
     // Started again: the groups come from the records, and the vault JSON carries none.
     const reaberto = await abrir(backend.copia())
@@ -93,7 +95,8 @@ describe("the move of the groups into the store", () => {
         expect(depois.contents.groups, `write ${escrita}, cut ${corte}`).toEqual({})
         expect(await gruposLidos(await abrir(disco.copia())), `write ${escrita}, cut ${corte}`).toEqual(inline)
         // Nothing left over: every record on disk is named by the vault.
-        const nomeados = Object.entries(depois.contents.gruposNoArmazem!.canais).map(([canal, g]) => chaveDoRegisto(canal, g))
+        const g = depois.contents.gruposNoArmazem!
+        const nomeados = Object.entries(g.canais).map(([canal, n]) => nomeDoRegisto(g, canal, n))
         await depois.update(() => {})
         expect([...disco.registos.keys()].sort(), `write ${escrita}, cut ${corte}`).toEqual(nomeados.sort())
       }
@@ -107,7 +110,8 @@ describe("the move of the groups into the store", () => {
     // The disk gives back other bytes for one record.
     ;(backend as { grupos: typeof backend.grupos }).grupos.ler = async (chave) => {
       const r = await ler(chave)
-      if (r && chave.endsWith("!sala-1:s")) r[r.length - 1] ^= 1
+      const g = vault.contents.gruposNoArmazem
+      if (r && g && chave === nomeDoRegisto(g, "!sala-1:s", g.canais["!sala-1:s"] ?? -1)) r[r.length - 1] ^= 1
       return r
     }
     const desfecho = await migrarGrupos(vault)
@@ -135,13 +139,15 @@ describe("the move of the groups into the store", () => {
     expect(antigo.contents.gruposNoArmazem).toBeUndefined()
   })
 
-  it("a version 4 vault is refused by a build that reads only 3, with the newer-version message", async () => {
+  it("a version 5 vault is refused by a build that reads only 3 or 4, with the newer-version message", async () => {
     const { backend } = await cofreAntigo(1)
     await migrarGrupos(await abrir(backend))
     const texto = new TextDecoder().decode(backend.bytes!)
-    expect(() => versaoLegivel(JSON.parse(texto.slice(texto.indexOf("{"))) as { version?: number }, 3)).toThrow(
-      "this vault was written by a newer version of the app",
-    )
+    for (const ate of [3, 4]) {
+      expect(() => versaoLegivel(JSON.parse(texto.slice(texto.indexOf("{"))) as { version?: number }, ate)).toThrow(
+        "this vault was written by a newer version of the app",
+      )
+    }
   })
 })
 
@@ -171,7 +177,8 @@ describe("the group store's writes", () => {
     await migrarGrupos(vault)
     const canal = "!sala-0:s"
     for (let i = 0; i < 3; i++) await vault.update((c) => vault.grupos!.guardar(c, canal, fromBase64(grupo(10 + i))))
-    expect([...backend.registos.keys()]).toEqual([chaveDoRegisto(canal, vault.contents.gruposNoArmazem!.canais[canal]!)])
+    const g = vault.contents.gruposNoArmazem!
+    expect([...backend.registos.keys()]).toEqual([nomeDoRegisto(g, canal, g.canais[canal]!)])
     expect(toBase64((await vault.grupos!.ler(vault.contents, canal))!.bytes)).toBe(grupo(12))
   })
 
@@ -192,7 +199,8 @@ describe("the group store's writes", () => {
     const { backend } = await cofreAntigo(2)
     const vault = await abrir(backend)
     await migrarGrupos(vault)
-    const nomes = Object.entries(vault.contents.gruposNoArmazem!.canais).map(([canal, g]) => chaveDoRegisto(canal, g))
+    const grupos = vault.contents.gruposNoArmazem!
+    const nomes = Object.entries(grupos.canais).map(([canal, g]) => nomeDoRegisto(grupos, canal, g))
     backend.registos.set(nomes[0]!, backend.registos.get(nomes[1]!)!)
     const reaberto = await abrir(backend.copia())
     const canal = Object.keys(reaberto.contents.gruposNoArmazem!.canais)[0]!
@@ -226,5 +234,87 @@ describe("the group store's writes", () => {
     await outro.unlock(FRASE)
     expect(outro.contents.groups).toEqual(inline)
     expect(outro.contents.gruposNoArmazem).toBeUndefined()
+  })
+})
+
+/**
+ * Opaque record names (1.3.43: everything on disk is encrypted, names included). A 1.3.41 vault
+ * named its records `<generation>.<channel>`: on the desktop the channel address
+ * was a file name. The move to opaque names runs once, at unlock.
+ */
+describe("opaque record names", () => {
+  /** A vault as 1.3.41 left it: groups in the store under the old names, version 4. */
+  async function cofreDe1341(canais: number): Promise<{ backend: CofreComGrupos; inline: Record<string, string> }> {
+    const { backend, inline } = await cofreAntigo(canais)
+    const vault = await abrir(backend)
+    // The 1.3.41 store: same key and generations, the old names.
+    await vault.update((c) => {
+      const grupos: GruposNoArmazem = { chave: toBase64(crypto.getRandomValues(new Uint8Array(32))), canais: {} }
+      c.gruposNoArmazem = grupos
+      for (const [canal, blob] of Object.entries(inline)) vault.grupos!.guardar(c, canal, fromBase64(blob), FORMA_INTEIRA)
+    })
+    expect([...backend.registos.keys()].every((nome) => nome.includes("!sala-"))).toBe(true)
+    expect(versaoNoDisco(backend)).toBe(4)
+    return { backend, inline }
+  }
+
+  it("a 1.3.41 vault: the records get opaque names, the groups read the same, the old names leave, version 5", async () => {
+    const { backend, inline } = await cofreDe1341(4)
+    const vault = await abrir(backend)
+    expect(await migrarGrupos(vault)).toEqual({ feito: "opacos", canais: 4 })
+    expect(vault.contents.gruposNoArmazem?.opacos).toBe(true)
+    expect(await gruposLidos(vault)).toEqual(inline)
+    await vault.update(() => {})
+    expect(backend.registos.size).toBe(4)
+    for (const nome of backend.registos.keys()) {
+      expect(nome).toMatch(/^[A-Za-z0-9_-]{32}$/)
+      expect(nome).not.toContain("sala")
+    }
+    expect(versaoNoDisco(backend)).toBe(5)
+    const reaberto = await abrir(backend.copia())
+    expect(await migrarGrupos(reaberto)).toEqual({ feito: "nada" })
+    expect(await gruposLidos(reaberto)).toEqual(inline)
+  })
+
+  it("a crash at any point of the rename leaves every group readable, and the next start finishes it", async () => {
+    for (const corte of ["antes", "registos", "cofre"] as const) {
+      const { backend, inline } = await cofreDe1341(3)
+      const vault = await abrir(backend)
+      backend.cortarEm = corte
+      await migrarGrupos(vault).catch(() => {})
+      const disco = backend.copia()
+      const depois = await abrir(disco)
+      expect(await gruposLidos(depois), `cut ${corte}: readable as the dead process left it`).toEqual(inline)
+      await migrarGrupos(depois)
+      expect(depois.contents.gruposNoArmazem?.opacos, `cut ${corte}`).toBe(true)
+      await depois.update(() => {})
+      expect(await gruposLidos(await abrir(disco.copia())), `cut ${corte}`).toEqual(inline)
+      expect([...disco.registos.keys()].some((nome) => nome.includes("sala")), `cut ${corte}`).toBe(false)
+    }
+  })
+
+  it("a new record that does not read back keeps the old names and the old records", async () => {
+    const { backend, inline } = await cofreDe1341(3)
+    const vault = await abrir(backend)
+    const ler = backend.grupos.ler
+    ;(backend as { grupos: typeof backend.grupos }).grupos.ler = async (chave) => {
+      const r = await ler(chave)
+      // Only the opaque copies come back wrong.
+      if (r && !chave.includes("sala")) r[r.length - 1] ^= 1
+      return r
+    }
+    expect((await migrarGrupos(vault)).feito).toBe("desfeita")
+    ;(backend as { grupos: typeof backend.grupos }).grupos.ler = ler
+    expect(vault.contents.gruposNoArmazem?.opacos).toBeUndefined()
+    expect(versaoNoDisco(backend)).toBe(4)
+    expect(await gruposLidos(await abrir(backend.copia()))).toEqual(inline)
+  })
+
+  it("the old name is the one 1.3.41 wrote", () => {
+    expect(chaveDoRegisto("!a:s", 3)).toBe("3.!a:s")
+    const opaco = { chave: toBase64(new Uint8Array(32).fill(7)), opacos: true as const }
+    expect(nomeDoRegisto(opaco, "!a:s", 3)).toBe(nomeDoRegisto(opaco, "!a:s", 3))
+    expect(nomeDoRegisto(opaco, "!a:s", 3)).not.toBe(nomeDoRegisto(opaco, "!a:s", 4))
+    expect(nomeDoRegisto(opaco, "!a:s", 3)).not.toBe(nomeDoRegisto({ ...opaco, chave: toBase64(new Uint8Array(32).fill(8)) }, "!a:s", 3))
   })
 })

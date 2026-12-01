@@ -19,6 +19,7 @@ import { DENUNCIAS_DIAS } from "./denuncia.js"
 import { ORCAMENTO_DE_VIDEO_MBPS, RESERVA_DA_VOZ_MBPS } from "./orcamento-de-saida.js"
 import { ORCAMENTO_DE_VIDEO_REDUZIDO_MBPS, QUOTA_MENSAL_TB } from "./quota-mensal.js"
 import type { TransporteDoPush } from "./push.js"
+import type { TectosDosBlobs } from "./blobs.js"
 
 /** Is this the channel the server announces as common? One question, one place. */
 export function ehSalaComum(config: Pick<ServerConfig, "commonRoom">, channel: string): boolean {
@@ -175,6 +176,14 @@ export interface ServerConfig {
    * See `Store.varrerCofres`.
    */
   cofreGcDias?: number
+  /**
+   * The blob store (1.3.43, A-058). Off only when the operator says
+   * `ENCLAVE_BLOBS=off`; then `hello.ok` does not announce `CAPACIDADE_BLOB` and
+   * clients keep the signal path. Caps: `ENCLAVE_BLOB_QUOTA_MIB` (512 per
+   * account), `ENCLAVE_BLOB_DISCO_GIB` (20 for the server), `ENCLAVE_BLOB_HORAS`
+   * (24). Optional for the same reason as `sinal`: defaults are `TECTOS_DOS_BLOBS`.
+   */
+  blobs?: { ligado: boolean; tectos: Partial<TectosDosBlobs> }
   /**
    * The media engine output budget, summed across all calls, in Mbit/s:
    * `ENCLAVE_ORCAMENTO_VIDEO_MBPS` (300) and `ENCLAVE_RESERVA_VOZ_MBPS` (40).
@@ -585,6 +594,26 @@ const COFRE_GC_DIAS_POR_OMISSAO = 90
  * "0" is off. Garbage or negative is a startup error, from the lesson of
  * `readRetentionDays`: a `0,5` read as NaN would silence the sweep without saying so.
  */
+/** The blob store's switch and caps. Garbage is a startup error, as for every number here. */
+function readBlobs(env: NodeJS.ProcessEnv): { ligado: boolean; tectos: Partial<TectosDosBlobs> } {
+  const ligado = (env.ENCLAVE_BLOBS ?? "on").trim().toLowerCase() !== "off"
+  const tectos: Partial<TectosDosBlobs> = {}
+  const numero = (nome: string, unidade: number): number | undefined => {
+    const bruto = env[nome]?.trim()
+    if (!bruto) return undefined
+    const n = Number(bruto)
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`${nome} must be a positive number, got ${JSON.stringify(env[nome])}`)
+    return Math.floor(n * unidade)
+  }
+  const quota = numero("ENCLAVE_BLOB_QUOTA_MIB", 1024 * 1024)
+  const disco = numero("ENCLAVE_BLOB_DISCO_GIB", 1024 * 1024 * 1024)
+  const horas = numero("ENCLAVE_BLOB_HORAS", 3_600_000)
+  if (quota !== undefined) tectos.quotaPorContaBytes = quota
+  if (disco !== undefined) tectos.discoMaxBytes = disco
+  if (horas !== undefined) tectos.ttlMs = horas
+  return { ligado, tectos }
+}
+
 function readCofreGcDias(raw: string | undefined): number {
   const trimmed = raw?.trim()
   if (!trimmed) return COFRE_GC_DIAS_POR_OMISSAO
@@ -719,6 +748,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     entradasNaSalaComumPorHora: readNumeroDoTravao("ENCLAVE_SALA_COMUM_ENTRADAS_POR_HORA", env.ENCLAVE_SALA_COMUM_ENTRADAS_POR_HORA, 30),
     cofre: readTectosDoCofre(env),
     cofreGcDias: readCofreGcDias(env.ENCLAVE_COFRE_GC_DIAS),
+    blobs: readBlobs(env),
     orcamentoDeSaida: {
       videoMbps: readMbps("ENCLAVE_ORCAMENTO_VIDEO_MBPS", env.ENCLAVE_ORCAMENTO_VIDEO_MBPS, ORCAMENTO_DE_VIDEO_MBPS),
       reservaDaVozMbps: readMbps("ENCLAVE_RESERVA_VOZ_MBPS", env.ENCLAVE_RESERVA_VOZ_MBPS, RESERVA_DA_VOZ_MBPS),

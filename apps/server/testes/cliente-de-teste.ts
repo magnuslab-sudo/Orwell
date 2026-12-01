@@ -28,7 +28,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WebSocket } from "ws"
-import { buildServer, type Enclave } from "../src/app.js"
+import { buildServer, type Enclave, type OpcoesDoServidor } from "../src/app.js"
 import type { ServerConfig } from "../src/config.js"
 
 /**
@@ -226,7 +226,7 @@ export interface ServidorDeTeste {
  * minimum client version, the opaque-address gate). Without it, the server
  * is the same as before, byte for byte.
  */
-export async function levantarServidor(extra: Partial<ServerConfig> = {}): Promise<ServidorDeTeste> {
+export async function levantarServidor(extra: Partial<ServerConfig> = {}, opcoes: OpcoesDoServidor = {}): Promise<ServidorDeTeste> {
   const dir = mkdtempSync(join(tmpdir(), "enclave-rede-"))
   const config: ServerConfig = {
     serverName: parseServerName("localhost"),
@@ -245,7 +245,7 @@ export async function levantarServidor(extra: Partial<ServerConfig> = {}): Promi
     commonRoom: "",
     ...extra,
   }
-  const enclave = await buildServer(config)
+  const enclave = await buildServer(config, opcoes)
   /*
     "localhost", not 127.0.0.1: the sessions dial the server by its name,
     `localhost:<port>`, which resolves to ::1 first on macOS. With only

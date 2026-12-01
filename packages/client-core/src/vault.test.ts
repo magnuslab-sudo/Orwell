@@ -560,8 +560,8 @@ describe("a versão do cofre", () => {
   it("um cofre novo nasce na versão 3, sem nada por migrar", async () => {
     const backend = new BackendComChaveDoSistema()
     await new Vault(backend).create(null)
-    // 4 is the highest this build reads (1.3.41, the group store); a vault without groups in the store is written as 3.
-    expect(VERSAO_DO_COFRE).toBe(4)
+    // 5 is the highest this build reads (1.3.43, opaque group record names); a vault without groups in the store is written as 3.
+    expect(VERSAO_DO_COFRE).toBe(5)
     expect(ficheiroDe(backend).version).toBe(3)
     const vault = new Vault(backend)
     await vault.unlock()

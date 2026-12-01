@@ -2031,6 +2031,13 @@ export const Payload = z.discriminatedUnion("t", [
      */
     musica: z.boolean().optional(),
     /**
+     * This client takes offers, answers and ICE candidates by the ephemeral signal
+     * (1.3.43, P-12): sent to it that way, they never land in the channel's stored
+     * history. Absent means "old client": it gets them stored, as before, since its
+     * live-only path takes `voice.join` beats and nothing else.
+     */
+    sinais: z.boolean().optional(),
+    /**
      * The name of what this person is playing in the call, while playing.
      *
      * It is the "Now playing: ..." signal in the person's card and in the panel.
@@ -2216,9 +2223,13 @@ export const Payload = z.discriminatedUnion("t", [
     musica: z.boolean().optional(),
     /** What the offerer is playing. See `aTocar` in `voice.join`. */
     aTocar: z.string().max(TECTO_DO_NOME_DA_MUSICA).optional(),
+    /** The offerer takes the negotiation by the ephemeral signal. See `sinais` in `voice.join` (P-12). */
+    sinais: z.boolean().optional(),
   }),
   z.object({
     t: z.literal("voice.answer"),
+    /** The answerer takes the negotiation by the ephemeral signal. See `sinais` in `voice.join` (P-12). */
+    sinais: z.boolean().optional(),
     /**
      * The voice room within the channel that this call belongs to.
      *

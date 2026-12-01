@@ -14,7 +14,9 @@ import {
   type ServerName,
   CAPACIDADE_APARELHOS,
   CAPACIDADE_BUNDLE,
+  CAPACIDADE_BLOB,
   CAPACIDADE_COFRE_CIFRADO,
+  type CodigoDeRecusaDoBlob,
   CAPACIDADE_MANIFESTO_AO_VIVO,
   CAPABILITY_CARD_MISSING,
   CAPACIDADE_EMPARELHAMENTO,
@@ -58,6 +60,7 @@ import { currentMinute, type StoredEvent } from "./db.js"
 import { endpointPermitido, type CarteiroDoPush } from "./push.js"
 import { validarP256dh } from "./push-cifra.js"
 import type { Store } from "./store.js"
+import type { ArmazemDeBlobs } from "./blobs.js"
 import type { ServerKeypair } from "./config.js"
 import { ed25519 } from "@noble/curves/ed25519.js"
 import type { Federation } from "./federation.js"
@@ -449,6 +452,12 @@ export class Gateway {
 
   #push: PushDoGateway | undefined
 
+  /** The blob store (A-058). Only while attached does `hello.ok` announce `CAPACIDADE_BLOB`. */
+  #blobs: ArmazemDeBlobs | undefined
+  attachBlobs(blobs: ArmazemDeBlobs): void {
+    this.#blobs = blobs
+  }
+
   /**
    * Attach the push sender. Only then does `hello.ok` announce
    * `CAPACIDADE_WEB_PUSH`: the capability and the sender come from the same
@@ -564,6 +573,9 @@ export class Gateway {
       // attached (`ENCLAVE_PUSH` not `off`). See `CAPACIDADE_WEB_PUSH` and
       // `acordarAparelhos`.
       ...(this.#push ? [CAPACIDADE_WEB_PUSH] : []),
+      // Keeps sealed blobs over HTTP, behind a token from `blob.token` (A-058).
+      // See `CAPACIDADE_BLOB` and `blobs.ts`.
+      ...(this.#blobs ? [CAPACIDADE_BLOB] : []),
       ...(this.config.communityMode ? ["community"] : []),
       // Plus the viewer's keyframe request, only while the SFU is up (Phase M2).
       ...(this.#sfuDePe() ? [CAPACIDADE_SFU, CAPACIDADE_SFU_FOTOGRAMA_CHAVE] : []),
@@ -2329,6 +2341,12 @@ export class Gateway {
           if (connection.fimDoResync) this.#send(connection, { t: "welcome.resync.done", count: 0 })
           return
         }
+        /*
+          Every Welcome of the account, not only this device's (A-104): a Welcome for a
+          sibling that does not open here is how a new device learns which channels its
+          account is in, and asks for its own seat (`session.irmao-desligado-fica`).
+          Filtering by device cut that, and the phone never asked.
+        */
         await this.#enviarWelcomesPendentes(connection, this.store.pendingWelcomeKeys(connection.address as string, 200, frame.skip ?? []))
         return
 
@@ -2411,10 +2429,42 @@ export class Gateway {
         this.#tramaDoPush(connection, frame)
         return
 
+      case "blob.token":
+        this.#tokenDoBlob(connection, frame)
+        return
+
       case "ping":
         this.#send(connection, { t: "pong" })
         return
     }
+  }
+
+  // ---------------------------------------------------------------- blob store
+
+  /**
+   * A token for the blob store (A-058). Only for a device of the account (not
+   * revoked, not in the pairing window), and for a channel only when the account
+   * is seated there now: the check that `#isSeated` makes, with no side effect.
+   * The bucket is charged only when everything passes.
+   */
+  #tokenDoBlob(connection: Connection, frame: Extract<ClientFrame, { t: "blob.token" }>): void {
+    const ref = frame.ref !== undefined ? { ref: frame.ref } : {}
+    const recusar = (code: CodigoDeRecusaDoBlob, message: string, retryAfterMs?: number): void =>
+      this.#send(connection, { t: "blob.rejected", code, message, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}), ...ref })
+    const blobs = this.#blobs
+    if (!blobs) return recusar("blob-off", "this server keeps no blobs")
+    const address = connection.address
+    if (!address || connection.janela !== null) return recusar("blob-sem-lugar", "not a device of the account yet")
+    if (this.#recusarRevogado(connection)) return
+    const canal = frame.canal ?? null
+    if (canal !== null && !this.#isSeated(connection, canal)) return recusar("blob-sem-lugar", "this account has no seat in the channel")
+    const agora = Date.now()
+    const balde = `blob-tokens|${address}`
+    const espera = this.#esperaDoBalde(balde, 1, blobs.tectos.tokensPorMinuto, agora)
+    if (espera > 0) return recusar("blob-ritmo", `more than ${blobs.tectos.tokensPorMinuto} blob tokens per minute`, espera)
+    this.#gastarDoBalde(balde, 1, agora)
+    const { token, expiraEm } = blobs.emitirToken(address, canal)
+    this.#send(connection, { t: "blob.token.ok", token, expiraEm, ...ref })
   }
 
   // ---------------------------------------------------------------- web push
@@ -4443,7 +4493,7 @@ export class Gateway {
 
   async #relay(
     connection: Connection,
-    frame: { channel: string; kind: "application" | "handshake" | "welcome"; ciphertext: string; recipient?: string | undefined; ref?: string | undefined },
+    frame: { channel: string; kind: "application" | "handshake" | "welcome"; ciphertext: string; recipient?: string | undefined; device?: string | undefined; ref?: string | undefined },
   ): Promise<void> {
     // Writing into a channel you were never admitted to is how three frames of
     // rubbish make every member declare it deaf, cascade into reseats, and take
@@ -4488,7 +4538,15 @@ export class Gateway {
     if (frame.kind !== "welcome" && !this.#confiavelParaCommits(connection) && ehCommit(ciphertext)) return
 
     const guardado = this.store.appendEvent(
-      { channel: frame.channel, kind: frame.kind, ciphertext, recipient: frame.recipient },
+      {
+        channel: frame.channel,
+        kind: frame.kind,
+        ciphertext,
+        recipient: frame.recipient,
+        // A-104: kept only when it names a device of that recipient; else the Welcome is untagged (the stopgap rule).
+        device:
+          frame.device !== undefined && frame.recipient !== undefined && this.#aparelhoDaConta(frame.recipient, frame.device) ? frame.device : undefined,
+      },
       /*
         Live, no epoch 0 commit restarts a channel. In 0.9 the name gave that
         right to the owner of `!feed-x` and to both sides of `!dm-a.b`; an
@@ -5366,6 +5424,11 @@ export class Gateway {
    * this is the third door, for a frame that slips in between the two (a
    * connection opened before the revocation, with frames in flight).
    */
+  /** Whether `device` (base64url) is a device of `address` on record (A-104). */
+  #aparelhoDaConta(address: string, device: string): boolean {
+    return this.store.devicesOf(address).some((chave) => toBase64(chave) === device)
+  }
+
   #recusarRevogado(connection: Connection): boolean {
     if (connection.deviceKey === null || connection.address === null) return false
     if (!this.store.isDeviceRevoked(connection.address, connection.deviceKey)) return false

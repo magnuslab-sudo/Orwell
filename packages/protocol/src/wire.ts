@@ -796,6 +796,12 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
     ciphertext: Base64,
     /** Present only for `welcome`: the single member allowed to fetch it. */
     recipient: Address.optional(),
+    /**
+     * Only on a `welcome` (1.3.43, A-104): the device key (base64url) of the one
+     * device this Welcome seats, when it seats exactly one. The server keeps the
+     * newest Welcomes per device by it. A server before 1.3.43 ignores it.
+     */
+    device: Base64.min(43).max(44).optional(),
     /** Client-chosen, so the sender can match its own echo. Never persisted. */
     ref: z.string().max(64).optional(),
   }),
@@ -2598,13 +2604,95 @@ const TramasDoPushDoServidor = [
   z.object({ t: z.literal("push.unsubscribed") }),
 ] as const
 
+
+// ------------------------------------------------- the blob store (1.3.43, A-058)
+//
+// One block, at the end, like the vault's and the push's: the blob frames join
+// the unions below, and nobody else edits these lines.
+
+/**
+ * The capability that says "this server keeps encrypted blobs over HTTP"
+ * (`blob.token`, then `PUT`/`HEAD`/`GET` on `BLOB_PATH/<sha>`).
+ *
+ * Announced by the server in `hello.ok` only. A client sends `blob.token` only
+ * to a server that announced it, so an old server never sees the frame.
+ *
+ * **What the server holds is ciphertext.** A device uploads bytes it already
+ * sealed with a key the server does not have. The address is the SHA-256 of
+ * those sealed bytes, so the server can check the upload and nothing else.
+ */
+export const CAPACIDADE_BLOB = "blob"
+
+/** The HTTP path of the blob store. A blob lives at `${BLOB_PATH}/<sha>`. */
+export const BLOB_PATH = "/_enclave/blob"
+
+/** The address of a blob: SHA-256 of the uploaded bytes, unpadded base64url (43 characters). */
+export const BLOB_SHA_PATTERN = /^[A-Za-z0-9_-]{43}$/
+
+/**
+ * The HTTP headers of the blob store.
+ *
+ * - `BLOB_HEADER_TOTAL`: on `PUT`, the size of the whole blob in bytes. Each
+ *   `PUT` carries one piece; the server keeps the pieces until the total is in.
+ * - `BLOB_HEADER_OFFSET`: in a reply, how many bytes of this upload the server
+ *   holds. A client resumes from there after a cut.
+ * - `BLOB_HEADER_CANAL`: on `PUT`, the channel the blob belongs to, for a blob
+ *   of class "channel". Absent: class "account".
+ */
+export const BLOB_HEADER_TOTAL = "x-blob-total"
+export const BLOB_HEADER_OFFSET = "x-blob-offset"
+export const BLOB_HEADER_CANAL = "x-blob-canal"
+
+/**
+ * The refusal codes of `blob.token` (`blob.rejected`). Keys are stable: a code
+ * never changes meaning and is never reused.
+ *
+ * - `blob-off`: this server keeps no blobs.
+ * - `blob-sem-lugar`: a token for a channel where this account has no seat, or
+ *   from a device that is not (or not yet) a device of the account.
+ * - `blob-ritmo`: too many tokens this minute. `retryAfterMs` says when.
+ */
+export const CODIGOS_DE_RECUSA_DO_BLOB = ["blob-off", "blob-sem-lugar", "blob-ritmo"] as const
+export type CodigoDeRecusaDoBlob = (typeof CODIGOS_DE_RECUSA_DO_BLOB)[number]
+
+const RefDoBlob = z.string().max(64).optional()
+
+const TramasDoBlobDoCliente = [
+  /**
+   * Ask for a short-lived token for the blob store.
+   *
+   * Without `canal`: a token of class "account". It uploads blobs that only the
+   * devices of this account can read, and reads them.
+   * With `canal`: a token of class "channel". It uploads blobs that every seated
+   * member of that channel can read, and reads them. The seat is checked now,
+   * when the token is given.
+   *
+   * Reply: `blob.token.ok`, or `blob.rejected`.
+   */
+  z.object({ t: z.literal("blob.token"), canal: z.string().min(1).max(255).optional(), ref: RefDoBlob }),
+] as const
+
+const TramasDoBlobDoServidor = [
+  /** The token, to send as `Authorization: Bearer <token>`, and when it stops working (epoch ms). */
+  z.object({ t: z.literal("blob.token.ok"), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expiraEm: z.number().int(), ref: RefDoBlob }),
+  z.object({
+    t: z.literal("blob.rejected"),
+    code: z.enum(CODIGOS_DE_RECUSA_DO_BLOB),
+    message: z.string().max(512),
+    retryAfterMs: z.number().int().nonnegative().optional(),
+    ref: RefDoBlob,
+  }),
+] as const
+
 export const ClientFrame = z.discriminatedUnion("t", [
   ...TramasDoClienteSemCofre.options,
   ...TramasDoCofreDoCliente,
   ...TramasDoPushDoCliente,
+  ...TramasDoBlobDoCliente,
 ])
 export const ServerFrame = z.discriminatedUnion("t", [
   ...TramasDoServidorSemCofre.options,
   ...TramasDoCofreDoServidor,
   ...TramasDoPushDoServidor,
+  ...TramasDoBlobDoServidor,
 ])

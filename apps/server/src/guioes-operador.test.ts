@@ -77,7 +77,7 @@ function basePovoada(): void {
   openDatabase(base).close()
   sql(`
     INSERT INTO accounts VALUES ('@a:orwell.pt', x'01', 0);
-    INSERT INTO events VALUES ('${CANAL}', 0, 'handshake', x'01', NULL, 0);
+    INSERT INTO events (channel, seq, kind, ciphertext, recipient, received_minute) VALUES ('${CANAL}', 0, 'handshake', x'01', NULL, 0);
     INSERT INTO subscriptions VALUES ('${CANAL}', '@a:orwell.pt');
     INSERT INTO key_packages (address, package) VALUES ('@a:orwell.pt', x'01');
     INSERT INTO channel_claims (channel, owner, at_second) VALUES ('${CANAL}', '@a:orwell.pt', 0);
@@ -218,7 +218,7 @@ describe.skipIf(!sqlite3Disponivel)("destrancar-canal.mjs", () => {
     openDatabase(base).close()
     const { commits } = await cadeiaDeCommits(CANAL, 3)
     commits.forEach((commit, seq) =>
-      sql(`INSERT INTO events VALUES ('${CANAL}', ${seq}, 'handshake', x'${Buffer.from(commit).toString("hex")}', NULL, 0)`),
+      sql(`INSERT INTO events (channel, seq, kind, ciphertext, recipient, received_minute) VALUES ('${CANAL}', ${seq}, 'handshake', x'${Buffer.from(commit).toString("hex")}', NULL, 0)`),
     )
     sql(`INSERT INTO channel_epochs VALUES ('${CANAL}', 3)`)
 

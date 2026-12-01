@@ -120,7 +120,7 @@ export type Reenviavel = {
   atrasada?: boolean
 } & (
   | { tipo: "payload"; payload: Payload; livro: { resolver: (enviado: Enviado) => void; rejeitar: (erro: Error) => void } | null }
-  | { tipo: "welcome"; welcome: { bytes: Uint8Array; recipient: string } }
+  | { tipo: "welcome"; welcome: { bytes: Uint8Array; recipient: string; device?: string } }
 )
 
 /** The turn of a send in slow mode: what tells it it went out, or that it never made it. */

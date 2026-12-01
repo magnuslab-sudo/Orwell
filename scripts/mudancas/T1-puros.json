@@ -1,0 +1,20 @@
+{
+  "estagio": "1.3.43-T1",
+  "topo": [
+    "folhasPorArvore",
+    "folhasDaArvore",
+    "contasSemPerfil",
+    "perfilPorReenviar",
+    "vezDeResponder",
+    "resumoDoLivro",
+    "PostExtras",
+    "InvitePolicy",
+    "StoredInvite",
+    "guardarListaMostrada"
+  ],
+  "exportar": [],
+  "destino": "packages/client-core/src/sessao/puros.ts",
+  "cabecalho": "import { deviceKeyAtLeaf, memberAddresses, type GroupSession } from \"@enclave/crypto\"\nimport { toBase64, type Attachment, type LinkCard, type Poll } from \"@enclave/protocol\"\nimport { sha256 } from \"@noble/hashes/sha2.js\"\nimport type { Folha } from \"../sincronia/eleicao.js\"\nimport type { VaultContents } from \"../vault.js\"\n\n/*\n  Pure helpers and plain types of the session (1.3.43, room for the transport\n  hooks under the ceiling). Moved from `session.ts` as they were; `session.ts`\n  re-exports every public name, so nothing that imports them changes.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from \"./sessao/puros.js\"\nexport { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from \"./sessao/puros.js\"\n"
+}

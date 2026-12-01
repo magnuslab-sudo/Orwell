@@ -54,7 +54,7 @@ import { constants as fsConstants, readFileSync, rmSync } from "node:fs"
 import { access, readFile, rm, writeFile } from "node:fs/promises"
 import { release } from "node:os"
 import { basename, dirname, join } from "node:path"
-import { decifradorNoWorker, seladorNoWorker } from "@enclave/client-core/selo-worker"
+import { abridorNoWorker, decifradorNoWorker, seladorNoWorker } from "@enclave/client-core/selo-worker"
 import { trabalhadorDoSelo } from "./selador.js"
 import { CANAIS_DE_ACTUALIZACAO, ENDERECO_DAS_DESCARGAS, verificarActualizacao } from "./actualizacao.js"
 import {
@@ -326,6 +326,8 @@ const vault = new Vault(
   undefined,
   seladorNoWorker(() => trabalhadorDoSelo(join(__dirname, "selo.cjs"))),
 )
+// The unlock's decrypt and parse in a worker thread too (A-079): this process, which answers the window, reads only the envelope.
+vault.abridor = abridorNoWorker(() => trabalhadorDoSelo(join(__dirname, "selo.cjs")))
 // The version goes in both `hello` messages, for the 1.0 server to check. See `Session`.
 /*
   The media store (design §4): files in `media/`, in the active account

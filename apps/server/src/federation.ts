@@ -21,6 +21,19 @@ import type { Gateway } from "./gateway.js"
 import type { Store } from "./store.js"
 
 /**
+ * How this server reaches its peers (1.3.43, the test seam of issue #8).
+ *
+ * Production never sets it: `https`, and the platform `fetch`. Only a local
+ * two-server test passes `http` (`scripts/e2e-federacao.mjs`), through
+ * `buildServer`'s options, never through the environment: no operator setting
+ * can make a production server talk to a peer in the clear.
+ */
+export interface LigacaoAosPares {
+  esquema: "https" | "http"
+  buscar: typeof fetch
+}
+
+/**
  * Server-to-server delivery.
  *
  * The only thing crossing this boundary is a channel id, a payload class and a
@@ -57,12 +70,22 @@ export class Federation {
   /** Timestamps per bucket, in memory only, for the last minute only. See `#dentroDoTecto`. */
   readonly #tectos = new Map<string, number[]>()
 
+  readonly #ligacao: LigacaoAosPares
+
   constructor(
     private readonly store: Store,
     private readonly config: ServerConfig,
     private readonly key: ServerKeypair,
     private readonly gateway: Gateway,
-  ) {}
+    ligacao: Partial<LigacaoAosPares> = {},
+  ) {
+    this.#ligacao = { esquema: "https", buscar: (...args) => fetch(...args), ...ligacao }
+  }
+
+  /** The URL of a route on a peer. Always `https` outside the local two-server tests. */
+  #urlDoPar(servidor: string, rota: string): string {
+    return `${this.#ligacao.esquema}://${servidor}${FEDERATION_PATH}${rota}`
+  }
 
   // ------------------------------------------------------------------ outbound
 
@@ -77,6 +100,25 @@ export class Federation {
       if (home !== this.config.serverName) peers.add(home)
     } catch {
       // Locally-scoped channel id with no homeserver. Nothing to federate.
+    }
+
+    /*
+      A Welcome to an account of another server is how that server first carries
+      this channel (1.3.43, found by the two-server test): without it, the peer list
+      only grew from what peers sent, so a member of A was never let into a room
+      on B. The recipient's server becomes a peer of the channel, for this
+      Welcome and for everything after it.
+    */
+    if (body.recipient !== undefined) {
+      try {
+        const servidor = parseAddress(body.recipient).server
+        if (servidor !== this.config.serverName && this.#allowed(servidor)) {
+          peers.add(servidor)
+          this.store.addChannelPeer(channel, servidor)
+        }
+      } catch {
+        // Not an address: nobody to tell.
+      }
     }
 
     for (const peer of peers) {
@@ -106,7 +148,7 @@ export class Federation {
       )
 
       try {
-        const response = await fetch(`https://${item.destination}${FEDERATION_PATH}/send`, {
+        const response = await this.#ligacao.buscar(this.#urlDoPar(item.destination, "/send"), {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(envelope),
@@ -240,7 +282,7 @@ export class Federation {
         // request is byte-for-byte the old one.
         bundle?.bundle ? { bundle: true, ...(bundle.devices ? { devices: bundle.devices } : {}) } : {},
       )
-      const response = await fetch(`https://${home}${FEDERATION_PATH}/keypackage`, {
+      const response = await this.#ligacao.buscar(this.#urlDoPar(home, "/keypackage"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(claim),
@@ -299,7 +341,7 @@ export class Federation {
     if (!this.#dentroDoTecto(`directorias|${origin}`, Federation.DIRECTORIAS_POR_ORIGEM_POR_MINUTO)) return
 
     try {
-      const response = await fetch(`https://${origin}${FEDERATION_PATH}/keys`, {
+      const response = await this.#ligacao.buscar(this.#urlDoPar(origin, "/keys"), {
         signal: AbortSignal.timeout(10_000),
       })
       if (!response.ok) return

@@ -54,6 +54,7 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
     migrarChannelActivity(db)
     migrarChannelClaims(db)
     migrarPushPrivados(db)
+    migrarDispositivoDoWelcome(db)
     criarIndicesParciaisDeEvents(db)
   })
 
@@ -421,6 +422,27 @@ function criarEsquema(db: DatabaseSync): void {
       sem_subscritores_desde INTEGER
     );
 
+    -- The blob store (1.3.43, A-058): one row per uploader, class and blob.
+    -- sha: SHA-256 of the sealed bytes, base64url; the file is <dados>/blobs/<sha>.
+    -- dono: the account that uploaded it (quota, and who may read a class
+    -- "account" blob). canal: '' for class "account", else the channel whose
+    -- seated members may read it. total and recebidos: bytes declared and held
+    -- (equal when complete). expira: epoch ms; the sweep removes the row, and
+    -- the file when no complete row names it. See blobs.ts.
+    CREATE TABLE IF NOT EXISTS blobs (
+      sha       TEXT NOT NULL,
+      dono      TEXT NOT NULL,
+      canal     TEXT NOT NULL DEFAULT '',
+      total     INTEGER NOT NULL,
+      recebidos INTEGER NOT NULL DEFAULT 0,
+      expira    INTEGER NOT NULL,
+      PRIMARY KEY (sha, dono, canal)
+    );
+
+    CREATE INDEX IF NOT EXISTS blobs_por_expira ON blobs (expira);
+    CREATE INDEX IF NOT EXISTS blobs_por_dono ON blobs (dono, expira);
+    CREATE INDEX IF NOT EXISTS blobs_por_canal ON blobs (sha, canal);
+
     CREATE TABLE IF NOT EXISTS federation_nonces (
       origin      TEXT NOT NULL,
       nonce       TEXT NOT NULL,
@@ -540,6 +562,18 @@ function criarEsquema(db: DatabaseSync): void {
  *
  * What these indexes teach the operator: nothing the table did not already say.
  */
+/**
+ * The `events.device` column (1.3.43, A-104): the device a Welcome seats, as the
+ * claimer names it (base64url device key). NULL for every other event, and for a
+ * Welcome from an older claimer. The prune keeps Welcomes per device by it, and a
+ * device's `welcome.resync` reads only its own and the untagged ones. `ADD COLUMN`
+ * with no default touches no row.
+ */
+function migrarDispositivoDoWelcome(db: DatabaseSync): void {
+  const colunas = db.prepare("PRAGMA table_info(events)").all() as { name: string }[]
+  if (!colunas.some((coluna) => coluna.name === "device")) db.exec("ALTER TABLE events ADD COLUMN device TEXT")
+}
+
 function criarIndicesParciaisDeEvents(db: DatabaseSync): void {
   db.exec("CREATE INDEX IF NOT EXISTS events_welcomes ON events (recipient, channel, seq) WHERE kind = 'welcome'")
   db.exec("CREATE INDEX IF NOT EXISTS events_handshakes ON events (channel, seq) WHERE kind = 'handshake'")

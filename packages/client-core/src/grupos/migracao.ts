@@ -1,7 +1,7 @@
 import { estadoInteiro } from "@enclave/crypto"
 import { fromBase64, toBase64 } from "@enclave/protocol"
 import type { Vault } from "../vault.js"
-import { FORMA_COMPACTA, FORMA_INTEIRA } from "./armazemDeGrupos.js"
+import { chaveDoRegisto, FORMA_COMPACTA, FORMA_INTEIRA } from "./armazemDeGrupos.js"
 
 /**
  * The move of a vault's groups into the group store, at unlock, before any
@@ -35,12 +35,88 @@ export type DesfechoDaMigracao =
   | { feito: "movidos"; canais: number }
   | { feito: "desfeita"; motivo: string; canal: string }
   | { feito: "devolvidos"; canais: number }
+  | { feito: "opacos"; canais: number }
 
 export async function migrarGrupos(vault: Vault, noArmazem: boolean = GRUPOS_NO_ARMAZEM): Promise<DesfechoDaMigracao> {
   const armazem = vault.grupos
   if (!armazem || !vault.unlocked) return { feito: "nada" }
   await vault.gruposProntos()
-  return noArmazem ? mover(vault) : devolver(vault)
+  if (!noArmazem) return devolver(vault)
+  const movido = await mover(vault)
+  if (movido.feito === "desfeita") return movido
+  const opacos = await tornarOpacos(vault)
+  return opacos.feito === "nada" ? movido : opacos
+}
+
+/**
+ * The 1.3.41 record names carry the channel address in the clear (on the
+ * desktop, as file names). This gives every record an opaque name (1.3.43,
+ * so the disk no longer lists the channels), once, at unlock, before any group is read:
+ *
+ *   1. READ every record under its old name. One that does not read stops the
+ *      move: the vault stays as it is, and the next unlock tries again.
+ *   2. WRITE, in one vault write: the mark `opacos`, and each group again under
+ *      its opaque name (the next generation). The old records stay on disk
+ *      (`reter`) until the next step.
+ *   3. VERIFY from disk, byte for byte. A difference puts the old names back in
+ *      one write; the old records were never deleted. Otherwise the old records
+ *      go with the next write.
+ *
+ * A crash at any point leaves a vault that names records on disk: before step 2
+ * the old ones, after it the new ones (and the old ones, collected later).
+ */
+async function tornarOpacos(vault: Vault): Promise<DesfechoDaMigracao> {
+  const armazem = vault.grupos!
+  const grupos = vault.contents.gruposNoArmazem
+  if (!grupos || grupos.opacos) return { feito: "nada" }
+  const antes = { ...grupos.canais }
+  const lidos = new Map<string, { forma: number; bytes: Uint8Array }>()
+  for (const canal of Object.keys(antes)) {
+    let lido: { forma: number; bytes: Uint8Array } | null = null
+    try {
+      lido = await armazem.lerDoDisco(vault.contents, canal)
+    } catch {
+      lido = null
+    }
+    if (!lido) return { feito: "desfeita", motivo: "old record does not read", canal }
+    lidos.set(canal, lido)
+  }
+  armazem.reter(Object.entries(antes).map(([canal, g]) => chaveDoRegisto(canal, g)))
+  try {
+    try {
+      await vault.update((contents) => {
+        const g = contents.gruposNoArmazem!
+        g.opacos = true
+        for (const [canal, lido] of lidos) armazem.guardar(contents, canal, lido.bytes, lido.forma)
+      })
+    } catch (erro) {
+      const g = vault.contents.gruposNoArmazem!
+      delete g.opacos
+      g.canais = { ...antes }
+      return { feito: "desfeita", motivo: `opaque names not written: ${(erro as Error)?.message ?? String(erro)}`, canal: Object.keys(antes)[0] ?? "" }
+    }
+    for (const [canal, lido] of lidos) {
+      let motivo: string | null = null
+      try {
+        const deNovo = await armazem.lerDoDisco(vault.contents, canal)
+        if (!deNovo) motivo = "record missing"
+        else if (deNovo.forma !== lido.forma || !iguais(deNovo.bytes, lido.bytes)) motivo = "record differs"
+      } catch {
+        motivo = "record does not open"
+      }
+      if (motivo !== null) {
+        await vault.update((contents) => {
+          const g = contents.gruposNoArmazem!
+          delete g.opacos
+          g.canais = { ...antes }
+        })
+        return { feito: "desfeita", motivo, canal }
+      }
+    }
+  } finally {
+    armazem.soltar()
+  }
+  return { feito: "opacos", canais: lidos.size }
 }
 
 async function mover(vault: Vault): Promise<DesfechoDaMigracao> {

@@ -864,6 +864,8 @@ export class Call extends Emitter<CallEvents> {
    * those here get offered that slot. See `ecraSom` in the protocol.
    */
   #peerEcraSom = new Map<UserAddress, boolean>()
+  /** Who said they take offers, answers and ICE by the ephemeral signal (`sinais` in `voice.join`, P-12). */
+  #peerSinais = new Set<UserAddress>()
   /**
    * Who said they know MUSIC in mesh (`musica` in `voice.join` or offer).
    *
@@ -2377,6 +2379,8 @@ export class Call extends Emitter<CallEvents> {
       ecraSom: true,
       // And music. See `#peerMusica`.
       musica: true,
+      // And offers, answers and ICE by the live-only path, when this host has one (P-12). See `#peerSinais`.
+      ...(this.bridge.sendEphemeralSignal ? { sinais: true } : {}),
       ...this.#oQueDizemosDaMusica(),
     }
     // A beat by the live-only path when the host has one and it went out; otherwise stored, as always.
@@ -4371,6 +4375,8 @@ export class Call extends Emitter<CallEvents> {
         // After `#drop`, like the cipher: written before, cleanup would remove it.
         this.#peerEcraSom.set(from, payload.ecraSom === true)
         this.#peerMusica.set(from, payload.musica === true)
+        if (payload.sinais === true) this.#peerSinais.add(from)
+        else this.#peerSinais.delete(from)
         this.#notarATocar(from, payload.aTocar)
         this.#notarMuted(from, payload.muted)
         // Who they chose to see, so our side can say "N watching".
@@ -4480,6 +4486,7 @@ export class Call extends Emitter<CallEvents> {
         this.#notarEcra(from, payload.screen, payload.screenStream)
         // The offer brings the sound screen's position: whoever brings it knows what it is.
         if (payload.ecraSom === true) this.#peerEcraSom.set(from, true)
+        if (payload.sinais === true) this.#peerSinais.add(from)
         // The offer dictates the layout of THIS connection: with or without music slot.
         this.#peerMusica.set(from, payload.musica === true)
         this.#notarATocar(from, payload.aTocar)
@@ -4496,6 +4503,7 @@ export class Call extends Emitter<CallEvents> {
          * and re-announcement handles that.
          */
         if (payload.to !== this.bridge.selfAddress) return
+        if (payload.sinais === true) this.#peerSinais.add(from)
         // Before the peer guard: what the answer says about their microphone
         // holds even if the connection it belongs to no longer exists. The state
         // is of the PERSON, and it is by address that we store it.
@@ -4745,6 +4753,8 @@ export class Call extends Emitter<CallEvents> {
         // side would answer with the peer from the previous life.
         ...(this.#joinId ? { joinId: this.#joinId } : {}),
         ...(this.#room ? { room: this.#room } : {}),
+        // P-12: the offer is the first thing a peer that never heard us learns, this included.
+        ...(this.bridge.sendEphemeralSignal ? { sinais: true } : {}),
         // Whoever enters mid-sharing never heard any announcement: the offer is
         // the first thing we tell them about the screen.
         ...this.#oQueDizemosDoEcra(),
@@ -4806,6 +4816,7 @@ export class Call extends Emitter<CallEvents> {
       t: "voice.answer",
       to: peerAddress,
       sdp: answer.sdp,
+      ...(this.bridge.sendEphemeralSignal ? { sinais: true } : {}),
       sframe: mediaE2EE,
       // The other side may never have heard our announcement, that is the case
       // of someone already in the call when we entered. The answer is the first
@@ -4949,6 +4960,15 @@ export class Call extends Emitter<CallEvents> {
   async #signal(payload: Payload): Promise<void> {
     if (!this.#channel) return
     try {
+      /*
+        P-12: an offer, answer or ICE candidate for a peer that takes them by the
+        live-only path goes that way, and is never stored. When that path refuses
+        (too large, a backoff, offline) it is stored, as before.
+      */
+      const para = "to" in payload && typeof payload.to === "string" ? (payload.to as UserAddress) : null
+      if (para && this.#peerSinais.has(para) && this.bridge.sendEphemeralSignal) {
+        if (await this.bridge.sendEphemeralSignal(this.#channel, payload).catch(() => false)) return
+      }
       await this.bridge.sendSignal(this.#channel, payload)
     } catch (error) {
       this.emit("error", erroDaChamada(error, "call signalling failed"))
@@ -5592,6 +5612,7 @@ export class Call extends Emitter<CallEvents> {
     this.#peerEcraSom.delete(peerAddress)
     // And about the music, and what was playing: whoever leaves plays nothing.
     this.#peerMusica.delete(peerAddress)
+    this.#peerSinais.delete(peerAddress)
     this.#peerATocar.delete(peerAddress)
     // And takes what they said they were viewing: whoever leaves views nothing.
     this.#peerAVer.delete(peerAddress)

@@ -938,26 +938,31 @@ closed.
 
 Each channel's MLS group state now lives in a record of its own beside the vault
 (`grupos/armazemDeGrupos.ts`): on the web, keys
-`<vault key>#grupo:<generation>.<channel>` in the vault's IndexedDB store; on the
-desktop, files in `<account folder>/grupos/`. Each record is sealed with
+`<vault key>#grupo:<name>` in the vault's IndexedDB store; on the desktop, files
+in `<account folder>/grupos/`. Each record is sealed with
 XChaCha20-Poly1305 under a random key kept only inside the vault, with the
 record's name as additional data, so a record renamed does not open.
 
 | Visible without the vault | What it gives away |
 |---|---|
-| **The record names**: each channel address the device is in, with a generation number | **Which channels this device is a member of**, and roughly how often each changed. The sealed vault already held this; the names are now outside its seal |
-| **Record sizes** | Roughly how many members each channel has |
+| **How many records, and their sizes** | How many channels the device is in, and roughly how many members each has. Not which channels |
+| **When records change** | Roughly how often some channel changed |
+
+**Record names are opaque from 1.3.43.** In 1.3.41 and 1.3.42 the name was
+`<generation>.<channel>`, so the disk listed the device's channels. From 1.3.43
+it is 24 bytes of HMAC-SHA-256 of channel and generation under a key derived
+from the records' key, which lives only in the vault. The first unlock on 1.3.43
+renames every record once (read old, write new in one vault write, read back,
+then drop the old).
 
 - **Integrity.** A record is written in the same backend call as the vault that
   names it (one IndexedDB transaction on the web; on the desktop the records,
   the vault's atomic rename, then the deletions), so the group on disk is never
   behind the anchor on disk.
-- **Versions.** A vault with groups in the store is version 4; builds up to
-  1.3.40 refuse it as newer instead of opening it without its groups. The
-  account file stays version 3, with the groups inline.
-- **What changes.** The server already saw the channel names (it routes by
-  them); someone with the device's disk and without the passphrase now sees them
-  too.
+- **Versions.** A vault with groups in the store is version 4, and version 5
+  once its record names are opaque; older builds refuse it as newer instead of
+  opening it without its groups. The account file stays version 3, with the
+  groups inline.
 
 ## The outbox on the device's disk (from 1.3.42)
 
@@ -1002,6 +1007,35 @@ device keys. The server cannot tell it from a person.
 - **What it logs:** time, method, path, status, duration, connection state;
   never the token, text, channel or password.
 - **The queue is in memory:** posts waiting when it stops are lost.
+
+## The blob store on the server (from 1.3.43)
+
+Large ciphertext between devices goes over HTTP (`/_enclave/blob/<sha>`) instead
+of the signal relay: history between one account's devices, and an attachment
+one member asked another for. The bytes are sealed before upload with a key that
+goes end to end; the address is the SHA-256 of the sealed bytes.
+
+- **Access** by a short-lived token from the authenticated gateway
+  (`blob.token`), never a cookie. Class "account" reads only its own account's
+  uploads; class "channel" is given only to an account seated in the channel and
+  reads only that channel's blobs. Anything else gets 404, as for a missing blob.
+- **Limits:** quota per account (512 MiB), ceilings per blob, per piece and for
+  the disk, uploads in progress per account, and a 24 h life.
+- **What the server keeps:** the sealed bytes in `<data>/blobs/` and one row per
+  upload (address, account, channel for class "channel", size), both for 24 h;
+  tokens in memory for 15 min. That an account moved so many bytes between its
+  devices, or in a channel, at a given time: the signal relay showed the same.
+- A member removed from a channel keeps a token it already had for up to
+  15 minutes, only for blobs it could read before.
+
+## Welcomes per device (from 1.3.43)
+
+When a Welcome seats exactly one device, the sender names that device in
+`channel.send` (`device`), and the server keeps the newest two Welcomes per
+device of the recipient (only for a device on record). `welcome.resync` still
+gives every Welcome of the account. **What it gives away:** which device a
+Welcome is for; the server already knew which device's key package was claimed,
+in the same second.
 
 ## Other known limits
 

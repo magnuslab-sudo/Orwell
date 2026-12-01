@@ -30,7 +30,13 @@ let servidor: ServidorDeTeste
 const abertas: ContaDeTeste[] = []
 
 beforeAll(async () => {
-  servidor = await levantarServidor()
+  /*
+    The blob store off (1.3.43): these cases measure the stored relay, and the swap
+    in transit below happens on that path. With the store on, a requested
+    attachment goes by blob (P-13) and is checked by the same `#aoAnexo`; see
+    `packages/client-core/src/session.anexo-blob.rede.test.ts`.
+  */
+  servidor = await levantarServidor({ blobs: { ligado: false, tectos: {} } })
 }, 30_000)
 
 afterEach(() => {

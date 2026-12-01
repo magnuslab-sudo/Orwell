@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { buildSync } from "esbuild"
 import { Vault, type VaultBackend } from "@enclave/client-core"
-import { seladorNoWorker } from "@enclave/client-core/selo-worker"
+import { abridorNoWorker, seladorNoWorker } from "@enclave/client-core/selo-worker"
 import { trabalhadorDoSelo } from "./selador.js"
 
 /**
@@ -52,6 +52,42 @@ describe("o selo do cofre numa thread do processo principal", () => {
       const outra = new Vault(disco)
       await outra.unlock("frase-passe")
       expect(outra.contents.deadWelcomes).toEqual(["um", "dois ✓"])
+    } finally {
+      rmSync(pasta, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  /*
+    A-079 on the desktop (1.3.43): the unlock decrypts and parses in the same thread,
+    so this process, which answers the window, reads only the envelope. A wrong
+    passphrase is the same refusal; a thread that cannot start opens it here.
+  */
+  it("o desbloqueio decifra e lê o cofre na thread, com a mesma recusa para a frase errada", async () => {
+    const pasta = mkdtempSync(join(tmpdir(), "orwell-abrir-"))
+    try {
+      const saida = join(pasta, "selo.cjs")
+      buildSync({ entryPoints: [resolve(__dirname, "selo-worker.ts")], bundle: true, platform: "node", format: "cjs", outfile: saida, logLevel: "silent" })
+      const disco = new Disco()
+      const escrito = new Vault(disco)
+      await escrito.create("frase-passe")
+      await escrito.update((c) => {
+        c.deadWelcomes = ["três"]
+      })
+      let threads = 0
+      const vault = new Vault(disco)
+      vault.abridor = abridorNoWorker(() => (threads++, trabalhadorDoSelo(saida)))
+      await vault.unlock("frase-passe")
+      expect(threads).toBe(1)
+      expect(vault.contents.deadWelcomes).toEqual(["três"])
+
+      const errada = new Vault(disco)
+      errada.abridor = abridorNoWorker(() => trabalhadorDoSelo(saida))
+      await expect(errada.unlock("outra")).rejects.toThrow("wrong passphrase, or the vault is damaged")
+
+      const semThread = new Vault(disco)
+      semThread.abridor = abridorNoWorker(() => trabalhadorDoSelo(join(pasta, "nao-existe.cjs")))
+      await semThread.unlock("frase-passe")
+      expect(semThread.contents.deadWelcomes).toEqual(["três"])
     } finally {
       rmSync(pasta, { recursive: true, force: true })
     }

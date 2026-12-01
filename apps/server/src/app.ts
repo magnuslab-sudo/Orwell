@@ -6,7 +6,8 @@ import { CACHE_DO_JSON_S, VigiaDaCampanha } from "./apoio.js"
 import { medir, type RelogioDoArranque } from "./arranque.js"
 import { currentSecond, openDatabase } from "./db.js"
 import { ehSalaComum, loadOrCreatePushKey, loadOrCreateServerKey, type ServerConfig } from "./config.js"
-import { Federation } from "./federation.js"
+import { ArmazemDeBlobs, registarBlobs, VARRER_BLOBS_MS } from "./blobs.js"
+import { Federation, type LigacaoAosPares } from "./federation.js"
 import { Gateway, MAX_FRAME_BYTES, type PushDoGateway } from "./gateway.js"
 import { CarteiroDoPush } from "./push.js"
 import { MotorDeMedia } from "./media.js"
@@ -29,6 +30,8 @@ export interface Enclave {
   media: MotorDeMedia | undefined
   /** Web Push, when the operator turned it on (`ENCLAVE_PUSH=on`). */
   push: PushDoGateway | undefined
+  /** The blob store, unless the operator turned it off (`ENCLAVE_BLOBS=off`). */
+  blobs: ArmazemDeBlobs | undefined
   /** Nonces of the signed report requests (tests read the size). */
   nonces: NoncesVistos
   close: () => Promise<void>
@@ -49,6 +52,8 @@ export const PROXIES_DE_CONFIANCA = "loopback, linklocal, uniquelocal"
 export interface OpcoesDoServidor {
   /** Writes one timing line per startup phase (1.3.26). `main.ts` passes one; tests do not. */
   relogio?: RelogioDoArranque
+  /** How federation reaches peers. Only the local two-server tests pass it. See `LigacaoAosPares`. */
+  federacao?: Partial<LigacaoAosPares>
 }
 
 export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor = {}): Promise<Enclave> {
@@ -66,7 +71,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
 
   const gateway = new Gateway(store, config)
   gateway.attachChaveDoServidor(key)
-  const federation = new Federation(store, config, key, gateway)
+  const federation = new Federation(store, config, key, gateway, opcoes.federacao)
   gateway.attachFederation(federation)
 
   /*
@@ -270,6 +275,19 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     return resposta.header("cache-control", `public, max-age=${CACHE_DO_JSON_S}`).send(apoio)
   })
 
+  /*
+    The blob store (A-058): sealed bytes over HTTP, outside the SQLite file.
+    On by default; `ENCLAVE_BLOBS=off` keeps the capability out of `hello.ok`,
+    and clients keep the signal path. See `blobs.ts`.
+  */
+  const blobs = (config.blobs?.ligado ?? true) ? new ArmazemDeBlobs(db, join(config.dataDir, "blobs"), config.blobs?.tectos) : undefined
+  if (blobs) {
+    gateway.attachBlobs(blobs)
+    await registarBlobs(app, blobs)
+  }
+  const blobSweep = blobs ? setInterval(() => blobs.varrer(), VARRER_BLOBS_MS) : undefined
+  blobSweep?.unref()
+
   // One nonce store for the signed requests covers every signed route.
   const nonces = new NoncesVistos()
 
@@ -347,8 +365,10 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     federation,
     media,
     push,
+    blobs,
     nonces,
     close: async () => {
+      if (blobSweep) clearInterval(blobSweep)
       push?.carteiro.parar()
       clearInterval(outboxTimer)
       clearInterval(suspensasTimer)

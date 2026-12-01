@@ -2929,11 +2929,16 @@ export interface VaultFile {
  * So: backward it opens (that is what `#adopt` does, and that is the migration
  * that exists); forward it refuses, with a message that says what to do.
  */
-export const VERSAO_DO_COFRE = 4
+export const VERSAO_DO_COFRE = 5
 
-/** The version a vault is written with: 4 once its groups are in the store, 3 otherwise (what 1.3.40 and earlier open). */
+/**
+ * The version a vault is written with: 5 once its group records have opaque names
+ * (1.3.43; a 1.3.41 or 1.3.42 build would look for the old names and find no groups,
+ * so it must refuse), 4 with the store and the old names, 3 otherwise (what 1.3.40
+ * and earlier open).
+ */
 export function versaoAEscrever(contents: Pick<VaultContents, "gruposNoArmazem">): number {
-  return contents.gruposNoArmazem ? 4 : 3
+  return contents.gruposNoArmazem?.opacos ? 5 : contents.gruposNoArmazem ? 4 : 3
 }
 
 /** With the groups put back inline, the store's fields do not travel. */

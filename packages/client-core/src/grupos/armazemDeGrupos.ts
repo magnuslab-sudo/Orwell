@@ -1,4 +1,6 @@
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js"
+import { hmac } from "@noble/hashes/hmac.js"
+import { sha256 } from "@noble/hashes/sha2.js"
 import { fromBase64, toBase64 } from "@enclave/protocol"
 import type { VaultContents } from "../vault.js"
 
@@ -59,14 +61,43 @@ export interface GruposNoArmazem {
   chave: string
   /** Channel to its current generation. */
   canais: Record<string, number>
+  /**
+   * The record names on disk are opaque (1.3.43): an HMAC of channel and
+   * generation under a key derived from `chave`, so the disk shows no channel
+   * address. Absent: the 1.3.41 names, `<generation>.<channel>`, which
+   * `tornarOpacos` (migracao.ts) moves once. A vault with opaque names is written
+   * as version 5: an older build refuses it instead of finding no groups.
+   */
+  opacos?: true
 }
 
 export const FORMA_INTEIRA = 0
 export const FORMA_COMPACTA = 1
 const VERSAO_DO_REGISTO = 1
 
+/** The 1.3.41 record name, with the channel in the clear. Read only to move it (`tornarOpacos`). */
 export function chaveDoRegisto(canal: string, geracao: number): string {
   return `${geracao}.${canal}`
+}
+
+/** The last name key derived, so a write naming a hundred records derives it once. */
+let chaveDosNomes: { de: string; k: Uint8Array } | null = null
+
+/**
+ * The name of this channel's record at this generation, as it is on disk: opaque
+ * when the vault says so (`opacos`), the 1.3.41 form otherwise. Opaque: 32
+ * characters of base64url (24 bytes of HMAC-SHA-256 under a key derived from the
+ * records' key, which lives only inside the vault). Same channel and generation,
+ * same name; no channel can be read back from it.
+ */
+export function nomeDoRegisto(grupos: Pick<GruposNoArmazem, "chave" | "opacos">, canal: string, geracao: number): string {
+  if (!grupos.opacos) return chaveDoRegisto(canal, geracao)
+  if (chaveDosNomes?.de !== grupos.chave) {
+    const chave = fromBase64(grupos.chave)
+    chaveDosNomes = { de: grupos.chave, k: hmac(sha256, chave, codificador.encode("orwell-group-record-name-v1")) }
+    chave.fill(0)
+  }
+  return toBase64(hmac(sha256, chaveDosNomes.k, codificador.encode(`${geracao}\0${canal}`)).subarray(0, 24))
 }
 
 export function lerChaveDoRegisto(chave: string): { canal: string; geracao: number } | null {
@@ -130,6 +161,8 @@ export class ArmazemDeGrupos {
   readonly #porGravar = new Map<string, Uint8Array>()
   /** Record keys known to be on disk: listed on open, then kept by every confirmed write. */
   #noDisco = new Set<string>()
+  /** Records the writes must not collect yet: the old names while `tornarOpacos` verifies the new ones. */
+  readonly #retidos = new Set<string>()
   #aberto = false
 
   constructor(backend: RegistosDeGrupos) {
@@ -153,13 +186,13 @@ export class ArmazemDeGrupos {
    */
   /** This vault keeps its groups in the store from now on, with a key of their own. Idempotent. */
   iniciar(contents: VaultContents): GruposNoArmazem {
-    return (contents.gruposNoArmazem ??= { chave: toBase64(crypto.getRandomValues(new Uint8Array(32))), canais: {} })
+    return (contents.gruposNoArmazem ??= { chave: toBase64(crypto.getRandomValues(new Uint8Array(32))), canais: {}, opacos: true })
   }
 
   guardar(contents: VaultContents, canal: string, bytes: Uint8Array, forma: number = FORMA_COMPACTA): void {
     const grupos = this.iniciar(contents)
     const geracao = (grupos.canais[canal] ?? -1) + 1
-    const nome = chaveDoRegisto(canal, geracao)
+    const nome = nomeDoRegisto(grupos, canal, geracao)
     const chave = fromBase64(grupos.chave)
     this.#porGravar.set(nome, selarRegisto(chave, nome, forma, bytes))
     chave.fill(0)
@@ -180,7 +213,10 @@ export class ArmazemDeGrupos {
    * names.
    */
   lote(contents: VaultContents): LoteDeGrupos {
-    const actuais = new Set(Object.entries(contents.gruposNoArmazem?.canais ?? {}).map(([canal, g]) => chaveDoRegisto(canal, g)))
+    const grupos = contents.gruposNoArmazem
+    const actuais = new Set(grupos ? Object.entries(grupos.canais).map(([canal, g]) => nomeDoRegisto(grupos, canal, g)) : [])
+    // Records a migration still needs on disk (`reter`) count as named until it lets them go.
+    for (const nome of this.#retidos) actuais.add(nome)
     const gravar: [string, Uint8Array][] = []
     for (const [nome, registo] of this.#porGravar) if (actuais.has(nome)) gravar.push([nome, registo])
     // A record only this memory held, already superseded by a newer one, never needs to reach the disk.
@@ -206,7 +242,7 @@ export class ArmazemDeGrupos {
     const grupos = contents.gruposNoArmazem
     const geracao = grupos?.canais[canal]
     if (!grupos || geracao === undefined) return null
-    const nome = chaveDoRegisto(canal, geracao)
+    const nome = nomeDoRegisto(grupos, canal, geracao)
     const registo = this.#porGravar.get(nome) ?? (await this.#backend.ler(nome))
     if (!registo) return null
     const chave = fromBase64(grupos.chave)
@@ -222,7 +258,7 @@ export class ArmazemDeGrupos {
     const grupos = contents.gruposNoArmazem
     const geracao = grupos?.canais[canal]
     if (!grupos || geracao === undefined) return null
-    const nome = chaveDoRegisto(canal, geracao)
+    const nome = nomeDoRegisto(grupos, canal, geracao)
     const registo = await this.#backend.ler(nome)
     if (!registo) return null
     const chave = fromBase64(grupos.chave)
@@ -231,6 +267,15 @@ export class ArmazemDeGrupos {
     } finally {
       chave.fill(0)
     }
+  }
+
+  /** Keep these records on disk through the next writes, named or not, until `soltar`. */
+  reter(nomes: Iterable<string>): void {
+    for (const nome of nomes) this.#retidos.add(nome)
+  }
+
+  soltar(): void {
+    this.#retidos.clear()
   }
 
   /** How many sealed bytes wait for a write. For the memory budget and the diagnostics. */

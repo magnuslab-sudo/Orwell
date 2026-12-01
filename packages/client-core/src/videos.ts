@@ -277,6 +277,11 @@ export interface PortaDosVideos {
  *
  * One send at a time, because there is only one thread and the user sees progress.
  */
+/** The cap of all video assemblies together, on this device (A-082). */
+export function tectoDasMontagens(): number {
+  return Math.min(MONTAGENS_BYTES, orcamentoDeMemoria().tecto("montagens"))
+}
+
 export class VideosDaSessao {
   readonly #porta: PortaDosVideos
   readonly #memoria: MemoriaDeVideos
@@ -495,12 +500,16 @@ export class VideosDaSessao {
     return feitas
   }
 
-  /** Assemblies over the cap (all together) are evicted, oldest first. Never the one just touched. */
+  /**
+   * Assemblies over the cap (all together) are evicted, oldest first. Never the one just touched.
+   * The cap is the device's (A-082): today's two videos on a computer, one on a phone.
+   */
   #apararMontagens(atual: string): void {
+    const tecto = tectoDasMontagens()
     let total = 0
     for (const montagem of this.#montagens.values()) total += montagem.bytes
     for (const [chave, montagem] of this.#montagens) {
-      if (total <= MONTAGENS_BYTES) break
+      if (total <= tecto) break
       if (chave === atual) continue
       this.#montagens.delete(chave)
       total -= montagem.bytes

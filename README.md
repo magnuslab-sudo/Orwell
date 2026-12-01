@@ -297,8 +297,9 @@ The release notes are in [`docs/novidades.json`](docs/novidades.json).
 
 Known limits:
 
-- **Federation is built and unit-tested, but has never run between two live
-  servers.** It is off by default.
+- **Federation is built and tested between two servers on one machine, but has
+  never run between two live servers.** It is off by default. To run a test
+  peer, see [`docs/FEDERATION.md`](docs/FEDERATION.md).
 - **Installers are not signed by Apple or Microsoft**, and macOS has no
   automatic update yet.
 - **No reproducible builds yet**, so you cannot check that an installer matches

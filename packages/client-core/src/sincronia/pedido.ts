@@ -1,4 +1,6 @@
 import { abrirSinal, epocaDoSinal, selarSinal, type ChaveDoSinal } from "@enclave/crypto"
+import { abrirAnexoDoBlob, selarAnexoParaBlob } from "./anexoPorBlob.js"
+import { ClienteDeBlobs, type PortaDosBlobs } from "../transporte/blobs.js"
 import {
   assinarAutoria,
   canonicoTolerante,
@@ -154,6 +156,8 @@ export interface PortaDaAntiEntropia {
   /** Throws if it does not exit (no connection). */
   enviarSinal(canal: string, sinal: string, ref: string): void
   enviarRelatos(canal: string, relatos: RelatosNoFio): Promise<void>
+  /** The server's blob store (P-13): a requested attachment goes there, and only its address by signal. Absent: stored relays, as before. */
+  blobs?: PortaDosBlobs
   /** Store a reported item already verified, as if it had arrived from the server. */
   gravarRelatado(canal: string, seq: number, autor: string, payload: Payload): void
   /** Drain what was stored to the vault (the folds read from there). */
@@ -230,7 +234,7 @@ export interface PortaDaAntiEntropia {
   /** Someone is typing in this channel (`ty`), with the room and the deadline they sent. */
   aoEscrever?(canal: string, de: string, sala: string, ate: number): void
   /** A voice presence beat (`vz`): the `voice.join`, from an account the device signature proved. */
-  aoVoz?(canal: string, de: string, payload: Extract<Payload, { t: "voice.join" }>): void
+  aoVoz?(canal: string, de: string, payload: Extract<Payload, { t: "voice.join" | "voice.offer" | "voice.answer" | "voice.ice" }>): void
   /** An admin device claims the join cascade of this channel (`ar`): account and device, the device signature proved. */
   aoArrumacao?(canal: string, de: string, aparelho: string): void
   /**
@@ -356,6 +360,23 @@ interface PA {
    * someone who cannot verify them would waste up to 33 MB of bandwidth for nothing.
    */
   v?: string
+  /** P-13 (1.3.43): the requester reads the blob store. The responder may then answer with `rb`. An older responder ignores it. */
+  b?: 1
+}
+/**
+ * P-13 (1.3.43): the answer to a `pa` with `b`, in place of a stored relay to the
+ * whole channel. The relay the responder would have stored, sealed with a fresh
+ * key, is in the blob store (class "channel") at `s`, `z` bytes; `x` and `n` open
+ * it. The signal is ephemeral: nothing about it stays on the server but the
+ * ciphertext, for 24 h.
+ */
+interface RB {
+  k: "rb"
+  id: string
+  s: string
+  z: number
+  x: string
+  n: string
 }
 /**
  * The request for profiles to third parties (3/11/2026, only in the common room): the accounts that
@@ -401,8 +422,12 @@ interface TY {
  */
 interface VZ {
   k: "vz"
-  p: Extract<Payload, { t: "voice.join" }>
+  /** A presence beat, or (P-12, 1.3.43) an offer, answer or ICE candidate for one peer that said `sinais`. */
+  p: Extract<Payload, { t: "voice.join" | "voice.offer" | "voice.answer" | "voice.ice" }>
 }
+
+/** The voice payloads the live-only path carries. An older client takes only `voice.join` from it. */
+export const VOZ_POR_SINAL: ReadonlySet<string> = new Set(["voice.join", "voice.offer", "voice.answer", "voice.ice"])
 /**
  * "I am saying the join cascade now" (one cascade, 25/11/2026). Sent by the
  * admin device whose turn came in `#arrumarParaQuemEntrou`, before the cascade,
@@ -413,7 +438,7 @@ interface VZ {
 interface AR {
   k: "ar"
 }
-type Corpo = R0 | P1 | N1 | P2 | N2 | PI | RI | PT | PA | PP | TY | VZ | AR
+type Corpo = R0 | P1 | N1 | P2 | N2 | PI | RI | PT | PA | PP | TY | VZ | AR | RB
 
 /** The prefix of the `q` of a report of requested profiles (`PP`). */
 const Q_DOS_PERFIS = "pf."
@@ -511,11 +536,13 @@ function lerCorpo(bruto: unknown): Corpo | null {
       return inteiro(c["u"]) && (c["r"] === undefined || textoCurto(c["r"], 128)) ? (c as unknown as TY) : null
     case "ar":
       return c as unknown as AR
+    case "rb":
+      return textoCurto(id) && textoCurto(c["s"], 43) && inteiro(c["z"]) && textoCurto(c["x"], 43) && textoCurto(c["n"], 32) ? (c as unknown as RB) : null
     case "vz": {
       // The same schema the stored path decodes with: what does not parse there does not pass here.
       // The raw body is kept: the device signature covers it as it came, not as parsed.
       const lido = Payload.safeParse(c["p"])
-      return lido.success && lido.data.t === "voice.join" ? (c as unknown as VZ) : null
+      return lido.success && VOZ_POR_SINAL.has(lido.data.t) ? (c as unknown as VZ) : null
     }
     case "pp":
       return textoCurto(id) &&
@@ -650,6 +677,8 @@ export interface EstatisticasDaSincronia {
   /** S5: snapshots requested, attachments sent, received and rejected. */
   instantaneosPedidos: number
   anexosEnviados: number
+  /** P-13: requested attachments that came through the blob store. */
+  anexosPorBlob: number
   bytesDeAnexos: number
   anexosRecebidos: number
   anexosRecusados: number
@@ -765,6 +794,7 @@ export class AntiEntropia {
     recusasDoServidor: 0,
     instantaneosPedidos: 0,
     anexosEnviados: 0,
+    anexosPorBlob: 0,
     bytesDeAnexos: 0,
     anexosRecebidos: 0,
     anexosRecusados: 0,
@@ -830,6 +860,28 @@ export class AntiEntropia {
 
   constructor(porta: PortaDaAntiEntropia) {
     this.#porta = porta
+    this.#blobs = porta.blobs ? new ClienteDeBlobs(porta.blobs) : null
+  }
+
+  /** The blob store client (P-13), or `null` without a port. */
+  readonly #blobs: ClienteDeBlobs | null
+
+  /**
+   * P-13: the attachment we asked for is in the blob store. Download it, open it,
+   * and take it as the relay it would have been: the same checks (`#aoAnexo`) decide.
+   * A failed download is the leaf not answering: the request moves to the next one.
+   */
+  async #anexoDoBlob(canal: string, corpo: RB, de: Folha): Promise<void> {
+    const pedido = this.#anexoEmCurso
+    if (!pedido || !this.#blobs || de.aparelho !== pedido.responde.aparelho) return
+    const selado = await this.#blobs.descarregar(corpo.s, corpo.z, canal)
+    const relatos = selado ? abrirAnexoDoBlob(selado, canal, corpo) : null
+    if (!relatos) {
+      if (this.#anexoEmCurso === pedido) this.#anexoSemResposta(pedido, de)
+      return
+    }
+    this.estatisticas.anexosPorBlob += 1
+    await this.#aoAnexo(canal, relatos, de.aparelho)
   }
 
   get #meuAparelho(): string {
@@ -1481,7 +1533,7 @@ export class AntiEntropia {
    * budget and backoff (`vz|<canal>`), like typing, so it never spends what the
    * sync needs. Says whether it went out; `false` and the call stores the beat.
    */
-  async voz(canal: string, payload: Extract<Payload, { t: "voice.join" }>): Promise<boolean> {
+  async voz(canal: string, payload: VZ["p"]): Promise<boolean> {
     if (!this.#porta.podeSinalizar()) return false
     const agora = this.#porta.agora()
     if (this.#recuo.bloqueado(`vz|${canal}`, agora)) return false
@@ -1657,6 +1709,9 @@ export class AntiEntropia {
       case "pa":
         if (corpo.para === this.#meuAparelho) await this.#responderAnexo(canal, corpo, folha)
         return
+      case "rb":
+        if (this.#anexoEmCurso?.id === corpo.id && this.#anexoEmCurso.canal === canal) void this.#anexoDoBlob(canal, corpo, folha)
+        return
       case "pp":
         return this.#aoPedidoDePerfis(canal, folha, corpo)
       case "ty":
@@ -1665,7 +1720,7 @@ export class AntiEntropia {
         return
       case "vz": {
         const lido = Payload.safeParse(corpo.p)
-        if (lido.success && lido.data.t === "voice.join") this.#porta.aoVoz?.(canal, frame.from, lido.data)
+        if (lido.success && VOZ_POR_SINAL.has(lido.data.t)) this.#porta.aoVoz?.(canal, frame.from, lido.data as VZ["p"])
         return
       }
       case "ar":
@@ -2746,6 +2801,7 @@ export class AntiEntropia {
       i: pedido.i,
       m: pedido.m,
       ...(pedido.video ? { v: pedido.video.sha } : {}),
+      ...(this.#porta.blobs?.ligado() ? { b: 1 as const } : {}),
     })
     if (!saiu) this.#fecharAnexo(pedido, { ok: false, motivo: "sem-ligacao" })
   }
@@ -3148,6 +3204,13 @@ export class AntiEntropia {
     this.#tectoDosAnexos.gastar("anexos", bytes, TECTOS_DOS_ANEXOS.bytesPorMinuto, agora)
     this.#aEnviarAnexo = true
     try {
+      // P-13: to a requester that reads the blob store, the address by signal and the bytes over HTTP.
+      if (pedido.b === 1 && (await this.#anexoParaOBlob(canal, pedido.id, trama))) {
+        this.#notarAnexoEnviado(chave, agora)
+        this.estatisticas.anexosEnviados += 1
+        this.estatisticas.bytesDeAnexos += bytes
+        return
+      }
       await this.#porta.enviarRelatos(canal, trama)
       this.#notarAnexoEnviado(chave, agora)
       this.estatisticas.anexosEnviados += 1
@@ -3217,6 +3280,15 @@ export class AntiEntropia {
       this.#aEnviarAnexo = false
       if (this.#videoServido === servido) this.#videoServido = null
     }
+  }
+
+  /** P-13: the relay, sealed, into the blob store (class "channel"), and its address to the requester. `false`: use the stored relay. */
+  async #anexoParaOBlob(canal: string, id: string, trama: RelatosNoFio): Promise<boolean> {
+    if (!this.#blobs || !this.#porta.blobs?.ligado()) return false
+    const { selado, x, n } = selarAnexoParaBlob(trama, canal, id)
+    const s = await this.#blobs.enviar(selado, canal)
+    if (!s) return false
+    return this.#enviar(canal, { k: "rb", id, s, z: selado.length, x, n })
   }
 
   #notarAnexoEnviado(chave: string, agora: number): void {
