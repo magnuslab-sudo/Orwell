@@ -1,0 +1,16 @@
+{
+  "estagio": "E1g (1.3.42, room for the gap healing, P-06)",
+  "topo": [
+    "MembrosVistos",
+    "estaRemovido",
+    "chegouAlguemNovo",
+    "anteriorAoNossoLugar",
+    "sobreposicoesDe",
+    "fixadasDe"
+  ],
+  "exportar": [],
+  "destino": "packages/client-core/src/sessao/grupoEFixadas.ts",
+  "cabecalho": "import { epochOf, type GroupSession } from \"@enclave/crypto\"\nimport { MAX_PINNED, PinnedMessage, Sobreposicao } from \"@enclave/protocol\"\n\n/*\n  Pure helpers on a channel's group, its members and its pins (D9 split, an E1\n  leftover moved in 1.3.42): moved from `session.ts` as they were, re-exported by it.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from \"./sessao/grupoEFixadas.js\"\nexport { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from \"./sessao/grupoEFixadas.js\"\n"
+}

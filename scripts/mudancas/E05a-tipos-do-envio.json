@@ -1,0 +1,41 @@
+{
+  "estagio": "E5a (1.3.42, room for the ios-bot merge)",
+  "topo": [
+    "VOZ_REPETE_ATE_MS",
+    "MOVER_RECENTE_MS",
+    "VOZ_RETIDA_ATE_MS",
+    "repeteSeRecusado",
+    "eOrdemDeVoz",
+    "ERRO_ORDEM_DE_VOZ_SEM_LUGAR",
+    "EnvioRecusadoPorRitmo",
+    "EpocaVelhaNoServidor",
+    "BaldeDeEnvio",
+    "Enviado",
+    "Reenviavel",
+    "VezDeEnvio",
+    "VEZ_LIVRE",
+    "BarreiraDoLote",
+    "EmVoo"
+  ],
+  "exportar": [
+    "VOZ_REPETE_ATE_MS",
+    "MOVER_RECENTE_MS",
+    "VOZ_RETIDA_ATE_MS",
+    "repeteSeRecusado",
+    "eOrdemDeVoz",
+    "ERRO_ORDEM_DE_VOZ_SEM_LUGAR",
+    "EnvioRecusadoPorRitmo",
+    "EpocaVelhaNoServidor",
+    "BaldeDeEnvio",
+    "Enviado",
+    "Reenviavel",
+    "VezDeEnvio",
+    "VEZ_LIVRE",
+    "BarreiraDoLote",
+    "EmVoo"
+  ],
+  "destino": "packages/client-core/src/sessao/tiposDoEnvio.ts",
+  "cabecalho": "import type { Payload } from \"@enclave/protocol\"\n\n/*\n  The send pipeline's types and small rules (D9 split, stage E5a, 1.3.42): moved\n  from `session.ts` as they were, ahead of the `Envio` module (stage E5) that\n  will own them.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { VOZ_REPETE_ATE_MS, MOVER_RECENTE_MS, VOZ_RETIDA_ATE_MS, repeteSeRecusado, eOrdemDeVoz, ERRO_ORDEM_DE_VOZ_SEM_LUGAR, EnvioRecusadoPorRitmo, EpocaVelhaNoServidor, type BaldeDeEnvio, type Enviado, type Reenviavel, type VezDeEnvio, VEZ_LIVRE, type BarreiraDoLote, type EmVoo } from \"./sessao/tiposDoEnvio.js\"\n"
+}

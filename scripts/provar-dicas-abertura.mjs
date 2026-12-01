@@ -11,7 +11,11 @@
 //      (`DICA_EXTRA_MS`), and the ring keeps turning (reduced motion included);
 //   3. a tap skips that wait; a key press too;
 //   4. starts in a row on one device never show the same tip twice in a row;
-//   5. nothing scrolls sideways on the phone.
+//   5. nothing scrolls sideways on the phone;
+//   6. (1.3.42) the tips alternate while the opening shows: at least two
+//      different tips during one opening, in each of three themes (escuro,
+//      claro, aurora), with reduced motion too, and no sideways scroll at 390 px
+//      while they change.
 //
 // Usage: node scripts/provar-dicas-abertura.mjs [--dist apps/web/dist] [--saida <folder for screenshots>]
 import { spawn } from "node:child_process"
@@ -48,13 +52,17 @@ await new Promise((pronto, falhou) => {
 
 /** In the page, from the first script: when the veil goes up and comes down. */
 function vigiar() {
-  const registo = { primeiraDica: null, veuSobe: null, veuDesce: null, aneis: 0 }
+  const registo = { primeiraDica: null, veuSobe: null, veuDesce: null, aneis: 0, dicas: [], largura: 0 }
   window.__dicas = registo
   const ver = () => {
     const visivel = [...document.querySelectorAll(".abertura-texto")].map((p) =>
       [...p.childNodes].map((n) => (n.nodeType === 1 ? (getComputedStyle(n).display === "none" ? "" : n.textContent) : n.textContent)).join(""),
     )
     if (registo.primeiraDica === null && visivel[0]) registo.primeiraDica = visivel[0]
+    // Every tip seen during this opening, in order, and the widest the page got.
+    const agora = visivel.find(Boolean)
+    if (agora && registo.dicas.at(-1) !== agora) registo.dicas.push(agora)
+    registo.largura = Math.max(registo.largura, document.documentElement.scrollWidth)
     const veu = document.querySelector(".abertura-veu")
     if (veu && registo.veuSobe === null) registo.veuSobe = performance.now()
     if (!veu && registo.veuSobe !== null && registo.veuDesce === null) registo.veuDesce = performance.now()
@@ -72,12 +80,20 @@ const verificar = (nome, ok, detalhe = "") => {
 
 const browser = await chromium.launch({ headless: true })
 try {
-  for (const [rotulo, vista, movimento] of [
-    ["computador", { width: 1280, height: 800 }, "no-preference"],
-    ["telefone", { width: 390, height: 844 }, "no-preference"],
-    ["telefone, movimento reduzido", { width: 390, height: 844 }, "reduce"],
+  for (const [rotulo, vista, movimento, tema] of [
+    ["computador", { width: 1280, height: 800 }, "no-preference", "escuro"],
+    ["telefone", { width: 390, height: 844 }, "no-preference", "escuro"],
+    ["telefone, movimento reduzido", { width: 390, height: 844 }, "reduce", "escuro"],
+    ["telefone, tema claro", { width: 390, height: 844 }, "no-preference", "claro"],
+    ["telefone, tema aurora", { width: 390, height: 844 }, "no-preference", "aurora"],
   ]) {
     const contexto = await browser.newContext({ viewport: vista, reducedMotion: movimento, hasTouch: rotulo.startsWith("telefone") })
+    // The theme as the device keeps it (`enclave.prefs`), read by the head script before the first frame.
+    await contexto.addInitScript((t) => {
+      try {
+        if (!localStorage.getItem("enclave.prefs")) localStorage.setItem("enclave.prefs", JSON.stringify({ tema: t }))
+      } catch {}
+    }, tema)
     await contexto.addInitScript(vigiar)
     const pagina = await contexto.newPage()
 
@@ -100,6 +116,11 @@ try {
     verificar(`${rotulo}: a dica fica cerca de 5 s depois de pronto`, segurou >= 5000 && segurou < 7000, `${Math.round(segurou)} ms`)
     verificar(`${rotulo}: o anel gira durante a espera`, r.aneis > 0)
     verificar(`${rotulo}: nada passa da largura`, comVeu.largura <= vista.width, `${comVeu.largura}px`)
+    // 6: the tips alternate during this one opening, and none pushes the page sideways.
+    verificar(`${rotulo}: pelo menos duas dicas diferentes numa abertura`, new Set(r.dicas).size >= 2, r.dicas.map((d) => d.slice(0, 24)).join(" | "))
+    verificar(`${rotulo}: nunca a mesma dica duas vezes seguidas durante a abertura`, r.dicas.every((d, i) => i === 0 || d !== r.dicas[i - 1]))
+    verificar(`${rotulo}: nada passa da largura enquanto as dicas mudam`, r.largura <= vista.width, `${r.largura}px`)
+    verificar(`${rotulo}: tema ${tema}`, (await pagina.evaluate(() => document.documentElement.dataset.theme)) === tema)
 
     // 4: the next starts on this device show another tip each time.
     const vistas = [comVeu.dataDica]

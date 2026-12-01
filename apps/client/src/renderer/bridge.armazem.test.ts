@@ -14,6 +14,8 @@ const pedidos: { canal: string; argumentos: unknown[] }[] = []
 const ouvintes = new Map<string, (evento: unknown, payload: unknown) => void>()
 
 vi.mock("@enclave/client-core", () => ({
+  // The persistent outbox (1.3.42): built by the browser bridge; nothing to do here.
+  caixaDoAnfitriao: () => ({ enviar: async () => {}, recarregar: async () => [], apagar: async () => {}, duravel: () => false, por: async () => false, entrada: () => ({}) }),
   Call: class {
     readonly audio = { ligarPreferencias: () => () => {} }
     on(): () => void {

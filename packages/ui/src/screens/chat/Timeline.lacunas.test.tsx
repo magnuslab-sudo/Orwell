@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, render as baseRender, screen } from "@testing-library/react"
 import type { Profile } from "../../bridge.js"
 import type { ChatMessage } from "../../types.js"
@@ -59,6 +59,14 @@ describe("the gap marker (P-06)", () => {
     expect(marcas[0]?.getAttribute("role")).toBe("note")
     expect(vizinhosDasLacunas()).toEqual([{ antes: expect.stringContaining("um"), depois: expect.stringContaining("quatro") }])
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("1.3.42: the note offers Try again, which asks the members again", () => {
+    const tentar = vi.fn()
+    render(timeline({ messages: conversa, lacunas: [2, 3], onTentarLacunas: tentar }))
+    const botao = screen.getByRole("button", { name: strings.common.retry })
+    botao.click()
+    expect(tentar).toHaveBeenCalledTimes(1)
   })
 
   it("gaps in two places show two markers", () => {

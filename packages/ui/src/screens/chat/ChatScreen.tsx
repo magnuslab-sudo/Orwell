@@ -130,6 +130,7 @@ export function ChatScreen({
   hasStoredHistory,
   aLerOCofre = false,
   canLoadOlder,
+  olderOnlyFromMembers,
   inicioDoAparelho,
   onLoadOlder,
   labelFor,
@@ -315,6 +316,8 @@ export function ChatScreen({
   /** The stored history of this conversation is still being read at start (R2A-2). */
   aLerOCofre?: boolean | undefined
   canLoadOlder: boolean
+  /** The older lines are known only from the members' past, not from this device (1.3.42). See `Timeline`. */
+  olderOnlyFromMembers?: boolean
   /** "Load older" reached the start of what this device holds. See `Timeline`. */
   inicioDoAparelho?: boolean
   onLoadOlder: () => void
@@ -1243,6 +1246,7 @@ export function ChatScreen({
             semCaixaDeEscrita={escritaTrancada !== null && escritaTrancada !== undefined}
             aSincronizar={historicoASincronizar}
             lacunas={sincronia.estado?.lacunas}
+            {...(bridge.sincronia?.tentarDeNovo ? { onTentarLacunas: () => void bridge.sincronia?.tentarDeNovo?.(active).catch(() => {}) } : {})}
             presenceFor={presenceFor}
             emChamada={emChamada}
             messages={messages}
@@ -1256,6 +1260,7 @@ export function ChatScreen({
             hasStoredHistory={hasStoredHistory}
             aLerOCofre={aLerOCofre}
             canLoadOlder={canLoadOlder}
+            olderOnlyFromMembers={olderOnlyFromMembers}
             inicioDoAparelho={inicioDoAparelho}
             onLoadOlder={onLoadOlder}
             onOpenProfile={onOpenProfile}

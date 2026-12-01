@@ -1185,6 +1185,17 @@ export class AntiEntropia {
 
   // --------------------------------------------------- the state, for the interface
 
+  /**
+   * When a member's summary of this channel was last HEARD, or `null` (1.3.42, P-06).
+   * Unlike `ultimaComparacao`, a summary this device only sent does not count:
+   * nobody may have answered it.
+   */
+  ouvidoEm(canal: string): number | null {
+    let ultimo: number | null = null
+    for (const visto of this.#vistos.get(canal)?.values() ?? []) if (ultimo === null || visto.em > ultimo) ultimo = visto.em
+    return ultimo
+  }
+
   #notarComparacao(canal: string): void {
     this.#comparadoEm.set(canal, this.#porta.agora())
     this.#mudou(canal)
@@ -2207,6 +2218,15 @@ export class AntiEntropia {
    * the floor, conversation is not sent, so it also does not show in the summary: it
    * would set the caller to ask for what never comes.
    */
+  /** Whether `quem` may hold this item of the channel's past, by the D2 room rule (`historico/membros.ts`, `passadoLegivel`). */
+  #passadoLegivelPor(canal: string, quem: string, item: ItemDoResumo): boolean {
+    const podeLer = this.#porta.podeLerSala
+    if (!podeLer) return true
+    const sala = salaDoItem(item, salasPorId(this.#porta.conteudo(), canal))
+    if (sala === null) return !(this.#porta.salasRestritas?.(canal) ?? false)
+    return podeLer(canal, quem, sala)
+  }
+
   #janelaDaResposta(canal: string, d: number): number {
     return Math.max(d, this.piso(canal))
   }
@@ -3032,9 +3052,18 @@ export class AntiEntropia {
       holds: nothing before their `l`.
       */
     const d = pedido.l
-    const item = this.#itens(canal, d).find((candidato) => chaveCurta(candidato.chave) === pedido.c)
+    /*
+      Issue #7 (1.3.42): an item below the requester's place is the channel's
+      past, which members hand to a newcomer since 1.3.26 (D2, `historico/membros.ts`).
+      The newcomer reads the message, but its attachment was refused here by the
+      place rule, with the poster online: "nobody connected has this image". Now an
+      item below the place is served under the D2 rule (a room the requester may
+      read, by what this device knows), and an item at or after it as before.
+    */
+    const item = this.#itens(canal, -1).find((candidato) => chaveCurta(candidato.chave) === pedido.c)
     const guardada = item?.fonte
-    if (!item || !guardada || (comJanela(item) && (guardada.seq < 0 || guardada.seq < d))) {
+    const abaixoDoLugar = item !== undefined && guardada !== undefined && comJanela(item) && guardada.seq >= 0 && guardada.seq < d
+    if (!item || !guardada || (comJanela(item) && guardada.seq < 0) || (abaixoDoLugar && !this.#passadoLegivelPor(canal, de.address, item))) {
       await naoTenho()
       return
     }

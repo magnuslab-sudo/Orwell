@@ -20,6 +20,7 @@ import {
   type ResumoNivel0,
   type TipoDoResumo,
   type LoteDeGrupos,
+  type RegistosDaCaixa,
   type RegistosDeGrupos,
   type VaultBackend,
 } from "@enclave/client-core"
@@ -293,6 +294,14 @@ export class CofreEmMemoria implements VaultBackend {
     listar: async () => [...this.registos.keys()],
     ler: async (chave) => this.registos.get(chave)?.slice() ?? null,
   }
+  /** The outbox records (1.3.42), written apart from the vault. */
+  readonly registosDaCaixa = new Map<string, Uint8Array>()
+  readonly caixa: RegistosDaCaixa = {
+    listar: async () => [...this.registosDaCaixa.keys()],
+    ler: async (nome) => this.registosDaCaixa.get(nome)?.slice() ?? null,
+    gravar: async (nome, registo) => void this.registosDaCaixa.set(nome, registo.slice()),
+    apagar: async (nome) => void this.registosDaCaixa.delete(nome),
+  }
   async read(): Promise<Uint8Array | null> {
     return this.bytes
   }
@@ -311,6 +320,7 @@ export class CofreEmMemoria implements VaultBackend {
     const outra = new CofreEmMemoria()
     outra.bytes = this.bytes
     for (const [nome, registo] of this.registos) outra.registos.set(nome, registo.slice())
+    for (const [nome, registo] of this.registosDaCaixa) outra.registosDaCaixa.set(nome, registo.slice())
     return outra
   }
 }

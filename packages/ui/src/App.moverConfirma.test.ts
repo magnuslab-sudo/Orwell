@@ -12,11 +12,12 @@ function sessaoDoNucleo(): string {
   // Walk up from cwd: the suite runs both from the package and from the monorepo root.
   let aqui = process.cwd()
   for (let salto = 0; salto < 6; salto++) {
-    const candidato = join(aqui, "packages", "client-core", "src", "session.ts")
+    // Since 1.3.42 (E5a) the constant lives in the send module beside the session.
+    const candidato = join(aqui, "packages", "client-core", "src", "sessao", "tiposDoEnvio.ts")
     if (existsSync(candidato)) return candidato
     aqui = dirname(aqui)
   }
-  throw new Error("client-core session.ts not found from " + process.cwd())
+  throw new Error("client-core sessao/tiposDoEnvio.ts not found from " + process.cwd())
 }
 
 describe("how long a move waits for the person to obey", () => {

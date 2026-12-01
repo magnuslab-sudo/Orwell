@@ -1,4 +1,4 @@
-import type { LoteDeGrupos, MemoriaDaSessao, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
+import type { LoteDeGrupos, MemoriaDaSessao, RegistosDaCaixa, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
 import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
 
 /**
@@ -416,6 +416,68 @@ export class BrowserVaultBackend implements VaultBackend {
     return `${this.#chaveDoCofre()}#grupo:`
   }
 
+  /**
+   * The outbox records (1.3.42, `caixaDeSaida.ts`), in the same store under
+   * `<vault key>#caixa:<name>`: one per message that waits to go out. Written
+   * apart from the vault (a message must not cost a whole-vault write), but
+   * behind the same seal and the same ownership check: a tab that is not the
+   * owner writes nothing.
+   */
+  readonly caixa: RegistosDaCaixa = {
+    listar: () => {
+      const prefixo = this.#prefixoDaCaixa()
+      return this.#emTransacao("readonly", (store) => {
+        const pedido = store.getAllKeys()
+        return () =>
+          (pedido.result as IDBValidKey[])
+            .filter((k): k is string => typeof k === "string" && k.startsWith(prefixo))
+            .map((k) => k.slice(prefixo.length))
+      })
+    },
+    ler: (nome) => {
+      const chave = this.#prefixoDaCaixa() + nome
+      return this.#emTransacao("readonly", (store) => {
+        const pedido = store.get(chave)
+        return () => (pedido.result instanceof ArrayBuffer ? new Uint8Array(pedido.result) : null)
+      })
+    },
+    gravar: (nome, registo) => this.#escreverNaCaixa(this.#prefixoDaCaixa() + nome, registo.slice().buffer),
+    apagar: (nome) => this.#escreverNaCaixa(this.#prefixoDaCaixa() + nome, null),
+  }
+
+  #prefixoDaCaixa(): string {
+    return `${this.#chaveDoCofre()}#caixa:`
+  }
+
+  /** One outbox record written (or deleted, `null`), with the seal and the ownership check of a vault write. */
+  #escreverNaCaixa(chave: string, registo: ArrayBuffer | null): Promise<void> {
+    if (this.#selado) return Promise.reject(new Error(RECUSA_DE_ESCRITA, { cause: { porque: "selado" } }))
+    const minha = this.#minhaFicha
+    return this.#seguir(
+      this.#emTransacao<void>("readwrite", (store, recusar) => {
+        const gravar = (): void => {
+          if (registo === null) store.delete(chave)
+          else store.put(registo, chave)
+        }
+        if (minha === null) {
+          gravar()
+          return () => undefined
+        }
+        const pedidoDaFicha = store.get(FICHA)
+        pedidoDaFicha.onsuccess = () => {
+          const ficha = pedidoDaFicha.result as unknown
+          if (!ehFicha(ficha) || ficha.id !== minha) {
+            recusar(new Error(RECUSA_DE_ESCRITA, { cause: { porque: "outro-dono", dono: ehFicha(ficha) ? ficha.id : null } }))
+            this.#perdeuPosse("outro-dono")
+            return
+          }
+          gravar()
+        }
+        return () => undefined
+      }),
+    )
+  }
+
   write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
     if (this.#selado) return Promise.reject(new Error(RECUSA_DE_ESCRITA, { cause: { porque: "selado" } }))
     // Store a copy detached from any larger buffer, so IndexedDB does not retain
@@ -455,6 +517,8 @@ export class BrowserVaultBackend implements VaultBackend {
     // The account's group records go with it, in the same transaction.
     const nomes = await this.grupos.listar().catch(() => [])
     await this.#seguir(this.#escreverComFicha(null, { gravar: [], apagar: nomes }))
+    // And the outbox records: messages of this account that had not gone out.
+    for (const nome of await this.caixa.listar().catch(() => [])) await this.caixa.apagar(nome).catch(() => {})
   }
 
   /**

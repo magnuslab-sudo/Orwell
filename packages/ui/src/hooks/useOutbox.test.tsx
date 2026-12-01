@@ -70,7 +70,7 @@ describe("useOutbox", () => {
     expect(result.current.entries).toHaveLength(1)
     expect(result.current.entries[0]?.state).toBe("sending")
     // Room and attachments, both missing: a text message in the room by default.
-    expect(send).toHaveBeenCalledWith("!geral:s", "olá", undefined, undefined)
+    expect(send).toHaveBeenCalledWith("!geral:s", "olá", undefined, undefined, result.current.entries[0]?.id)
 
     await act(async () => {
       resolve({ ok: true })
@@ -112,7 +112,7 @@ describe("useOutbox", () => {
       await Promise.resolve()
     })
     expect(send).toHaveBeenCalledTimes(2)
-    expect(send).toHaveBeenLastCalledWith("!geral:s", "olá", undefined, undefined)
+    expect(send).toHaveBeenLastCalledWith("!geral:s", "olá", undefined, undefined, expect.any(String))
     expect(result.current.entries).toHaveLength(0)
   })
 
@@ -400,5 +400,121 @@ describe("useOutbox: uma sala surda (1.3.25, P2)", () => {
     })
     expect(send).toHaveBeenCalledTimes(2)
     expect(result.current.entries).toHaveLength(0)
+  })
+})
+
+describe("useOutbox: the persistent outbox (1.3.42, P-01)", () => {
+  const pendente = { id: "do-disco", channel: "!geral:s", body: "escrita antes do recarregar", at: 5 }
+  function bridgeDuravel(send: (...argumentos: unknown[]) => Promise<{ ok: boolean }>, descartar = vi.fn(async () => {})): EnclaveBridge {
+    return {
+      channels: { send },
+      outbox: { pendentes: async () => [pendente], descartar, duravel: async () => true },
+    } as unknown as EnclaveBridge
+  }
+
+  it("sends each message with its entry's id, so the same message is the same message after a reload", async () => {
+    const send = vi.fn(async () => ({ ok: true }))
+    const { result } = renderHook(() => useOutbox(bridgeWith(send), "online", vi.fn()))
+    act(() => result.current.send("!geral:s", "olá"))
+    const id = (send.mock.calls[0] as unknown[])[4]
+    expect(typeof id).toBe("string")
+    expect(id).toBe(result.current.entries[0]?.id ?? id)
+  })
+
+  it("what the disk kept comes back on start and goes out online, with its own id", async () => {
+    const send = vi.fn(async () => ({ ok: true }))
+    const ponte = bridgeDuravel(send)
+    const { result } = renderHook(() => useOutbox(ponte, "online", vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(send).toHaveBeenCalledWith("!geral:s", "escrita antes do recarregar", undefined, undefined, "do-disco")
+    expect(result.current.entries).toHaveLength(0)
+  })
+
+  it("offline, it comes back as waiting and leaves when the connection returns", async () => {
+    const send = vi.fn(async () => ({ ok: true }))
+    let estado: ConnectionState = "connecting"
+    const ponte = bridgeDuravel(send)
+    const { result, rerender } = renderHook(() => useOutbox(ponte, estado, vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(result.current.entries.map((e) => [e.id, e.state])).toEqual([["do-disco", "waiting"]])
+    expect(send).not.toHaveBeenCalled()
+    estado = "online"
+    await act(async () => {
+      rerender()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(send).toHaveBeenCalledWith("!geral:s", "escrita antes do recarregar", undefined, undefined, "do-disco")
+  })
+
+  it("a message typed with no connection is put on disk at once", async () => {
+    const guardar = vi.fn(async () => {})
+    const send = vi.fn(async () => ({ ok: true }))
+    const ponte = { channels: { send }, outbox: { pendentes: async () => [], descartar: vi.fn(), duravel: async () => true, guardar } } as unknown as EnclaveBridge
+    const { result } = renderHook(() => useOutbox(ponte, "reconnecting", vi.fn()))
+    act(() => result.current.send("!geral:s", "no comboio"))
+    expect(send).not.toHaveBeenCalled()
+    expect(guardar).toHaveBeenCalledWith(expect.objectContaining({ id: result.current.entries[0]?.id, channel: "!geral:s", body: "no comboio" }))
+    expect((guardar.mock.calls[0] as unknown[])[0]).not.toHaveProperty("state")
+  })
+
+  it("discarding takes it off the disk too", async () => {
+    const descartar = vi.fn(async () => {})
+    const ponte = bridgeDuravel(vi.fn(async () => ({ ok: true })), descartar)
+    const { result } = renderHook(() => useOutbox(ponte, "connecting", vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    act(() => result.current.discard("do-disco"))
+    expect(descartar).toHaveBeenCalledWith("do-disco")
+    expect(result.current.entries).toHaveLength(0)
+  })
+
+  it("the session's own message removes the entry by its id", () => {
+    const state = outboxReducer([entry({ id: "x", body: "igual" }), entry({ id: "y", body: "igual" })], {
+      type: "delivered",
+      channel: "!geral:s",
+      body: "igual",
+      id: "y",
+    })
+    expect(state.map((e) => e.id)).toEqual(["x"])
+  })
+
+  it("does not ask before closing when the outbox survives the close", async () => {
+    const ponte = bridgeDuravel(vi.fn(() => new Promise<{ ok: boolean }>(() => {})))
+    const { result } = renderHook(() => useOutbox(ponte, "connecting", vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(result.current.entries[0]?.state).toBe("waiting")
+    const fechar = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(fechar)
+    expect(fechar.defaultPrevented).toBe(false)
+  })
+})
+
+describe("useOutbox: the disk read waits for the unlock (1.3.42 battery)", () => {
+  it("a read while the vault is locked finds nothing; the next connection change reads the disk and sends", async () => {
+    let aberto = false
+    const send = vi.fn(async () => ({ ok: true }))
+    const pendentes = vi.fn(async () => (aberto ? [{ id: "do-disco", channel: "!geral:s", body: "depois do recarregar", at: 5 }] : []))
+    const ponte = { channels: { send }, outbox: { pendentes, descartar: vi.fn(), duravel: async () => aberto, guardar: vi.fn() } } as unknown as EnclaveBridge
+    let estado: ConnectionState = "offline"
+    const { rerender } = renderHook(() => useOutbox(ponte, estado, vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(pendentes).not.toHaveBeenCalled()
+    aberto = true
+    estado = "online"
+    await act(async () => {
+      rerender()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(send).toHaveBeenCalledWith("!geral:s", "depois do recarregar", undefined, undefined, "do-disco")
+    expect(send).toHaveBeenCalledTimes(1)
   })
 })

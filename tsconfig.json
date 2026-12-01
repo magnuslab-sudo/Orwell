@@ -4,7 +4,8 @@
     { "path": "./packages/protocol" },
     { "path": "./packages/crypto" },
     { "path": "./packages/client-core" },
-    { "path": "./apps/server" }
+    { "path": "./apps/server" },
+    { "path": "./apps/bot" }
   ]
 }
 

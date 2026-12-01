@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   BATIMENTO_MS,
   JANELA_MS,
+  PAUSA_MAXIMA_MS,
   SILENCIO_MS,
   criarPosse,
   type CanalMin,
@@ -111,6 +112,25 @@ class TrincosFalsos implements TrincosMin {
     // The promise of a dead tab does not matter to anyone.
     void antigo
     this.#seguinte()
+  }
+}
+
+/**
+ * The fake lock with `query()`: the held lock names the client (one per tab) that
+ * holds it. Each `request` is tagged with the tab that made it.
+ */
+class TrincosConsultaveis extends TrincosFalsos {
+  clienteDoDono: string | null = null
+  /** The lock as one tab sees it: its requests carry its client id. */
+  para(cliente: string): TrincosMin & { query(): Promise<{ held?: { name?: string; clientId?: string }[] }> } {
+    return {
+      request: (nome, opcoes, trabalho) =>
+        this.request(nome, opcoes, (trinco) => {
+          if (trinco !== null) this.clienteDoDono = cliente
+          return trabalho(trinco)
+        }),
+      query: async () => (this.dono ? { held: [{ name: "orwell:conta:enclave", clientId: this.clienteDoDono ?? "" }] } : { held: [] }),
+    }
   }
 }
 
@@ -550,10 +570,18 @@ describe("sem nada", () => {
  * owner, and another tab can take over in the meantime.
  */
 describe("suspend and resume", () => {
-  it("with Web Locks: suspending saves, stops and releases the lock, and the next tab takes over", async () => {
+  /*
+    P-00. The suspend used to release the lock, and a hidden second tab took the
+    account over on every screen lock: it opened the vault and connected while the
+    phone was locked, and the visible tab reloaded on unlock (`espera` while
+    resuming), up to the start-up loop card. The suspend now keeps the lock and
+    only stops writing.
+  */
+  it("with Web Locks: suspending saves and stops but keeps the lock; a queued tab stays waiting (P-00)", async () => {
     const trincos = new TrincosFalsos()
     const a = abrir("a", { trincos })
     await passar(0)
+    const trinco = trincos.dono
     const b = abrir("b", { trincos })
     await passar(0)
     const suspensa = a.posse.suspender()
@@ -561,28 +589,155 @@ describe("suspend and resume", () => {
     await suspensa
     expect(a.modos).toEqual([true])
     expect(a.posse.estado).toEqual({ t: "suspenso" })
-    await passar(0)
-    expect(b.posse.estado.t).toBe("dono")
-  })
-
-  it("with Web Locks: alone, resuming takes the lock back, and a second suspend stops again", async () => {
-    const trincos = new TrincosFalsos()
-    const a = abrir("a", { trincos })
-    await passar(0)
-    const suspensa = a.posse.suspender()
-    await passar(60)
-    await suspensa
-    expect(trincos.dono).toBeNull()
+    await passar(10_000)
+    expect(b.posse.estado).toEqual(ESPERA)
+    expect(trincos.dono).toBe(trinco)
     a.posse.retomar()
     await passar(0)
     expect(a.posse.estado).toEqual({ t: "dono", via: "trinco" })
-    expect(trincos.dono).not.toBeNull()
+    expect(a.estados).not.toContain("espera")
+    expect(b.posse.estado).toEqual(ESPERA)
+    expect(b.estados).not.toContain("dono")
+  })
+
+  it("with Web Locks: alone, resuming is owner again with the same lock, and a second suspend stops again", async () => {
+    const trincos = new TrincosFalsos()
+    const a = abrir("a", { trincos })
+    await passar(0)
+    const trinco = trincos.dono
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    expect(trincos.dono).toBe(trinco)
+    a.posse.retomar()
+    await passar(0)
+    expect(a.posse.estado).toEqual({ t: "dono", via: "trinco" })
+    expect(trincos.dono).toBe(trinco)
     const outra = a.posse.suspender()
     await passar(60)
     await outra
     // The stop ran again: a resumed owner writes again, so it must save again.
     expect(a.paragens).toBe(2)
     expect(a.posse.estado.t).toBe("suspenso")
+  })
+
+  it("with Web Locks: \"Use this tab\" while suspended: the suspended tab yields, and its resume waits (P-00)", async () => {
+    const trincos = new TrincosFalsos()
+    const barramento = new Barramento()
+    const a = abrir("a", { trincos, criarCanal: barramento.criar })
+    await passar(0)
+    const b = abrir("b", { trincos, criarCanal: barramento.criar })
+    await passar(0)
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    b.posse.pedir()
+    await passar(100)
+    expect(b.posse.estado).toEqual({ t: "dono", via: "trinco" })
+    // The yield is a stop for good on the host (the paused socket goes too).
+    expect(a.modos).toEqual([true, true])
+    a.posse.retomar()
+    await passar(0)
+    expect(a.posse.estado).toEqual(ESPERA)
+    expect(b.posse.estado).toEqual({ t: "dono", via: "trinco" })
+  })
+
+  it("with Web Locks: a suspended tab that does not answer is forced out, and its resume waits (P-00)", async () => {
+    const trincos = new TrincosFalsos()
+    // No channel: the suspended tab cannot answer, like a frozen page.
+    const a = abrir("a", { trincos })
+    await passar(0)
+    const b = abrir("b", { trincos })
+    await passar(0)
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    b.posse.pedir()
+    expect(b.posse.estado).toEqual({ t: "espera", aPedir: false, semResposta: true })
+    b.posse.pedir({ forcar: true })
+    await passar(0)
+    expect(b.posse.estado).toEqual({ t: "dono", via: "trinco" })
+    a.posse.retomar()
+    await passar(0)
+    expect(a.posse.estado).toEqual(ESPERA)
+    expect(a.estados).not.toContain("cedido")
+  })
+
+  it("with Web Locks: the browser dropped the lock while suspended; the resume sees it and waits (P-00)", async () => {
+    const trincos = new TrincosConsultaveis()
+    const a = abrir("a", { trincos: trincos.para("a") })
+    await passar(0)
+    const b = abrir("b", { trincos: trincos.para("b") })
+    await passar(0)
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    // A browser that releases the locks of a cached page, without telling the page.
+    trincos.fecharDono()
+    await passar(0)
+    expect(b.posse.estado).toEqual({ t: "dono", via: "trinco" })
+    a.posse.retomar()
+    await passar(0)
+    expect(a.posse.estado).toEqual(ESPERA)
+    // Never an owner again after the suspend: no two owners, not even for a moment.
+    expect(a.estados.slice(a.estados.indexOf("suspenso"))).not.toContain("dono")
+  })
+
+  it("with Web Locks: the check on resume finds the lock still held and resumes (P-00)", async () => {
+    const trincos = new TrincosConsultaveis()
+    const a = abrir("a", { trincos: trincos.para("a") })
+    await passar(0)
+    const b = abrir("b", { trincos: trincos.para("b") })
+    await passar(0)
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    a.posse.retomar()
+    await passar(0)
+    expect(a.posse.estado).toEqual({ t: "dono", via: "trinco" })
+    expect(b.posse.estado).toEqual(ESPERA)
+  })
+
+  it("with BroadcastChannel: a suspended owner keeps the account; a waiting tab does not take it on silence (P-00)", async () => {
+    const barramento = new Barramento()
+    const a = abrir("a", { criarCanal: barramento.criar })
+    await passar(ASSUMIR_POR_DIFUSAO)
+    const b = abrir("b", { criarCanal: barramento.criar })
+    await passar(ASSUMIR_POR_DIFUSAO)
+    expect(b.posse.estado).toEqual(ESPERA)
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    // A frozen page: its channel delivers nothing more.
+    const canalDeA = [...barramento.canais][0]!
+    canalDeA.fechado = true
+    await passar(SILENCIO_MS * 10)
+    expect(b.posse.estado).toEqual(ESPERA)
+    canalDeA.fechado = false
+    a.posse.retomar()
+    await passar(ASSUMIR_POR_DIFUSAO)
+    expect(a.posse.estado).toEqual({ t: "dono", via: "difusao" })
+    expect(a.estados).not.toContain("espera")
+    expect(b.posse.estado).toEqual(ESPERA)
+  })
+
+  it("with BroadcastChannel: a pause longer than the limit lets the waiting tab take over (P-00)", async () => {
+    const barramento = new Barramento()
+    const a = abrir("a", { criarCanal: barramento.criar })
+    await passar(ASSUMIR_POR_DIFUSAO)
+    const b = abrir("b", { criarCanal: barramento.criar })
+    await passar(ASSUMIR_POR_DIFUSAO)
+    const suspensa = a.posse.suspender()
+    await passar(60)
+    await suspensa
+    const canalDeA = [...barramento.canais][0]!
+    canalDeA.fechado = true
+    await passar(PAUSA_MAXIMA_MS + SILENCIO_MS * 2 + ASSUMIR_POR_DIFUSAO)
+    expect(b.posse.estado).toEqual({ t: "dono", via: "difusao" })
+    canalDeA.fechado = false
+    a.posse.retomar()
+    await passar(ASSUMIR_POR_DIFUSAO)
+    expect(a.posse.estado).toEqual(ESPERA)
   })
 
   it("with Web Locks: resuming while another tab owns waits in the queue and never becomes owner", async () => {
@@ -594,6 +749,8 @@ describe("suspend and resume", () => {
     const suspensa = a.posse.suspender()
     await passar(60)
     await suspensa
+    b.posse.pedir()
+    b.posse.pedir({ forcar: true })
     await passar(0)
     expect(b.posse.estado.t).toBe("dono")
     a.posse.retomar()
@@ -636,7 +793,8 @@ describe("suspend and resume", () => {
     const suspensa = a.posse.suspender()
     await passar(60)
     await suspensa
-    // B hears the release and takes over.
+    // "Use this tab" on B: the suspended owner yields.
+    b.posse.pedir()
     await passar(ASSUMIR_POR_DIFUSAO)
     expect(b.posse.estado.t).toBe("dono")
     a.posse.retomar()
@@ -695,7 +853,8 @@ describe("suspend and resume", () => {
     await outra
     expect(a.paragens).toBe(2)
     expect(a.posse.estado).toEqual({ t: "suspenso" })
-    expect(trincos.dono).toBeNull()
+    // P-00: the suspend keeps the lock.
+    expect(trincos.dono).toBe(trinco)
   })
 
   it("with BroadcastChannel: return during the suspend save keeps ownership, no release", async () => {
@@ -758,7 +917,8 @@ describe("suspend and resume", () => {
     await suspensa
     await passar(0)
     expect(a.posse.estado).toEqual({ t: "suspenso" })
-    expect(trincos.dono).toBeNull()
+    // P-00: suspended, but the lock is kept.
+    expect(trincos.dono).not.toBeNull()
   })
 
   it("with BroadcastChannel: a resume during the suspend's save runs when the save ends", async () => {

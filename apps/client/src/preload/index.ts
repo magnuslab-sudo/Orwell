@@ -118,6 +118,13 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     joinCheckPassword: (passphrase: string) => ipcRenderer.invoke("pairing:join-check-password", passphrase),
     juntarCancelar: () => ipcRenderer.invoke("pairing:juntar-cancelar"),
   },
+  /** The persistent outbox (1.3.42). See `outbox` in `EnclaveBridge`. */
+  outbox: {
+    pendentes: () => ipcRenderer.invoke("outbox:pendentes"),
+    guardar: (entrada: unknown) => ipcRenderer.invoke("outbox:guardar", entrada),
+    descartar: (id: string) => ipcRenderer.invoke("outbox:descartar", id),
+    duravel: () => ipcRenderer.invoke("outbox:duravel"),
+  },
   /** Account state that travels between devices. See `estado` in `EnclaveBridge`. */
   estado: {
     lidas: () => ipcRenderer.invoke("estado:lidas"),
@@ -135,6 +142,7 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     lugarEm: (channel: string) => ipcRenderer.invoke("sincronia:lugar-em", channel),
     previousOnlineAt: () => ipcRenderer.invoke("sincronia:previous-online-at"),
     historico: () => ipcRenderer.invoke("sincronia:historico"),
+    tentarDeNovo: (channel: string) => ipcRenderer.invoke("sincronia:tentar-de-novo", channel),
   },
   /** Post video. See `video` in `EnclaveBridge`. */
   video: {
@@ -401,8 +409,8 @@ this channel.
       ipcRenderer.invoke("channel:invite-accept", dmChannel, target),
     declineChannelInvite: (dmChannel: string, target: string) =>
       ipcRenderer.invoke("channel:invite-decline", dmChannel, target),
-    send: (channel: string, body: string, room?: string, extras?: unknown) =>
-      ipcRenderer.invoke("channel:send", channel, body, room, extras),
+    send: (channel: string, body: string, room?: string, extras?: unknown, id?: string) =>
+      ipcRenderer.invoke("channel:send", channel, body, room, extras, id),
     typing: (channel: string, room?: string) => ipcRenderer.invoke("channel:typing", channel, room),
     pedirPerfis: (channel: string, contas: string[]) => ipcRenderer.invoke("channel:pedir-perfis", channel, contas),
     buzz: (channel: string) => ipcRenderer.invoke("channel:buzz", channel),
@@ -414,6 +422,7 @@ this channel.
     temConversaArquivada: (channel: string) => ipcRenderer.invoke("channel:tem-conversa-arquivada", channel),
     loadOlderFromMembers: (channel: string, room?: string) => ipcRenderer.invoke("channel:load-older-from-members", channel, room),
     hasOlderFromMembers: (channel: string) => ipcRenderer.invoke("channel:has-older-from-members", channel),
+    olderInRoom: (channel: string, room: string) => ipcRenderer.invoke("channel:older-in-room", channel, room),
     forget: (channel: string) => ipcRenderer.invoke("channel:forget", channel),
     leave: (channel: string) => ipcRenderer.invoke("channel:leave", channel),
     safetyNumber: (channel: string, address: string) =>

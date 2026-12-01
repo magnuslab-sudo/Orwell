@@ -301,11 +301,15 @@ function arrancarComoDono(via: "trinco" | "difusao" | "nenhuma"): void {
   page that stays in memory. It used to release ownership for good and reload on
   return: the installed app restarted every time, and long work (the history
   between devices) started over and never finished. Now the page suspends
-  (`posse.suspender`: saves, stops writing, releases the lock) and, back in view,
-  asks for the lock again. With the lock it resumes writing only if it still owns
-  the vault and nobody wrote it meanwhile (`retomarEscrita`); in every other case
-  it reloads, as before, which puts it back in the queue with fresh state:
-  - another tab took the lock (`espera`), or the bridge refuses (another tab owned
+  (`posse.suspender`: saves, stops writing, pauses the socket) and keeps the
+  account: the lock stays with it (P-00, 1.3.42), so a hidden tab does not take
+  over while the phone is locked. Back in view, it checks the account is still
+  its own, and resumes writing only if it still owns the vault and nobody wrote
+  it meanwhile (`retomarEscrita`); the paused socket then resumes with a check
+  only (A-046). In every other case it reloads, as before, which puts it back in
+  the queue with fresh state:
+  - another tab took the account ("Use this tab", or the browser dropped the
+    lock) and this one waits (`espera`), or the bridge refuses (another tab owned
     and wrote the vault meanwhile, or a writer with old code did);
   - a new version came out while it was away: reloading brings it.
 */
@@ -392,9 +396,8 @@ function desenhar(estado: EstadoDaPosse): void {
 
 posse.aoMudar(desenhar)
 /*
-  Leaving for the navigation cache (`persisted`) the page does not die: it suspends
-  ownership, so another tab can take over. On return, `retomarDaCache` asks for it
-  again (see above).
+  Leaving for the navigation cache (`persisted`) the page does not die: it suspends,
+  keeping the account. On return, `retomarDaCache` resumes it (see above).
 */
 window.addEventListener("pagehide", (evento) => {
   // With a call open the ownership stays: see `pagina-escondida.ts`.

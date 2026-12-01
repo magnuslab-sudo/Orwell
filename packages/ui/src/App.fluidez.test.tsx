@@ -556,7 +556,7 @@ describe("escrever sem ligação", () => {
     expect(send).not.toHaveBeenCalled()
 
     ligar()
-    await waitFor(() => expect(send).toHaveBeenCalledWith(GERAL, "escrita no comboio", undefined, undefined))
+    await waitFor(() => expect(send).toHaveBeenCalledWith(GERAL, "escrita no comboio", undefined, undefined, expect.any(String)))
   })
 })
 

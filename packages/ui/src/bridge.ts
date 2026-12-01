@@ -709,6 +709,25 @@ export interface EnclaveBridge {
    * Optional: a `preload` from another version does not bring it, and the
    * interface falls back to what this device knows (nothing traveling).
    */
+  /**
+   * The persistent outbox (1.3.42, P-01). Each message is written to this
+   * device's disk before it is encrypted, and goes when the server's echo comes
+   * back. After a reload or a crash, the interface reads what waits and sends it
+   * again, with the same id.
+   *
+   * Optional: a host or a `preload` from another version does not bring it, and
+   * the outbox stays in the interface's memory.
+   */
+  outbox?: {
+    /** The messages on disk that wait to go out, oldest first. */
+    pendentes: () => Promise<{ id: string; channel: string; room?: string; body: string; extras?: MessageExtras; at: number }[]>
+    /** A message typed with no connection: on disk now, before it can be sent. */
+    guardar: (entrada: { id: string; channel: string; room?: string; body: string; extras?: MessageExtras; at: number }) => Promise<void>
+    /** The person discarded this message: its record goes. */
+    descartar: (id: string) => Promise<void>
+    /** Messages survive a reload on this device now. */
+    duravel: () => Promise<boolean>
+  }
   estado?: {
     /** The timestamp of the last read message, per channel. */
     lidas: () => Promise<Record<string, number>>
@@ -757,6 +776,12 @@ export interface EnclaveBridge {
      * from before does not include it, and the UI does not show the bar.
      */
     historico?: () => Promise<HistoricoDosIrmaos>
+    /**
+     * P-06 "Try again" (1.3.42): compare this channel with the members now, so
+     * they send what this device lacks. Optional: an older host does not have it,
+     * and the gap note shows no button.
+     */
+    tentarDeNovo?: (channel: string) => Promise<void>
   }
   /**
    * The bytes of an attachment where we only have the name, requested from
@@ -1351,7 +1376,11 @@ export interface EnclaveBridge {
      * address pointing outside, and so there is no vault that learns who fetched
      * what and when.
      */
-    send: (channel: string, body: string, room?: string, extras?: MessageExtras) => Promise<{ ok: boolean }>
+    /*
+      `id` (1.3.42): the outbox entry's id, which becomes the message id. A message
+      sent again after a reload keeps it, so it is sent once. Absent: a new one.
+    */
+    send: (channel: string, body: string, room?: string, extras?: MessageExtras, id?: string) => Promise<{ ok: boolean }>
     /**
      * Tell the channel you are typing.
      *
@@ -1444,6 +1473,12 @@ export interface EnclaveBridge {
     ) => Promise<{ outcome: "loaded" | "end" | "no-member" | "offline"; lines: number }>
     /** Whether the members may still have older lines of this channel. Absent on an older host: no. */
     hasOlderFromMembers?: (channel: string) => Promise<boolean>
+    /**
+     * Whether older messages of THIS room may exist (1.3.42), for an empty room:
+     * the vault holds lines of it, the archive has pages, or the members have past
+     * and the room existed before this account's seat. Absent on an older host.
+     */
+    olderInRoom?: (channel: string, room: string) => Promise<boolean>
     /**
      * Stop tracking a channel on this device: group secrets, history and
      * catch-up anchor are erased locally. The other members keep seeing this

@@ -46,6 +46,21 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Carmelo 1.3</p>
   <section class="versao">
+    <h2><span class="numero">1.3.42</span> <time class="data" datetime="2026-12-01">December 1, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Webhooks: orwell-bot is a small program with its own account that posts into a channel what your scripts and CI send to it on a local port. It encrypts each message like any member. It can also be built as a Docker image.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Messages you send are now saved on this device before they are encrypted. If the page reloads, the app closes or the phone stops it in the background before a message goes out, it is sent when you come back, once and in order.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">iPhone and iPad: a short screen lock or app switch no longer reconnects. The app keeps its connection and is up to date a moment after you come back.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">During a long catch-up, the channel you open is brought up to date first, so what you write there goes out first.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">The &quot;Did you know?&quot; tips on the opening screen now change every few seconds while the app opens, with a short fade. With reduced motion they still change, more slowly.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">iPhone and iPad: locking the screen no longer hands the account to another open tab, and the app no longer shows the start-up loop card after you unlock.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">On a slow connection, history pages with large images are no longer requested again and again. They arrive once and the messages appear.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A member who joins a channel after an image was posted can now fetch that image from the members who have it.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">&quot;Load older&quot; no longer shows in new channels or in empty rooms. It shows only when older messages exist.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The note &quot;Some messages here did not arrive on this device&quot; no longer shows for signals that were never messages. The app first asks the other members for what is missing, and shows the note only when no member can send it, with a &quot;Try again&quot; button.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.3.41</span> <time class="data" datetime="2026-12-01">December 1, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Storage: each channel's encryption state is now kept in its own sealed record next to your vault instead of inside it. Unlocking and saving are faster, and heavy accounts use much less memory.</span></li>

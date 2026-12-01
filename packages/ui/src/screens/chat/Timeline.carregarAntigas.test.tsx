@@ -26,12 +26,29 @@ const props = (over: Partial<React.ComponentProps<typeof Timeline>>): React.Comp
 })
 
 describe("o botão 'Carregar mais antigas' numa sala vazia", () => {
-  it("aparece enquanto há mais para carregar, e sai quando já não há", () => {
+  /*
+    Changed in 1.3.42 (owner): an empty room shows no "Load older", whatever the
+    channel-wide flag says. It showed in new rooms with no text at all.
+  */
+  it("an empty room does not show it when only the members' past of the channel says there is more", () => {
     const onLoadOlder = vi.fn()
-    const { rerender } = render(<Timeline {...props({ hasStoredHistory: true, canLoadOlder: true, onLoadOlder })} />)
+    render(<Timeline {...props({ hasStoredHistory: true, canLoadOlder: true, olderOnlyFromMembers: true, onLoadOlder, lacunas: [3, 9] })} />)
+    expect(screen.queryByText(strings.chat.loadOlder)).toBeNull()
+    expect(screen.queryByText(strings.chat.timelineOlderTitle)).toBeNull()
+    // And no gap note: nothing says the gap was this room's.
+    expect(document.querySelector(".timeline-lacuna")).toBeNull()
+  })
+
+  it("an empty room shows it when this device holds older lines (the vault)", () => {
+    render(<Timeline {...props({ hasStoredHistory: true, canLoadOlder: true, olderOnlyFromMembers: false, onLoadOlder: noop })} />)
     expect(screen.getAllByText(strings.chat.loadOlder)).toHaveLength(1)
-    // The last click reached the start of what this device holds.
-    rerender(<Timeline {...props({ hasStoredHistory: true, canLoadOlder: false, onLoadOlder })} />)
+  })
+
+  it("with lines in the room it shows while there is more, and goes when everything is loaded", () => {
+    const linha: ChatMessage = { channel: "!sala:s", seq: 40, sender: "@a:s", payload: { t: "message", id: "x", sentAt: 1, body: "uma" } }
+    const { rerender } = render(<Timeline {...props({ messages: [linha], hasStoredHistory: true, canLoadOlder: true, onLoadOlder: noop })} />)
+    expect(screen.getAllByText(strings.chat.loadOlder)).toHaveLength(1)
+    rerender(<Timeline {...props({ messages: [linha], hasStoredHistory: true, canLoadOlder: false, onLoadOlder: noop })} />)
     expect(screen.queryByText(strings.chat.loadOlder)).toBeNull()
   })
 

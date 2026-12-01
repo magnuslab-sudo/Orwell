@@ -1,0 +1,22 @@
+{
+  "estagio": "E4a (1.3.42, room for the ios-bot merge)",
+  "destino": "packages/client-core/src/sessao/numeracao.ts",
+  "membros": [
+    "#refsDePagina",
+    "#refDePagina",
+    "#ordemDosEnvios",
+    "#proximaOrdem"
+  ],
+  "publicos": [
+    "#refDePagina",
+    "#proximaOrdem"
+  ],
+  "entrada": {
+    "this.#refDePagina(": "this.#numeracao.refDePagina(",
+    "this.#proximaOrdem(": "this.#numeracao.proximaOrdem("
+  },
+  "cabecalho": "/**\n * The session's running numbers (D9 split, stage E4a, 1.3.42): the `ref` of\n * each backfill page and the order mark of each send, moved from `session.ts`\n * as they were. One per session; never reset.\n */\nexport class Numeracao {\n",
+  "rodape": "}\n",
+  "colaNaOrigem": "  /** The backfill `ref` and the send order mark (D9 split, stage E4a). See `sessao/numeracao.ts`. */\n  readonly #numeracao = new Numeracao()\n",
+  "importNaOrigem": "import { Numeracao } from \"./sessao/numeracao.js\"\n"
+}

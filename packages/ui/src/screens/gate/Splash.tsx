@@ -5,6 +5,7 @@ import { MARCA_CHEIA } from "../../marca.gen.js"
 import { LADO_DA_MARCA, LINHA_DA_TARJA } from "./abertura-marcacao.js"
 import { aberturaDesmontou, aberturaMontou, origemDaAbertura } from "./abertura-viva.js"
 import { dicaDestaAbertura } from "./dicas.js"
+import { rodarDicas } from "./rodaDasDicas.js"
 import { reloadPage } from "../../lib/reloadPage.js"
 
 /**
@@ -23,8 +24,10 @@ export const SAIDA_DE_EMERGENCIA_MS = 30_000
 /**
  * The opening screen: the mark, a spinning ring and a "Did you know?" tip.
  *
- * One tip per start (`dicas.ts`), the same on every splash of the page. It
+ * A tip per start (`dicas.ts`), the same on every splash of the page. It
  * replaced "Opening..." in 1.3.40: the ring already says the app is working.
+ * From 1.3.42 the tips alternate every 4 s while the opening shows, with a
+ * short fade (`rodaDasDicas.ts`).
  * After the app is ready the tip stays on screen 5 s longer, and a tap or a key
  * skips that wait (`abertura-viva.ts`, `DICA_EXTRA_MS`).
  *
@@ -56,6 +59,8 @@ export function Splash({
     const elemento = raiz.current
     if (!elemento) return
     aberturaMontou(elemento)
+    // The tips alternate while the opening shows (1.3.42), the exit copy included.
+    rodarDicas(strings.gate.dicas)
     return () => aberturaDesmontou(elemento)
   }, [])
   return (

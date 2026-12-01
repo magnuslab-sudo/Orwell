@@ -1696,6 +1696,15 @@ function Shell({
   const [seededChannels, setSeededChannels] = useState<ReadonlySet<string>>(() => new Set())
   /** Channels with stored messages older than what is in memory. */
   const [olderAvailable, setOlderAvailable] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  /*
+    The channels whose older lines are proven on THIS device (the vault or the
+    archived conversation), not only by the members' past (1.3.42). An empty
+    room offers "Load older" only on that proof: a new room in a channel with
+    past elsewhere showed the button with nothing to load in it.
+  */
+  const antigasNoAparelho = useRef(new Set<string>())
+  /** Per room (`channel\u0000room`): older messages of that room may exist (`olderInRoom`, 1.3.42). */
+  const [antigasDaSala, setAntigasDaSala] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   /** Bumped on every epoch event, which is when membership can have changed. */
   const [epochTick, setEpochTick] = useState(0)
   /** Who is connected right now, straight from the server's presence relay. */
@@ -4617,11 +4626,9 @@ function Shell({
         }
         if (entries.length > 0) {
           // Past the vault, the archived conversation (17/11/2026) and the members' past (history-last-100) also count as older.
-          const maisAntigas =
-            !esgotou ||
-            cortada ||
-            (await bridge.channels.temConversaArquivada?.(channel).catch(() => false)) === true ||
-            (await bridge.channels.hasOlderFromMembers?.(channel).catch(() => false)) === true
+          const noAparelho = !esgotou || cortada || (await bridge.channels.temConversaArquivada?.(channel).catch(() => false)) === true
+          if (noAparelho) antigasNoAparelho.current.add(channel)
+          const maisAntigas = noAparelho || (await bridge.channels.hasOlderFromMembers?.(channel).catch(() => false)) === true
           const linhas = semVotosAMais(pagina, channel)
           /*
             The seeded lines can be many more entries (reactions, edits, the state between
@@ -4929,18 +4936,27 @@ function Shell({
     void bridge.channels
       .temConversaArquivada?.(canal)
       .then((tem) => {
-        if (tem && cursorDoArquivo.current.get(canal) !== null) setOlderAvailable((current) => new Map(current).set(canal, true))
+        if (tem && cursorDoArquivo.current.get(canal) !== null) {
+          antigasNoAparelho.current.add(canal)
+          setOlderAvailable((current) => new Map(current).set(canal, true))
+        }
       })
       .catch(() => {})
     // The members' past (history-last-100): a channel joined in this session has none in the vault.
-    if (!inicioDoAparelho.has(canal)) {
+    if (inicioDoAparelho.has(canal)) return
+    const perguntar = (): void =>
       void bridge.channels
         .hasOlderFromMembers?.(canal)
         .then((tem) => {
-          if (tem) setOlderAvailable((current) => new Map(current).set(canal, true))
+          if (tem) setOlderAvailable((current) => (current.get(canal) ? current : new Map(current).set(canal, true)))
         })
         .catch(() => {})
-    }
+    perguntar()
+    // A member's inventory comes later than the seat (1.3.42): ask again when the channel's sync state moves.
+    const largar = bridge.on.sincronia?.((estado) => {
+      if (estado.channel === canal) perguntar()
+    })
+    return () => largar?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `olderAvailable` is read, not a trigger
   }, [active, lotesDoActivo, bridge])
 
@@ -5183,6 +5199,27 @@ function Shell({
     const visiveis = roomGroups.flatMap((grupo) => grupo.rooms)
     return visiveis.some((sala) => sala.room === salaEscolhida) ? salaEscolhida : ""
   }, [salaEscolhida, roomGroups])
+
+  /*
+    An empty room offers "Load older" only on proof for THAT room (1.3.42): its
+    lines in the vault, archive pages, or the members' past for a room that
+    existed before the seat. Asked again when the channel's flag or lines move.
+  */
+  useEffect(() => {
+    const perguntar = bridge.channels.olderInRoom
+    if (!active || !perguntar) return
+    const canal = active
+    const chave = `${canal}\u0000${activeRoom}`
+    let vivo = true
+    void perguntar(canal, activeRoom)
+      .then((tem) => {
+        if (vivo) setAntigasDaSala((actual) => (actual.get(chave) === tem ? actual : new Map(actual).set(chave, tem)))
+      })
+      .catch(() => {})
+    return () => {
+      vivo = false
+    }
+  }, [bridge, active, activeRoom, olderAvailable, lotesDoActivo])
 
   // "View stage only" applies to the stage that was in front: switching conversations
   // or rooms, or ending the call, closes it.
@@ -9384,6 +9421,10 @@ function Shell({
       hasStoredHistory={active !== null && seededChannels.has(active)}
       aLerOCofre={active !== null && channels.includes(active) && !semeadosNoEcra.has(active)}
       canLoadOlder={active !== null && olderAvailable.get(active) === true}
+      olderOnlyFromMembers={
+        active !== null &&
+        (bridge.channels.olderInRoom ? antigasDaSala.get(`${active}\u0000${activeRoom}`) !== true : !antigasNoAparelho.current.has(active))
+      }
       inicioDoAparelho={active !== null && inicioDoAparelho.has(active)}
       onLoadOlder={() =>
         active &&

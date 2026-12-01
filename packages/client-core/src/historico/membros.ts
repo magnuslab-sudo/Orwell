@@ -701,11 +701,26 @@ export class HistoricoDosMembros {
   }
 
   /**
-   * Whether the members may still have past of this channel for this account: it has
-   * a place, and no inventory said the past is complete here. Before any inventory it
-   * is not known, and that counts as yes.
+   * Whether the members still have past of this channel for this account: it has a
+   * place, and a member's inventory left buckets to fetch (1.3.42). Before any
+   * inventory it is not known, and that counts as NO: "Load older" showed in new
+   * channels with nothing said before the seat. The inventory arrives with the
+   * sync on joining, and the interface asks again then (`sincronia` event).
    */
   hasOlder(canal: string): boolean {
+    const lugar = this.#porta.lugar(canal)
+    if (lugar === null || lugar <= 0) return false
+    const contents = this.#porta.conteudo()
+    const estado = contents ? this.#estado(contents, canal) : undefined
+    return (estado?.porTrazer?.length ?? 0) > 0
+  }
+
+  /**
+   * Whether asking can still bring something: `hasOlder`, or no inventory yet (then
+   * not known, so a request goes and the members' answer settles it). For
+   * `loadOlder` only; the button asks `hasOlder`.
+   */
+  #podeTerMais(canal: string): boolean {
     const lugar = this.#porta.lugar(canal)
     if (lugar === null || lugar <= 0) return false
     const contents = this.#porta.conteudo()
@@ -723,7 +738,7 @@ export class HistoricoDosMembros {
    */
   loadOlder(canal: string, room?: string): Promise<LoadOlderResult> {
     if (!this.#porta.podeSinalizar() || !this.#porta.conteudo()) return Promise.resolve({ outcome: "offline", lines: 0 })
-    if (!this.#porta.canais().includes(canal) || !this.hasOlder(canal)) return Promise.resolve({ outcome: "end", lines: 0 })
+    if (!this.#porta.canais().includes(canal) || !this.#podeTerMais(canal)) return Promise.resolve({ outcome: "end", lines: 0 })
     return new Promise((resolve) => {
       const actual = this.#demands.get(canal)
       if (actual) {

@@ -116,7 +116,14 @@ async function sessaoLigada(): Promise<Session> {
   return session
 }
 
+/*
+  This fake server swallows every `channel.backfill` without a word: here that
+  silence is a dropped request, not a large page in transit, so the page wait
+  gets no extension (A-096, `Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS`).
+*/
+const esperaEmTransito = Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS
 beforeEach(() => {
+  Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = 0
   FakeSocket.last = null
   FakeSocket.segurarAuth = false
   FakeSocket.largarAuth = null
@@ -125,6 +132,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete (globalThis as unknown as { WebSocket?: unknown }).WebSocket
+  Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = esperaEmTransito
 })
 
 /** The frames the session put on the wire for this channel. */

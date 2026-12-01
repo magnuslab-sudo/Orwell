@@ -12,6 +12,8 @@ const registo: string[] = []
 let terminarEscrita: () => void = () => {}
 /** What the fake backend answers to `retomarPosse`, and what the fake session answers to `retomarEscrita`. */
 const retoma = { posse: true, escrita: true }
+/** The fake session's pause (A-046): `pode` says whether it has a live connection to keep. */
+const pausa = { pode: false, ativa: false }
 
 vi.mock("@enclave/client-core", async (original) => ({
   // The real module underneath: a new export of client-core that bridge.ts reads must not break every suite here.
@@ -33,11 +35,25 @@ vi.mock("@enclave/client-core", async (original) => ({
     }
     disconnect(): void {
       registo.push("disconnect")
+      pausa.ativa = false
     }
-    // The core half: stops writing, seals the media store and disconnects (like the real one).
+    // The core half: stops writing, seals the media store and disconnects (like the real one), unless paused.
     pararDeEscrever(): void {
       registo.push("selar-armazem")
-      this.disconnect()
+      if (!pausa.ativa) this.disconnect()
+    }
+    pausar(): boolean {
+      registo.push("pausar")
+      pausa.ativa = pausa.pode
+      return pausa.ativa
+    }
+    emPausa(): boolean {
+      return pausa.ativa
+    }
+    sairDaPausa(): string {
+      registo.push("sair-da-pausa")
+      pausa.ativa = false
+      return "nada"
     }
     drenarArmazem(): Promise<void> {
       registo.push("drenar-armazem")
@@ -274,5 +290,66 @@ describe("suspended or stopped for good", () => {
     expect(outra.session.suspensa?.()).toBe(false)
     terminarEscrita()
     await deVez
+  })
+})
+
+/*
+  A-046. Every suspend (each iOS screen lock) closed the socket, and the return
+  ran the whole connection again. A suspend with a live connection now pauses it.
+*/
+describe("a suspend pauses the connection (A-046)", () => {
+  async function parar(ponte: ReturnType<typeof createBrowserBridge>, modo: { gravar: boolean; suspender?: boolean }) {
+    const parado = ponte.pararDeEscrever(modo)
+    await vi.waitFor(() => expect(registo).toContain("a-esperar-escritas"))
+    terminarEscrita()
+    await parado
+  }
+
+  it("with a live connection: pauses instead of disconnecting, still drains and seals, and the resume leaves the pause with no connect", async () => {
+    retoma.posse = true
+    retoma.escrita = true
+    pausa.pode = true
+    try {
+      registo.length = 0
+      const ponte = createBrowserBridge()
+      await parar(ponte, { gravar: true, suspender: true })
+      expect(registo).toEqual(["pausar", "drenar-armazem", "selar", "selar-armazem", "a-esperar-escritas", "escritas-acabadas"])
+      registo.length = 0
+      expect(await ponte.retomarEscrita("a")).toBe(true)
+      expect(registo).toEqual(["retomar-posse:a", "retomar-escrita", "sair-da-pausa"])
+    } finally {
+      pausa.pode = false
+      pausa.ativa = false
+    }
+  })
+
+  it("a stop for good after a paused suspend closes the paused socket", async () => {
+    pausa.pode = true
+    try {
+      registo.length = 0
+      const ponte = createBrowserBridge()
+      await parar(ponte, { gravar: true, suspender: true })
+      registo.length = 0
+      const deVez = ponte.pararDeEscrever({ gravar: true })
+      terminarEscrita()
+      await deVez
+      expect(registo).toContain("disconnect")
+      expect(pausa.ativa).toBe(false)
+    } finally {
+      pausa.pode = false
+      pausa.ativa = false
+    }
+  })
+
+  it("with no live connection: disconnects as before, and the resume connects", async () => {
+    retoma.posse = true
+    retoma.escrita = true
+    registo.length = 0
+    const ponte = createBrowserBridge()
+    await parar(ponte, { gravar: true, suspender: true })
+    expect(registo.slice(0, 3)).toEqual(["pausar", "disconnect", "drenar-armazem"])
+    registo.length = 0
+    expect(await ponte.retomarEscrita("a")).toBe(true)
+    expect(registo).toEqual(["retomar-posse:a", "retomar-escrita", "connect"])
   })
 })

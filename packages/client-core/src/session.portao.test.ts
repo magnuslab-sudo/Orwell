@@ -1055,12 +1055,14 @@ describe("o portão de aplicação", () => {
  */
 describe("páginas de recuperação que chegam tarde", () => {
   const espera = Session.ESPERA_DA_PAGINA_MS
+  const emTransito = Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS
   const pausa = Session.PAUSA_ENTRE_PASSAGENS_MS
   const paginas = Session.PAGINAS_POR_PASSAGEM
   const eventosPorPagina = Session.EVENTOS_POR_PAGINA
 
   afterEach(() => {
     Session.ESPERA_DA_PAGINA_MS = espera
+    Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = emTransito
     Session.PAUSA_ENTRE_PASSAGENS_MS = pausa
     Session.PAGINAS_POR_PASSAGEM = paginas
     Session.EVENTOS_POR_PAGINA = eventosPorPagina
@@ -1123,9 +1125,55 @@ describe("páginas de recuperação que chegam tarde", () => {
     expect(vault.contents.lastSeq[CANAL]).toBe(4)
   }, 30_000)
 
+  /*
+    A-096. One event with a large inline image is a page of several MB: on a
+    phone link it takes longer than the page wait, with nothing else arriving.
+    The pass asked for the same page again, the late page went to no wait, and
+    after three tries the channel stopped for the connection.
+  */
+  it("a page slower than the page wait, with nothing else on the socket, is taken without asking again (A-096)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 300
+    Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = 3_000
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 100
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 3, 0)
+    const pedidos: number[] = []
+    /*
+      A slow link delivers in order: from the moment the page starts draining,
+      every later answer lands after it. `livreEm` is when the link is free again.
+    */
+    let livreEm = 0
+    const emOrdem = (resposta: unknown): void => {
+      const naquele = FakeSocket.last
+      const quando = Math.max(Date.now(), livreEm) + 1
+      livreEm = quando
+      setTimeout(() => naquele?.empurrar(resposta), quando - Date.now())
+    }
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) {
+        if (livreEm <= Date.now()) return base
+        for (const resposta of base) emOrdem(resposta)
+        return undefined
+      }
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      pedidos.push(Number(frame.afterSeq))
+      // The page drains for three page waits, and lands whole.
+      livreEm = Math.max(Date.now(), livreEm) + Session.ESPERA_DA_PAGINA_MS * 3
+      emOrdem(responder(CANAL, canal.mensagens, frame))
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => corposEm(vault, CANAL).length === 3, 5_000)
+    expect(corposEm(vault, CANAL)).toEqual(canal.mensagens.map((dito) => dito.corpo))
+    expect(pedidos).toHaveLength(1)
+  }, 30_000)
+
   it("a server that never answers a channel is asked again only a few times per connection (A-012)", async () => {
     Session.ESPERA_DA_PAGINA_MS = 100
     Session.PAUSA_ENTRE_PASSAGENS_MS = 50
+    // Silence is also what a large page in transit looks like: the extension is bounded (A-096).
+    Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = 150
     const { socket } = await bentoLigado()
     const canal = await canalDeOutrem(CANAL, 1, 0)
     let pedidos = 0
@@ -1198,7 +1246,8 @@ describe("páginas de recuperação que chegam tarde", () => {
 
     // A gap recorded on an earlier connection, below the anchor, and one more
     // event on the server. The next connection's first page comes late.
-    vault.contents.lacunas = { [CANAL]: [{ seq: 1, minuto: Math.floor(Date.now() / 60_000) }] }
+    // At seq 0 (the Welcome, never a stored entry): since 1.3.42 a gap whose seq a stored entry holds is healed.
+    vault.contents.lacunas = { [CANAL]: [{ seq: 0, minuto: Math.floor(Date.now() / 60_000) }] }
     servidos = canal.mensagens
     atrasar = true
     const antigo = FakeSocket.last
@@ -1207,7 +1256,7 @@ describe("páginas de recuperação que chegam tarde", () => {
     await dormir(Session.ESPERA_DA_PAGINA_MS + 500)
 
     // The late page was not taken as the answer to the gap request.
-    expect(vault.contents.lacunas?.[CANAL]?.map((lacuna) => lacuna.seq)).toEqual([1])
+    expect(vault.contents.lacunas?.[CANAL]?.map((lacuna) => lacuna.seq)).toEqual([0])
   }, 30_000)
 
   it("a reconnect while a page is still being read: the new connection recovers the channel itself (A-016)", async () => {

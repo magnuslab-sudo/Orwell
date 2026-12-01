@@ -1,0 +1,6 @@
+export { abrirBot, ficheirosDoBot, iniciarBot, novoToken, type Bot, type ConfiguracaoDoBot } from "./bot.js"
+export { CofreEmFicheiro } from "./cofreEmFicheiro.js"
+export { resolverDestino } from "./destino.js"
+export { ErroDoBot } from "./erros.js"
+export { FilaDeEnvio } from "./filaDeEnvio.js"
+export { PORTA_POR_OMISSAO, criarServidorLocal, type CanalListado, type PedidoDePublicacao, type Publicador } from "./servidorLocal.js"

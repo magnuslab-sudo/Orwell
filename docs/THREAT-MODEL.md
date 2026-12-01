@@ -959,6 +959,50 @@ record's name as additional data, so a record renamed does not open.
   them); someone with the device's disk and without the passphrase now sees them
   too.
 
+## The outbox on the device's disk (from 1.3.42)
+
+A message is written to the device's disk before it is encrypted, so a reload,
+a crash or an iOS kill does not lose it (`caixaDeSaida.ts`). One record per
+message (web: `<vault key>#caixa:caixa.<id>` in the vault's IndexedDB store;
+desktop: `<account folder>/caixa/`, mode 0600), removed on the server's echo,
+on discard, or on the next start if the server already has it.
+
+- **Plaintext, sealed.** XChaCha20-Poly1305 under a key derived (HKDF-SHA256)
+  from the group store's key, which lives only in the vault; the record name is
+  the additional data. Plaintext on purpose: after a reload the channel can be
+  at a later epoch.
+- **Visible without the vault:** how many messages wait, their ids (random
+  UUIDs) and sizes. Not the channel, the time or the content.
+- **Sent once.** A person's message whose id the server already stored is not
+  sent again; a copy past the recovery bounds is folded by author and id by
+  every receiver. The server can see a second ciphertext, not that it is a copy.
+- Web writes use the vault's seal and ownership check. The account file never
+  carries the records or their key.
+
+## The paused connection on iOS (from 1.3.42)
+
+A screen lock or app switch pauses the session instead of logging in again
+(`pausaDaLigacao.ts`): the socket stays open, arriving frames are held raw in
+memory (16 MiB bound, then fetched again by a new connection), nothing is sent,
+and the vault is sealed for the pause. The server sees fewer logins and a
+socket that goes quiet. The suspended tab keeps the account's Web Lock (or says
+`pausa` on the BroadcastChannel), so a second tab cannot take the account
+while the phone is locked; on return the tab checks the lock is still its own.
+
+## The webhook bot (`orwell-bot`, from 1.3.42)
+
+`apps/bot` is a member account run as a program, with its own address, vault
+(password from a file or an environment variable, never the command line) and
+device keys. The server cannot tell it from a person.
+
+- **Who can post as it:** whoever reaches its HTTP port with its token (43
+  characters, constant-time compare, never from the query string). Loopback
+  unless `--allow-network`; in Docker, publish the port on the host's loopback.
+- **What it learns:** everything in its channels from the moment it joins.
+- **What it logs:** time, method, path, status, duration, connection state;
+  never the token, text, channel or password.
+- **The queue is in memory:** posts waiting when it stops are lost.
+
 ## Other known limits
 
 - **Removal is forward-only.** A removed member keeps what it already received.

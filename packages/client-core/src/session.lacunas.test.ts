@@ -283,10 +283,21 @@ beforeEach(() => {
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeSocket
 })
 
+/*
+  This fake server swallows every `channel.backfill` without a word: here that
+  silence is a dropped request, not a large page in transit, so the page wait
+  gets no extension (A-096, `Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS`).
+*/
+const esperaEmTransito = Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS
+beforeEach(() => {
+  Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = 0
+})
+
 afterEach(() => {
   for (const session of abertas) session.disconnect()
   abertas = []
   delete (globalThis as unknown as { WebSocket?: unknown }).WebSocket
+  Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = esperaEmTransito
 })
 
 describe("a lista de lacunas", () => {
@@ -370,9 +381,10 @@ describe("a lista de lacunas", () => {
 
       const lacunas = (vault.contents.lacunas?.[CANAL] ?? []).map((lacuna) => lacuna.seq)
       expect(lacunas).toEqual([2, 3])
-      // P-06: the interface is told, and the channel state carries them, for the marker in the conversation.
-      expect(session.estadoDaSincronia().find((estado) => estado.channel === CANAL)?.lacunas).toEqual([2, 3])
-      expect(sincronias.filter((estado) => estado.channel === CANAL).at(-1)?.lacunas).toEqual([2, 3])
+      // P-06: the interface is told; since 1.3.42 the channel state carries them only once no member
+      // can be asked (`sem-resposta`): here no comparison ran yet, so the app is still fetching.
+      expect(sincronias.some((estado) => estado.channel === CANAL)).toBe(true)
+      expect(session.estadoDaSincronia().find((estado) => estado.channel === CANAL)?.lacunas).toBeUndefined()
 
       // The diagnostic with a name, with channel and `seq`, and in the log not in a bubble.
       const saltadas = estados.filter((estado) => estado.code === "epoca-saltada")

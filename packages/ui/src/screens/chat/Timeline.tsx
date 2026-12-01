@@ -948,6 +948,8 @@ function TimelineInteira({
   semCaixaDeEscrita = false,
   lugar = null,
   aSincronizar = false,
+  olderOnlyFromMembers,
+  onTentarLacunas,
   lacunas,
   presenceFor,
   emChamada,
@@ -998,6 +1000,8 @@ function TimelineInteira({
    * events this device could not read. One marker goes where they were. Absent: none.
    */
   lacunas?: readonly number[] | undefined
+  /** P-06 "Try again" on the gap note (1.3.42): ask the members again. Absent: no button. */
+  onTentarLacunas?: (() => void) | undefined
   /**
    * The state of each person, for the face ring. Absent: faces have no ring,
    * because this screen does not know the state and grey would say "offline".
@@ -1050,6 +1054,8 @@ function TimelineInteira({
   aLerOCofre?: boolean | undefined
   /** Stored messages older than the ones shown exist and can be paged in. */
   canLoadOlder?: boolean
+  /** The older lines are known only from the members' past of the whole channel (1.3.42): an empty room then offers nothing. */
+  olderOnlyFromMembers?: boolean | undefined
   /**
    * "Load older" reached the start of what this device holds (17/11/2026). The
    * top of the list then says so in a line, instead of simply stopping: above it
@@ -1176,7 +1182,8 @@ function TimelineInteira({
    */
   const indicesDasLacunas = useMemo(() => {
     const indices = new Set<number>()
-    if (!lacunas || lacunas.length === 0) return indices
+    // An empty room shows no gap note (1.3.42): a gap is a channel `seq`, and nothing here says it was this room's.
+    if (!lacunas || lacunas.length === 0 || messages.length === 0) return indices
     for (const seq of lacunas) {
       const indice = messages.findIndex((message) => message.seq > seq)
       if (indice === 0 && canLoadOlder) continue
@@ -1187,6 +1194,11 @@ function TimelineInteira({
   const marcaDaLacuna = (chave: string): React.JSX.Element => (
     <div key={`lacuna-${chave}`} className="timeline-lugar timeline-lacuna" role="note">
       <span className="timeline-lugar-texto">{strings.sincronia.lacuna}</span>
+      {onTentarLacunas && (
+        <button type="button" className="gate-link timeline-lacuna-tentar" onClick={onTentarLacunas}>
+          {strings.common.retry}
+        </button>
+      )}
     </div>
   )
 
@@ -1827,9 +1839,14 @@ function TimelineInteira({
    * nothing exactly when the reader just put something there.
    */
   const semNada = messages.length === 0 && pending.length === 0
+  /*
+    An empty room offers "Load older" only when this device holds older lines
+    (1.3.42): it showed in new rooms with no text at all, from the members'
+    past of the whole channel, which says nothing about THIS room.
+  */
   const porque = vazioDaConversa({
     temMensagensGuardadas: hasStoredHistory,
-    podeCarregarAntigas: canLoadOlder,
+    podeCarregarAntigas: canLoadOlder && !(semNada && olderOnlyFromMembers === true),
   })
 
   return (
@@ -1883,7 +1900,7 @@ function TimelineInteira({
             title={strings.chat.timelineOlderTitle}
             body={strings.chat.timelineOlderBody}
             /* The gate needs something to open (1.3.25): the same rule as the button above the first line. */
-            {...(canLoadOlder && onLoadOlder ? { action: { label: strings.chat.loadOlder, onClick: carregarAntigas } } : {})}
+            {...(canLoadOlder && olderOnlyFromMembers !== true && onLoadOlder ? { action: { label: strings.chat.loadOlder, onClick: carregarAntigas } } : {})}
           />
         ) : porque === "despejado" ? (
           <EmptyState title={strings.chat.timelineKeptTitle} body={strings.chat.timelineKeptBody} />

@@ -31,6 +31,7 @@ import type { ArmazemDeMedia } from "./armazem/armazem.js"
 import type { PaginaDoArquivo } from "./armazem/conversaArquivada.js"
 import { decifrarBlob } from "./armazem/blob.js"
 import { inflarRef } from "./armazem/referencias.js"
+import type { RegistosDaCaixa } from "./caixaDeSaida.js"
 import { ArmazemDeGrupos, canaisComGrupo, FORMA_COMPACTA, type GruposNoArmazem, type LoteDeGrupos, type RegistosDeGrupos } from "./grupos/armazemDeGrupos.js"
 import { estadoInteiro } from "@enclave/crypto"
 import { abrirCofre, ERRO_DA_CHAVE_DO_COFRE, type AbridorDoCofre, type CofreBruto } from "./aberturaDoCofre.js"
@@ -2834,6 +2835,8 @@ export interface VaultBackend {
   write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void>
   /** Where this platform keeps the group records. Absent: the groups stay inside the vault JSON. */
   readonly grupos?: RegistosDeGrupos
+  /** Where this platform keeps the outbox records (1.3.42, `caixaDeSaida.ts`). Absent: the outbox stays in memory. */
+  readonly caixa?: RegistosDaCaixa
   clear(): Promise<void>
   /** True when `wrapKey`/`unwrapKey` can be used instead of a passphrase. */
   readonly supportsOsProtection: boolean

@@ -1284,7 +1284,7 @@ export const en: Traducao = {
     lugar: "Chat history is syncing.",
     lugarData: (data: string): string => `You joined on ${data}.`,
     /** P-06: the marker where events this device could not read were. */
-    lacuna: "Some messages here did not arrive on this device.",
+    lacuna: "Some messages here did not arrive on this device. No member can send them now.",
     aReceber: "Receiving the channel…",
     historico: (feitas: number, total: number): string => `Getting the history: ${feitas} of ${total} messages.`,
     historicoMedia: (feitas: number, total: number): string => `Getting the files: ${feitas} of ${total}.`,

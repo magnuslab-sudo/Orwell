@@ -1,4 +1,4 @@
-import type { LoteDeGrupos, MemoriaDaSessao, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
+import type { LoteDeGrupos, MemoriaDaSessao, RegistosDaCaixa, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
 import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
 import { safeStorage } from "electron"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
@@ -147,6 +147,33 @@ export class DesktopVaultBackend implements VaultBackend {
     },
   }
 
+  /**
+   * The outbox records (1.3.42, `caixaDeSaida.ts`): one file per message that
+   * waits to go out, in `<account folder>/caixa/`, the name encoded. Written
+   * apart from the vault, atomically, readable by the owner only.
+   */
+  readonly caixa: RegistosDaCaixa = {
+    listar: async () => {
+      const pasta = join(this.#pasta, "caixa")
+      if (!existsSync(pasta)) return []
+      return readdirSync(pasta)
+        .filter((nome) => nome.endsWith(".caixa"))
+        .map((nome) => decodeURIComponent(nome.slice(0, -".caixa".length)))
+    },
+    ler: async (nome) => {
+      const caminho = join(this.#pasta, "caixa", `${encodeURIComponent(nome)}.caixa`)
+      return existsSync(caminho) ? new Uint8Array(readFileSync(caminho)) : null
+    },
+    gravar: async (nome, registo) => {
+      const pasta = join(this.#pasta, "caixa")
+      mkdirSync(pasta, { recursive: true })
+      escreverInteiro(join(pasta, `${encodeURIComponent(nome)}.caixa`), registo)
+    },
+    apagar: async (nome) => {
+      rmSync(join(this.#pasta, "caixa", `${encodeURIComponent(nome)}.caixa`), { force: true })
+    },
+  }
+
   #caminhoDoRegisto(pasta: string, nome: string): string {
     return join(pasta, "grupos", `${encodeURIComponent(nome)}.grupo`)
   }
@@ -183,6 +210,8 @@ export class DesktopVaultBackend implements VaultBackend {
     rmSync(`${this.#path}.tmp`, { force: true })
     // And the group records, which are this vault's MLS state.
     rmSync(join(this.#pasta, "grupos"), { recursive: true, force: true })
+    // And the outbox records: messages of this account that had not gone out.
+    rmSync(join(this.#pasta, "caixa"), { recursive: true, force: true })
   }
 
   async wrapKey(key: Uint8Array): Promise<Uint8Array> {

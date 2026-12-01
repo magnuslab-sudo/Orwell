@@ -71,7 +71,7 @@ jobs:
           ORWELL_SEM_TESTES_DE_TEMPO: "1"
         run: |
           falhados=""
-          for pacote in packages/protocol packages/crypto packages/client-core apps/server packages/ui apps/web apps/client apps/site; do
+          for pacote in packages/protocol packages/crypto packages/client-core apps/server packages/ui apps/web apps/client apps/site apps/bot; do
             npx vitest run --root "$pacote" || falhados="$falhados $pacote"
           done
           if [ -n "$falhados" ]; then

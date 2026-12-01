@@ -2451,7 +2451,7 @@ export const pt = {
     lugar: "O histórico está a sincronizar.",
     lugarData: (data: string): string => `Entraste a ${data}.`,
     /** P-06: the marker where events this device could not read were. */
-    lacuna: "Algumas mensagens daqui não chegaram a este aparelho.",
+    lacuna: "Algumas mensagens daqui não chegaram a este aparelho. Agora nenhum membro as pode enviar.",
     /** The thin bar while the channel reaches whoever joined late. It goes away by itself. */
     aReceber: "A receber o canal…",
     /**

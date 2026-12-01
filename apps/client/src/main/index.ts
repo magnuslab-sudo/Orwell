@@ -1,6 +1,8 @@
 import {
   enviarRelato,
   mensagemAEnviar,
+  caixaDoAnfitriao,
+  antigasNaSala,
   origemDoServidorDe,
   PENDING_IMPORT_KEYS_FILE,
   pendingImportKeysIn,
@@ -356,6 +358,8 @@ const session = new Session(vault, {
   // Media blobs open in a worker thread, like the vault seal: this process answers the window.
   decifradorDeMedia: decifradorNoWorker(() => trabalhadorDoSelo(join(__dirname, "selo.cjs"))),
 })
+// The persistent outbox (1.3.42, P-01): the person's messages on disk before they are encrypted. See `caixaDeSaida.ts`.
+const caixa = caixaDoAnfitriao(session, vault, armazemDoCofre.caixa)
 
 /**
  * The blobs still in the store queue reach the disk. Before locking (sign out,
@@ -1462,6 +1466,7 @@ function registerIpc(window: BrowserWindow): void {
   tratar("sincronia:lugar-em", (_event, channel: string) => session.lugarEm(channel))
   tratar("sincronia:previous-online-at", () => session.previousOnlineAt())
   tratar("sincronia:historico", () => structuredClone(session.historicoEntreAparelhos()))
+  tratar("sincronia:tentar-de-novo", async (_event, channel: string) => void (await session.anunciarResumo(String(channel))))
   tratar("anexo:pedir", (_event, id: { channel: string; alvo: string; indice: number }) =>
     session.pedirAnexo(String(id?.channel ?? ""), String(id?.alvo ?? ""), Number(id?.indice ?? -1)),
   )
@@ -1652,14 +1657,29 @@ function registerIpc(window: BrowserWindow): void {
 
   tratar(
     "channel:send",
-    async (_event, channel: string, body: string, room?: string, extras?: MessageExtras) => {
+    async (_event, channel: string, body: string, room?: string, extras?: MessageExtras, id?: string) => {
       // The same function as the browser host, and it has to be: a
       // message, an image, a poll or a reply sent from the
       // computer and the browser must arrive identical to the same group.
-      await session.send(channel, mensagemAEnviar(body, room, extras, { id: crypto.randomUUID(), sentAt: Date.now() }), { daPessoa: true })
+      // Through the outbox (1.3.42, P-01): on disk before it is encrypted, with the id the interface gave.
+      await caixa.enviar(channel, body, room, extras, typeof id === "string" ? id : undefined, (entrada) =>
+        session.send(channel, mensagemAEnviar(body, room, extras, { id: entrada.id, sentAt: entrada.at }), { daPessoa: true }),
+      )
       return { ok: true }
     },
   )
+
+  // The persistent outbox (1.3.42, P-01). See `outbox` in `EnclaveBridge`.
+  tratar("outbox:pendentes", () => caixa.recarregar())
+  tratar("outbox:guardar", async (_event, entrada: { id?: unknown; channel?: unknown; room?: unknown; body?: unknown; extras?: unknown; at?: unknown }) => {
+    if (typeof entrada?.channel !== "string" || typeof entrada.body !== "string") return
+    const room = typeof entrada.room === "string" ? entrada.room : undefined
+    const id = typeof entrada.id === "string" ? entrada.id : undefined
+    const at = typeof entrada.at === "number" ? entrada.at : undefined
+    await caixa.por(caixa.entrada(entrada.channel, entrada.body, room, entrada.extras, id, at))
+  })
+  tratar("outbox:descartar", (_event, id: string) => caixa.apagar(String(id)))
+  tratar("outbox:duravel", () => caixa.duravel())
 
   tratar("channel:typing", async (_event, channel: string, room?: string) => {
     // Ephemeral: by the encrypted signal, never stored (`sinalizarEscrita`).
@@ -1697,6 +1717,12 @@ function registerIpc(window: BrowserWindow): void {
   // "Load older" past the device: the next lines from a member online (history-last-100).
   tratar("channel:load-older-from-members", (_event, channel: string, room?: string) => session.loadOlderFromMembers(channel, room))
   tratar("channel:has-older-from-members", (_event, channel: string) => session.hasOlderFromMembers(channel))
+  tratar(
+    "channel:older-in-room",
+    (_event, channel: string, room: string) =>
+      vault.unlocked &&
+      antigasNaSala({ contents: vault.contents, canal: String(channel), sala: String(room ?? ""), lugar: session.lugarEm(String(channel))?.seq ?? null, membrosTem: session.hasOlderFromMembers(String(channel)) }),
+  )
 
   tratar("channel:forget", async (_event, channel: string) => {
     await session.forgetChannel(channel)

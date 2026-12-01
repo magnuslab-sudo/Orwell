@@ -71,6 +71,33 @@ EXPOSE 44300/udp
 EXPOSE 44300/tcp
 CMD ["node", "--no-warnings=ExperimentalWarning", "apps/server/dist/main.js"]
 
+# ------------------------------------------------------------------- bot
+# The webhook bot (`apps/bot`, issue #5): a member account that posts what it
+# receives on an HTTP port, encrypted like any client. Not part of the compose
+# file: whoever wants one builds this target (`docker build --target bot`). See
+# `apps/bot/README.md`, "Run it in Docker".
+FROM node:24-bookworm-slim AS bot
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/apps/bot ./apps/bot
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/patches ./patches
+# No `postinstall` of any dependency runs here, as in the server stage.
+RUN npm ci --omit=dev --ignore-scripts
+# Unlike the server, the bot DOES load ts-mls (it encrypts): the patched copy
+# comes from the build stage, and the guard checks the file, not the log.
+COPY --from=build /app/node_modules/ts-mls ./node_modules/ts-mls
+RUN node patches/verificar.mjs
+# The bot's folder (the vault, bot.json, the token) mounts here, owned by the runtime user.
+RUN mkdir -p /data && chown node:node /data
+USER node
+# Inside the container the bot listens on every interface (`--allow-network`):
+# publish the port on the host's loopback only (`-p 127.0.0.1:8790:8790`).
+EXPOSE 8790
+ENTRYPOINT ["node", "apps/bot/dist/cli.js"]
+CMD ["run", "--dir", "/data", "--host", "0.0.0.0", "--allow-network"]
+
 # ------------------------------------------------------------------- web
 # Caddy serves the static app and terminates TLS (automatic Let's Encrypt),
 # proxying /_enclave/* (gateway WebSocket included) to the server container.

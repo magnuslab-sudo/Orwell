@@ -48,6 +48,11 @@ export interface TrincosMin {
     opcoes: { mode?: "exclusive"; ifAvailable?: boolean; steal?: boolean; signal?: AbortSignal },
     trabalho: (trinco: unknown) => Promise<unknown> | unknown,
   ): Promise<unknown>
+  /**
+   * Who holds which lock (`LockManager.query`). Optional: with it, a resumed tab
+   * checks that the lock it kept through a suspend is still its own (P-00).
+   */
+  query?(): Promise<{ held?: { name?: string; clientId?: string }[] }>
 }
 
 /** The part of `BroadcastChannel` that is used. */
@@ -73,9 +78,12 @@ export type EstadoDaPosse =
   /** Exited for good (old version). Does not rejoin the queue. */
   | { t: "largado" }
   /**
-   * Into the back-forward cache: stopped writing (saving first) and released the
-   * lock, but the page is still in memory. `retomar` asks for the lock again.
-   * Not an owner: another tab can take over in the meantime.
+   * Into the back-forward cache (iOS: also every screen lock and app switch):
+   * stopped writing (saving first), but the page is still in memory. It keeps
+   * the account (P-00): with Web Locks it keeps the lock, and by broadcast it
+   * tells the others it is paused, so no hidden tab takes over while the phone
+   * is locked. Another tab still can, by "Use this tab". `retomar` checks that
+   * the account is still this tab's.
    */
   | { t: "suspenso" }
 
@@ -115,12 +123,12 @@ export interface Posse {
   ficouVisivel(): void
   /**
    * The page goes into the back-forward cache (iOS: also a screen lock or an app
-   * switch, on a page that stays in memory). Like `largar`, but not for good:
-   * saves, stops writing, releases the lock and waits in `suspenso`.
+   * switch, on a page that stays in memory). Saves, stops writing, and waits in
+   * `suspenso`, keeping the account (P-00).
    */
   suspender(): Promise<void>
   /**
-   * The suspended page is back. Asks for the lock again: `dono` if it is free,
+   * The suspended page is back: `dono` if the account is still this tab's,
    * `espera` if another tab took over meanwhile. Does nothing unless `suspenso`.
    */
   retomar(): void
@@ -149,6 +157,12 @@ export const BATIMENTO_MS = 1_000
 export const SILENCIO_MS = 3_500
 /** Broadcast: how long to wait for a reply to a "who is the owner?" question. */
 export const JANELA_MS = 300
+/**
+ * Broadcast: how long a paused owner keeps the account without a word (P-00). A
+ * page that iOS dropped from memory while paused says nothing more; after this,
+ * a waiting tab takes over on silence as before.
+ */
+export const PAUSA_MAXIMA_MS = 10 * 60_000
 
 type Mensagem =
   | { t: "quem"; de: string }
@@ -156,6 +170,8 @@ type Mensagem =
   | { t: "ceder"; de: string }
   | { t: "cedi"; de: string; para: string }
   | { t: "larguei"; de: string }
+  /** The owner is suspended and keeps the account (P-00). Silence is not death. */
+  | { t: "pausa"; de: string; desde: number }
 
 function ehMensagem(valor: unknown): valor is Mensagem {
   return typeof valor === "object" && valor !== null && typeof (valor as { t?: unknown }).t === "string"
@@ -278,8 +294,36 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
      */
     let retomarDepois = false
     let saiu = false
-    /** Suspended (back-forward cache): out of the queue until `retomar`. */
+    /** Suspended (back-forward cache): out of the queue until `retomar`. An owner keeps its lock (`soltar`). */
     let suspenso = false
+    /** This tab's client id in `query()`, read when the lock is granted. See `aindaMeu`. */
+    let meuCliente: string | null = null
+    /** Bumped by each suspend: a check of a resume that a new suspend overtook does nothing. */
+    let voltaDoRetomar = 0
+
+    /** Who holds the lock now, by `query()`. `null` when it cannot be asked. */
+    const quemSegura = async (): Promise<string | null> => {
+      if (!trincos.query) return null
+      try {
+        const estadoDosTrincos = await trincos.query()
+        return estadoDosTrincos.held?.find((trinco) => trinco.name === opcoes.nome)?.clientId ?? ""
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * Is the lock kept through the suspend still this tab's? A browser may drop
+     * the locks of a cached page without rejecting anything (P-00). Without
+     * `query()` the kept promise is the only answer. The vault record
+     * (`retomarEscrita`) checks again before any write.
+     */
+    const aindaMeu = async (): Promise<boolean> => {
+      if (!soltar) return false
+      if (meuCliente === null) return true
+      const cliente = await quemSegura()
+      return cliente === null || cliente === meuCliente
+    }
 
     const segurar = (): Promise<void> => {
       // Left in the meantime (old version mid-request), or suspended: the granted
@@ -288,6 +332,10 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
       if (pedido) clearTimeout(pedido)
       pedido = null
       mudar({ t: "dono", via: "trinco" })
+      // Held right now by this tab: whoever `query()` names is this tab.
+      void quemSegura().then((cliente) => {
+        if (cliente && soltar) meuCliente = cliente
+      })
       return new Promise<void>((resolve) => {
         soltar = resolve
       })
@@ -348,6 +396,28 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
 
     canal?.addEventListener("message", ({ data }) => {
       if (!ehMensagem(data) || data.de === id) return
+      /*
+        "Use this tab" on another tab while this one is suspended with the lock
+        (P-00): the suspend already saved, so it yields at once. The host gets a
+        stop for good (not memoized with the suspend's), which drops the paused
+        connection. The resume then finds the lock gone and waits.
+      */
+      if (data.t === "ceder" && estado.t === "suspenso" && soltar && !aCeder && !saiu) {
+        aCeder = true
+        void opcoes
+          .pararDeEscrever({ gravar: true })
+          .catch(() => {})
+          .then(() => {
+            enviar({ t: "cedi", de: id, para: data.de })
+            setTimeout(() => {
+              if (!soltar) return
+              const largar = soltar
+              soltar = null
+              largar()
+            }, PRAZO_PARA_SER_TIRADO_MS)
+          })
+        return
+      }
       if (data.t === "ceder" && estado.t === "dono" && !aCeder) {
         aCeder = true
         void parar({ gravar: true }).then(() => {
@@ -391,7 +461,11 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
     }
     comecar()
 
-    /** Resume, or remember the resume when the suspend's save is still running (`retomarDepois`). */
+    /**
+     * Resume, or remember the resume when the suspend's save is still running
+     * (`retomarDepois`). With the lock kept (P-00) and still this tab's, back to
+     * owner with no trip through the queue. Otherwise the queue, as a new tab.
+     */
     const retomarComTrinco = (): void => {
       if (saiu || !suspenso) return
       if (estado.t !== "suspenso") {
@@ -399,8 +473,26 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         return
       }
       suspenso = false
+      aCeder = false
       esquecerParagem()
-      comecar()
+      if (!soltar) {
+        comecar()
+        return
+      }
+      const volta = voltaDoRetomar
+      void aindaMeu().then((meu) => {
+        // Hidden again, or gone, while it checked: the new suspend is in charge.
+        if (volta !== voltaDoRetomar || saiu || suspenso) return
+        if (meu && soltar) {
+          mudar({ t: "dono", via: "trinco" })
+          return
+        }
+        // Lost without a word: let go of the dead hold, and ask like a new tab.
+        const largar = soltar
+        soltar = null
+        largar?.()
+        comecar()
+      })
     }
 
     return {
@@ -431,6 +523,8 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         fila = null
         if (pedido) clearTimeout(pedido)
         if (estado.t === "dono") await parar({ gravar: true })
+        // Suspended with the lock (P-00): already saved; the host still drops the paused connection.
+        else if (suspenso && soltar) await opcoes.pararDeEscrever({ gravar: true }).catch(() => {})
         const largar = soltar
         soltar = null
         largar?.()
@@ -450,6 +544,7 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
           return
         }
         suspenso = true
+        voltaDoRetomar += 1
         fila?.abort()
         fila = null
         if (pedido) clearTimeout(pedido)
@@ -469,9 +564,11 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
           mudar({ t: "dono", via: "trinco" })
           return
         }
-        const largar = soltar
-        soltar = null
-        largar?.()
+        /*
+          P-00: the lock stays with this tab. Releasing it here handed the account
+          to a hidden tab on every iOS screen lock: that tab opened the vault and
+          connected while the phone was locked, and this one reloaded on unlock.
+        */
         aCeder = false
         mudar({ t: "suspenso" })
         if (retomarDepois) {
@@ -505,6 +602,10 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
     let suspenso = false
     /** A resume that arrived during the suspend's save (1.3.26 review, finding 2). See `retomarPorDifusao`. */
     let retomarDepois = false
+    /** Suspended as the owner, and still keeps the account (P-00): it answers "who?" with "paused". */
+    let guarda = false
+    /** Waiting: since when the owner is known to be paused, or 0. See `PAUSA_MAXIMA_MS`. */
+    let pausaDoDonoDesde = 0
     /** Resume, or remember the resume when the suspend's save is still running. */
     const retomarPorDifusao = (): void => {
       if (saiu || !suspenso) return
@@ -513,7 +614,9 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         return
       }
       suspenso = false
+      guarda = false
       esquecerParagem()
+      // Asks "who?" first: a tab that took over meanwhile answers, and this one waits.
       candidatar()
     }
 
@@ -616,6 +719,17 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         if (data.t === "dono") {
           maiorDesde = Math.max(maiorDesde, data.desde)
           ouvidoEm = Date.now()
+          // Another tab owns now (forced, or after the pause limit): nothing left to keep.
+          guarda = false
+        } else if (guarda && data.t === "quem") {
+          enviar({ t: "pausa", de: id, desde })
+        } else if (guarda && data.t === "ceder") {
+          // "Use this tab" (P-00): already saved, so yield at once; the host drops the paused connection.
+          guarda = false
+          void opcoes
+            .pararDeEscrever({ gravar: true })
+            .catch(() => {})
+            .then(() => enviar({ t: "cedi", de: id, para: data.de }))
         }
         return
       }
@@ -632,9 +746,18 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
           }
           // The time it was heard, not the announcement time: the watchdog measures silence.
           ouvidoEm = Date.now()
+          pausaDoDonoDesde = 0
+          if (estado.t === "a-decidir") mudar(ESPERA)
+          return
+        case "pausa":
+          // The owner is suspended and keeps the account (P-00): it counts as heard.
+          maiorDesde = Math.max(maiorDesde, data.desde)
+          ouvidoEm = Date.now()
+          if (pausaDoDonoDesde === 0) pausaDoDonoDesde = Date.now()
           if (estado.t === "a-decidir") mudar(ESPERA)
           return
         case "larguei":
+          pausaDoDonoDesde = 0
           if (estado.t === "espera") {
             ouvidoEm = 0
             candidatar()
@@ -663,6 +786,8 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
 
     vigia = setInterval(() => {
       if (estado.t !== "espera" || estado.aPedir || estado.semResposta || aConfirmar) return
+      // A paused owner is frozen, not dead, until the pause limit (P-00).
+      if (pausaDoDonoDesde > 0 && Date.now() - pausaDoDonoDesde < PAUSA_MAXIMA_MS) return
       if (Date.now() - ouvidoEm > SILENCIO_MS) candidatar()
     }, BATIMENTO_MS)
 
@@ -696,6 +821,11 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
         if (eraDono) {
           await parar({ gravar: true })
           enviar({ t: "larguei", de: id })
+        } else if (guarda) {
+          // Suspended with the account (P-00): already saved; the host drops the paused connection.
+          guarda = false
+          await opcoes.pararDeEscrever({ gravar: true }).catch(() => {})
+          enviar({ t: "larguei", de: id })
         }
         mudar({ t: "largado" })
       },
@@ -728,7 +858,14 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
           return
         }
         pararDeBater()
-        if (eraDono) enviar({ t: "larguei", de: id })
+        /*
+          P-00: no "I let go". The owner keeps the account while suspended and says
+          so, so a waiting tab does not take it on the silence of a locked phone.
+        */
+        if (eraDono) {
+          guarda = true
+          enviar({ t: "pausa", de: id, desde })
+        }
         mudar({ t: "suspenso" })
         if (retomarDepois) {
           retomarDepois = false
@@ -737,7 +874,7 @@ export function criarPosse(opcoes: OpcoesDaPosse): Posse {
       },
       retomar: retomarPorDifusao,
       fechar() {
-        if (estado.t === "dono") enviar({ t: "larguei", de: id })
+        if (estado.t === "dono" || guarda) enviar({ t: "larguei", de: id })
         // A page that is leaving stops responding: otherwise the "who is the owner?"
         // from the one staying would still hear it, and no one would take over.
         saiu = true

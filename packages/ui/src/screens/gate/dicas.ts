@@ -1,8 +1,10 @@
 /**
  * "Did you know?": which tip the opening shows on this start.
  *
- * One tip per start, in a random order that goes through every tip before any
- * comes back: a shuffle bag per device. The bag is shuffled, one tip leaves per
+ * A tip per start, in a random order that goes through every tip before any
+ * comes back: a shuffle bag per device. From 1.3.42 the tips also alternate
+ * while the opening is on screen, from the same bag (`avancarDica`,
+ * `rodaDasDicas.ts`). The bag is shuffled, one tip leaves per
  * start, and an empty bag is shuffled again. Across a reshuffle the first tip of
  * the new bag is never the one just shown, so no tip shows twice in a row.
  *
@@ -116,6 +118,18 @@ export function dicaDestaAbertura(total: number): number {
   const lida = escrita === undefined ? Number.NaN : Number(escrita)
   if (Number.isInteger(lida) && lida >= 0 && lida < total) return lida
   const dica = proximaDica(total, armazemDoBrowser())
+  if (raiz && dica >= 0) raiz.dataset[ATRIBUTO] = String(dica)
+  return dica
+}
+
+/**
+ * The next tip of this page (1.3.42): from the same bag, written on
+ * `<html data-dica>` so every splash drawn after shows it. The tips alternate
+ * while the opening is on screen (`rodaDasDicas.ts`).
+ */
+export function avancarDica(total: number): number {
+  const dica = proximaDica(total, armazemDoBrowser())
+  const raiz = typeof document === "undefined" ? null : document.documentElement
   if (raiz && dica >= 0) raiz.dataset[ATRIBUTO] = String(dica)
   return dica
 }

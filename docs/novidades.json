@@ -1,5 +1,52 @@
 [
   {
+    "versao": "1.3.42",
+    "nome": "Carmelo",
+    "data": "2026-12-01",
+    "itens": [
+      {
+        "tipo": "nova",
+        "texto": "Webhooks: orwell-bot is a small program with its own account that posts into a channel what your scripts and CI send to it on a local port. It encrypts each message like any member. It can also be built as a Docker image."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Messages you send are now saved on this device before they are encrypted. If the page reloads, the app closes or the phone stops it in the background before a message goes out, it is sent when you come back, once and in order."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "iPhone and iPad: a short screen lock or app switch no longer reconnects. The app keeps its connection and is up to date a moment after you come back."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "During a long catch-up, the channel you open is brought up to date first, so what you write there goes out first."
+      },
+      {
+        "tipo": "fix",
+        "texto": "iPhone and iPad: locking the screen no longer hands the account to another open tab, and the app no longer shows the start-up loop card after you unlock."
+      },
+      {
+        "tipo": "fix",
+        "texto": "On a slow connection, history pages with large images are no longer requested again and again. They arrive once and the messages appear."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The \"Did you know?\" tips on the opening screen now change every few seconds while the app opens, with a short fade. With reduced motion they still change, more slowly."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A member who joins a channel after an image was posted can now fetch that image from the members who have it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "\"Load older\" no longer shows in new channels or in empty rooms. It shows only when older messages exist."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The note \"Some messages here did not arrive on this device\" no longer shows for signals that were never messages. The app first asks the other members for what is missing, and shows the note only when no member can send it, with a \"Try again\" button."
+      }
+    ]
+  },
+  {
     "versao": "1.3.41",
     "nome": "Carmelo",
     "data": "2026-12-01",

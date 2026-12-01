@@ -81,6 +81,8 @@ vi.mock("@enclave/client-core", () => ({
       return false
     }
   },
+  // The persistent outbox (1.3.42): built by the browser bridge; nothing to do here.
+  caixaDoAnfitriao: () => ({ enviar: async () => {}, recarregar: async () => [], apagar: async () => {}, duravel: () => false }),
   // The core vault responds to `status` with a beta vault: see end of file.
   Vault: class {
     async estado(): Promise<unknown> {

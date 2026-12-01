@@ -3,9 +3,10 @@
  *
  *  - Closing (`persisted` false): close the ownership, as always.
  *  - Into the navigation cache (`persisted` true): suspend it (save, stop
- *    writing, release the lock), so another tab can take over; the page that
- *    comes back resumes it without reloading (`main.tsx`), and reloads only if
- *    another tab owned the vault in the meantime. Until 21/11/2026 it reloaded
+ *    writing, pause the connection), keeping the account (P-00, A-046): no
+ *    hidden tab takes over while the phone is locked, and the socket stays. The
+ *    page that comes back resumes it without reloading (`main.tsx`), and reloads
+ *    only if another tab took the account meanwhile ("Use this tab"). Until 21/11/2026 it reloaded
  *    every time, and iOS fires this pair on every screen lock and app switch:
  *    the installed app restarted each time, and long work (history between
  *    devices) never finished.

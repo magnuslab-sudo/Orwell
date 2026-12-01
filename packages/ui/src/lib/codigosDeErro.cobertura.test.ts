@@ -56,6 +56,8 @@ function foraDoProduto(caminho: string): boolean {
  * No line number on purpose: the file changes, the reason does not.
  */
 const TOLERADAS: Readonly<Record<string, string>> = {
+  // The send module's constant (moved from session.ts in 1.3.42, E5a): a literal there, with code 396.
+  "packages/client-core/src/session.ts::ERRO_ORDEM_DE_VOZ_SEM_LUGAR": "constant from `sessao/tiposDoEnvio.ts`, with code 396",
   // Importing the account file (1.3.26): the constant comes from `passagem.ts`, where it is a literal with a code (765).
   "packages/client-core/src/vault.ts::ERRO_FICHEIRO_SEM_CHAVE_DA_CONTA": "constante de `passagem.ts`, com código 765",
   // One password on all devices (1.3.26): constants from `palavraPasseDaConta.ts`, literals with codes 140 and 141.

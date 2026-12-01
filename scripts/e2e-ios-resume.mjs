@@ -19,8 +19,8 @@
  *     messages and a heavy photo, then goes offline for good.
  *  2. Ana pairs the phone by link. The history starts coming in.
  *  3. Mid-history, the iOS pair WITHOUT `pageshow` (`pagehide` persisted, the
- *     page hidden, then visible): the socket closes while suspended, and on
- *     return the SAME document reconnects. No navigation, the page marker survives.
+ *     page hidden, then visible): the socket stays open, paused (A-046), and on
+ *     return the SAME document resumes on it. No navigation, the page marker survives.
  *  4. Again, with `pageshow` persisted this time (the back button, or iOS when it
  *     does fire it). Same result.
  *  5. The history finishes on the phone, with no reload at any point: the whole
@@ -28,10 +28,13 @@
  *  5b. Ten short locks in a row: each return keeps the socket or stays under a
  *     byte budget with no Welcome resent, the cost does not grow per lock, and
  *     the `pagehide` handler returns in under 50 ms.
- *  6. One owner per browser still holds: the phone suspends, a second tab of the
- *     same browser opens, takes over and writes. The first tab comes back: it must
- *     NOT resume (its memory is stale); it reloads and waits, with no socket, while
- *     the second keeps the only one.
+ *  6. P-00: a second tab of the same browser that was already waiting does not
+ *     take the account while the phone is locked, and the phone resumes with no
+ *     reload.
+ *  7. One owner per browser still holds: the phone suspends, a second tab opens
+ *     and waits, "Use this tab" takes over and writes. The first tab comes back:
+ *     it must NOT resume (its memory is stale); it reloads and waits, with no
+ *     socket, while the second keeps the only one.
  *
  * The events are synthetic: Playwright cannot lock a phone. They are the same
  * events, with the same `persisted` flag and the same `visibilityState`, that the
@@ -192,6 +195,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const inside = (page, timeout = 90_000) =>
   page.getByRole("button", { name: "Configurações", exact: true }).or(page.getByRole("button", { name: "Tu", exact: true })).first().waitFor({ timeout })
 const WAITING = "Já tens o Orwell aberto noutro separador."
+const USE_THIS_TAB = "Usar este separador"
 
 async function until(condition, ms = 60_000, step = 1_000) {
   const limit = Date.now() + ms
@@ -433,25 +437,30 @@ for (const engineName of chosen) {
     const pending = (vault) => vault.historico?.inicial !== undefined || vault.historico?.plano !== undefined
     const midway = await until(async () => pending(await vaultOf(phone)), 60_000, 250)
     check("the history is on its way (still pending in the vault)", midway)
+    const socketsBeforeLock = phoneWatch.connections().length
     await suspendPage(phone)
-    const closed = await until(async () => phoneWatch.open() === 0, 10_000, 200)
-    check("suspended: the phone closes its socket", closed, `${phoneWatch.open()} open`)
     await wait(2_000)
+    // A-046: the suspend pauses the connection instead of closing it.
+    check("suspended: the phone keeps its socket, paused (A-046)", phoneWatch.open() === 1 && phoneWatch.connections().length === socketsBeforeLock, `${phoneWatch.open()} open`)
     await resumePage(phone, { pageshow: false })
-    const reconnected = await until(async () => phoneWatch.open() === 1, 30_000, 200)
-    check("back without pageshow: the same document reconnects", reconnected && (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering, `${phoneWatch.navigations() - navigationsAfterEntering} reloads`)
+    await wait(2_000)
+    check(
+      "back without pageshow: the same document resumes on the same socket",
+      phoneWatch.open() === 1 && phoneWatch.connections().length === socketsBeforeLock && (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering,
+      `${phoneWatch.navigations() - navigationsAfterEntering} reloads, ${phoneWatch.connections().length - socketsBeforeLock} new sockets`,
+    )
 
     // 4. Again, with `pageshow` persisted.
     await wait(3_000)
     const stillMidway = pending(await vaultOf(phone))
+    const socketsBeforeSecondLock = phoneWatch.connections().length
     await suspendPage(phone)
-    await until(async () => phoneWatch.open() === 0, 10_000, 200)
     await wait(2_000)
     await resumePage(phone, { pageshow: true })
-    const reconnectedAgain = await until(async () => phoneWatch.open() === 1, 30_000, 200)
+    await wait(2_000)
     check(
-      "back with pageshow: the same document reconnects",
-      reconnectedAgain && (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering,
+      "back with pageshow: the same document resumes on the same socket",
+      phoneWatch.open() === 1 && phoneWatch.connections().length === socketsBeforeSecondLock && (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering,
       `${phoneWatch.navigations() - navigationsAfterEntering} reloads${stillMidway ? ", still mid-history" : ", history already done"}`,
     )
 
@@ -504,6 +513,8 @@ for (const engineName of chosen) {
       locks.every((l) => l.kept || (l.received < RESUME_BUDGET && l.welcomes === 0)),
       lockDetail,
     )
+    // A-046: with the paused connection, every short lock keeps the socket.
+    check("A-046: all ten short locks keep the same socket", locks.every((l) => l.kept), lockDetail)
     check("ten locks in a row: the return does not grow from lock to lock", locks[9].received <= locks[0].received * 1.5 + 16 * 1024, `${locks[0].received} B then ${locks[9].received} B`)
     const vaultBytes = await phone.evaluate(() => new Promise((resolve) => {
       const request = indexedDB.open("enclave", 1)
@@ -517,18 +528,71 @@ for (const engineName of chosen) {
     check(`the pagehide handler returns in under ${PAGEHIDE_BUDGET_MS} ms`, locks.every((l) => l.handlerMs < PAGEHIDE_BUDGET_MS), `slowest ${Math.max(...locks.map((l) => l.handlerMs))} ms, vault ${Math.round(vaultBytes / 1024)} KiB`)
     check("still no reload after the locks", (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering)
 
-    // 6. One owner per browser: the phone suspends, a second tab takes over, the first must not resume.
+    /*
+      6. P-00: a second tab that was already waiting does NOT take the account on
+      a screen lock. It used to: the suspend released the lock, the hidden tab
+      opened the vault and connected while the phone was locked, and the phone
+      reloaded on unlock (and after four, the start-up loop card, Error 145).
+      The wait is longer than the broadcast silence (3.5 s) on purpose.
+    */
+    const hidden = await ctx.newPage()
+    const hiddenWatch = watch(hidden)
+    await hidden.goto(APP, { waitUntil: "domcontentloaded" })
+    const hiddenWaits = await hidden.getByText(WAITING, { exact: false }).first().waitFor({ timeout: 20_000 }).then(
+      () => true,
+      () => false,
+    )
+    check("a second tab opens and waits", hiddenWaits)
+    await phone.bringToFront()
     await suspendPage(phone)
-    await until(async () => phoneWatch.open() === 0, 10_000, 200)
+    await wait(8_000)
+    const hiddenStillWaits = await hidden.getByText(WAITING, { exact: false }).first().isVisible().catch(() => false)
+    const hiddenAsksPassword = await hidden.locator('.gate-card input[type="password"]').isVisible().catch(() => false)
+    check(
+      "P-00: while the phone is locked, the waiting tab stays waiting, with no socket",
+      hiddenStillWaits && !hiddenAsksPassword && hiddenWatch.open() === 0 && hiddenWatch.connections().length === 0,
+      `waiting ${hiddenStillWaits}, asks password ${hiddenAsksPassword}, ${hiddenWatch.connections().length} sockets`,
+    )
+    await resumePage(phone, { pageshow: false })
+    await until(async () => phoneWatch.open() === 1, 30_000, 200)
+    await wait(2_000)
+    check(
+      "P-00: the phone comes back with no reload and the only socket",
+      (await marker(phone)) === "phone-document" && phoneWatch.navigations() === navigationsAfterEntering && phoneWatch.open() === 1 && hiddenWatch.open() === 0,
+      `${phoneWatch.navigations() - navigationsAfterEntering} reloads, ${phoneWatch.open()} / ${hiddenWatch.open()} sockets`,
+    )
+    await hidden.close()
+
+    /*
+      7. One owner per browser: the phone suspends, a second tab opens and waits
+      (P-00), the person taps "Use this tab" there and it takes over. The first
+      must not resume.
+    */
+    await suspendPage(phone)
     const second = await ctx.newPage()
     const secondWatch = watch(second)
     await second.goto(APP, { waitUntil: "domcontentloaded" })
+    const secondWaits = await second.getByText(WAITING, { exact: false }).first().waitFor({ timeout: 20_000 }).then(
+      () => true,
+      () => false,
+    )
+    check("with the first tab suspended, a new tab waits (P-00)", secondWaits)
+    await second.getByRole("button", { name: USE_THIS_TAB }).first().click()
     const passphrase = second.locator('.gate-card input[type="password"]')
     const tookOver = await passphrase.waitFor({ timeout: 20_000 }).then(
       () => true,
       () => false,
     )
-    check("with the first tab suspended, a second tab takes over", tookOver)
+    check('"Use this tab": the second tab takes over from the suspended one', tookOver)
+    check("and the suspended tab let its socket go", await until(async () => phoneWatch.open() === 0, 10_000, 200), `${phoneWatch.open()} open`)
+    /*
+      The opening veil first. A tab's first gate comes out under the opening copy,
+      held 5 s longer for its "Did you know?" tip (1.3.40, `abertura-viva.ts`), and
+      during that hold a key skips the tip: `teclaSaltaDica` catches it on the window
+      (capture) and stops it, so an Enter typed then never reaches the form. A person
+      sees the tip, not the form, until the copy fades; the test waits as they do.
+    */
+    await until(async () => second.evaluate(() => !document.querySelector(".abertura-veu") && !document.documentElement.classList.contains("abertura-a-segurar") && !document.documentElement.classList.contains("abertura-a-sair")), 20_000, 200)
     await passphrase.fill(PASSPHRASE)
     await passphrase.press("Enter")
     await inside(second)

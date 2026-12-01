@@ -259,13 +259,22 @@ describe("o retrato no Welcome, com ninguém do outro lado", () => {
       const partido = partirRetrato(canal, [fundacao, ...semAVerdadeira].map((item) => ({ item })), montado.retrato.geradoEm)
       return { ...partido, completo: montado.completo }
     }
+    /*
+      What Dario knows at the first `channels` that brings the channel: the documented moment
+      (`#acceptWelcome`) when the snapshot has been judged and applied. Not the `channels`
+      getter: it lists the channel as soon as its group is saved, before the snapshot, and
+      under load a read in that gap found no roles (the flake seen on 1.3.41 and 1.3.42).
+    */
+    const fotografia = primeiroChannels(dario!, canal, bruno!.address)
     await dario!.session.redeemInvite(link)
-    await ate(() => dario!.session.channels.includes(canal), "o Dário entra")
+    const vista = await fotografia
     // A-018: the server names Ana as the channel's claimant, so Carla's founding is refused. She can still
     // omit the true one: Dario has no founder until Ana's device republishes.
+    expect(vista.fundador).toBeNull()
     expect(dario!.session.founderOf(canal)).toBeNull()
     // Since 1.3.38 the server's claimant (Ana) founds where no record is held, so the
     // roles she signed pass in Dario's `#mandaEm`, and Carla is not the founder there.
+    expect(vista.cargosDoBruno).toEqual(["porteiro"])
     expect(dario!.session.rolesFor(canal, bruno!.address)).toEqual(["porteiro"])
     expect(dario!.session.powersOf(canal, ana!.address)).toContain("expulsar")
     expect(dario!.session.powersOf(canal, carla!.address)).not.toContain("expulsar")

@@ -1,0 +1,17 @@
+{
+  "estagio": "E1f (1.3.42, room for the persistent outbox)",
+  "topo": [
+    "DEAF_FAILURES",
+    "DEAF_WINDOW_MS",
+    "FalhasSeguidas",
+    "surdezConfirmada"
+  ],
+  "exportar": [
+    "DEAF_FAILURES",
+    "DEAF_WINDOW_MS"
+  ],
+  "destino": "packages/client-core/src/sessao/falhasSeguidas.ts",
+  "cabecalho": "/*\n  The deafness rule of a channel: how many failures in a row, and for how\n  long (D9 split, an E1 leftover moved in 1.3.42). Pure, moved from `session.ts`\n  as it was, re-exported by it.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { DEAF_FAILURES, DEAF_WINDOW_MS, surdezConfirmada, type FalhasSeguidas } from \"./sessao/falhasSeguidas.js\"\nexport { surdezConfirmada, type FalhasSeguidas } from \"./sessao/falhasSeguidas.js\"\n"
+}

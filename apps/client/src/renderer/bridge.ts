@@ -101,6 +101,7 @@ interface CanaisDoAnfitriao {
   temConversaArquivada?: CanaisDaInterface["temConversaArquivada"]
   loadOlderFromMembers?: CanaisDaInterface["loadOlderFromMembers"]
   hasOlderFromMembers?: CanaisDaInterface["hasOlderFromMembers"]
+  olderInRoom?: CanaisDaInterface["olderInRoom"]
   forget?: CanaisDaInterface["forget"]
   leave?: NonNullable<CanaisDaInterface["leave"]>
   safetyNumber?: CanaisDaInterface["safetyNumber"]
@@ -352,6 +353,8 @@ interface HostApi {
   }
   /** The game overlay. Optional for the same reason: an old `preload` doesn't provide it. */
   overlay?: NonNullable<EnclaveBridge["overlay"]>
+  /** The persistent outbox (1.3.42). Optional: an old `preload` doesn't provide it. */
+  outbox?: NonNullable<EnclaveBridge["outbox"]>
   /** The account state across devices. Optional: an old `preload` doesn't provide it. */
   estado?: NonNullable<EnclaveBridge["estado"]>
   /** The sync between accounts and on-demand attachments (S5). Optional for the same reason. */
@@ -489,6 +492,7 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
     temConversaArquivada: pedido("temConversaArquivada", canais.temConversaArquivada),
     loadOlderFromMembers: pedido("loadOlderFromMembers", canais.loadOlderFromMembers),
     hasOlderFromMembers: pedido("hasOlderFromMembers", canais.hasOlderFromMembers),
+    olderInRoom: pedido("olderInRoom", canais.olderInRoom),
     forget: pedido("forget", canais.forget),
     leave: pedido("leave", canais.leave),
     safetyNumber: pedido("safetyNumber", canais.safetyNumber),
@@ -1264,6 +1268,8 @@ export function createDesktopBridge(): EnclaveBridge {
     // Raw, for the same reason: without `preload` that brings it, the interface has what
     // this device knows, and nothing travels.
     ...(host.estado ? { estado: host.estado } : {}),
+    // Raw, for the same reason: without a `preload` that brings it, the outbox stays in the interface's memory.
+    ...(host.outbox ? { outbox: host.outbox } : {}),
     ...(host.sincronia ? { sincronia: host.sincronia } : {}),
     ...(host.anexo ? { anexo: host.anexo } : {}),
     ...(host.video ? { video: host.video } : {}),

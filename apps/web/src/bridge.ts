@@ -4,6 +4,8 @@ import {
   enviarRelato,
   erroDaChamada,
   mensagemAEnviar,
+  caixaDoAnfitriao,
+  antigasNaSala,
   fonteDeBlob,
   pendingImportKeysInLocalStorage,
   Session,
@@ -285,6 +287,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     if (evento.code === "account-password-changed" && vault.unlocked && !vault.provisorio) cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
   })
   opcoes.aoCriar?.({ session, vault })
+  // The persistent outbox (1.3.42, P-01): the person's messages on disk before they are encrypted. See `caixaDeSaida.ts`.
+  const caixa = caixaDoAnfitriao(session, vault, backend.caixa)
 
   /*
     This tab can no longer write: not to the server, not to the vault.
@@ -695,6 +699,12 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   }
 
   return {
+    outbox: {
+      pendentes: async () => (await caixa.recarregar()) as Awaited<ReturnType<NonNullable<EnclaveBridge["outbox"]>["pendentes"]>>,
+      guardar: async (entrada) => void (await caixa.por(caixa.entrada(entrada.channel, entrada.body, entrada.room, entrada.extras, entrada.id, entrada.at))),
+      descartar: (id) => caixa.apagar(id),
+      duravel: async () => caixa.duravel(),
+    },
     vault: {
       // Header only: a beta vault is never decrypted. See `Vault.estado`.
       status: () => vault.estado(),
@@ -1008,6 +1018,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       lugarEm: async (channel) => session.lugarEm(channel),
       previousOnlineAt: async () => session.previousOnlineAt(),
       historico: async () => structuredClone(session.historicoEntreAparelhos()),
+      tentarDeNovo: async (channel) => void (await session.anunciarResumo(channel)),
     },
 
     video: {
@@ -1270,9 +1281,12 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         await session.declineChannelInvite(dmChannel, target)
         return { ok: true }
       },
-      send: async (channel, body, room, extras) => {
+      send: async (channel, body, room, extras, id) => {
         // The same function on the computer host: a message, an image, a poll or a reply must arrive the same from both sides.
-        await session.send(channel, mensagemAEnviar(body, room, extras, { id: crypto.randomUUID(), sentAt: Date.now() }), { daPessoa: true })
+        // Through the outbox (1.3.42, P-01): on disk before it is encrypted, with the id the interface gave.
+        await caixa.enviar(channel, body, room, extras, id, (entrada) =>
+          session.send(channel, mensagemAEnviar(body, room, extras, { id: entrada.id, sentAt: entrada.at }), { daPessoa: true }),
+        )
         return { ok: true }
       },
       pedirPerfis: async (channel, contas) => {
@@ -1311,6 +1325,9 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       temConversaArquivada: async (channel) => session.temConversaArquivada(channel),
       loadOlderFromMembers: (channel, room) => session.loadOlderFromMembers(channel, room),
       hasOlderFromMembers: async (channel) => session.hasOlderFromMembers(channel),
+      olderInRoom: async (channel, room) =>
+        vault.unlocked &&
+        antigasNaSala({ contents: vault.contents, canal: channel, sala: room, lugar: session.lugarEm(channel)?.seq ?? null, membrosTem: session.hasOlderFromMembers(channel) }),
       forget: async (channel) => {
         await session.forgetChannel(channel)
         return { ok: true }
@@ -1626,7 +1643,11 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     pararDeEscrever: async (modo = { gravar: true }) => {
       voltaDaEscrita += 1
       if (escritaParada) {
-        if (modo.suspender !== true) escritaSuspensa = false
+        if (modo.suspender !== true) {
+          escritaSuspensa = false
+          // A stop for good after a suspend (another tab took over): the paused socket goes too (A-046).
+          if (session.emPausa()) session.disconnect()
+        }
         return backend.escritasAcabadas()
       }
       escritaSuspensa = modo.suspender === true
@@ -1667,7 +1688,15 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         goes with the page.
       */
       if (call.active) void call.leave().catch(() => {})
-      session.disconnect()
+      /*
+        1 (A-046). A suspend pauses instead: the socket stays open, frames wait
+        unapplied, nothing is sent, and the pending batch is saved the same way.
+        The return then only checks the connection, with no new login, Welcome
+        resync or catch-up of every channel. With no live connection to keep,
+        it disconnects as before.
+      */
+      const pausou = modo.suspender === true && session.pausar()
+      if (!pausou) session.disconnect()
       await session.drenarArmazem()
       backend.selar()
       /*
@@ -1697,8 +1726,10 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       escritaParada = false
       escritaSuspensa = false
       vault.semFundo = false
+      // Paused (A-046): the held frames are applied, then a check only (or a new connection after a long silence).
+      if (session.emPausa()) session.sairDaPausa()
       // The new connection recovers every channel from the stored cursor, and the history resumes its plan.
-      void session.connect().catch(() => {})
+      else void session.connect().catch(() => {})
       return true
     },
 

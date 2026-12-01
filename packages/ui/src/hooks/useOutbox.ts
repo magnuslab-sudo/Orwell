@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react"
+import { useCallback, useEffect, useReducer, useRef, useState } from "react"
 import type { ConnectionState, EnclaveBridge } from "../bridge.js"
 import type { ChatMessage, MessageExtras } from "../types.js"
 import { strings, traduzirErro } from "../strings.js"
@@ -80,12 +80,19 @@ export type OutboxAction =
   | { type: "failed"; id: string }
   | { type: "sending"; id: string }
   | { type: "waiting"; id: string; motivo?: "sala" }
-  | { type: "delivered"; channel: string; body: string }
+  | { type: "delivered"; channel: string; body: string; id?: string }
+  | { type: "loaded"; entries: OutboxEntry[] }
 
 export function outboxReducer(state: OutboxEntry[], action: OutboxAction): OutboxEntry[] {
   switch (action.type) {
     case "add":
       return [...state, action.entry]
+    case "loaded": {
+      // The entries the disk kept across a reload (1.3.42): before what this page added, oldest first, once each.
+      const ids = new Set(state.map((entry) => entry.id))
+      const novas = action.entries.filter((entry) => !ids.has(entry.id))
+      return novas.length === 0 ? state : [...novas, ...state]
+    }
     case "remove":
       return state.filter((entry) => entry.id !== action.id)
     case "failed":
@@ -103,6 +110,10 @@ export function outboxReducer(state: OutboxEntry[], action: OutboxAction): Outbo
         return { ...resto, state: "waiting" as const, ...(action.motivo ? { motivo: action.motivo } : {}) }
       })
     case "delivered": {
+      // By id when the message carries the entry's (1.3.42: the bridge sends it as the message id).
+      if (action.id !== undefined && state.some((entry) => entry.id === action.id)) {
+        return state.filter((entry) => entry.id !== action.id)
+      }
       /**
        * The session emitted one of our own messages. Its payload id is a UUID
        * the bridge minted after the outbox entry was created, so there is no
@@ -169,7 +180,7 @@ export function useOutbox(
   const deliver = useCallback(
     (entry: OutboxEntry) => {
       void bridge.channels
-        .send(entry.channel, entry.body, entry.room, entry.extras)
+        .send(entry.channel, entry.body, entry.room, entry.extras, entry.id)
         .then(() => {
           dispatch({ type: "remove", id: entry.id })
         })
@@ -208,6 +219,11 @@ export function useOutbox(
       if (paradaDeVez(bridge)) entry.state = "failed"
       dispatch({ type: "add", entry })
       if (entry.state === "sending") deliver(entry)
+      // Typed with no connection (1.3.42): on disk now, so a reload or a kill before the connection returns keeps it.
+      else if (entry.state === "waiting") {
+        const { state: _state, motivo: _motivo, ...guardar } = entry
+        void bridge.outbox?.guardar(guardar).catch(() => {})
+      }
     },
     [deliver, bridge],
   )
@@ -222,7 +238,14 @@ export function useOutbox(
     [deliver],
   )
 
-  const discard = useCallback((id: string) => dispatch({ type: "remove", id }), [])
+  const discard = useCallback(
+    (id: string) => {
+      dispatch({ type: "remove", id })
+      // And from the disk (1.3.42): a discarded message does not come back after a reload.
+      void bridge.outbox?.descartar(id).catch(() => {})
+    },
+    [bridge],
+  )
 
   /**
    * Own messages are the ones the session emits with `seq: -1` — they never
@@ -230,8 +253,61 @@ export function useOutbox(
    */
   const noteOwnMessage = useCallback((message: ChatMessage) => {
     if (message.seq !== -1 || message.payload.t !== "message") return
-    dispatch({ type: "delivered", channel: message.channel, body: message.payload.body ?? "" })
+    const id = (message.payload as { id?: unknown }).id
+    dispatch({ type: "delivered", channel: message.channel, body: message.payload.body ?? "", ...(typeof id === "string" ? { id } : {}) })
   }, [])
+
+  /*
+    The messages the disk kept across a reload, a crash or an iOS kill (1.3.42,
+    P-01): read once, and they enter as `waiting`. Online, they go out now, in
+    the order they were typed; offline, the reconnect effect below sends them.
+    The session sends each with its id, so a message the server already has is
+    not sent again.
+  */
+  const [duravel, setDuravel] = useState(false)
+  /*
+    Once per bridge, and only once the disk can be read: `deliver` changes with
+    `notify`, and reading the disk again would send it all again. A read while the
+    vault is still locked (the app mounts before the unlock) says "not durable"
+    and finds nothing: it is asked again when the connection state moves, which
+    happens after the unlock (found by the 1.3.42 battery: the waiting message
+    stayed on disk after a reload).
+  */
+  const deliverRef = useRef(deliver)
+  deliverRef.current = deliver
+  const lidoDoDisco = useRef(false)
+  useEffect(() => {
+    const outbox = bridge.outbox
+    if (!outbox || lidoDoDisco.current) return
+    let vivo = true
+    void outbox
+      .duravel()
+      .then(async (sim) => {
+        if (!vivo) return
+        setDuravel(sim)
+        if (!sim || lidoDoDisco.current) return
+        lidoDoDisco.current = true
+        const pendentes = await outbox.pendentes()
+        if (pendentes.length === 0) return
+        const paraEnviar = connectionRef.current === "online" && !paradaDeVez(bridge)
+        const entradas: OutboxEntry[] = pendentes.map((p) => ({
+          id: p.id,
+          channel: p.channel,
+          body: p.body,
+          ...(p.room ? { room: p.room } : {}),
+          ...(p.extras ? { extras: p.extras } : {}),
+          at: p.at,
+          state: paraEnviar ? "sending" : "waiting",
+        }))
+        const conhecidas = new Set(entriesRef.current.map((entry) => entry.id))
+        dispatch({ type: "loaded", entries: entradas })
+        if (paraEnviar) for (const entrada of entradas) if (!conhecidas.has(entrada.id)) deliverRef.current(entrada)
+      })
+      .catch(() => {})
+    return () => {
+      vivo = false
+    }
+  }, [bridge, connection])
 
   // Coming back online, every failed entry gets one automatic retry. Once per
   // transition: if it fails again it goes back to "failed" with its toast and
@@ -294,7 +370,8 @@ export function useOutbox(
     "Leave site?" on top. Handled at event time, not state, because the
     `reload()` comes right after stopping, with no render in between.
   */
-  const porSair = haPorSair(entries) && !parada()
+  // A durable outbox (1.3.42) keeps them across the close: then there is nothing to ask.
+  const porSair = haPorSair(entries) && !parada() && !duravel
   useEffect(() => {
     if (!porSair) return
     const aoSair = (event: BeforeUnloadEvent): void => {
