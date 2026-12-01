@@ -8,6 +8,7 @@ import {
   type ParteDeVideo,
   type PartesDoVideo,
 } from "@enclave/protocol"
+import { orcamentoDeMemoria, type OrcamentoDeMemoria } from "./orcamentoDeMemoria.js"
 import { base64ParaBytes, bytesParaBase64, entradasDoCanal, VIDEO_NO_COFRE_MAX_CARACTERES, videoNoCofre, type VaultContents } from "./vault.js"
 
 /**
@@ -189,18 +190,32 @@ export function videoEmUso(contents: VaultContents, sha: string, excepto?: { can
 export class MemoriaDeVideos {
   readonly #porSha = new Map<string, Uint8Array>()
   #total = 0
-  constructor(readonly tecto = MEMORIA_BYTES) {}
+  /**
+   * The cap comes from the device's memory budget (A-082): four videos on a
+   * computer (`MEMORIA_BYTES`, as before), one on a phone. What it holds is
+   * reserved in the budget, so the total of every subsystem is also respected.
+   */
+  constructor(
+    readonly tecto = orcamentoDeMemoria().tecto("videos"),
+    readonly orcamento: OrcamentoDeMemoria = orcamentoDeMemoria(),
+  ) {}
 
   guardar(sha: string, bytes: Uint8Array): void {
     this.apagar(sha)
     if (bytes.length > this.tecto) return
+    // The least used leave until the new one fits, in this cap and in the device's budget.
+    for (const [antigo] of this.#porSha) {
+      if (this.#total + bytes.length <= this.tecto) break
+      this.apagar(antigo)
+    }
+    while (!this.orcamento.reservar("videos", bytes.length)) {
+      const antigo = this.#porSha.keys().next().value
+      // Nothing of ours left to give back, and still no room: the device is full of others' bytes.
+      if (antigo === undefined) return
+      this.apagar(antigo)
+    }
     this.#porSha.set(sha, bytes)
     this.#total += bytes.length
-    for (const [antigo, guardado] of this.#porSha) {
-      if (this.#total <= this.tecto) break
-      this.#porSha.delete(antigo)
-      this.#total -= guardado.length
-    }
   }
 
   obter(sha: string): Uint8Array | null {
@@ -217,6 +232,7 @@ export class MemoriaDeVideos {
     if (!bytes) return
     this.#porSha.delete(sha)
     this.#total -= bytes.length
+    this.orcamento.libertar("videos", bytes.length)
   }
 
   get total(): number {

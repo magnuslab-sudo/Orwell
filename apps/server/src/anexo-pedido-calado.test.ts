@@ -56,8 +56,8 @@ const tem = (session: Session, canal: string, id: string): boolean => session.hi
 /** The same account, reopened from the vault: the memory of capabilities starts empty. */
 async function recarregar(conta: ContaDeTeste): Promise<Session> {
   conta.session.disconnect()
-  const backend = new CofreEmMemoria()
-  backend.bytes = conta.backend.bytes
+  // The disk as it is: the vault and its group records.
+  const backend = conta.backend.copia()
   const vault = new Vault(backend)
   await vault.unlock("frase-passe-de-teste")
   const session = new Session(vault)

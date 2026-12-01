@@ -1,3 +1,4 @@
+import { vaultFileSize } from "@enclave/client-core"
 import { ArmazemEmMemoria, Session, Vault, type ArmazemBackend, type DerivarChaveDoCofre, type EventoDeMedia } from "@enclave/client-core"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
@@ -134,7 +135,8 @@ describe("a ponte do browser expõe o armazém de media", () => {
   it("a quota do browser chega ao estado como tecto efectivo (Task 11)", async () => {
     const armazem = Object.assign(new ArmazemEmMemoria(), { quota: async () => 150_000_000 })
     const { ponte } = await abrir({ armazem })
-    expect(await ponte.media?.estado()).toMatchObject({ tecto: 500_000_000, tectoEfectivo: 100_000_000 })
+    // The quota minus the margin, minus the vault's own last size (A-107: the quota is the origin's).
+    expect(await ponte.media?.estado()).toMatchObject({ tecto: 500_000_000, tectoEfectivo: 100_000_000 - vaultFileSize() })
   })
 
   it("um backend que falha a ler dá null, e não atira (Review Focus 1)", async () => {

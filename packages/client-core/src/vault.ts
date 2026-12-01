@@ -31,6 +31,9 @@ import type { ArmazemDeMedia } from "./armazem/armazem.js"
 import type { PaginaDoArquivo } from "./armazem/conversaArquivada.js"
 import { decifrarBlob } from "./armazem/blob.js"
 import { inflarRef } from "./armazem/referencias.js"
+import { ArmazemDeGrupos, canaisComGrupo, FORMA_COMPACTA, type GruposNoArmazem, type LoteDeGrupos, type RegistosDeGrupos } from "./grupos/armazemDeGrupos.js"
+import { estadoInteiro } from "@enclave/crypto"
+import { abrirCofre, ERRO_DA_CHAVE_DO_COFRE, type AbridorDoCofre, type CofreBruto } from "./aberturaDoCofre.js"
 import {
   cabecaDoContentor,
   cabecaDoRegisto,
@@ -270,6 +273,16 @@ export interface VaultContents {
    * whoever reads them can read the channel until its next commit.
    */
   groups: Record<string, string>
+  /**
+   * The groups that left `groups` for the group store (1.3.41): the records'
+   * key and each channel's current generation. See `grupos/armazemDeGrupos.ts`.
+   * Absent: every group is still in `groups`. A vault with it is written as
+   * version 4, which builds before 1.3.41 refuse to open (Erro 105), instead of
+   * opening with no groups.
+   */
+  gruposNoArmazem?: GruposNoArmazem
+  /** The move of `groups` into the store is half done: copied, not yet verified. See `grupos/migracao.ts`. */
+  migracaoDosGrupos?: { copiados: true }
   /** Published key packages whose private halves we still need for a Welcome. */
   pendingKeyPackages: {
     wire: string
@@ -2677,6 +2690,13 @@ export function upsertDirectory(contents: VaultContents, address: string, payloa
   }
   const current = contents.directory[address]
   if (current && current.at > at) return
+  /*
+    The same version from another channel: copies differ only in that channel's
+    `autoria`. Keeping the first makes the stored profile (and whether the vault
+    has anything to write) independent of the order two channels catch up in.
+  */
+  // Not for an entry marked partial: a same-version copy is what completes it (a profile pulled again).
+  if (current && current.parcial !== true && current.at === at && semAutoria(current.payload) === semAutoria(payload)) return
   const kept = keepStoredPortrait(current, at, payload)
   contents.directory[address] = kept ? { at, payload: kept, ...(current?.parcial ? { parcial: true as const } : {}) } : { at, payload: structuredClone(payload) }
 }
@@ -2805,7 +2825,15 @@ export type SeladorDoCofre = (porFazer: SeloPorFazer, key: Uint8Array, nonce: Ui
 
 export interface VaultBackend {
   read(): Promise<Uint8Array | null>
-  write(bytes: Uint8Array): Promise<void>
+  /**
+   * Writes the vault file. With `lote`, the group records go in the SAME call
+   * (1.3.41, `grupos/armazemDeGrupos.ts`): the web in one transaction with the
+   * vault; the desktop the records first, then the vault's atomic rename, then
+   * the deletions. Only a backend with `grupos` is ever given one.
+   */
+  write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void>
+  /** Where this platform keeps the group records. Absent: the groups stay inside the vault JSON. */
+  readonly grupos?: RegistosDeGrupos
   clear(): Promise<void>
   /** True when `wrapKey`/`unwrapKey` can be used instead of a passphrase. */
   readonly supportsOsProtection: boolean
@@ -2898,7 +2926,21 @@ export interface VaultFile {
  * So: backward it opens (that is what `#adopt` does, and that is the migration
  * that exists); forward it refuses, with a message that says what to do.
  */
-export const VERSAO_DO_COFRE = 3
+export const VERSAO_DO_COFRE = 4
+
+/** The version a vault is written with: 4 once its groups are in the store, 3 otherwise (what 1.3.40 and earlier open). */
+export function versaoAEscrever(contents: Pick<VaultContents, "gruposNoArmazem">): number {
+  return contents.gruposNoArmazem ? 4 : 3
+}
+
+/** With the groups put back inline, the store's fields do not travel. */
+function semArmazemDeGrupos(conteudo: VaultContents, inline: boolean): VaultContents {
+  if (inline) {
+    delete conteudo.gruposNoArmazem
+    delete conteudo.migracaoDosGrupos
+  }
+  return conteudo
+}
 
 /**
  * The vault contents as they go into an account file: everything but
@@ -2943,6 +2985,16 @@ export function versaoLegivel(file: { version?: unknown }, maxima: number = VERS
   }
   return versao
 }
+
+/*
+  Version 4 (1.3.41, the group store): the MLS groups leave the JSON for their
+  own sealed records (`grupos/armazemDeGrupos.ts`), and the vault keeps each
+  channel's generation. Written only when `gruposNoArmazem` exists; a vault
+  whose groups are still inline stays 3. A 1.3.40 or older bundle refuses a
+  version 4 vault (Erro 105) instead of opening it with no groups, which would
+  make every channel deaf and its repair erase history. Account files are
+  always written as 3, with the groups inline (`#envelopeDeExportacao`).
+*/
 
 /*
   base64url without padding, for vault encryption (S2, 20/10/2026).
@@ -3114,6 +3166,8 @@ export function envelopeFromBytes(raw: Uint8Array): { file: VaultFile; begin: nu
 interface FileToOpen {
   file: VaultFile
   bytes: Uint8Array | null
+  /** The file bytes kept whole for an opening off the thread (A-079): `bytes` is then decoded only if that fails. */
+  bruto?: CofreBruto
 }
 
 function fileToOpen(raw: Uint8Array): FileToOpen {
@@ -3278,6 +3332,7 @@ export function devolverComoAparelhoNovo(
   const agora = Date.now()
   const canais = new Set([
     ...Object.keys(conteudo.groups ?? {}),
+    ...Object.keys(conteudo.gruposNoArmazem?.canais ?? {}),
     ...Object.keys(conteudo.history ?? {}),
     ...Object.keys(conteudo.estadoDoCanal ?? {}),
   ])
@@ -3292,6 +3347,9 @@ export function devolverComoAparelhoNovo(
   }
 
   conteudo.groups = {}
+  // The store's records are the exporting device's, and never travel.
+  delete conteudo.gruposNoArmazem
+  delete conteudo.migracaoDosGrupos
   conteudo.pendingKeyPackages = []
   conteudo.lastSeq = {}
   conteudo.deadWelcomes = []
@@ -3829,6 +3887,7 @@ export class Vault {
     if (semBytes(initial).length > 0) initial.armazem = { ...initial.armazem, porMigrar: true }
     this.#contents = initial
     this.#abrirArmazem()
+    this.#abrirGrupos()
     try {
       await this.#persist()
       // A new vault has a new key: any memory that was there belonged to another.
@@ -3987,18 +4046,20 @@ export class Vault {
 
     // Startup marks (`marcasDeArranque.ts`): read, decrypted, parsed. The size goes in the name's measure.
     marcarArranque("cofre-lido")
+    let conteudo: Partial<VaultContents>
     try {
-      decryptInPlace(opened, this.#key, fromBase64(file.nonce))
+      conteudo = await this.#abrirConteudo(opened, this.#key, fromBase64(file.nonce))
       marcarArranque("cofre-decifrado")
-    } catch {
+    } catch (erro) {
       // Wipe the derived key before reporting failure, so a wrong passphrase
       // does not leave usable material behind.
-      this.#key.fill(0)
+      this.#key?.fill(0)
       this.#key = null
-      throw new Error("wrong passphrase, or the vault is damaged")
+      if ((erro as Error)?.message === ERRO_DA_CHAVE_DO_COFRE) throw new Error("wrong passphrase, or the vault is damaged")
+      throw erro
     }
 
-    this.#adopt(decryptedContents(opened), versao)
+    this.#adopt(conteudo, versao)
     marcarArranque("cofre-lido-json")
   }
 
@@ -4008,7 +4069,49 @@ export class Vault {
     if (!raw) throw new Error("no vault to open")
     noteVaultFileSize(raw.length)
     if (versaoDoFicheiro(raw) !== "orwv2") throw new Error("this vault is from the beta")
+    // With an opener off the thread, only the small envelope is read here (A-079).
+    if (this.abridor) {
+      const partes = envelopeFromBytes(raw)
+      if (partes) return { file: partes.file, bytes: null, bruto: { raw, begin: partes.begin, stop: partes.stop } }
+    }
     return fileToOpen(raw)
+  }
+
+  /**
+   * Opens the vault off this thread (A-079): the seal Worker on the web. Absent,
+   * or failing as a Worker (not as a wrong key), the opening runs here as before.
+   */
+  abridor: AbridorDoCofre | null = null
+
+  /** Decrypt and parse. Throws `ERRO_DA_CHAVE_DO_COFRE` on a wrong key; the parse error as it is. */
+  async #abrirConteudo(opened: FileToOpen, key: Uint8Array, nonce: Uint8Array): Promise<Partial<VaultContents>> {
+    const bruto = opened.bruto
+    if (bruto && this.abridor) {
+      delete opened.bruto
+      try {
+        return await this.abridor(bruto, key.slice(), nonce)
+      } catch (erro) {
+        if ((erro as Error)?.message === ERRO_DA_CHAVE_DO_COFRE) throw erro
+        // The Worker broke. The bytes went to it (moved), so the file is read again and opened here.
+        const raw = await this.#backend.read()
+        if (!raw) throw new Error("no vault to open")
+        const partes = envelopeFromBytes(raw)
+        if (partes) return abrirCofre({ raw, begin: partes.begin, stop: partes.stop }, key, nonce)
+        const aqui = fileToOpen(raw)
+        try {
+          decryptInPlace(aqui, key, nonce)
+        } catch {
+          throw new Error(ERRO_DA_CHAVE_DO_COFRE)
+        }
+        return decryptedContents(aqui)
+      }
+    }
+    try {
+      decryptInPlace(opened, key, nonce)
+    } catch {
+      throw new Error(ERRO_DA_CHAVE_DO_COFRE)
+    }
+    return decryptedContents(opened)
   }
 
   /** Merge decrypted contents over defaults, so a vault written before a
@@ -4051,6 +4154,29 @@ export class Vault {
     // 3, and only the migration removes it.
     if (versao < 3) this.#contents.armazem = { ...this.#contents.armazem, porMigrar: true }
     this.#abrirArmazem()
+    this.#abrirGrupos()
+  }
+
+  /**
+   * The group store of this vault, when the backend has one (1.3.41). Null on a
+   * locked vault, and on a backend that keeps groups inside the JSON.
+   */
+  get grupos(): ArmazemDeGrupos | null {
+    return this.#grupos
+  }
+
+  /** Resolves once the store listed what is on disk (or failed to: then it only writes, and collects nothing). */
+  gruposProntos(): Promise<void> {
+    return this.#gruposAbertos
+  }
+
+  #grupos: ArmazemDeGrupos | null = null
+  #gruposAbertos: Promise<void> = Promise.resolve()
+
+  #abrirGrupos(): void {
+    const registos = this.#backend.grupos
+    this.#grupos = registos ? new ArmazemDeGrupos(registos) : null
+    this.#gruposAbertos = this.#grupos ? this.#grupos.abrir().catch(() => {}) : Promise.resolve()
   }
 
   /**
@@ -4083,15 +4209,17 @@ export class Vault {
 
     // Startup marks (`marcasDeArranque.ts`): read, decrypted, parsed. The size goes in the name's measure.
     marcarArranque("cofre-lido")
+    let conteudo: Partial<VaultContents>
     try {
-      decryptInPlace(opened, this.#key, fromBase64(file.nonce))
+      conteudo = await this.#abrirConteudo(opened, this.#key, fromBase64(file.nonce))
       marcarArranque("cofre-decifrado")
-    } catch {
-      this.#key.fill(0)
+    } catch (erro) {
+      this.#key?.fill(0)
       this.#key = null
-      throw new Error("wrong passphrase, or the vault is damaged")
+      if ((erro as Error)?.message === ERRO_DA_CHAVE_DO_COFRE) throw new Error("wrong passphrase, or the vault is damaged")
+      throw erro
     }
-    this.#adopt(decryptedContents(opened), versao)
+    this.#adopt(conteudo, versao)
     marcarArranque("cofre-lido-json")
   }
 
@@ -4371,8 +4499,10 @@ export class Vault {
     */
     const contents = this.#contents
     const key = this.#key
+    // The group records this write carries, taken with the snapshot (same task): see `armazemDeGrupos.ts`.
+    const lote = this.#grupos?.lote(contents)
     const inicio: VaultFile = {
-      version: VERSAO_DO_COFRE,
+      version: versaoAEscrever(contents),
       protection: this.#protection,
       nonce: toBase64(nonce),
       ciphertext: "",
@@ -4416,7 +4546,12 @@ export class Vault {
 
     const fileBytes = acabarSelo(selo, final)
     noteVaultFileSize(fileBytes.length)
-    await this.#backend.write(fileBytes)
+    if (lote && (lote.gravar.length > 0 || lote.apagar.length > 0)) {
+      await this.#backend.write(fileBytes, lote)
+      this.#grupos?.confirmar(lote)
+    } else {
+      await this.#backend.write(fileBytes)
+    }
     this.#gravacoes++
   }
 
@@ -4543,14 +4678,25 @@ export class Vault {
     const file = this.#lerFicheiro(raw)
 
     const cards = this.#key ? await this.#withCardImages() : null
+    // Groups in the store go back inline, in the full ts-mls form: the account file keeps the version 3 shape.
+    const comGrupos = this.#key !== null && this.#contents.gruposNoArmazem !== undefined
     let payload: VaultFile
-    if (file.protection === "passphrase" && this.#key && this.#protection === "passphrase" && (cards || this.#contents.lastOnlineAt !== undefined)) {
+    if (file.protection === "passphrase" && this.#key && this.#protection === "passphrase" && (cards || comGrupos || this.#contents.lastOnlineAt !== undefined)) {
       // The disk bytes carry this device's last moment online, which never travels
       // (`lastOnlineAt`): re-sealed without it, under the same key and salt, with a new nonce.
       this.aoSerializar?.(this.#contents)
+      const grupos = comGrupos ? await this.#gruposParaOFicheiro() : null
       const nonce = crypto.getRandomValues(new Uint8Array(24))
-      const ciphertext = xchacha20poly1305(this.#key, nonce).encrypt(new TextEncoder().encode(JSON.stringify(paraExportar({ ...this.#contents, ...cards }))))
-      payload = { ...file, salt: toBase64(this.#salt), nonce: toBase64(nonce), ciphertext: bytesParaBase64(ciphertext) }
+      const ciphertext = xchacha20poly1305(this.#key, nonce).encrypt(
+        new TextEncoder().encode(JSON.stringify(paraExportar(semArmazemDeGrupos({ ...this.#contents, ...cards, ...grupos }, grupos !== null)))),
+      )
+      payload = {
+        ...file,
+        ...(grupos ? { version: versaoAEscrever({}) } : {}),
+        salt: toBase64(this.#salt),
+        nonce: toBase64(nonce),
+        ciphertext: bytesParaBase64(ciphertext),
+      }
       delete payload.wrappedKey
     } else if (file.protection === "passphrase") {
       payload = { ...file }
@@ -4564,12 +4710,13 @@ export class Vault {
       const key = await this.#derivar(passphrase, salt, KDF)
       const nonce = crypto.getRandomValues(new Uint8Array(24))
       this.aoSerializar?.(this.#contents)
+      const grupos = comGrupos ? await this.#gruposParaOFicheiro() : null
       const ciphertext = xchacha20poly1305(key, nonce).encrypt(
-        new TextEncoder().encode(JSON.stringify(paraExportar({ ...this.#contents, ...cards }))),
+        new TextEncoder().encode(JSON.stringify(paraExportar(semArmazemDeGrupos({ ...this.#contents, ...cards, ...grupos }, grupos !== null)))),
       )
       key.fill(0)
       payload = {
-        version: VERSAO_DO_COFRE,
+        version: versaoAEscrever(grupos ? {} : this.#contents),
         protection: "passphrase",
         salt: toBase64(salt),
         nonce: toBase64(nonce),
@@ -4580,6 +4727,25 @@ export class Vault {
     // The account file carries the same header as the vault: that is how 1.0
     // refuses a file exported by 0.9.x without decrypting it.
     return { format: "enclave-vault", formatVersion: 1, exportedAt: Date.now(), vault: payload }
+  }
+
+  /**
+   * Every group of this vault inline, in the full ts-mls form, for the account
+   * file: what builds before 1.3.41 read, and what the version 3 shape holds.
+   * An import never keeps them (a new device gets its own seats), but it reads
+   * their channels to ask for its seats there (`devolverComoAparelhoNovo`).
+   */
+  async #gruposParaOFicheiro(): Promise<Pick<VaultContents, "groups">> {
+    const contents = this.#contents
+    const groups: Record<string, string> = { ...contents.groups }
+    const armazem = this.#grupos
+    for (const canal of canaisComGrupo(contents)) {
+      if (groups[canal] !== undefined || !armazem) continue
+      const lido = await armazem.ler(contents, canal).catch(() => null)
+      // A record that does not read is a channel this device must be reseated in anyway: its name still goes.
+      groups[canal] = lido ? toBase64(lido.forma === FORMA_COMPACTA ? estadoInteiro(lido.bytes) : lido.bytes) : ""
+    }
+    return { groups }
   }
 
   /**
@@ -4822,6 +4988,7 @@ export class Vault {
     // The store forgets the inventory and the keys it had in memory; the blobs stay on disk, unreadable.
     this.#armazem?.trancar()
     this.#armazemAberto = null
+    this.#grupos = null
   }
 
   /** Irreversibly discard the account. There is no server-side copy. */

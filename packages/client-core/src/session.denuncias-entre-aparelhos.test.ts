@@ -1,3 +1,4 @@
+import { temGrupo } from "./grupos/armazemDeGrupos.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 // The harness server, for real, on an ephemeral port, and its accounts and
 // pairing. The sessions are from this package: it is the core being measured.
@@ -63,7 +64,7 @@ async function carlaDenuncia(corpo: string): Promise<void> {
 
 async function noCanalDaConta(...aparelhos: ContaDeTeste[]): Promise<void> {
   const daConta = ana.session.canalDaConta
-  await ate(() => aparelhos.every((a) => a.vault.contents.groups[daConta] !== undefined), "os aparelhos no canal da conta", 30_000)
+  await ate(() => aparelhos.every((a) => temGrupo(a.vault.contents, daConta)), "os aparelhos no canal da conta", 30_000)
 }
 
 beforeAll(async () => {

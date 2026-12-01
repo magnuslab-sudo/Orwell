@@ -1,16 +1,20 @@
 /**
- * Mixed versions on one server: a device on this core (1.3.27) with members and
- * siblings on the 1.3.25 and 1.3.26 cores, in both directions.
+ * Mixed versions on one server: a device on this core with members and
+ * siblings on older cores, in both directions.
  *
  *   npm run build
- *   E2E_CORE_1325=<worktree at 1cf9f155> E2E_CORE_1326=<worktree at 00adbb5a> node scripts/e2e-mixed-versions.mjs
- *   ... --only=1.3.25|1.3.26                                 (one old version)
+ *   E2E_CORE_1336=<worktree at release-1.3.36> E2E_CORE_1339=<worktree at release-1.3.39> node scripts/e2e-mixed-versions.mjs
+ *   E2E_VERSOES=1.3.36 ...                       (the old versions to run; default "1.3.36,1.3.39")
+ *   ... --only=1.3.36                             (one of them)
  *
  * The old cores come by environment, as folders on disk, never a network
- * target: `git worktree add --detach <dir> <commit>`, then `npm ci && npx tsc -b
- * packages/protocol packages/crypto packages/client-core` there. This script
- * loads `<dir>/packages/client-core/dist/index.js`, which resolves its own
- * protocol and crypto from that worktree.
+ * target: `E2E_CORE_<version without dots>` for each version in
+ * `E2E_VERSOES`. Make one with `git worktree add --detach <dir> <branch>`,
+ * then `npm ci && npx tsc -b packages/protocol packages/crypto
+ * packages/client-core` there. This script loads
+ * `<dir>/packages/client-core/dist/index.js`, which resolves its own protocol
+ * and crypto from that worktree. The matrix of the 1.4.0 plan (section 5) is
+ * 1.3.36 (the Windows floor) and 1.3.39.
  *
  * Why it exists (1.3.27). After a release, people run three versions at once
  * for days: the hotfixes of 1.3.26 changed the seat requests, the history
@@ -40,7 +44,7 @@
  * ports 8768 and 8769 (`E2E_PORTA_DA_FRENTE`, `E2E_PORTA_DO_SERVIDOR`), one
  * server per round, 127.0.0.1 only.
  */
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import * as current from "@enclave/client-core"
@@ -49,10 +53,15 @@ import { verificador } from "./fase7-comum.mjs"
 import { levantarServidor } from "./servidor-descartavel.mjs"
 
 const only = process.argv.find((a) => a.startsWith("--only="))?.split("=")[1]
-const OLD = [
-  ["1.3.25", process.env.E2E_CORE_1325],
-  ["1.3.26", process.env.E2E_CORE_1326],
-].filter(([version]) => !only || only === version)
+const VERSIONS = (process.env.E2E_VERSOES ?? "1.3.36,1.3.39")
+  .split(",")
+  .map((v) => v.trim())
+  .filter(Boolean)
+const OLD = VERSIONS.map((version) => [version, process.env[`E2E_CORE_${version.replace(/\./g, "")}`]]).filter(([version]) => !only || only === version)
+if (OLD.length === 0) {
+  console.error(`no old version to run (E2E_VERSOES=${VERSIONS.join(",")}, --only=${only})`)
+  process.exit(2)
+}
 for (const [version, dir] of OLD) {
   if (!dir || !existsSync(join(resolve(dir), "packages/client-core/dist/index.js"))) {
     console.error(`E2E_CORE_${version.replace(/\./g, "")} must name a built worktree of ${version}. See the header of this script.`)
@@ -155,7 +164,8 @@ async function pairDevice(host, core) {
   return { name: `${host.name.split(" ")[0]} second (${core.label})`, core, session, vault, address: identity.address }
 }
 
-const cores = { current: { label: "1.3.27", mod: current } }
+const THIS_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+const cores = { current: { label: THIS_VERSION, mod: current } }
 for (const [version, dir] of OLD) cores[version] = { label: version, mod: await import(pathToFileURL(join(resolve(dir), "packages/client-core/dist/index.js")).href) }
 
 try {

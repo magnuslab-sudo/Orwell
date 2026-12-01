@@ -1,4 +1,5 @@
 import { fromBase64 } from "@enclave/protocol"
+import { vaultFileSize } from "../marcasDeArranque.js"
 import { Emitter } from "../emitter.js"
 import { cifrarBlob, decifrarBlob, eFalhaTransitoria, type ClasseDoBlob } from "./blob.js"
 import type { RefDeMedia } from "./tipos.js"
@@ -36,6 +37,13 @@ export const TECTOS_DO_ARMAZEM = {
   pendentesMaxBytes: 8_000_000,
   /** The browser gives a quota to the whole origin (the vault lives there too): the effective ceiling sits this margin below it. */
   folgaDaQuota: 50_000_000,
+  /**
+   * Thumbnails count for the ceiling (A-107): originals leave so that
+   * originals and thumbnails together fit it. They never leave below this share
+   * of the ceiling, however many thumbnails there are, so a device full of
+   * archive pages still keeps the most recent photos.
+   */
+  pisoDosOriginais: 0.25,
   /**
    * A write the disk refused as full frees this much beyond the blob, in
    * originals by last use, and tries once more (A-052). The vault shares the
@@ -463,7 +471,9 @@ export class ArmazemDeMedia {
   /** 0 = no ceiling. The smaller of the chosen one and the platform limit. */
   #tectoEfectivo(): number {
     const escolhido = this.#tecto > 0 ? this.#tecto : Number.POSITIVE_INFINITY
-    const efectivo = Math.min(escolhido, this.#limite)
+    // The quota is the origin's: the vault itself lives in it too (A-107). Never 0, which means "no ceiling".
+    const limite = Number.isFinite(this.#limite) ? Math.max(1, this.#limite - vaultFileSize()) : this.#limite
+    const efectivo = Math.min(escolhido, limite)
     return Number.isFinite(efectivo) ? efectivo : 0
   }
 
@@ -629,8 +639,11 @@ export class ArmazemDeMedia {
     const inventario = this.#inventario
     const tecto = this.#tectoEfectivo()
     if (!inventario || tecto <= 0 || this.#selado) return
-    let usados = this.estado().usados
-    if (usados <= tecto) return
+    const { usados: originais, usadosPelasMinis } = this.estado()
+    // Thumbnails never leave, but they take room: originals get what is left, never less than the floor (A-107).
+    const paraOriginais = Math.max(tecto - usadosPelasMinis, tecto * TECTOS_DO_ARMAZEM.pisoDosOriginais)
+    let usados = originais
+    if (usados <= paraOriginais) return
 
     const agora = this.#agora()
     const candidatos = [...inventario]
@@ -638,7 +651,7 @@ export class ArmazemDeMedia {
       .sort(([, a], [, b]) => a.ultimoUso - b.ultimoUso)
     const saidos: string[] = []
     for (const [sha, entrada] of candidatos) {
-      if (usados <= tecto) break
+      if (usados <= paraOriginais) break
       usados -= entrada.bytes
       saidos.push(sha)
     }

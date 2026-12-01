@@ -46,6 +46,20 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Carmelo 1.3</p>
   <section class="versao">
+    <h2><span class="numero">1.3.41</span> <time class="data" datetime="2026-12-01">December 1, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Storage: each channel's encryption state is now kept in its own sealed record next to your vault instead of inside it. Unlocking and saving are faster, and heavy accounts use much less memory.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">The encryption state of large channels is stored about half the size it was, and takes less memory once loaded.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Web: unlocking decrypts your vault in the background, so the page stays responsive on large accounts.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Phones use a memory budget: fewer videos are kept in memory and large history transfers are unpacked in smaller pieces.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Media storage: thumbnails and previews now count toward the storage limit you chose, and large link previews can be freed like other images.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Conversations with many channels update faster, because a new message only touches its own channel.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">After this update your vault is upgraded once on first unlock. Earlier versions cannot open the upgraded vault; account files you export still open in earlier versions.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Devices added from the account file now join the account's own channel reliably, so names and read marks sync to them.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A profile received from two channels at once no longer causes an extra save.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.3.40</span> <time class="data" datetime="2026-11-30">November 30, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Default avatars: people without a profile picture show their initial on a colour of their own, the same on every device.</span></li>

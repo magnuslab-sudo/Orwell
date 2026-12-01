@@ -934,6 +934,31 @@ pins and moderation (`pin`, `mod`) are in the schema but ignored by every fold;
 their authority will be checked by receivers against room permissions, failing
 closed.
 
+## The group store beside the vault (from 1.3.41)
+
+Each channel's MLS group state now lives in a record of its own beside the vault
+(`grupos/armazemDeGrupos.ts`): on the web, keys
+`<vault key>#grupo:<generation>.<channel>` in the vault's IndexedDB store; on the
+desktop, files in `<account folder>/grupos/`. Each record is sealed with
+XChaCha20-Poly1305 under a random key kept only inside the vault, with the
+record's name as additional data, so a record renamed does not open.
+
+| Visible without the vault | What it gives away |
+|---|---|
+| **The record names**: each channel address the device is in, with a generation number | **Which channels this device is a member of**, and roughly how often each changed. The sealed vault already held this; the names are now outside its seal |
+| **Record sizes** | Roughly how many members each channel has |
+
+- **Integrity.** A record is written in the same backend call as the vault that
+  names it (one IndexedDB transaction on the web; on the desktop the records,
+  the vault's atomic rename, then the deletions), so the group on disk is never
+  behind the anchor on disk.
+- **Versions.** A vault with groups in the store is version 4; builds up to
+  1.3.40 refuse it as newer instead of opening it without its groups. The
+  account file stays version 3, with the groups inline.
+- **What changes.** The server already saw the channel names (it routes by
+  them); someone with the device's disk and without the passphrase now sees them
+  too.
+
 ## Other known limits
 
 - **Removal is forward-only.** A removed member keeps what it already received.

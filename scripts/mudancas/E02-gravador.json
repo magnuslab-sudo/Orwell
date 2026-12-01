@@ -1,0 +1,40 @@
+{
+  "estagio": "E2",
+  "destino": "packages/client-core/src/sessao/gravador.ts",
+  "membros": [
+    "#flushTimer",
+    "#gravarJa",
+    "#gravacaoJaAgendada",
+    "#flushDosEnvios",
+    "#flushDosEnviosArmado",
+    "#agendarGravacao",
+    "#cancelarFlushAdiado",
+    "#falhaAoGravar",
+    "flush",
+    "#flushAgora",
+    "#rememberSeq"
+  ],
+  "publicos": [
+    "#gravarJa",
+    "#flushDosEnvios",
+    "#agendarGravacao",
+    "#cancelarFlushAdiado",
+    "#falhaAoGravar",
+    "#rememberSeq"
+  ],
+  "saida": {
+    "this.#pg().": "this.#p."
+  },
+  "entrada": {
+    "this.#gravarJa()": "this.#gravador.gravarJa()",
+    "this.#flushDosEnvios()": "this.#gravador.flushDosEnvios()",
+    "this.#agendarGravacao()": "this.#gravador.agendarGravacao()",
+    "this.#cancelarFlushAdiado()": "this.#gravador.cancelarFlushAdiado()",
+    "this.#falhaAoGravar(": "this.#gravador.falhaAoGravar(",
+    "this.#rememberSeq(": "this.#gravador.rememberSeq("
+  },
+  "cabecalho": "import { addCatchUpCost, catchUpCostSink, costNow } from \"../catchUpCost.js\"\nimport { cederAVez, type VaultContents } from \"../vault.js\"\nimport type { PortaDoGravador } from \"./portas.js\"\n\n/**\n * The vault write lane of a session (D9 split, stage E2): the only way state\n * with an anchor relation reaches the disk. It owns the timers and the order\n * (the anchor and the groups in one mutation, the deferred and the batched\n * writes, the failure protocol); the session says what goes into each write\n * through `PortaDoGravador`. Moved from `session.ts` as it was.\n */\nexport class Gravador {\n  readonly #p: PortaDoGravador\n\n  constructor(porta: PortaDoGravador) {\n    this.#p = porta\n  }\n",
+  "rodape": "}\n",
+  "colaNaOrigem": "  /** The vault write lane (D9 split, stage E2). See `sessao/gravador.ts`. */\n  readonly #gravador = new Gravador(this.#pg())\n\n  async flush(): Promise<void> {\n    return this.#gravador.flush()\n  }\n",
+  "importNaOrigem": "import { Gravador } from \"./sessao/gravador.js\"\n"
+}

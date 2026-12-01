@@ -106,6 +106,15 @@ const TOLERADAS: Readonly<Record<string, string>> = {
     'interno: lançado e apanhado dentro do núcleo pela guarda do canal da conta; ao ecrã chega o status "account-channel-foreign" (726)',
   "packages/client-core/src/session.ts::not an account":
     'apanhado logo a seguir em `block` e trocado por "that is not an account address" (605)',
+  // Group store and the unlock in a Worker (1.3.41).
+  "packages/client-core/src/vault.ts::ERRO_DA_CHAVE_DO_COFRE":
+    'constante de `aberturaDoCofre.ts`: a mesma frase "wrong passphrase, or the vault is damaged", que tem código',
+  "packages/client-core/src/aberturaDoCofre.ts::short":
+    'apanhado logo a seguir em `abrirCofre` e trocado por "wrong passphrase, or the vault is damaged"',
+  "packages/client-core/src/grupos/armazemDeGrupos.ts::group record does not read":
+    "apanhado em `GuardaDosGrupos.restaurar`: o canal fica sem grupo e a reparação do lugar trata dele; nunca chega ao ecrã",
+  "packages/client-core/src/selo-worker.ts::vault opener stopped":
+    "apanhado pelo cofre, que volta a ler o ficheiro e abre na página; nunca chega ao ecrã",
   "packages/client-core/src/session.ts::manifesto":
     'apanhado em `emparelhar.ts` (`#assinar`) e trocado pela razão `PairFalha` "manifesto" (716)',
   "packages/client-core/src/session.ts::manifesto-cheio":

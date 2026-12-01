@@ -1,3 +1,4 @@
+import { temGrupo } from "@enclave/client-core"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { eMoradaOpaca, friendsOfTies, moradaDeSala, moradaDirecta, temChaveDeConta, type Identity, type Payload } from "@enclave/protocol"
 import { DatabaseSync } from "node:sqlite"
@@ -242,7 +243,7 @@ describe("o canal da conta opaco", () => {
     expect(telemovel.session.temChaveDeConta).toBe(false)
     expect(telemovel.vault.contents.moradaDaConta).toBe(proprio)
     expect(telemovel.session.canalDaConta).toBe(proprio)
-    await ate(() => telemovel.vault.contents.groups[proprio] !== undefined, "o telemóvel entra no canal da conta", 30_000)
+    await ate(() => temGrupo(telemovel.vault.contents, proprio), "o telemóvel entra no canal da conta", 30_000)
     // Account state passes through it: a phone preference reaches the computer.
     await telemovel.session.definirPreferencia("tema", "escuro")
     await ate(() => ana!.session.preferencias()["tema"] === "escuro", "a preferência chega ao computador", 30_000)

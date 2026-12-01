@@ -1,0 +1,10 @@
+# events
+## c1
+message c1 channel.meta
+
+# frames sent
+
+# keys the vault writes changed
+channelRooms
+gruposNoArmazem
+lastSeq

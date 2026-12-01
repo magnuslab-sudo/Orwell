@@ -80,6 +80,7 @@ describe("a channel the account left", () => {
     telemovel.session.disconnect()
     await telemovel.vault.update((contents) => {
       delete contents.groups[canal]
+      if (contents.gruposNoArmazem) delete contents.gruposNoArmazem.canais[canal]
     })
     await telemovel.session.flush()
 

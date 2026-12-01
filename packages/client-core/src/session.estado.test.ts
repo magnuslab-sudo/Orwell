@@ -497,6 +497,16 @@ async function aparelhoAntigo(pc: Conta): Promise<Conta> {
       signedAt: Math.floor(Date.now() / 1000),
     }),
   )
+  /*
+    A 0.5.7 device is one the account has had for a long time: the PC knew it
+    before it ever recorded the devices it knows. Since 1.3.41 the device that
+    founds the manifest records them, and a device NEW to that record is let
+    into the account channel (only a 1.3.26 or later core can join an account
+    today), so the old one goes in as known.
+  */
+  await pc.vault.update((contents) => {
+    contents.aparelhosConhecidos = [...new Set([...(contents.aparelhosConhecidos ?? []), toBase64(chave.publicKey)])]
+  })
   const session = new Session(vault)
   abertas.push(session)
   const original = session.send.bind(session)

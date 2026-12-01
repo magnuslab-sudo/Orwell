@@ -1,0 +1,41 @@
+# events
+## no channel
+channels
+channels
+## c1
+epoch c1
+epoch c1
+message c1 profile
+message c1 profile
+
+# frames sent
+## no channel
+manifest.get
+manifest.get
+keypackage.claim
+keypackage.claim
+## c1
+channel.send c1 handshake
+channel.send c1 welcome
+channel.send c1 handshake
+channel.send c1 welcome
+channel.send c1 application
+channel.send c1 application
+channel.sinal c1
+channel.send c1 application
+
+# keys the vault writes changed
+aparelhoVistoNoCanal
+autoriasDosPerfis
+capacidadesNoCanal
+conhecemPermissoes
+deviceManifests
+directory
+gruposNoArmazem
+lastSeq
+muraisDosOutros
+pendingCommits
+permissoesAnunciadas
+reenviadoPara
+reenvioAnunciado
+transmitters

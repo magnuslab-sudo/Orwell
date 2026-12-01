@@ -33,6 +33,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: session.ts ceiling
+        # D9: the session is split in stages; its lines, private fields and
+        # vault.update sites only go down. scripts/tecto-da-sessao.json holds them.
+        run: node scripts/tecto-da-sessao.mjs
+
       - name: Typecheck
         # Also builds the packages' dist/, which the suites below import.
         run: npm run typecheck

@@ -19,6 +19,8 @@ import {
   ArmazemEmMemoria,
   type ResumoNivel0,
   type TipoDoResumo,
+  type LoteDeGrupos,
+  type RegistosDeGrupos,
   type VaultBackend,
 } from "@enclave/client-core"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -243,7 +245,17 @@ export async function levantarServidor(extra: Partial<ServerConfig> = {}): Promi
     ...extra,
   }
   const enclave = await buildServer(config)
-  await enclave.app.listen({ host: config.bindHost, port: 0 })
+  /*
+    "localhost", not 127.0.0.1: the sessions dial the server by its name,
+    `localhost:<port>`, which resolves to ::1 first on macOS. With only
+    127.0.0.1 bound, every connect was refused on ::1 and then raced the
+    fallback to IPv4 against the connect attempt timeout; under the load of a
+    full suite the fallback lost and the session got "could not reach the
+    homeserver" (assento-paciente, import-third-device, profile-f10-guards,
+    sala-comum-cascata in the 1.3.41 checkpoint run). Fastify binds every
+    address "localhost" resolves to.
+  */
+  await enclave.app.listen({ host: "localhost", port: 0 })
   const porta = (enclave.app.server.address() as { port: number }).port
   const casa = parseServerName(`localhost:${porta}`)
   const sala = `!orwell:${casa}`
@@ -275,15 +287,31 @@ export class CofreEmMemoria implements VaultBackend {
   bytes: Uint8Array | null = null
   escritas = 0
   readonly supportsOsProtection = false
+  /** The group records (1.3.41), written in the same call as the vault, like the web's one transaction. */
+  readonly registos = new Map<string, Uint8Array>()
+  readonly grupos: RegistosDeGrupos = {
+    listar: async () => [...this.registos.keys()],
+    ler: async (chave) => this.registos.get(chave)?.slice() ?? null,
+  }
   async read(): Promise<Uint8Array | null> {
     return this.bytes
   }
-  async write(bytes: Uint8Array): Promise<void> {
+  async write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
+    for (const [nome, registo] of lote?.gravar ?? []) this.registos.set(nome, registo.slice())
     this.bytes = bytes
     this.escritas++
+    for (const nome of lote?.apagar ?? []) this.registos.delete(nome)
   }
   async clear(): Promise<void> {
     this.bytes = null
+    this.registos.clear()
+  }
+  /** The disk as it is now (the vault and its group records), as a new backend: the app started again on it. */
+  copia(): CofreEmMemoria {
+    const outra = new CofreEmMemoria()
+    outra.bytes = this.bytes
+    for (const [nome, registo] of this.registos) outra.registos.set(nome, registo.slice())
+    return outra
   }
 }
 

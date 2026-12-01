@@ -1,0 +1,40 @@
+{
+  "estagio": "E1",
+  "topo": [
+    "INVITE_PATH",
+    "isLoopbackHost",
+    "formatInviteLink",
+    "parseInviteLink",
+    "SHORT_INVITE_PATH",
+    "SHORT_INVITE_COPY_PATH",
+    "ALFABETO_DO_CODIGO_DO_CONVITE",
+    "CODIGO_DO_CONVITE_CARACTERES",
+    "BYTES_DO_CODIGO_DO_CONVITE",
+    "FORMA_DO_CODIGO_DO_CONVITE",
+    "eCodigoDoConvite",
+    "novoCodigoDoConvite",
+    "formatShortInviteLink",
+    "parseShortInviteLink",
+    "PAIR_PATH",
+    "formatPairLink",
+    "formatPairCodeLink",
+    "parsePairCode",
+    "parsePairLink",
+    "FRIEND_PATH",
+    "friendLink",
+    "parseFriendLink",
+    "segredoDe",
+    "MAX_INVITE_LINK",
+    "hostOf",
+    "decodeChannel",
+    "sameHomeserver",
+    "canonicalHomeserver"
+  ],
+  "exportar": [
+    "isLoopbackHost"
+  ],
+  "destino": "packages/client-core/src/ligacoes.ts",
+  "cabecalho": "import { eCodigoCurto, fromBase64, normalizePairingCode, PAIR_SECRET_BYTES, parseAddress, toBase64 } from \"@enclave/protocol\"\n\n/*\n  The invite, short invite, pair and friend links: pure format and parse\n  (D9 split, stage E1). Moved from `session.ts` as they were; `session.ts`\n  re-exports every public name, so nothing that imports them changes.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { isLoopbackHost, INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from \"./ligacoes.js\"\nexport { INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from \"./ligacoes.js\"\n"
+}

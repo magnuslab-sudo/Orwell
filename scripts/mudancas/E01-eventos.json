@@ -1,0 +1,16 @@
+{
+  "estagio": "E1",
+  "topo": [
+    "ReceivedMessage",
+    "ConnectionState",
+    "StatusRoute",
+    "StatusCode",
+    "SessionEvents",
+    "EventoDeMedia",
+    "SfuAviso"
+  ],
+  "destino": "packages/client-core/src/sessao/eventos.ts",
+  "cabecalho": "import type { AvisoDeSuspensao, FonteDeMedia, FriendTie, Payload, UserAddress } from \"@enclave/protocol\"\nimport type { PairEvento } from \"../emparelhar.js\"\nimport type { SincroniaDoCanal } from \"../sincronia/instantaneo.js\"\nimport type { EventoDoVideo } from \"../videos.js\"\nimport type { StoredProfile } from \"../vault.js\"\nimport type { RegistoDeSucessao } from \"../sucessao.js\"\nimport type { EventoDoHistorico } from \"../historico/historico.js\"\n\n/*\n  The session's event and status types (D9 split, stage E1). Types only; moved\n  from `session.ts` as they were, and re-exported by it.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from \"./sessao/eventos.js\"\nexport type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from \"./sessao/eventos.js\"\n"
+}

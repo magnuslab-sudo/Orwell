@@ -34,6 +34,15 @@ import { chromium, firefox, webkit } from "playwright"
 
 const SAMPLE_MS = Number(process.env.E2E_SCREEN_SAMPLE_MS ?? 400)
 const GRACE_MS = Number(process.env.E2E_SCREEN_GRACE_MS ?? 4_000)
+/*
+  The opening (`.abertura`: the ring and the "Did you know?" tip) covers the app
+  on purpose after it is ready: up to `VEIL_DEADLINE_MS` (3 s) plus, on the
+  first start of a page, `DICA_EXTRA_MS` (5 s, since 1.3.40), both in
+  `packages/ui/src/screens/gate/abertura-viva.ts`, with the CSS deadline moved
+  with them. Inside the opening the guard allows that, plus a second; an
+  opening that stays longer is still a finding.
+*/
+const OPENING_GRACE_MS = Number(process.env.E2E_SCREEN_OPENING_GRACE_MS ?? 3_000 + 5_000 + 1_000)
 const VEILS = [".overlay", ".people-scrim", ".members-scrim", ".drawer-scrim", ".context-veu", "[class*='-scrim']", "[class*='veu']"]
 const CRASH_TITLES = ["Algo correu mal.", "Something went wrong."]
 
@@ -63,7 +72,8 @@ async function centre(page) {
       const crash = [...document.querySelectorAll(".gate-card h1")].some((h) => crashTitles.includes((h.textContent ?? "").trim()))
       if (crash) return { bad: "crash card", what: describe(el) }
       if (!el || el === document.documentElement || el === document.body || el === root) return { bad: "background", what: describe(el) }
-      if (!root?.contains(el) && !el.closest("[data-faixa]")) return { bad: "outside the app", what: describe(el) }
+      const opening = Boolean(el.closest(".abertura"))
+      if (!root?.contains(el) && !el.closest("[data-faixa]")) return { bad: "outside the app", what: describe(el), opening }
       if (veils.some((s) => el.matches(s))) return { bad: "veil", what: describe(el) }
       return { ok: true }
     },
@@ -92,7 +102,7 @@ export function guardPage(page, label = "page") {
       }
       const now = Date.now()
       if (!badSince) badSince = now
-      if (!reported && now - badSince >= GRACE_MS) {
+      if (!reported && now - badSince >= (seen.opening ? OPENING_GRACE_MS : GRACE_MS)) {
         reported = true
         findings.push(`${label}: ${seen.bad} at the centre (${seen.what}) for ${Math.round((now - badSince) / 1000)} s, after: ${lastStep}`)
         originalLog(` FALHA [screen guard] ${findings.at(-1)}`)

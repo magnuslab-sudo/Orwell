@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Vault, type VaultBackend } from "./vault.js"
-import { seladorNoWorker, servirSelo, type EscopoDoSelo, type PedidoDeSelo, type RespostaDeSelo, type TrabalhadorDoSelo } from "./selo-worker.js"
+import { abridorNoWorker, seladorNoWorker, servirSelo, type EscopoDoSelo, type PedidoDeSelo, type RespostaDeSelo, type TrabalhadorDoSelo } from "./selo-worker.js"
 
 /**
  * The page side and the Worker side of the vault seal, joined by a fake
@@ -88,5 +88,53 @@ describe("o decifrador de media no Worker", () => {
     const decifrar = decifradorNoWorker(() => trabalhadorFalso({ criados: 0 }))
     expect(await decifrar(blob, k, n, "sha-de-teste", "original")).toEqual(decifrarBlob(blob, k, n, "sha-de-teste", "original"))
     await expect(decifrar(blob, k, n, "outro-sha", "original")).rejects.toThrow()
+  })
+})
+
+describe("the vault opens in the Worker (A-079)", () => {
+  async function cofreComConteudo(): Promise<Disco> {
+    const disco = new Disco()
+    const vault = new Vault(disco)
+    await vault.create("frase-passe")
+    await vault.update((c) => {
+      c.deadWelcomes = ["um", "dois", "três ✓"]
+      c.history["!sala:s"] = [{ seq: 1, sender: "@a:s", at: 1, payload: { t: "message", body: "olá" } }]
+    })
+    return disco
+  }
+
+  it("the whole opening runs in the Worker, and the contents are the same", async () => {
+    const disco = await cofreComConteudo()
+    const estado = { criados: 0 }
+    const vault = new Vault(disco)
+    vault.abridor = abridorNoWorker(() => trabalhadorFalso(estado))
+    await vault.unlock("frase-passe")
+    expect(estado.criados).toBe(1)
+    expect(vault.contents.deadWelcomes).toEqual(["um", "dois", "três ✓"])
+    expect(vault.contents.history["!sala:s"]?.[0]?.payload["body"]).toBe("olá")
+    // And it writes and reopens as ever.
+    await vault.update((c) => c.deadWelcomes.push("quatro"))
+    const outro = new Vault(disco)
+    outro.abridor = abridorNoWorker(() => trabalhadorFalso(estado))
+    await outro.unlock("frase-passe")
+    expect(outro.contents.deadWelcomes).toContain("quatro")
+  })
+
+  it("a wrong passphrase in the Worker is the same refusal, and leaves no key", async () => {
+    const disco = await cofreComConteudo()
+    const vault = new Vault(disco)
+    vault.abridor = abridorNoWorker(() => trabalhadorFalso({ criados: 0 }))
+    await expect(vault.unlock("outra")).rejects.toThrow("wrong passphrase, or the vault is damaged")
+    expect(vault.unlocked).toBe(false)
+  })
+
+  it("a Worker that dies opens the vault here, from the file read again", async () => {
+    const disco = await cofreComConteudo()
+    const vault = new Vault(disco)
+    vault.abridor = abridorNoWorker(() => trabalhadorFalso({ criados: 0, morre: true }))
+    await vault.unlock("frase-passe")
+    expect(vault.contents.deadWelcomes).toEqual(["um", "dois", "três ✓"])
+    // The bytes moved to the dead Worker did not take the disk's copy with them.
+    expect(disco.bytes?.length).toBeGreaterThan(0)
   })
 })

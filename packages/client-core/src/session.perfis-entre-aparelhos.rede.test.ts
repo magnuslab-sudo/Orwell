@@ -1,3 +1,4 @@
+import { temGrupo } from "./grupos/armazemDeGrupos.js"
 import { friendsOfTies } from "@enclave/protocol"
 import { DatabaseSync } from "node:sqlite"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
@@ -164,7 +165,7 @@ describe("os perfis das outras pessoas pelo canal da conta", () => {
     abertas.push(telemovel)
     const daConta = ana!.session.canalDaConta
     await ate(
-      () => ana!.vault.contents.groups[daConta] !== undefined && telemovel.vault.contents.groups[daConta] !== undefined,
+      () => temGrupo(ana!.vault.contents, daConta) && temGrupo(telemovel.vault.contents, daConta),
       "os dois aparelhos no canal da conta",
       30_000,
     )

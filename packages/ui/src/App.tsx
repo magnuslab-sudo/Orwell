@@ -288,6 +288,7 @@ import { useSalaAfk } from "./hooks/useSalaAfk.js"
 import type { MudancaAfk } from "./lib/relogioAfk.js"
 import { lembrarFichasDosCanais } from "./lib/tipoDoCanal.js"
 import { juntarCopiaAoVivo } from "./lib/mesmaMensagem.js"
+import { doCanal, juntarLotePorCanal, mudarCanal, porNoInicio, semCanal, SEM_MENSAGENS, todas, type MensagensPorCanal } from "./lib/mensagensPorCanal.js"
 
 /** Exported for tests, which provide a mock bridge; the app itself only ever
  * renders through `App`, which owns the real provider. */
@@ -917,6 +918,9 @@ export function useBridge(): EnclaveBridge {
 }
 
 
+/** No lines: the open channel when none is open. */
+const SEM_LINHAS: readonly ChatMessage[] = []
+
 /** No last activity: what `presenceFor` reads when the server relays live presence. */
 const SEM_ACTIVIDADE: ReturnType<typeof lastActivityOf> = new Map()
 
@@ -1262,7 +1266,14 @@ function Shell({
   const [peopleTab, setPeopleTab] = useState<PeopleTab>("amigos")
   /** The conversation list, open as a drawer. Only counts on narrow screens. */
   const [listaAberta, setListaAberta] = useState(false)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  /*
+    The conversation in memory, one list per channel (A-086): a batch copies only
+    the channels it touches. `messages` is every channel in the old flat order,
+    built once per change for the readers that look across channels; a reader of
+    the open channel reads `linhasDoActivo` instead.
+  */
+  const [porCanal, setPorCanal] = useState<MensagensPorCanal>(SEM_MENSAGENS)
+  const messages = useMemo(() => todas(porCanal), [porCanal])
   const [prompt, setPrompt] = useState<"channel" | "amigo" | "link" | null>(null)
   /**
    * The invite sheet open: to which channel, to whom, and in what mode.
@@ -1373,6 +1384,8 @@ function Shell({
    * at each destination, instead of one blindly shared by both.
    */
   const active = view === "pessoas" ? directa : canal
+  /** The lines of the open channel, the same array while that channel does not change. */
+  const linhasDoActivo = (active !== null ? doCanal(porCanal, active) : SEM_LINHAS) as ChatMessage[]
   /**
    * The phone tab on screen, read from the destination: Communities is the
    * channels, "Tu" is Profile, Feed and Settings. In Friends, an open direct
@@ -3425,7 +3438,7 @@ function Shell({
             ? { ...message, seq: eco.seq }
             : message,
         )
-        setMessages((current) => confirmarNaMemoria(current, eco))
+        setPorCanal((current) => mudarCanal(current, eco.channel, (linhas) => confirmarNaMemoria(linhas, eco)))
       }),
     [bridge],
   )
@@ -3531,7 +3544,15 @@ function Shell({
           */
           // Loaded by hand: room for what was loaded and for a full bound of arrivals after it.
           const tectoDe = (channel: string): number => tectoDaMemoria(carregadasAMao.current.get(channel) ?? 0)
-          setMessages((current) => juntarLote(current, lote, tectoDe))
+          setPorCanal((current) =>
+            juntarLotePorCanal(current, lote, {
+              copia: juntarCopiaAoVivo,
+              lugar: lugarPorSeq,
+              acrescentar: appendBounded,
+              tectoDe,
+              plano: (lista, doLote) => juntarLote(lista, doLote, tectoDe),
+            }),
+          )
           // Our own sends come back through here (seq -1); the matching outbox
           // entry has served its purpose the moment the real message exists.
           // In the same tick as the list, or the message would blink out for one frame.
@@ -4385,7 +4406,9 @@ function Shell({
         .history(channel, tecto)
         .then((entries) => {
           const doCofre = entries.map((entry) => toChatMessage(channel, entry))
-          setMessages((current) => juntarPaginaDoIrmao(current, channel, doCofre, tecto)?.lista ?? current)
+          setPorCanal((current) =>
+            mudarCanal(current, channel, (linhas) => juntarPaginaDoIrmao(linhas, channel, doCofre, tecto)?.lista ?? linhas, { noInicio: true }),
+          )
           /*
             What did not enter is one tap of "load older" away. Read from what
             memory held before this page, so the updater stays pure: at worst
@@ -4609,10 +4632,7 @@ function Shell({
           if (amais > 0) carregadasAMao.current.set(channel, Math.max(carregadasAMao.current.get(channel) ?? 0, amais))
           // One state update per channel: the open one draws without waiting for the last (R2A-2).
           if (linhas.length > 0) {
-            setMessages((current) => {
-              const known = new Set(current.filter((message) => message.channel === channel).map(keyOf))
-              return [...linhas.filter((message) => !known.has(keyOf(message))), ...current]
-            })
+            setPorCanal((current) => porNoInicio(current, channel, linhas, keyOf))
           }
           // Merge with what was already seeded, do not replace: channels from before
           // keep the divider and "load older".
@@ -4900,8 +4920,8 @@ function Shell({
     older" reached its start.
   */
   const lotesDoActivo = useMemo(
-    () => (active ? Math.floor(messages.reduce((maior, message) => (message.channel === active && message.seq > maior ? message.seq : maior), 0) / 50) : 0),
-    [active, messages],
+    () => (active ? Math.floor(linhasDoActivo.reduce((maior, message) => (message.seq > maior ? message.seq : maior), 0) / 50) : 0),
+    [active, linhasDoActivo],
   )
   useEffect(() => {
     if (!active || cursorDoArquivo.current.get(active) === null || olderAvailable.get(active) === true) return
@@ -4940,10 +4960,7 @@ function Shell({
       const acrescentar = (page: ChatMessage[]): void => {
         if (page.length === 0) return
         carregadasAMao.current.set(channel, (carregadasAMao.current.get(channel) ?? 0) + contaNoTecto(page))
-        setMessages((current) => {
-          const vistas = new Set(current.filter((message) => message.channel === channel).map(keyOf))
-          return [...page.filter((message) => !vistas.has(keyOf(message))), ...current]
-        })
+        setPorCanal((current) => porNoInicio(current, channel, page, keyOf))
       }
       const fimDoAparelho = (): void => {
         setOlderAvailable((current) => new Map(current).set(channel, false))
@@ -5276,8 +5293,7 @@ function Shell({
      * takes space in the vault forever and cannot be found by anything. Garbage that
      * no one can ever manage again is worse than a conversation out of context.
      */
-    const daSala = semVotacoesDeSalasApagadas(messages, salasApagadas).filter((message) => {
-      if (message.channel !== active) return false
+    const daSala = semVotacoesDeSalasApagadas(linhasDoActivo, salasApagadas).filter((message) => {
       /**
        * Only what was SAID.
        *
@@ -5303,9 +5319,7 @@ function Shell({
       could delete anything. `comEmendas` receives EVERYTHING that came
       in this channel and returns only messages that survive.
     */
-    const emendas = messages.filter(
-      (message) => message.channel === active && (message.payload.t === "edit" || message.payload.t === "redact"),
-    )
+    const emendas = linhasDoActivo.filter((message) => message.payload.t === "edit" || message.payload.t === "redact")
     /*
       The tombstone of a moderator (phase 3) also counts, over another person's
       message: the line stays, with no content. The moderator asks the bridge for the
@@ -5318,7 +5332,7 @@ function Shell({
     return [...ditas].sort((a, b) => stampOf(a.payload) - stampOf(b.payload))
     // Roles change by messages (`role.assign`, `role.define`), which change
     // `messages`: that is the trigger for rereading who moderates.
-  }, [messages, active, activeRoom, salaDeLeitura, salasApagadas, bridge])
+  }, [messages, linhasDoActivo, active, activeRoom, salaDeLeitura, salasApagadas, bridge])
 
   /**
    * Search results, with the room translated to where the message reads.
@@ -5356,7 +5370,7 @@ function Shell({
       bridge.channels.history(channel).then((entries) => {
         const known = new Set(messagesRef.current.filter((message) => message.channel === channel).map(keyOf))
         const missing = entries.map((entry) => toChatMessage(channel, entry)).filter((message) => !known.has(keyOf(message)))
-        if (missing.length > 0) setMessages((current) => [...missing, ...current])
+        if (missing.length > 0) setPorCanal((current) => porNoInicio(current, channel, missing, keyOf))
         setOlderAvailable((current) => new Map(current).set(channel, false))
         return entries
       }),
@@ -5509,9 +5523,9 @@ function Shell({
     const chave = (message: ChatMessage): string => `${keyOf(message)}|${message.payload.t}|${message.sender}`
     const porChave = new Map<string, ChatMessage>()
     for (const message of votacoesGuardadas.messages) porChave.set(chave(message), message)
-    for (const message of messages) if (message.channel === active) porChave.set(chave(message), message)
+    for (const message of linhasDoActivo) porChave.set(chave(message), message)
     return [...porChave.values()]
-  }, [salaDeVotacoesAberta, active, votacoesGuardadas, messages])
+  }, [salaDeVotacoesAberta, active, votacoesGuardadas, messages, linhasDoActivo])
   /** The polls of the open polls room, folded like the conversation (see `listarVotacoes`). */
   const votacoesDaSala = useMemo(
     () =>
@@ -5603,17 +5617,15 @@ function Shell({
    * conversation (`comEmendas`), with the same question of who moderates.
    */
   const indiceDasCitacoesDoCanal = useMemo(() => {
-    const doCanal = messages.filter(
-      (message) =>
-        message.channel === active &&
-        (message.payload.t === "message" || message.payload.t === "edit" || message.payload.t === "redact"),
+    const doCanal = linhasDoActivo.filter(
+      (message) => message.payload.t === "message" || message.payload.t === "edit" || message.payload.t === "redact",
     )
     const canal = active
     const ditas = comEmendas(doCanal, {
       modera: (quem) => (canal ? (bridge.channels.mayModerate?.(canal, quem) ?? false) : false),
     })
     return indiceDasCitacoes(doCanal, ditas)
-  }, [messages, active, bridge])
+  }, [messages, linhasDoActivo, active, bridge])
   const haMaisAntigas = active !== null && olderAvailable.get(active) === true
   const citacaoDoCanal = useCallback(
     (id: string): Citacao => citacaoNoIndice(id, indiceDasCitacoesDoCanal, haMaisAntigas),
@@ -5701,7 +5713,7 @@ function Shell({
    */
   const apuramentosDoCanal = useMemo(() => {
     if (!active) return new Map<string, Apuramento>()
-    const doCanal = messages.filter((message) => message.channel === active)
+    const doCanal = linhasDoActivo
     const fechos = fechosDe(doCanal, (quem) => bridge.channels.mayModerate?.(active, quem) ?? false)
     const escolhas = votosDe(doCanal, fechos, podeContarVoto)
     const porVotacao = new Map<string, Apuramento>()
@@ -5712,7 +5724,7 @@ function Shell({
       porVotacao.set(id, apurar(escolhas.get(id), votacao.options.length, address, fechos.get(id) ?? null))
     }
     return porVotacao
-  }, [messages, active, address, bridge, podeContarVoto])
+  }, [messages, linhasDoActivo, active, address, bridge, podeContarVoto])
 
   /**
    * The state of all friendships, folded by the CORE and read from the bridge.
@@ -6722,7 +6734,7 @@ function Shell({
       // `frase` says what actually happened: exit published, or just forgotten here.
       // Saying "you left" when others still see the person was a lie.
       const largarDaqui = (frase: string) => (): void => {
-        setMessages((current) => current.filter((message) => message.channel !== channel))
+        setPorCanal((current) => semCanal(current, channel))
         // The two pointers: a channel that stopped existing cannot stay pointed to
         // from either destination.
         setCanal((current) => (current === channel ? null : current))
@@ -6822,7 +6834,7 @@ function Shell({
           const remover = bridge.channels.remove
           if (!sim || !remover) return
           await remover(channel)
-          setMessages((current) => current.filter((message) => message.channel !== channel))
+          setPorCanal((current) => semCanal(current, channel))
           setCanal((current) => (current === channel ? null : current))
           setDirecta((current) => (current === channel ? null : current))
           pushToast(strings.chat.removedChannel(nome))
@@ -7920,13 +7932,13 @@ function Shell({
   const sinalDosCargos = useMemo(() => {
     let n = 0
     let ultima = -1
-    for (const m of messages) {
-      if (m.channel !== active || (m.payload.t !== "role.assign" && m.payload.t !== "role.define")) continue
+    for (const m of linhasDoActivo) {
+      if (m.payload.t !== "role.assign" && m.payload.t !== "role.define") continue
       n++
       ultima = m.seq
     }
     return `${n}:${ultima}`
-  }, [messages, active])
+  }, [linhasDoActivo])
   const autoridade = useMemo(() => {
     if (!active || !admiteAdministracao(active)) return null
     const embutido = bridge.channels.adminRole?.(active) ?? null

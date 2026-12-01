@@ -1,4 +1,4 @@
-import type { MemoriaDaSessao, VaultBackend } from "@enclave/client-core"
+import type { LoteDeGrupos, MemoriaDaSessao, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
 import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
 
 /**
@@ -384,7 +384,39 @@ export class BrowserVaultBackend implements VaultBackend {
     return stored ? new Uint8Array(stored) : null
   }
 
-  write(bytes: Uint8Array): Promise<void> {
+  /**
+   * The group records (1.3.41, `grupos/armazemDeGrupos.ts`), in the SAME store
+   * as the vault, under `<vault key>#grupo:<name>`: no new store, so the
+   * database version does not go up (an open tab of an older build would block
+   * the upgrade), and a record is written in the same transaction as the vault
+   * that names it, behind the same ownership check.
+   */
+  readonly grupos: RegistosDeGrupos = {
+    listar: () => {
+      const prefixo = this.#prefixoDosGrupos()
+      return this.#emTransacao("readonly", (store) => {
+        // Every key of the store, filtered here: a few account keys and the records, no range needed.
+        const pedido = store.getAllKeys()
+        return () =>
+          (pedido.result as IDBValidKey[])
+            .filter((k): k is string => typeof k === "string" && k.startsWith(prefixo))
+            .map((k) => k.slice(prefixo.length))
+      })
+    },
+    ler: (nome) => {
+      const chave = this.#prefixoDosGrupos() + nome
+      return this.#emTransacao("readonly", (store) => {
+        const pedido = store.get(chave)
+        return () => (pedido.result instanceof ArrayBuffer ? new Uint8Array(pedido.result) : null)
+      })
+    },
+  }
+
+  #prefixoDosGrupos(): string {
+    return `${this.#chaveDoCofre()}#grupo:`
+  }
+
+  write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
     if (this.#selado) return Promise.reject(new Error(RECUSA_DE_ESCRITA, { cause: { porque: "selado" } }))
     // Store a copy detached from any larger buffer, so IndexedDB does not retain
     // more of memory than the record itself. A view that already IS its whole
@@ -399,7 +431,7 @@ export class BrowserVaultBackend implements VaultBackend {
       copy.set(bytes)
     }
     return this.#seguir(
-      this.#escreverComFicha(copy.buffer).catch((error: unknown) => {
+      this.#escreverComFicha(copy.buffer, lote).catch((error: unknown) => {
         /**
          * Name the one failure that is not a fault.
          *
@@ -420,7 +452,9 @@ export class BrowserVaultBackend implements VaultBackend {
 
   async clear(): Promise<void> {
     if (this.#selado) throw new Error(RECUSA_DE_ESCRITA, { cause: { porque: "selado" } })
-    await this.#seguir(this.#escreverComFicha(null))
+    // The account's group records go with it, in the same transaction.
+    const nomes = await this.grupos.listar().catch(() => [])
+    await this.#seguir(this.#escreverComFicha(null, { gravar: [], apagar: nomes }))
   }
 
   /**
@@ -437,14 +471,20 @@ export class BrowserVaultBackend implements VaultBackend {
    *
    * `novo` is the vault to write, or `null` to delete it.
    */
-  #escreverComFicha(novo: ArrayBuffer | null): Promise<void> {
+  #escreverComFicha(novo: ArrayBuffer | null, lote?: LoteDeGrupos): Promise<void> {
     const minha = this.#minhaFicha
     // Read the key now, not inside the `onsuccess`: a write belongs to the
     // account as it was when requested.
     const chaveDoCofre = this.#chaveDoCofre()
+    const prefixo = this.#prefixoDosGrupos()
+    // Copies detached from any larger buffer, made before the transaction opens.
+    const registos = (lote?.gravar ?? []).map(([nome, bytes]) => [prefixo + nome, bytes.slice().buffer] as const)
     const gravar = (store: IDBObjectStore): void => {
+      // The records first, then the vault that names them, then the ones it no longer names: one transaction, all or nothing.
+      for (const [chave, registo] of registos) store.put(registo, chave)
       if (novo === null) store.delete(chaveDoCofre)
       else store.put(novo, chaveDoCofre)
+      for (const nome of lote?.apagar ?? []) store.delete(prefixo + nome)
     }
     return this.#emTransacao<void>("readwrite", (store, recusar) => {
       if (minha === null) {

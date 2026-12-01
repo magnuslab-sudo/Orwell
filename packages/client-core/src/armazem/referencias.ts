@@ -68,7 +68,14 @@ function propriaMiniatura(ref: Pick<RefDeMedia, "w" | "h" | "b">): boolean {
 }
 
 function classeDe(politica: Politica, ref: Pick<RefDeMedia, "w" | "h" | "b">): { c: RefDeMedia["c"]; propria: boolean } {
-  if (politica === "miniatura" || propriaMiniatura(ref)) return { c: "mini", propria: true }
+  /*
+    A link card's image or a video poster is a thumbnail only up to the size of
+    one (A-107): the schema lets a card carry about 300 KB, and a "mini" never
+    leaves. A larger one is kept as an original: it shows, and the ceiling may
+    let it go (the card or the video brings it again).
+  */
+  if (propriaMiniatura(ref) || (politica === "miniatura" && ref.b <= TECTOS_DO_ARMAZEM.miniaturaMaxBytes)) return { c: "mini", propria: true }
+  if (politica === "miniatura") return { c: "original", propria: true }
   // A small portrait never leaves: the lists and the rings need it (design §3).
   if (politica === "retrato" && ref.b <= TECTOS_DO_ARMAZEM.originalPequeno) return { c: "mini", propria: false }
   return { c: "original", propria: false }

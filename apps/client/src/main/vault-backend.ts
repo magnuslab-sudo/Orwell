@@ -1,7 +1,7 @@
-import type { MemoriaDaSessao, VaultBackend } from "@enclave/client-core"
+import type { LoteDeGrupos, MemoriaDaSessao, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
 import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
 import { safeStorage } from "electron"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 /**
@@ -129,11 +129,46 @@ export class DesktopVaultBackend implements VaultBackend {
     return new Uint8Array(readFileSync(this.#path))
   }
 
-  async write(bytes: Uint8Array): Promise<void> {
+  /**
+   * The group records (1.3.41, `grupos/armazemDeGrupos.ts`): one file per
+   * record in `<account folder>/grupos/`, the name encoded.
+   */
+  readonly grupos: RegistosDeGrupos = {
+    listar: async () => {
+      const pasta = join(this.#pasta, "grupos")
+      if (!existsSync(pasta)) return []
+      return readdirSync(pasta)
+        .filter((nome) => nome.endsWith(".grupo"))
+        .map((nome) => decodeURIComponent(nome.slice(0, -".grupo".length)))
+    },
+    ler: async (nome) => {
+      const caminho = this.#caminhoDoRegisto(this.#pasta, nome)
+      return existsSync(caminho) ? new Uint8Array(readFileSync(caminho)) : null
+    },
+  }
+
+  #caminhoDoRegisto(pasta: string, nome: string): string {
+    return join(pasta, "grupos", `${encodeURIComponent(nome)}.grupo`)
+  }
+
+  async write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
+    // The folder is read once, at the call: a write belongs to the account it was asked for.
+    const pasta = this.#pasta
+    const caminho = join(pasta, "vault.enc")
+    mkdirSync(pasta, { recursive: true })
+    /*
+      The group records the vault will name, before it (each new name is written
+      once, so a cut write leaves at most an unnamed file, collected later); the
+      vault's atomic rename is the commit; the records it no longer names go after.
+    */
+    if (lote && lote.gravar.length > 0) {
+      mkdirSync(join(pasta, "grupos"), { recursive: true })
+      for (const [nome, registo] of lote.gravar) escreverInteiro(this.#caminhoDoRegisto(pasta, nome), registo)
+    }
     // Write-then-rename, so a crash mid-write leaves the previous vault intact
     // rather than a truncated file nobody can decrypt.
-    mkdirSync(this.#pasta, { recursive: true })
-    escreverInteiro(this.#path, bytes)
+    escreverInteiro(caminho, bytes)
+    for (const nome of lote?.apagar ?? []) rmSync(this.#caminhoDoRegisto(pasta, nome), { force: true })
   }
 
   async clear(): Promise<void> {
@@ -146,6 +181,8 @@ export class DesktopVaultBackend implements VaultBackend {
       we had deleted.
     */
     rmSync(`${this.#path}.tmp`, { force: true })
+    // And the group records, which are this vault's MLS state.
+    rmSync(join(this.#pasta, "grupos"), { recursive: true, force: true })
   }
 
   async wrapKey(key: Uint8Array): Promise<Uint8Array> {

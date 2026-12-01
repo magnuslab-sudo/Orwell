@@ -53,6 +53,7 @@ describe("a device that lost the group state of a channel", () => {
     ana!.session.disconnect()
     await ana!.vault.update((contents) => {
       delete contents.groups[channel]
+      if (contents.gruposNoArmazem) delete contents.gruposNoArmazem.canais[channel]
     })
     await ana!.session.flush()
     const reloaded = await recarregar(ana!)

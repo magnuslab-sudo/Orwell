@@ -71,8 +71,8 @@ async function imagemNoAparelho(conta: ContaDeTeste, canal: string, id: string):
 
 async function recarregar(conta: ContaDeTeste): Promise<Session> {
   conta.session.disconnect()
-  const backend = new CofreEmMemoria()
-  backend.bytes = conta.backend.bytes
+  // The disk as it is: the vault and its group records.
+  const backend = conta.backend.copia()
   const vault = new Vault(backend)
   await vault.unlock("frase-passe-de-teste")
   const session = new Session(vault)

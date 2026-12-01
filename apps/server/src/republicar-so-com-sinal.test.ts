@@ -1,3 +1,4 @@
+import { marcaDoGrupo } from "@enclave/client-core"
 import { Session } from "@enclave/client-core"
 import type { Payload } from "@enclave/protocol"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
@@ -391,12 +392,12 @@ describe("os grupos adiados não sobrevivem ao reset (revisão, achado 4)", () =
     const dm = await ana!.session.openDirect(bruno!.address)
     await ate(() => bruno!.session.channels.includes(dm), "o Bruno tem a directa")
     await esperar(2_500)
-    const noCofre = bruno!.vault.contents.groups[dm]
+    const noCofre = marcaDoGrupo(bruno!.vault.contents, dm)
     await ana!.session.send(dm, { t: "message", id: crypto.randomUUID(), sentAt: Date.now(), body: "olá", attachments: [], mentions: [], links: [] } as Payload)
     await ate(() => bruno!.session.history(dm).some((m) => (m.payload as { body?: string }).body === "olá"), "o Bruno recebe")
     expect(bruno!.vault.gravacaoAdiada).toBe(true)
     bruno!.session.reset()
     await bruno!.vault.update(() => {})
-    expect(bruno!.vault.contents.groups[dm]).toBe(noCofre)
+    expect(marcaDoGrupo(bruno!.vault.contents, dm)).toBe(noCofre)
   }, 60_000)
 })

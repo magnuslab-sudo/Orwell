@@ -1,0 +1,14 @@
+{
+  "estagio": "E1",
+  "topo": [
+    "mesmoEstado",
+    "igualProfundo"
+  ],
+  "exportar": [
+    "igualProfundo"
+  ],
+  "destino": "packages/client-core/src/sessao/igualdade.ts",
+  "cabecalho": "/*\n  Deep equality of stored and received payloads (D9 split, a stage E1 leftover):\n  pure helpers moved from `session.ts` as they were, re-exported by it.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { igualProfundo, mesmoEstado } from \"./sessao/igualdade.js\"\nexport { mesmoEstado } from \"./sessao/igualdade.js\"\n"
+}

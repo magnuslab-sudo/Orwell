@@ -1,0 +1,17 @@
+# events
+## c1
+message c1 profile
+
+# frames sent
+## c1
+channel.send c1 application
+
+# keys the vault writes changed
+autoriasDosPerfis
+directory
+gruposNoArmazem
+pendingProfileEdit
+perfilPorPublicar
+profile
+publishedProfileAt
+transmitters

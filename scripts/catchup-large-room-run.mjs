@@ -3,7 +3,10 @@
  * Open the Owner of `catchup-large-room-seed.mjs` in a browser and time the catch-up
  * (catch-up-fast, 25/11/2026).
  *
- *   node scripts/catchup-large-room-run.mjs --golden <dir> --dist apps/web/dist --engine chromium --cpu 4 --label before [--profile]
+ *   node scripts/catchup-large-room-run.mjs --golden <dir> --dist apps/web/dist --engine chromium --cpu 4 --label before [--profile] [--strict]
+ *
+ * `--strict` (the nightly soak, A-031): exit 1 unless the newest line was read,
+ * the catch-up ended, and nothing was fatal. Without it the script only measures.
  *
  * ALL LOCAL. Works on a COPY of the golden server data, so a golden serves many runs.
  * One browser at a time. Measures, from the password submit:
@@ -236,4 +239,10 @@ console.log(JSON.stringify({ label: LABEL, engine: ENGINE, cpu: CPU, marks: resu
 for (const k of Object.keys(result.cost ?? {}).sort()) console.log(`  ${k.padEnd(20)} ${per(k)}`)
 if (result.profile) for (const [k, ms] of result.profile.top.slice(0, 25)) console.log(`  ${String(ms).padStart(7)} ms  ${k}`)
 console.log(`  -> ${file}`)
+if (process.argv.includes("--strict")) {
+  const lido = result.marks?.readable !== undefined || result.marks?.liveReadable !== undefined
+  const ok = lido && result.marks?.done !== undefined && !result.fatal
+  if (!ok) console.log(`  STRICT: failed (readable ${lido}, done ${result.marks?.done !== undefined}, fatal ${Boolean(result.fatal)})`)
+  process.exit(ok ? 0 : 1)
+}
 process.exit(0)

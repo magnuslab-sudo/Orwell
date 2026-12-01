@@ -21,6 +21,7 @@
  * Pure: the session reads and writes the vault, this decides.
  */
 
+import { temGrupo } from "./grupos/armazemDeGrupos.js"
 import { SAIDOS_MAX } from "@enclave/protocol"
 import type { VaultContents } from "./vault.js"
 
@@ -104,7 +105,7 @@ export function lugaresSemRasto(contents: VaultContents): string[] {
   const plano = contents.historico?.plano?.canais ?? {}
   return Object.keys(contents.lugaresPorPedir ?? {}).filter(
     (canal) =>
-      contents.groups[canal] === undefined &&
+      !temGrupo(contents, canal) &&
       (contents.history[canal]?.length ?? 0) === 0 &&
       (contents.estadoDoCanal?.[canal]?.length ?? 0) === 0 &&
       plano[canal] === undefined,

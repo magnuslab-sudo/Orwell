@@ -79,6 +79,11 @@ export function noteVaultFileSize(bytes: number): void {
   vaultBytes = bytes
 }
 
+/** The last vault file size seen (written or read), in bytes; 0 before any. The media store keeps room for it (A-107). */
+export function vaultFileSize(): number {
+  return typeof vaultBytes === "number" ? vaultBytes : 0
+}
+
 let retainedLiveSource: (() => number) | null = null
 
 /** The session says where its held live bytes are counted (`#bytesRetidos`). One source: the last session. */

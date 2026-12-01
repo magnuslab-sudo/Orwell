@@ -19,7 +19,7 @@ import {
 // By its own path: accounts are pure logic, and bridge tests that swap the
 // entire core for a double still have the real one.
 import { CONTA_PRINCIPAL, ContasDoAparelho } from "@enclave/client-core/contas"
-import { decifradorNoWorker, seladorNoWorker, type TrabalhadorDoSelo } from "@enclave/client-core/selo-worker"
+import { abridorNoWorker, decifradorNoWorker, seladorNoWorker, type TrabalhadorDoSelo } from "@enclave/client-core/selo-worker"
 import { resolverNumTrabalhador, type TrabalhadorDaProva } from "@enclave/client-core/prova-worker"
 import { kindOf } from "@enclave/crypto"
 import { CAPABILITY_PAIRING_PAKE, CAPACIDADE_REVOGACAO, TYPING_TTL_MS, type Payload, type Sobreposicao, type UserAddress } from "@enclave/protocol"
@@ -254,6 +254,10 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       ? seladorNoWorker(() => new Worker(new URL("./selo-worker.ts", import.meta.url), { type: "module" }) as unknown as TrabalhadorDoSelo)
       : undefined
   const vault = new Vault(backend, opcoes.derivar ?? derivarNoWorker, selador)
+  // The unlock's decrypt and parse in a Worker too (A-079): the page keeps only the envelope.
+  if (typeof Worker === "function") {
+    vault.abridor = abridorNoWorker(() => new Worker(new URL("./selo-worker.ts", import.meta.url), { type: "module" }) as unknown as TrabalhadorDoSelo)
+  }
   // The version goes in both `hello` messages, for the 1.0 server to check. See `Session`.
   /*
     The media store (design §4): a database separate from the vault, for the

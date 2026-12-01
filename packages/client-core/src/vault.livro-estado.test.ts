@@ -293,7 +293,8 @@ describe("migração do cofre da versão 1 para a 2", () => {
   })
 
   it("lê um cofre antigo sem perder nada: o estado passa para o livro, a conversa fica, e grava-se como 3", async () => {
-    expect(VERSAO_DO_COFRE).toBe(3)
+    // 4 is the highest read since 1.3.41 (the group store); a vault with no groups in the store is still written as 3.
+    expect(VERSAO_DO_COFRE).toBe(4)
     const disco = new Disco()
     await new Vault(disco).create(null)
 

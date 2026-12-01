@@ -1,0 +1,33 @@
+# events
+## no channel
+channels
+## c1
+message c1 profile
+message c1 message
+eco c1
+
+# frames sent
+## no channel
+hello
+auth.begin
+auth.finish
+channel.subscribe
+welcome.resync
+manifest.get
+manifest.get
+## c1
+channel.backfill c1
+channel.sinal c1
+channel.send c1 application
+channel.send c1 application
+
+# keys the vault writes changed
+enviosPorConfirmar
+gruposNoArmazem
+history
+lastSeq
+pendingProfileEdit
+perfilPorPublicar
+profileRepairChannels
+profileRepairRound
+transmitters

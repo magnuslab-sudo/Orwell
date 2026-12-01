@@ -1,4 +1,4 @@
-import { Session, Vault, type VaultBackend } from "@enclave/client-core"
+import { Session, Vault, type LoteDeGrupos, type RegistosDeGrupos, type VaultBackend } from "@enclave/client-core"
 import type { Payload } from "@enclave/protocol"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import {
@@ -48,16 +48,24 @@ const texto = (corpo: string): Payload => ({ t: "message", id: crypto.randomUUID
 /** A disk that can be frozen: writes wait until it is released, as in a crash mid-save. */
 class DiscoPrendivel implements VaultBackend {
   bytes: Uint8Array | null = null
+  /** The group records, written in the same call as the vault (1.3.41). */
+  readonly registos = new Map<string, Uint8Array>()
+  readonly grupos: RegistosDeGrupos = {
+    listar: async () => [...this.registos.keys()],
+    ler: async (chave) => this.registos.get(chave)?.slice() ?? null,
+  }
   escritas = 0
   readonly supportsOsProtection = false
   preso: Promise<void> | null = null
   async read(): Promise<Uint8Array | null> {
     return this.bytes
   }
-  async write(bytes: Uint8Array): Promise<void> {
+  async write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
     if (this.preso) await this.preso
     this.escritas++
+    for (const [nome, registo] of lote?.gravar ?? []) this.registos.set(nome, registo.slice())
     this.bytes = bytes
+    for (const nome of lote?.apagar ?? []) this.registos.delete(nome)
   }
   async clear(): Promise<void> {
     this.bytes = null
@@ -65,9 +73,10 @@ class DiscoPrendivel implements VaultBackend {
 }
 
 /** Ana reopened from what is on disk, as after a crash. */
-async function reabrir(bytes: Uint8Array): Promise<Session> {
+async function reabrir(bytes: Uint8Array, registos: ReadonlyMap<string, Uint8Array> = new Map()): Promise<Session> {
   const disco = new DiscoPrendivel()
   disco.bytes = bytes
+  for (const [nome, registo] of registos) disco.registos.set(nome, registo.slice())
   const vault = new Vault(disco)
   await vault.unlock("frase-passe-de-teste")
   const session = new Session(vault)
@@ -124,6 +133,7 @@ describe("a cascata em lote", () => {
 
     // The disk freezes: the batch save never finishes. This is the crash mid-cascade.
     const noDiscoAntes = disco.bytes as Uint8Array
+    const registosAntes = new Map([...disco.registos].map(([nome, registo]) => [nome, registo.slice()] as const))
     const ouvidas = contarAtribuicoes(bruno, canal)
     disco.preso = new Promise(() => {})
     void anaSessao.sendBatch(canal, Array.from({ length: 30 }, (_, i) => atribuicao(i))).catch(() => {})
@@ -132,7 +142,7 @@ describe("a cascata em lote", () => {
     anaSessao.disconnect()
 
     // Reopened from the earlier disk: what she encrypts now opens on Bruno's side.
-    const reaberta = await reabrir(noDiscoAntes)
+    const reaberta = await reabrir(noDiscoAntes, registosAntes)
     await reaberta.send(canal, texto("depois da queda"))
     await ate(() => bruno.session.history(canal).some((e) => e.payload["body"] === "depois da queda"), "o Bruno lê a do aparelho reaberto", 30_000)
   }, 120_000)
@@ -147,8 +157,10 @@ describe("a cascata em lote", () => {
     await ate(() => ouvidas() >= 40, "as quarenta chegam ao Bruno", 30_000)
     // The crash right after the last frame: the disk holds what the batch save left.
     const noDisco = ana.backend.bytes as Uint8Array
+    // And its group records (1.3.41): they are the same disk.
+    const registos = new Map(ana.backend.registos)
     ana.session.disconnect()
-    const reaberta = await reabrir(noDisco)
+    const reaberta = await reabrir(noDisco, registos)
     await reaberta.send(canal, texto("depois do lote"))
     // Bruno already spent the forty generations; this one only opens if it comes in a new one.
     await ate(() => bruno.session.history(canal).some((e) => e.payload["body"] === "depois do lote"), "o Bruno lê a do aparelho reaberto", 30_000)

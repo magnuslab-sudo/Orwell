@@ -153,9 +153,13 @@ describe("reacções às mensagens, entre clientes reais", () => {
 
     // The page reloads right away: what the disk holds now, no flush.
     expect(telemovel.backend.escritas - discoAntes).toBe(0)
+    // The disk as it is now: the vault and its group records (1.3.41), put back whole after the disconnect.
     const bytes = telemovel.backend.bytes
+    const registos = new Map(telemovel.backend.registos)
     telemovel.session.disconnect()
     telemovel.backend.bytes = bytes
+    telemovel.backend.registos.clear()
+    for (const [nome, registo] of registos) telemovel.backend.registos.set(nome, registo)
     Vault.JANELA_DA_GRAVACAO_MS = janela
     const reaberto = new Vault(telemovel.backend)
     await reaberto.unlock("frase-do-telemovel")

@@ -62,6 +62,7 @@ describe("os valores do armazém", () => {
       protegidoMs: 60_000,
       pendentesMaxBytes: 8_000_000,
       folgaDaQuota: 50_000_000,
+      pisoDosOriginais: 0.25,
       libertarAoEncher: 10_000_000,
     })
   })
@@ -314,10 +315,11 @@ describe("o tecto e o LRU", () => {
     for (const m of [b, c, d, e]) expect(armazem.tem(m.sha)).toBe(true)
   })
 
-  it("uma miniatura nunca sai, e não conta para o tecto", async () => {
+  it("a thumbnail never leaves, and counts for the ceiling: originals keep what is left, never below the floor (A-107)", async () => {
+    // Before A-107 the thumbnails did not count: 10 of them and 3 originals sat under a 3,100-byte ceiling.
     const { armazem } = await aberto()
-    await armazem.definirTecto(3100)
-    const minis = Array.from({ length: 10 }, () => media("mini"))
+    await armazem.definirTecto(8 * BLOB)
+    const minis = Array.from({ length: 4 }, () => media("mini"))
     for (const m of minis) armazem.absorver(m.bytes, m.ref, m.sha)
     relogio += SEGUNDO
     const originais = Array.from({ length: 4 }, () => media())
@@ -329,10 +331,21 @@ describe("o tecto e o LRU", () => {
     await armazem.drenar()
 
     for (const m of minis) expect(armazem.tem(m.sha)).toBe(true)
-    const estado = armazem.estado()
-    expect(estado.minis).toBe(10)
-    expect(estado.originais).toBe(3)
-    expect(estado.usados).toBe(3 * BLOB)
+    // 4 thumbnails + 4 originals fill the ceiling: the new one makes the oldest original leave.
+    expect(armazem.estado()).toMatchObject({ minis: 4, originais: 4, usados: 4 * BLOB })
+    expect(armazem.tem(originais[0]!.sha)).toBe(false)
+
+    // Thumbnails past the ceiling: originals still keep a quarter of it.
+    const muitas = Array.from({ length: 12 }, () => media("mini"))
+    for (const m of muitas) armazem.absorver(m.bytes, m.ref, m.sha)
+    relogio += 100 * SEGUNDO
+    const ultimo = media()
+    armazem.absorver(ultimo.bytes, ultimo.ref, ultimo.sha)
+    await armazem.drenar()
+    expect(armazem.estado().minis).toBe(16)
+    expect(armazem.estado().usados).toBeLessThanOrEqual(2 * BLOB)
+    expect(armazem.estado().usados).toBeGreaterThan(0)
+    expect(armazem.tem(ultimo.sha)).toBe(true)
   })
 
   it("um original maior do que o tecto não entra, emite falhou e fica em falta", async () => {

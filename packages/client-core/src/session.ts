@@ -418,41 +418,17 @@ import {
   type VideoAPublicar,
 } from "./videos.js"
 import { lugarLimitado, tempoDoMinuto, tempoLimitado } from "./serverTime.js"
-
-/**
- * The client's whole brain, with no platform dependencies.
- *
- * The same file runs in Electron's main process and in a browser tab. That is
- * only possible because every primitive it needs — WebSocket, WebCrypto,
- * TextEncoder — is standard in both, and because the vault's platform-specific
- * parts sit behind `VaultBackend`.
- *
- * On desktop this runs in the main process, so the renderer never holds a key.
- * In the browser there is no such separation available: the page holds the keys,
- * because there is nowhere else to put them. `docs/THREAT-MODEL.md` says so.
- */
-
-export interface ReceivedMessage {
-  channel: string
-  seq: number
-  sender: UserAddress
-  payload: Payload
-  /**
-   * The message just arrived, in a live frame from the server (3/11/2026).
-   *
-   * Absent from recovery on reconnect, in telemetry and in mine. The interface reads this for the sound of channel messages: the history that arrives on app open is not a new message, and cannot play thirty times.
-   */
-  aoVivo?: true
-  /**
-   * Roles this account just got in this message (a live, accepted `role.assign`
-   * to us, 12/11/2026). Only the added ones: none for a removal, none for a
-   * republished list, none in recovery. With the name and colour known now. The
-   * interface turns it into one notice, however many roles.
-   */
-  cargosNovos?: { role: string; nome?: string; cor?: string }[]
-}
-
-export type ConnectionState = "offline" | "connecting" | "online" | "reconnecting"
+import { isLoopbackHost, INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
+import type { PortaDaGuarda, PortaDoGravador } from "./sessao/portas.js"
+import type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
+import { Gravador } from "./sessao/gravador.js"
+import { GuardaDosGrupos } from "./grupos/guardaDosGrupos.js"
+import { canaisComGrupo } from "./grupos/armazemDeGrupos.js"
+import { esquecerGrupo } from "./grupos/gruposNoCofre.js"
+import { igualProfundo, mesmoEstado } from "./sessao/igualdade.js"
+export { mesmoEstado } from "./sessao/igualdade.js"
+export type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
+export { INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
 
 
 /** What one connection sent in whole profiles, by reason: frames and ciphertext bytes. See `profileSendStats`. */
@@ -1451,18 +1427,6 @@ export interface StoredInvite {
   uses: number
 }
 
-/** The one path an https invite may have. Everything that identifies anything sits after the `#`. */
-export const INVITE_PATH = "/app/convite"
-
-/**
- * Loopback development is the only place plain `ws`/`http` is allowed. One rule,
- * shared by the gateway URL and by invite links, so the two can never disagree
- * about what counts as local.
- */
-function isLoopbackHost(host: string): boolean {
-  return /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)
-}
-
 /**
  * Store the list of friends an author shows, if it is theirs most recent.
  *
@@ -1483,398 +1447,6 @@ export function guardarListaMostrada(
 }
 
 /**
- * Build `https://<server>/app/convite#<channel>/<code>`.
- *
- * Channel AND code sit in the fragment on purpose: fragments are never sent to
- * a server in an HTTP request and are not written to access logs, so opening
- * the link cannot leak the secret, nor even which channel it is for, to
- * whoever runs that host, to a proxy, or to a link previewer. The path is a
- * constant. Nothing secret may ever move to the path or to a query string.
- */
-export function formatInviteLink(server: string, channel: string, code: string): string {
-  const scheme = isLoopbackHost(server) ? "http" : "https"
-  return `${scheme}://${server}${INVITE_PATH}#${encodeURIComponent(channel)}/${code}`
-}
-
-/**
- * Parse an invite link, in either of its two forms:
- *
- *   https://<server>/app/convite#<channel>/<code>     what is minted today
- *   enclave://join/<server>/<channel>#<code>          what was minted before,
- *                                                     accepted forever
- *
- * Both give the same `{server, channel, code}`. The https form is strict: any
- * other path, any query string, userinfo, a fragment that is not exactly
- * `<channel>/<code>`, or plain http to a host that is not loopback, is refused.
- * A link carrying the code anywhere but the fragment is not a lenient variant
- * of ours, it is a link that already leaked its secret, and accepting it would
- * teach people that such links work.
- */
-export function parseInviteLink(link: string): { server: string; channel: string; code: string } | null {
-  // A link pasted out of a chat arrives with spaces and line breaks around it.
-  const text = link.trim()
-  if (text.length > MAX_INVITE_LINK) return null
-
-  const legacy = /^enclave:\/\/join\/([^/]+)\/([^#]+)#(.+)$/.exec(text)
-  if (legacy) {
-    const [, rawHost, channel, code] = legacy
-    const server = hostOf(rawHost)
-    if (!server || !channel || !code) return null
-    const decoded = decodeChannel(channel)
-    return decoded ? { server, channel: decoded, code } : null
-  }
-
-  const web = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?#(.*)$/i.exec(text)
-  if (!web) return null
-  const [, scheme, rawHost, path, query, fragment] = web
-  const server = hostOf(rawHost)
-  if (!scheme || !server || fragment === undefined) return null
-  if (scheme.toLowerCase() === "http" && !isLoopbackHost(server)) return null
-  if (path !== INVITE_PATH) return null
-  if (query !== undefined) return null
-
-  // An encoded channel has no `/` in it (it becomes %2F) and a code is
-  // base64url, so exactly one separator is the only honest shape.
-  const parts = fragment.split("/")
-  if (parts.length !== 2) return null
-  const [channel, code] = parts
-  if (!channel || !code) return null
-  const decoded = decodeChannel(channel)
-  return decoded ? { server, channel: decoded, code } : null
-}
-
-/**
- * The short invite link (1.0 "Arca", slice 5b-2):
- *
- *   https://<server>/c#<short code>.<invite code>
- *
- * Two parts, both in the fragment. The first (8 characters, the short code the
- * server gave in `invite.created`) is what you send in `invite.resolve`: the
- * server returns the channel and the `codeHash` of the invite. The second
- * (16 characters, the invite code) NEVER leaves this device: it produces the
- * redemption proof (`prova-do-convite.ts`), and from it the app verifies the
- * server answered with the right invite. Eight characters alone (about 40 bits)
- * is not enough secrecy against someone with the database; 80 bits of the code
- * is enough, and it stays twenty-five characters instead of sixty-some of the
- * long link.
- *
- * Copy `/c#…`; Caddy redirects `/c` to `/app/c`, and the fragment survives the
- * redirect without hitting the server (slice 5b-1). That is why reading accepts
- * both paths.
- */
-export const SHORT_INVITE_PATH = "/app/c"
-/** The path you copy. See `SHORT_INVITE_PATH`. */
-const SHORT_INVITE_COPY_PATH = "/c"
-
-/**
- * The alphabet of the invite code: Crockford base32, lowercase.
- *
- * Thirty-two symbols, so 10 bytes make exactly 16 characters (80 bits), no bias
- * and no padding. It has no `i`, `l`, `o` or `u`: someone copying by hand will
- * not swap an `l` for a `1`. It has `0` and `1`, which the short code alphabet
- * (31 symbols) does not: there eight characters were the whole secret; here
- * exact bit size mattered more.
- */
-const ALFABETO_DO_CODIGO_DO_CONVITE = "0123456789abcdefghjkmnpqrstvwxyz"
-/** How many characters an invite code from 1.0 has. */
-export const CODIGO_DO_CONVITE_CARACTERES = 16
-const BYTES_DO_CODIGO_DO_CONVITE = 10
-const FORMA_DO_CODIGO_DO_CONVITE = new RegExp(`^[${ALFABETO_DO_CODIGO_DO_CONVITE}]{${CODIGO_DO_CONVITE_CARACTERES}}$`)
-
-/** True only for an invite code from 1.0, already lowercase. */
-export function eCodigoDoConvite(texto: string): boolean {
-  return FORMA_DO_CODIGO_DO_CONVITE.test(texto)
-}
-
-/**
- * A new invite code: 10 bytes from the system generator, in base32.
- *
- * Invites before 1.0 had 24 bytes in base64url (32 characters). Those still
- * work through the long link: the server only sees the hash and the public key
- * of the proof, and neither depends on the code's form.
- */
-export function novoCodigoDoConvite(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(BYTES_DO_CODIGO_DO_CONVITE))
-  let codigo = ""
-  // 80 bits, read from 5 em 5 do highest to lowest.
-  let acumulado = 0
-  let bits = 0
-  for (const byte of bytes) {
-    acumulado = (acumulado << 8) | byte
-    bits += 8
-    while (bits >= 5) {
-      bits -= 5
-      codigo += ALFABETO_DO_CODIGO_DO_CONVITE[(acumulado >> bits) & 31]
-    }
-    acumulado &= (1 << bits) - 1
-  }
-  bytes.fill(0)
-  return codigo
-}
-
-/** Write `https://<servidor>/c#<código curto>.<código>`. See `SHORT_INVITE_PATH`. */
-export function formatShortInviteLink(server: string, codigoCurto: string, code: string): string {
-  const scheme = isLoopbackHost(server) ? "http" : "https"
-  return `${scheme}://${server}${SHORT_INVITE_COPY_PATH}#${codigoCurto}.${code}`
-}
-
-/**
- * Read a short invite link, or `null`.
- *
- * Same rigor as `parseInviteLink`: `http` only on loopback, no query, no
- * userinfo, only the two paths, and a fragment that is EXACTLY the two parts.
- * Letters become lowercase, because both alphabets are lowercase only and
- * someone typing the link by hand may not have lowercase. Nothing else fixes:
- * an `l` instead of a `1` does not guess itself.
- */
-export function parseShortInviteLink(link: string): { server: string; codigoCurto: string; code: string } | null {
-  const text = link.trim()
-  if (text.length > MAX_INVITE_LINK) return null
-  const web = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?#(.*)$/i.exec(text)
-  if (!web) return null
-  const [, scheme, rawHost, path, query, fragment] = web
-  const server = hostOf(rawHost)
-  if (!scheme || !server || fragment === undefined) return null
-  if (scheme.toLowerCase() === "http" && !isLoopbackHost(server)) return null
-  if (path !== SHORT_INVITE_PATH && path !== SHORT_INVITE_COPY_PATH) return null
-  if (query !== undefined) return null
-
-  const partes = fragment.toLowerCase().split(".")
-  if (partes.length !== 2) return null
-  const [codigoCurto, code] = partes
-  if (!codigoCurto || !code || !eCodigoCurto(codigoCurto) || !eCodigoDoConvite(code)) return null
-  return { server, codigoCurto, code }
-}
-
-/** The one path an https pairing link may have. The secret sits after the `#`, and nowhere else. */
-export const PAIR_PATH = "/app/emparelhar"
-
-/**
- * Build `https://<server>/app/emparelhar#<segredo>`.
- *
- * The same rule as `formatInviteLink`, for the same reason and with more at
- * stake: whoever holds this secret can join the box and, if the person then
- * confirms the wrong words, be certified as a device of the account. It is a
- * fragment so that opening the link sends nothing to the host, a proxy or a
- * previewer. Nothing secret may ever move to the path or to a query string;
- * `convite.test.ts` walks the repository to make sure nothing does.
- */
-export function formatPairLink(server: string, segredo: Uint8Array): string {
-  const scheme = isLoopbackHost(server) ? "http" : "https"
-  return `${scheme}://${server}${PAIR_PATH}#${toBase64(segredo)}`
-}
-
-/**
- * Build the QR link of a short code (1.3.26):
- * `https://<server>/app/emparelhar#code=K7P4QM`.
- *
- * The same path as the QR link, in the fragment for the same reason. An older
- * app that reads it refuses it (`parsePairLink` wants 43 characters of
- * secret), which is right: this QR is read by the device WITH the account.
- */
-export function formatPairCodeLink(server: string, code: string): string {
-  const scheme = isLoopbackHost(server) ? "http" : "https"
-  return `${scheme}://${server}${PAIR_PATH}#code=${code}`
-}
-
-/**
- * What the device with the account typed or read: a short code, or the QR
- * link of one. `null` for anything else. A typed code names no server: it is
- * this account's.
- */
-export function parsePairCode(text: string): { server: string | null; code: string } | null {
-  const trimmed = text.trim()
-  if (trimmed.length > MAX_INVITE_LINK) return null
-  const web = /^(https?):\/\/([^/?#]+)([^?#]*)#code=([^#]*)$/i.exec(trimmed)
-  if (web) {
-    const [, scheme, rawHost, path, fragment] = web
-    const server = hostOf(rawHost)
-    if (!scheme || !server || path !== PAIR_PATH) return null
-    if (scheme.toLowerCase() === "http" && !isLoopbackHost(server)) return null
-    const code = normalizePairingCode(fragment ?? "")
-    return code ? { server, code } : null
-  }
-  const code = normalizePairingCode(trimmed)
-  return code ? { server: null, code } : null
-}
-
-/**
- * Parse a pairing link, in either of its two forms:
- *
- *   https://<server>/app/emparelhar#<segredo>     what is shown today
- *   enclave://pair/<server>#<segredo>             the August plan's form,
- *                                                 accepted as well
- *
- * Strict like `parseInviteLink`: any other path, a query string, userinfo,
- * plain http off loopback, or a fragment that is not exactly 32 bytes of
- * base64url is refused. A link with the secret anywhere but the fragment is
- * not lenient, it is leaked.
- */
-export function parsePairLink(link: string): { server: string; segredo: Uint8Array } | null {
-  const text = link.trim()
-  if (text.length > MAX_INVITE_LINK) return null
-
-  const legacy = /^enclave:\/\/pair\/([^/#?]+)#(.+)$/.exec(text)
-  if (legacy) {
-    const [, rawHost, fragment] = legacy
-    const server = hostOf(rawHost)
-    const segredo = segredoDe(fragment)
-    return server && segredo ? { server, segredo } : null
-  }
-
-  const web = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?#(.*)$/i.exec(text)
-  if (!web) return null
-  const [, scheme, rawHost, path, query, fragment] = web
-  const server = hostOf(rawHost)
-  if (!scheme || !server || fragment === undefined) return null
-  if (scheme.toLowerCase() === "http" && !isLoopbackHost(server)) return null
-  if (path !== PAIR_PATH) return null
-  if (query !== undefined) return null
-  const segredo = segredoDe(fragment)
-  return segredo ? { server, segredo } : null
-}
-
-/**
- * The only path of a friend link. The address goes after the `#`.
- *
- * No secret here: an address is meant to share. It goes in the fragment for the
- * other reason fragments are for, and the one that counts here: the fragment
- * does not reach the server, so opening the link does not tell it who you are
- * looking for. A friend link in the path or query was a piece of the social
- * graph in the access log, which is exactly what this design refuses to keep.
- */
-export const FRIEND_PATH = "/app/amigo"
-
-/**
- * `https://<servidor>/app/amigo#@<id>:<servidor>`.
- *
- * The `@` and `:` are left unescaped on purpose: they are legal in a fragment
- * (RFC 3986, `pchar`), and a link you can read is a link a person will check
- * before sending it. Everything else escapes, which prevents a malformed
- * address from breaking the link.
- */
-export function friendLink(server: string, address: string): string {
-  const scheme = isLoopbackHost(server) ? "http" : "https"
-  const fragmento = encodeURIComponent(address).replace(/%40/g, "@").replace(/%3A/gi, ":")
-  return `${scheme}://${server}${FRIEND_PATH}#${fragmento}`
-}
-
-/**
- * Read a friend link, with the same rigor as `parseInviteLink`: only this path,
- * no query, no userinfo, no `http` outside loopback, and a fragment that is an
- * account address and nothing else.
- *
- * Returns the server of the LINK and the address: they need not be the same (an
- * account on another server can be shared from here), and whoever decides what
- * to do with that is whoever calls.
- */
-export function parseFriendLink(link: string): { server: string; address: string } | null {
-  const text = link.trim()
-  if (text.length > MAX_INVITE_LINK) return null
-  const web = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?#(.*)$/i.exec(text)
-  if (!web) return null
-  const [, scheme, rawHost, path, query, fragment] = web
-  const server = hostOf(rawHost)
-  if (!scheme || !server || fragment === undefined) return null
-  if (scheme.toLowerCase() === "http" && !isLoopbackHost(server)) return null
-  if (path !== FRIEND_PATH) return null
-  if (query !== undefined) return null
-  const address = decodeChannel(fragment)
-  if (!address || !/^@[^\s:@/#?]+:[^\s@/#?]+$/.test(address)) return null
-  try {
-    const parsed = parseAddress(address)
-    if (parsed.sigil !== "@") return null
-  } catch {
-    return null
-  }
-  return { server, address }
-}
-
-/** Exactly 32 bytes of base64url (43 chars, no padding), or nothing. */
-function segredoDe(fragment: string | undefined): Uint8Array | null {
-  if (!fragment || !/^[A-Za-z0-9_-]{43}$/.test(fragment)) return null
-  const bytes = fromBase64(fragment)
-  return bytes.length === PAIR_SECRET_BYTES ? bytes : null
-}
-
-/**
- * The ceiling on a link's length, checked before any regular expression sees it.
- *
- * The longest link the product itself produces is a private conversation on a
- * server with a DNS name of the maximum 253 characters:
- *
- *   `https://` 8 + host 253 + `/app/convite#` 13
- *   + `!dm-<a>.<b>:<host>` encoded: 4 + 35 + 1 + 35 + 1 + 253, plus 4 for the
- *     two escapes (`!` and `:`) = 333
- *   + `/` 1 + code 32                                                  = 640
- *
- * A named channel (`!<slug>:<host>`) is shorter than that unless the name runs
- * past 70 characters, and the slug has no cap of its own, so the ceiling is set
- * at 2048: three times the structural worst case, room for a channel name of
- * some 1400 characters, and what a link can be before chat apps start cutting
- * it anyway. What it refuses is the 200 000-character link built to make the
- * dialog that shows it, or the expressions below, do work for an attacker.
- */
-const MAX_INVITE_LINK = 2048
-
-/**
- * A host as it may appear in a link, lowercased, or null.
- *
- * One rule for both forms. Letters, digits, dots and hyphens (or a bracketed
- * IPv6 literal), with an optional port, and nothing else: no `@`, so the host
- * that is read is the host that would be opened; no `%`, no spaces and no
- * control or direction marks, so the name shown to a person in the confirmation
- * is the name and not a drawing of another one.
- */
-function hostOf(raw: string | undefined): string | null {
-  if (!raw || !/^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:\d{1,5})?$/i.test(raw)) return null
-  return raw.toLowerCase()
-}
-
-/** `decodeURIComponent` throws on a malformed escape; a bad link is just not a link. */
-function decodeChannel(encoded: string): string | null {
-  try {
-    return decodeURIComponent(encoded) || null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Whether two homeserver names are the same host. Case does not matter in a
- * hostname; the port does, because two ports are two servers.
- *
- * Two spellings of one server are folded before comparing: the trailing dot of
- * a fully qualified name (`orwell.pt.`), and `:443`, which is the port every
- * non-loopback homeserver is already reached on (`wss`, `https`). Loopback
- * ports are left exactly as written: there, the port IS the server.
- */
-export function sameHomeserver(a: string, b: string): boolean {
-  return canonicalHomeserver(a) === canonicalHomeserver(b)
-}
-
-function canonicalHomeserver(name: string): string {
-  const lower = name.trim().toLowerCase()
-  const match = /^(.*?)(?::(\d+))?$/.exec(lower)
-  const host = (match?.[1] ?? lower).replace(/\.$/, "")
-  const port = match?.[2]
-  if (port === undefined) return host
-  if (port === "443" && !isLoopbackHost(host)) return host
-  return `${host}:${port}`
-}
-
-/**
- * Where a status belongs, decided at the source.
- *
- * A toast is an INTERRUPTION, and interrupting is only justified by something
- * the person just asked for or an error they can act on. Everything else —
- * restores, epochs, automatic entries into channels, silent repairs — is
- * mechanics, and mechanics belong in the diagnostic log, not in front of
- * somebody's eyes. Absent (older hosts) the interface falls back to severity.
- */
-export type StatusRoute = "toast" | "notice" | "log"
-
-/**
  * The largest sealed payload this client will hand to a server.
  *
  * The gateway measures the whole frame and refuses an oversized one *fatally*,
@@ -1885,311 +1457,6 @@ export type StatusRoute = "toast" | "notice" | "log"
  * Kept below the gateway's own ceiling, leaving room for the JSON around it.
  */
 export const MAX_SEALED_BYTES = 11 * 1024 * 1024
-
-/** A stable, machine-readable name for a status, for coalescing and the log. */
-export type StatusCode =
-  /** A-085: the common room card is over the schema cap and was not sent. For the log; the `detail` has the size. */
-  | "cartao-grande"
-  /**
-   * The common room held a message of a new account (1.3.26): one message every
-   * N seconds there. The `detail` is N. The message goes out by itself.
-   */
-  | "new-account-slow"
-  /** A new-account rule refused a send (1.3.26). The `detail` is the error key. */
-  | "new-account-refused"
-  /** The common room is at its ceiling of joins per hour, and this account waits in the queue (1.3.26). The `detail` is the place. */
-  | "common-room-queued"
-  /** This account is in its first 24 hours (1.3.26): "Some features open in 24 h". Once per session. */
-  | "new-account"
-  /** An admin removed the channel (`space.removed`). The `detail` carries the name after the key. */
-  | "channel-deleted"
-  /** The vault identity is before the server's account cutoff. */
-  | "identity-obsolete"
-  /** The server does not know our slot on this channel. See `channel.rejected`. */
-  | "channel-orphaned"
-  | "handshake-failed"
-  | "channels-unreadable"
-  | "channel-forked"
-  /** The rooms and feeds started again (20/11/2026): the interface says it by this code. */
-  | "channels-reset"
-  /** The server restarted and the old rooms are gone (20/11/2026): the interface says it by this code. */
-  | "server-restarted"
-  /** Phase 1g: someone who missed the live stream premiere did not receive the Welcome in time and created the group. */
-  | "directa-sem-estreia"
-  | "catchup-failed"
-  // An attachment request failed because of a fault, not because nobody has it (1.3.7). Log only.
-  | "anexo-pedido-falhou"
-  | "event-failed"
-  | "keypackages-failed"
-  | "invite-sent"
-  | "invite-not-mine"
-  | "invite-rejected"
-  | "member-joined"
-  | "channel-deaf"
-  | "channel-joined"
-  | "channel-readopted"
-  | "channel-removed"
-  | "welcome-dead"
-  /** A seat request stopped: past its deadline with nobody answering, or the account left the channel (fix of 30/11/2026). Logging only. */
-  | "seat-request-expired"
-  /** Phase 1 of 1.1: the snapshot of the Welcome applied (with the count of what joined and what declined), unreadable or failed. Logging only. */
-  | "retrato-aplicado"
-  | "retrato-ilegivel"
-  | "retrato-falhou"
-  | "server-error"
-  /** A vault recording failed. See `#falhaAoGravar`. */
-  | "persist-failed"
-  /** A frame ahead of our epoch: missing a commit. See `BuracoDeEpoca`. */
-  | "epoch-gap"
-  /** An epoch gap that turned out to be garbage: the channel stayed on our branch after it. */
-  | "epoch-garbage"
-  | "seat-anchor-reset"
-  /**
-   * An event that the anchor passed WITHOUT BEING ABLE TO READ, with us having a place in the channel.
-   *
-   * The missing name. This was a silent discard, and it lasted months because it was silent.
-   * Brings the channel, `seq` and the connection count, and DOES NOT enter the deafness counter. See `#anotarLacuna`.
-   */
-  | "epoca-saltada"
-  /**
-   * The gate hit the cap and the held batch was discarded. See `#reterAoVivo`.
-   *
-   * Not a loss: the anchor never ran over a held frame, so the recovery that follows
-   * asks the server for it again and reads it in order. It is in the log for the day
-   * someone asks why a busy channel requested the same page twice.
-   */
-  | "portao-no-tecto"
-  /** The server rejected our commit because the epoch has already passed. See `#commitar`. */
-  | "commit-rejected"
-  /** Our commit got no verdict within the timeout. See `#publicarCommit`. */
-  | "commit-unconfirmed"
-  /** The server rejected our sends for rate limiting; the sends wait and retry. See `#aoRecusaPorRitmo`. */
-  | "send-rate-limited"
-  /** The server refused one of our messages: its epoch is too far behind the channel (A-044). Log only. */
-  | "send-stale-epoch"
-  /** The server rejected one of our cards because it is from an epoch that has already passed. */
-  | "groupinfo-rejected"
-  /** A card entry brought the old leaf of this device. See `joinChannelExternally`. */
-  | "rejoin-resync"
-  /** Adding or removing someone's place failed, on a path with no one waiting. */
-  | "reseat-failed"
-  /** A `keypackage.low` ignored: nudges already made this device mint `CHAVES_POR_HORA_POR_AVISO` keys in the last hour. */
-  | "keypackage-cap"
-  /** The server requires a guarantee that this connection did not advertise. Never on an up-to-date client. */
-  | "update-required"
-  /** The server served a device manifest that does not close. See `deviceManifestOf`. */
-  | "manifest-invalid"
-  /** The server served a device manifest with version below the one already seen. See `deviceManifestOf`. */
-  | "manifest-rollback"
-  /** An invite key that does not verify (chain, count, or outside the manifest) was discarded before the commit. See `#pacotesAdmissiveis`. */
-  | "keypackage-invalid"
-  /** The profile repair round did not publish to all channels, so it was NOT considered complete. See `publishProfile`. */
-  | "profile-repair-pending"
-  /**
-   * Someone who had asked us for friendship withdrew the request (`friend.decline` with
-   * `withdrawn`). Live only, with `actor` and `channel`: the cue for the UI to remove the request from the badge. Not a notification. See `#onFriendPayload`.
-   */
-  | "friend-withdrawn"
-  /** The server rejected this device, or a `device.revoke` arrived with it: the account removed it on another device. The session disconnects. */
-  | "device-revoked"
-  /** A `device.revoke` that does not match the account key of who sent it. See `lerRevogacao`. */
-  | "device-revoke-invalid"
-  /** A message in a read-only room from someone who may not write there, dropped (12/11/2026). */
-  | "read-only-dropped"
-  /** Stored messages hidden from the screen: their author may not write in that read-only room (1.3.38). */
-  | "read-only-hidden"
-  /** A poll from someone without `votacoes` (1.3.21), read as a plain message. See `#votacaoSemPoder`. */
-  | "poll-without-power"
-  /** A link entry request from a device outside the account's manifest, or revoked. See `#admit`. */
-  | "device-not-in-account"
-  /** This device is not in the manifest and the account is at the limit: not adding it. See `#garantirManifesto`. */
-  | "manifest-full"
-  /** A group with the name of the account's channel that has leaves from another account, or from devices that account does not declare. Rejected. See `#confiarNoCanalDaConta`. */
-  | "account-channel-foreign"
-  /** A report arrived in a channel this account created. The channel only: nothing from who reported. See `recolherDenuncias`. */
-  | "denuncia-recebida"
-  /** The decision on a report this account made arrived (article 16, section 5 of the DSA). The `decision` only: not the number or the facts. See `recolherDenuncias`. */
-  | "denuncia-decidida"
-  /** Periodic reading of the report inbox failed. Error message only, never content. See `#armarCaixa`. */
-  | "denuncia-caixa-falhou"
-  /** The server suspended this account (reports, section 8). Comes with the `notice` when read. The session disconnects. */
-  | "account-suspended"
-  /** A device paired before 1.3.16 received the account private key from a sibling. See `chaveDaConta.ts`. */
-  | "account-key-received"
-  /**
-   * A device key showed up in this account's manifest that this device did not
-   * pair and had not seen (1.3.26): someone added a device, maybe with the account
-   * file. `detail` is "deviceKey|addedAt" (seconds). The interface puts it in the
-   * bell with "Remove". See `#notarAparelhosDaConta`.
-   */
-  | "device-new"
-  /** The account password changed on another device, and this vault now opens with the new one (1.3.26). */
-  | "account-password-changed"
-
-export type SessionEvents = {
-  message: ReceivedMessage
-  epoch: { channel: string; epoch: string }
-  /**
-   * The list `membrosVisiveis` gives for this channel changed without an epoch:
-   * the server roster arrived, and an account the tree still has is gone (P7).
-   * The interface reads the members again, as on `epoch`.
-   */
-  members: { channel: string }
-  status: {
-    detail: string
-    level?: "info" | "error"
-    /** What happened, independent of the wording. */
-    code?: StatusCode
-    /** Where it belongs. Omitted means "decide by severity". */
-    route?: StatusRoute
-    /** The channel it concerns, when it concerns one. */
-    channel?: string
-    /** The person it concerns, when it concerns one. */
-    actor?: string
-    /** In `account-suspended` only: the suspension notice, read from the server. */
-    aviso?: AvisoDeSuspensao
-    /** In `denuncia-decidida` only: the decision, and nothing else. */
-    decisao?: "suspensa" | "sem-accao"
-    /**
-     * In `device-revoked` only (1.3.16): the server sent the signed manifest that
-     * removed this device, and it holds (`provaDeRemocao`). The interface signs
-     * out and erases this device's vault.
-     */
-    removido?: true
-    /**
-     * In `device-revoked` only (1.3.20): the server says this device was never in
-     * the account's manifest (`pairingUnfinished`, N-01). Its pairing did not
-     * finish; the interface says so, and locks as for a removal.
-     */
-    emparelhamentoPorAcabar?: true
-  }
-  connection: { state: ConnectionState; detail?: string }
-  channels: { channels: string[] }
-  /** Voice signalling, surfaced for the call layer to consume. */
-  voice: { channel: string; from: UserAddress; payload: Payload }
-  /**
-   * Someone is typing. Live, and live only.
-   *
-   * Its own event for the same reason voice signaling has its own: this is not something
-   * that was said, it is something that is happening, and passing it through `message`
-   * would put it in the conversation thread and in the vault. See `#applyEvent`,
-   * where it is cut before reaching either.
-   *
-   * `until` is the deadline the sender claims. The reader clears the indicator
-   * when it passes, without waiting for an end that may never come.
-   */
-  typing: { channel: string; from: UserAddress; room: string; until: number }
-  /**
-   * A buzz. Live, and live only.
-   *
-   * Its own event for the same reason the typing event is: a buzz is not something
-   * said. If it traveled by `message`, it would stay in the vault and shake the
-   * screen again for anyone who opened the conversation the next day, once for each buzz
-   * that had stayed there.
-   */
-  buzz: { channel: string; from: UserAddress; at: number }
-  /** Someone sharing a channel with us connected or disconnected. */
-  presence: { address: UserAddress; online: boolean }
-  /** The channels catching up now (12/11/2026). The box says so. See `Session.aRecuperar`. */
-  recuperacao: { canais: string[] }
-  /**
-   * The channels this device cannot read for a minute or more (1.3.25, P5).
-   * The room says so, and what is written there waits. See `surdezAvisada`.
-   */
-  surdez: { canais: string[] }
-  /**
-   * The echo of our conversation message came back with the server `seq`
-   * (ordem-resposta, 20/11/2026). Our send enters the screen with `seq` -1; this
-   * gives that line its `seq`, so the screen orders it the way the vault does.
-   * Only for `t: "message"` entries with an `id`.
-   */
-  eco: { channel: string; id: string; seq: number }
-  /**
-   * The pairing of a device, step by step. See `emparelhar.ts`.
-   *
-   * One event with `phase` instead of five events, so the UI has a single place to listen
-   * and the compiler forces handling each phase.
-   */
-  pair: PairEvento
-  /**
-   * Read marks changed: by `marcarLido` on this device, or by a sibling device
-   * via the account channel. Carries the full map, like `lidas()`.
-   */
-  lidas: { lidas: Readonly<Record<string, number>> }
-  /** Preferences changed, here or on a sibling device. Carries the full map, like `preferencias()`. */
-  preferencias: { preferencias: Readonly<Record<string, string>> }
-  /** The person's archive changed, here or on a sibling device. Carries the full map, like `arquivo()`. */
-  arquivo: { arquivo: Readonly<Record<string, number>> }
-  /**
-   * A sibling device blocked or unblocked someone (account channel).
-   *
-   * Only what comes from outside: what we do here, whoever called `block` already knows.
-   * The cue for the UI to reread `blocked()`.
-   */
-  bloqueio: { address: string; bloqueado: boolean }
-  /**
-   * The sync state of a channel changed (S5): snapshot arriving, repair starting or ending,
-   * new comparison. Carries the state of that channel; the full list is read from `estadoDaSincronia()`.
-   */
-  sincronia: SincroniaDoCanal
-  /**
-   * The video of a publication: sending or receiving (piece by piece), ready,
-   * canceled or failed. By the SHA-256 hash of the video. See `videos.ts`.
-   */
-  video: EventoDoVideo
-  /**
-   * A media item in this device's store changed (design §4 and §8): the blob
-   * was stored, left through the ceiling, the write failed (`erro`: Erro 520 or
-   * 521), or it arrived from another device or a member after a `trazerMedia`.
-   */
-  media: EventoDeMedia
-  /**
-   * O que o SFU diz sem ninguém lhe ter perguntado nada.
-   *
-   * Warnings only, never responses: a response belongs to whoever made the request
-   * and arrives there, matched by tag. This is the other half, the streams that appear
-   * and disappear in the call because of someone else's action, that nobody asked for
-   * and that everyone needs to know about.
-   */
-  sfu: SfuAviso
-  /**
-   * Friendship bonds changed: a friendship event entered the vault (live,
-   * recovered, or sent by us) or the echo of our send gave it a `seq` and
-   * reordered things. Returns the full list, like `friendTies()`.
-   *
-   * Exists so the interface stops folding friendships on its own. The fold ran
-   * over the limited and unordered list of visible messages, and on a cross
-   * request it read the accept before the other's request: the bell showed
-   * "pending" next to the "accept" that came from here (phase 1d). One fold
-   * only, from the core, in server order.
-   */
-  amizades: { ties: FriendTie[] }
-  /**
-   * The account profile changed from a peer device (phase 1e): it came via the
-   * account channel and was newer. Returns the full profile, like `profile`.
-   * Whoever called `updateProfile` already knows what changed here.
-   */
-  perfil: { profile: StoredProfile }
-  /**
-   * The directory gained profiles from other people via a peer device (account
-   * channel): newer versions than what we had. Signals the interface to re-read
-   * `directorySnapshot()`; profiles that come directly from those people arrive
-   * via `message`, as always.
-   */
-  perfis: { enderecos: string[] }
-  /**
-   * An account that this one knew became another (phase 8.2, "Merge accounts"),
-   * or this account replied to a succession. Returns the full map, like
-   * `sucessoes()`. See `sucessao.ts`.
-   */
-  sucessoes: { sucessoes: Record<string, RegistoDeSucessao> }
-  /**
-   * History arriving from a peer device (1.0 "Arca"): the progress, and the
-   * channels whose vault history changed (the interface re-reads them). See
-   * `historico/historico.ts`.
-   */
-  historico: EventoDoHistorico
-}
 
 /**
  * A request to the SFU waiting for a response, everything except leave.
@@ -2215,40 +1482,6 @@ type PedidoSfuSemEtiqueta = PedidoSfu extends infer Membro
     : never
   : never
 
-/** An alert from the SFU, of those that arrive without a request. See the `sfu` event. */
-export type SfuAviso =
-  | {
-      t: "producer.new"
-      channel: string
-      scope: string
-      producer: string
-      kind: "audio" | "video"
-      /**
-       * Whose stream it is, by ADDRESS.
-       *
-       * The server does not read the MLS tree and will never know the leaf index;
-       * the client learns who is in the call by their encrypted roster, and it
-       * is the client's job to match address to leaf, which is where the
-       * information exists.
-       */
-      address: UserAddress
-      /**
-       * Microphone, camera, or screen, what the producer declared.
-       *
-       * Absent against a server before video, and the absence is read from the
-       * `kind`: it prevents a new client from not knowing what to do with a
-       * stream from a server that still only forwards voice.
-       */
-      fonte?: FonteDeMedia
-    }
-  | { t: "producer.closed"; channel: string; scope: string; producer: string }
-  /**
-   * The server closed our call here: the account joined a call on another
-   * device (1.3.25). `mesmaChamada` when it joined this same call. See
-   * `sfu.scope.closed` in the protocol.
-   */
-  | { t: "scope.closed"; channel: string; scope: string; mesmaChamada: boolean }
-
 /**
  * A channel as `roomsOf` returns it.
  *
@@ -2268,14 +1501,6 @@ export interface SalaListada {
    * this, an old republish would beat the vault. See `useRooms`.
    */
   updatedAt?: number
-}
-
-/** A media item in the store changed. See the `media` event. */
-export interface EventoDeMedia {
-  sha: string
-  estado: "guardado" | "saiu" | "falhou" | "chegou"
-  /** Only on "falhou". */
-  erro?: "media store is full" | "media store failed"
 }
 
 /** The outcome of `trazerMedia`. */
@@ -2341,14 +1566,13 @@ export class Session extends Emitter<SessionEvents> {
   #filaDaSalaComum: FilaDaSalaComum | null = null
   /** When the account answered for by the server stops being new, by address (`account.age.result.novaAte`). Per connection. */
   readonly #novasAte = new Map<string, number | null>()
-  /** Accounts the server refused to hand key packages for, because this account is new. Read by `#reclamarPacotes`. */
-  readonly #pessoasRecusadas = new Set<string>()
   /** How many days the server keeps events, stated in `hello.ok`; `undefined` on a server before this. */
   #serverRetentionDays: number | undefined
   /** Announce this connection to channel-mates? Set before connecting, so an
    * invisible account never flashes online for a moment on reload. */
   #visible = true
-  #groups = new Map<string, GroupSession>()
+  /** The live groups, with one owner (D9 split, stage E3). See `grupos/guardaDosGrupos.ts`. */
+  readonly #guarda = new GuardaDosGrupos(this.#pgg())
   /** The first read of the reports inbox after connecting, and every hour. See `#armarCaixa`. */
   #caixaPrimeira: ReturnType<typeof setTimeout> | null = null
   #caixaRelogio: ReturnType<typeof setInterval> | null = null
@@ -2500,14 +1724,14 @@ export class Session extends Emitter<SessionEvents> {
     })
     this.#resolverProva = opcoes.resolverProva ?? ((desafio, aoProgresso) => resolverProvaDeTrabalho(desafio, aoProgresso ? { aoProgresso } : {}))
     vault.aoSerializar = (contents) => {
-      this.#escreverGruposAdiados(contents)
+      this.#guarda.escreverGruposAdiados(contents)
       // Full archive pages go to the store now, and leave the vault once the store has them.
       // See `armazem/conversaArquivada.ts`.
       selarPaginas(contents, this.#armazem, Date.now(), this.#paginasEmCurso, (sha, escrito) => this.#paginaEscrita(sha, escrito))
       // Not referenced by the vault yet: the collection must not take them meanwhile.
       for (const sha of this.#paginasEmCurso.keys()) if (!this.#emVoo.has(sha)) this.#emVoo.set(sha, Date.now())
     }
-    vault.antesDaGravacaoAdiada = () => this.#preExportar()
+    vault.antesDaGravacaoAdiada = () => this.#guarda.preExportar()
     this.#armazem = new ArmazemDeMedia(opcoes.armazem ?? new ArmazemEmMemoria(), opcoes.miniaturista ?? null)
     this.#armazem.decifrador = opcoes.decifradorDeMedia ?? null
     this.#armazem.aoMudar((evento) => {
@@ -2570,7 +1794,7 @@ export class Session extends Emitter<SessionEvents> {
     if (!this.vault.unlocked || identity === null || temChaveDeConta(identity)) return null
     // The common room is not either: you enter by card, and with two people it has nothing else to set it apart.
     if (channel === this.canalDaConta || channel === this.commonRoom) return null
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo) return null
     const c = this.vault.contents
     const tem = (mapa: Record<string, unknown> | undefined): boolean => mapa !== undefined && Object.keys(mapa).length > 0
@@ -2588,7 +1812,7 @@ export class Session extends Emitter<SessionEvents> {
     if (!this.vault.unlocked || this.#identity === null || temChaveDeConta(this.#identity)) return ""
     const fichas = this.vault.contents.fichasDosCanais ?? {}
     const partes: string[] = []
-    for (const canal of this.#groups.keys()) {
+    for (const canal of this.#guarda.canaisDosGrupos()) {
       if (fichas[canal] || this.#fichaAoNascer.has(canal)) continue
       const provisoria = this.#directaProvisoria(canal)
       if (provisoria) partes.push(`${canal} ${provisoria.par}`)
@@ -2613,7 +1837,7 @@ export class Session extends Emitter<SessionEvents> {
     for (const [canal, ficha] of this.#fichaAoNascer) fichas[canal] = { ...ficha }
     for (const [canal, ficha] of Object.entries(this.vault.contents.fichasDosCanais ?? {})) fichas[canal] = { ...ficha }
     // The provisional directs of a paired device, where there is no other. See `#directaProvisoria`.
-    for (const canal of this.#groups.keys()) {
+    for (const canal of this.#guarda.canaisDosGrupos()) {
       if (fichas[canal]) continue
       const provisoria = this.#directaProvisoria(canal)
       if (provisoria) fichas[canal] = provisoria
@@ -3019,7 +2243,7 @@ export class Session extends Emitter<SessionEvents> {
    */
   get channels(): string[] {
     const proprio = this.#identity !== null ? this.canalDaConta : null
-    return [...this.#groups.keys()].filter((channel) => channel !== proprio)
+    return [...this.#guarda.canaisDosGrupos()].filter((channel) => channel !== proprio)
   }
 
   /**
@@ -3033,7 +2257,7 @@ export class Session extends Emitter<SessionEvents> {
   archivedChannels(): { channel: string; archivedAt: number }[] {
     if (!this.vault.unlocked) return []
     return Object.entries(this.vault.contents.canaisArquivados ?? {})
-      .filter(([channel]) => !this.#groups.has(channel))
+      .filter(([channel]) => !this.#guarda.temGrupo(channel))
       .map(([channel, archivedAt]) => ({ channel, archivedAt }))
       .sort((a, b) => b.archivedAt - a.archivedAt)
   }
@@ -3135,7 +2359,7 @@ export class Session extends Emitter<SessionEvents> {
    * with no server in a position to swap the key.
    */
   safetyNumberFor(channel: string, address: string): string | null {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return null
     const theirKey = memberAccountKey(group, address as UserAddress)
     if (!theirKey) return null
@@ -3199,9 +2423,9 @@ export class Session extends Emitter<SessionEvents> {
       with the socket.
       */
     try {
-      const antes = this.#groups.size
+      const antes = this.#guarda.quantosGrupos()
       await this.restore()
-      if (this.#groups.size !== antes) this.emit("channels", { channels: this.channels })
+      if (this.#guarda.quantosGrupos() !== antes) this.emit("channels", { channels: this.channels })
     } catch {
       // A vault that can't be read now gets retried in the handshake, which reports it.
     }
@@ -3534,7 +2758,7 @@ export class Session extends Emitter<SessionEvents> {
     */
     this.#epocaAoLigar.clear()
     for (const canal of restored) {
-      const grupo = this.#groups.get(canal)
+      const grupo = this.#guarda.grupoDe(canal)
       if (grupo) this.#epocaAoLigar.set(canal, epochOf(grupo))
     }
     /*
@@ -3565,7 +2789,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#ligadoEm = Date.now()
     // Presence restarts with the connection (the server announces it again), and anti-entropy too (S4).
     this.#presentes.clear()
-    this.#anti.aoLigar([...this.#groups.keys()])
+    this.#anti.aoLigar([...this.#guarda.canaisDosGrupos()])
     // And the history across devices: a plan midway continues here.
     this.#historico.aoLigar()
     // And the channels' past from other members (D2): after the server and the siblings.
@@ -4097,7 +3321,7 @@ export class Session extends Emitter<SessionEvents> {
       after the gate closed, against a vault that the bridge may already have
       locked or destroyed, and over work this line already handled.
       */
-    this.#cancelarFlushAdiado()
+    this.#gravador.cancelarFlushAdiado()
     this.#desmarcarReparacao()
     /*
       The last moment online goes in this write: the next opening counts days from it.
@@ -4191,7 +3415,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#reparacaoDoCanalDaConta.clear()
     this.#pararDeInsistir()
     this.#identity = null
-    this.#groups.clear()
+    this.#guarda.largarTodosOsGrupos()
     this.#commitsPorConfirmar.clear()
     this.#commitsPorConfirmarSujos = false
     this.#keyPackages.clear()
@@ -4221,7 +3445,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#ritmo = Session.#ritmoNovo()
     this.#dirty.clear()
     // The groups kept for a deferred write go with the groups (review finding 4).
-    this.#gruposAdiados.clear()
+    this.#guarda.largarAdiados()
     // These were missing here and survived account switches: the admission gate
     // held a window opened by an old attempt, and the member count described a
     // channel of another identity.
@@ -4316,7 +3540,7 @@ export class Session extends Emitter<SessionEvents> {
     // And the epoch floor: it belongs to ANOTHER identity, and the common room is
     // the same identifier for everyone on the server. See `#epocaAoLigar`.
     this.#epocaAoLigar.clear()
-    this.#cancelarFlushAdiado()
+    this.#gravador.cancelarFlushAdiado()
     this.#desmarcarReparacao()
   }
 
@@ -4785,11 +4009,11 @@ export class Session extends Emitter<SessionEvents> {
      */
     // A new channel the person asked for counts against the account's cap
     // (1.3.26). Before the group exists, so a refusal leaves nothing behind.
-    if (!this.#groups.has(channel) && channel !== this.#commonRoom) await this.#reclamarComunidade(channel)
+    if (!this.#guarda.temGrupo(channel) && channel !== this.#commonRoom) await this.#reclamarComunidade(channel)
     try {
       await this.createSpaceChannel(channel, nome)
     } catch (erro) {
-      if (!this.#groups.has(channel)) throw erro
+      if (!this.#guarda.temGrupo(channel)) throw erro
     }
     let posicao = 0
     // The rooms a channel is born with are part of the channel, not rooms the
@@ -4937,7 +4161,7 @@ export class Session extends Emitter<SessionEvents> {
       be saving half of it.
     */
     if (!apagarHistorico && this.vault.unlocked) await this.flush()
-    this.#groups.delete(channel)
+    this.#guarda.tirarDoMapa(channel)
     this.#dirty.delete(channel)
     if (this.#commitsPorConfirmar.delete(channel)) this.#commitsPorConfirmarSujos = true
     this.#pendingHistory = this.#pendingHistory.filter((item) => item.channel !== channel)
@@ -5016,9 +4240,9 @@ What was left behind:
 
     if (this.vault.unlocked) {
       // A group kept for a deferred write would come back at the next one.
-      this.#gruposAdiados.delete(channel)
+      this.#guarda.largarAdiado(channel)
       await this.vault.update((contents) => {
-        delete contents.groups[channel]
+        esquecerGrupo(this.vault, contents, channel)
         if (apagarHistorico) {
           esquecerEntradas(contents, channel)
           // And the archived conversation: the collection deletes its blobs.
@@ -5077,7 +4301,7 @@ What was left behind:
    * successful exit. See `#confirmado`.
    */
   async leaveChannel(channel: string): Promise<void> {
-    if (!this.#groups.has(channel) || channel !== this.#commonRoom) return this.#sairDoCanal(channel)
+    if (!this.#guarda.temGrupo(channel) || channel !== this.#commonRoom) return this.#sairDoCanal(channel)
     /*
       Leaving the common room is saying you do not want it. Without this, leaving
       was a gesture that undid itself: the next connection re-entered it
@@ -5096,7 +4320,7 @@ What was left behind:
 
   /** The exit itself, with no choice: `leaveAllChannels` (delete account) uses this. */
   async #sairDoCanal(channel: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     const ref = await this.#sendPayload(channel, { t: "member.left", leftAt: Date.now() })
     await this.#confirmado(ref, channel)
     await this.forgetChannel(channel)
@@ -5140,8 +4364,8 @@ What was left behind:
    */
   async leaveAllChannels(): Promise<string[]> {
     const presos: string[] = []
-    const guardados = this.vault.unlocked ? Object.keys(this.vault.contents.groups) : []
-    for (const canal of new Set([...this.#groups.keys(), ...guardados])) {
+    const guardados = this.vault.unlocked ? canaisComGrupo(this.vault.contents) : []
+    for (const canal of new Set([...this.#guarda.canaisDosGrupos(), ...guardados])) {
       try {
         await this.#sairDoCanal(canal)
       } catch {
@@ -5196,7 +4420,7 @@ What was left behind:
    * reads is the same one that decided.
    */
   #porqueNaoSeElimina(channel: string): string | null {
-    if (!this.#groups.has(channel)) return "not a member of this channel"
+    if (!this.#guarda.temGrupo(channel)) return "not a member of this channel"
 
     /*
       The person's own feed channel, for the same reason it could never be
@@ -5277,7 +4501,7 @@ What was left behind:
    * because the goal is a clean state shared by everyone.
    */
   async forgetAllChannels(): Promise<void> {
-    const canais = [...this.#groups.keys()]
+    const canais = [...this.#guarda.canaisDosGrupos()]
     for (const canal of canais) {
       try {
         await this.forgetChannel(canal)
@@ -5287,9 +4511,11 @@ What was left behind:
     }
 
     if (this.vault.unlocked) {
-      this.#gruposAdiados.clear()
+      this.#guarda.largarAdiados()
       await this.vault.update((contents) => {
         contents.groups = {}
+        // And the group store's names: their records go with this write.
+        if (contents.gruposNoArmazem) contents.gruposNoArmazem.canais = {}
         contents.history = {}
         contents.estadoDoCanal = {}
         // And the archived conversation, also of channels with no live group (archived,
@@ -5315,7 +4541,7 @@ What was left behind:
       await this.#recolherAgora().catch(() => {})
     }
 
-    this.#groups.clear()
+    this.#guarda.largarTodosOsGrupos()
     this.#commitsPorConfirmar.clear()
     this.#memberCounts.clear()
     this.emit("channels", { channels: this.channels })
@@ -5386,7 +4612,7 @@ What was left behind:
     const visto = this.vault.contents.serverResetAtMinute
     if (visto !== undefined && visto >= resetAtMinute) return
 
-    const tinhaEstado = Object.keys(this.vault.contents.groups).length > 0
+    const tinhaEstado = canaisComGrupo(this.vault.contents).length > 0
 
     await this.vault.update((contents) => {
       contents.serverResetAtMinute = resetAtMinute
@@ -5555,7 +4781,7 @@ What was left behind:
         // built on the same epoch while the first waits would be refused,
         // or, against an old server, our own branch against ourselves.
         return await this.#umDeCadaVezNoGrupo(channel, async () => {
-          const grupo = this.#groups.get(channel)
+          const grupo = this.#guarda.grupoDe(channel)
           if (!grupo) throw new Error("not a member of this channel", { cause: { channel } })
           const montado = await montar(grupo, tentativa)
           if (!montado) return false
@@ -5708,7 +4934,7 @@ What was left behind:
    */
   async #apanharDepoisDeRecusa(channel: string, base: bigint): Promise<void> {
     await this.#umDeCadaVezNoGrupo(channel, async () => undefined)
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo || epochOf(grupo) > base) return
     const emCurso = this.#recuperacoes.get(channel)
     if (emCurso) {
@@ -5846,9 +5072,9 @@ What was left behind:
    * permission does is decide what THIS client publishes.
    */
   async invite(channel: string, address: string, note?: string, extra: { sucessao?: string } = {}): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.may(channel, "convidar")) throw new Error("you may not invite in this channel", { cause: { channel } })
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     // Someone already there does not get invited, and whoever invites is always there, so
     // this also answers inviting themselves. The same permission exists in
     // `#invite`, which is where admission goes; this one is so the invite does not
@@ -6326,7 +5552,7 @@ What was left behind:
   }
 
   async #invite(channel: string, address: string, jaReclamados?: PacotesReclamados): Promise<void> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) throw new Error("not a member of this channel", { cause: { channel } })
 
     /**
@@ -6709,7 +5935,7 @@ What was left behind:
    * The book (friends, invites) too, because it has its own receipt.
    */
   async #enviarEmLote(channel: string, guardados: readonly Payload[]): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (guardados[0] !== undefined && this.#reterNoSurdo(channel, guardados[0])) return
     await this.#esperarPelaAutenticacao()
     // The store's bytes first: the authorship signs the `inline` (design §5).
@@ -6867,7 +6093,7 @@ What was left behind:
     daPessoa = false,
     withSend?: (contents: VaultContents, bytes: number) => void,
   ): Promise<string> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     await this.#esperarPelaAutenticacao()
     /*
       The way out to the network (design §5): a payload that comes from the vault (the
@@ -7024,7 +6250,7 @@ What was left behind:
       // Read HERE INSIDE: whoever waited its turn must encrypt from the ratchet
       // that the previous send left, not the one it saw when it arrived.
       if (vida !== this.#vida) throw new Error("the session ended")
-      const group = this.#groups.get(channel)
+      const group = this.#guarda.grupoDe(channel)
       if (!group) throw new Error("not a member of this channel", { cause: { channel } })
       // The account channel only carries state to leaves of this account (B1). The
       // full guard, with the manifest, is `#confiarNoCanalDaConta`; this is the
@@ -7104,7 +6330,7 @@ What was left behind:
       if (barreira) {
         barreira.chegou()
         await barreira.passar
-      } else await this.#flushDosEnvios()
+      } else await this.#gravador.flushDosEnvios()
 
       // Marked here, on the way out, and returned to whoever wants the receipt.
       // See the header: the queue decides when this frame goes out, so the queue
@@ -7193,7 +6419,7 @@ What was left behind:
         // ticket board) sees it; on disk, with the batch.
         this.#drainRecords(this.vault.contents)
         this.#memoriaPorGravar = true
-        this.#gravarJa()
+        this.#gravador.gravarJa()
       }
       return { ref, recibo, marca, repeticao: repeticaoDoLivro }
     } finally {
@@ -7350,7 +6576,7 @@ What was left behind:
     const agora = Date.now()
     const entradas = this.#semEcoPorRepetir.splice(0)
     for (const entrada of entradas) {
-      if (entrada.vida !== this.#vida || !this.#groups.has(entrada.channel)) continue
+      if (entrada.vida !== this.#vida || !this.#guarda.temGrupo(entrada.channel)) continue
       entrada.primeiraRecusa ??= agora
       const fila = this.#porRepetir.get(entrada.channel) ?? []
       const lugar = fila.findIndex((outra) => outra.ordem > entrada.ordem)
@@ -7726,7 +6952,7 @@ What was left behind:
       if (nossa?.payload.t === "message" && typeof id === "string") this.emit("eco", { channel, id, seq })
     }
     this.#memoriaPorGravar = true
-    this.#gravarJa()
+    this.#gravador.gravarJa()
   }
 
   /** Remove a mark from the ledger to confirm. Saves on the next flush. */
@@ -8395,7 +7621,7 @@ What was left behind:
     if (this.#autoresSemVotacao.get(contents)?.has(channel)) return
     const antes = this.#memoriaPorGravar
     this.#rejulgarVotacoes(contents, channel, "todos")
-    if (this.#memoriaPorGravar && !antes) this.#agendarGravacao()
+    if (this.#memoriaPorGravar && !antes) this.#gravador.agendarGravacao()
   }
 
   /** Whether the author of this poll held `votacoes` by what was signed up to `semVotacaoAte`. See `#rejulgarVotacoes`. */
@@ -8660,7 +7886,7 @@ What was left behind:
     channel: string,
     next: { role: string; name: string; powers: Power[]; colour?: string; position?: number; rank?: number },
   ): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // Before the generic one, so the person reads the right reason: not lack of
     // power, it's that there is no power here to have. See `SEM_ADMINISTRACAO_EM_CONVERSA`.
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
@@ -8746,7 +7972,7 @@ What was left behind:
    * right: `powersOf` only counts roles that exist now.
    */
   async deleteRole(channel: string, role: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (role === ADMIN_ROLE) throw new Error("the admin role is built in")
     // The `@todos` also does not delete: it applies to everyone. It empties.
@@ -8777,7 +8003,7 @@ What was left behind:
    * client refusing what does not come from whoever commands.
    */
   async assignRoles(channel: string, subject: string, roles: string[]): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (subject === this.founderOf(channel)) throw new Error("the founder cannot lose the role", { cause: { channel } })
     const conhecidos = new Set([ADMIN_ROLE, ...this.rolesOf(channel).map((papel) => papel.role)])
@@ -8806,7 +8032,7 @@ What was left behind:
    * changes roles above the one dragging, and delegation never reaches there.
    */
   async reorderRoles(channel: string, ordem: string[]): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (!this.#mandaEm(channel, this.identity.address)) throw new Error("only an administrator may manage roles", { cause: { channel } })
     const actuais = new Map(this.rolesOf(channel).map((papel) => [papel.role, papel]))
@@ -8832,7 +8058,7 @@ What was left behind:
    * and do not take any key from anyone.
    */
   async setSobreposicoes(channel: string, lugar: Lugar, perms: Sobreposicao[]): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     const lidas = Sobreposicao.array().max(16).parse(perms)
     const estado = this.#estadoDePermissoes(channel)
@@ -8915,7 +8141,7 @@ What was left behind:
    * and it is a choice that reverses with a nomination if that is not what you want.
    */
   async expel(channel: string, address: string): Promise<void> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) throw new Error("not a member of this channel", { cause: { channel } })
     if (address === this.identity.address) {
       throw new Error("to leave, forget the channel")
@@ -8979,7 +8205,7 @@ What was left behind:
    * Empty `room` is the default room of the channel.
    */
   async moveVoice(channel: string, subject: string, room: string, de?: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (subject === this.identity.address) {
       throw new Error("to change room, join it")
     }
@@ -9025,7 +8251,7 @@ What was left behind:
    * See `voice.move` in the protocol.
    */
   async disconnectVoice(channel: string, subject: string, de?: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (subject === this.identity.address) throw new Error("to leave the call, leave it")
     if (!this.#podeMoverDe(channel, this.identity.address, { room: SALA_DA_PERGUNTA, de, desligar: true })) {
       throw new Error("you may not move people in this channel", { cause: { channel } })
@@ -9053,7 +8279,7 @@ What was left behind:
    * is ignored by everyone, because the first one counts.
    */
   async claimFounder(channel: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // The server's claimant decides (A-018): no claim over another account's channel.
     await this.#perguntarDono(channel)
     const noServidor = this.#donoNoServidor.get(channel)
@@ -9164,7 +8390,7 @@ What was left behind:
    * marks the channel deaf, which triggers the repair that clears history.
    */
   async updateSpaceMeta(channel: string, next: { name: string; topic?: string; icon?: string; iconRef?: string }): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // The guard lives here, not just in the interface: hiding a button does not
     // stop anyone from calling the bridge. What protects is to refuse to publish.
     if (!this.mayEditChannel(channel)) throw new Error("only an administrator may edit this channel", { cause: { channel } })
@@ -9472,7 +8698,7 @@ What was left behind:
       reordenar?: boolean
     },
   ): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // `manage rooms` (1.2), which whoever has `rename` has (`IMPLICATIONS`): nobody loses anything.
     if (!this.may(channel, "gerirsalas")) throw new Error("only an administrator may edit this channel", { cause: { channel } })
     const nome = next.category.trim()
@@ -9525,7 +8751,7 @@ What was left behind:
       perms?: Sobreposicao[]
     },
   ): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // `manage rooms` in THIS room (1.2): an overlap can remove it in just one room.
     if (!this.may(channel, "gerirsalas", next.room)) {
       throw new Error("only an administrator may edit this channel", { cause: { channel } })
@@ -9706,7 +8932,7 @@ What was left behind:
       thumbnail?: string
     },
   ): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     /**
      * Real refusal, not the hidden button.
      *
@@ -9742,7 +8968,7 @@ What was left behind:
 
   /** Remove a message from the top of the room. The other half of the same responsibility. */
   async unpinMessage(channel: string, room: string, id: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.mayPin(channel)) throw new Error("you may not pin in this channel", { cause: { channel } })
 
     const fixadas = this.pinnedOf(channel, room)
@@ -9815,7 +9041,7 @@ What was left behind:
   /** This device is a leaf of this account in this channel's tree, and is not revoked. */
   #aparelhoNaArvore(channel: string, autor: string, aparelho: string): boolean {
     if (estaRevogado(this.vault.contents, autor, aparelho)) return false
-    const g = this.#groups.get(channel)
+    const g = this.#guarda.grupoDe(channel)
     if (!g) return false
     for (const folha of leavesOf(g.state.ratchetTree, autor as UserAddress)) {
       const chave = deviceKeyAtLeaf(g.state.ratchetTree, folha)
@@ -9868,7 +9094,7 @@ What was left behind:
    * clean: if someone else published first, there is nothing left to say.
    */
   async #desafixarApagadas(channel: string): Promise<void> {
-    if (!this.#groups.has(channel) || !this.mayPin(channel) || this.#connection !== "online") return
+    if (!this.#guarda.temGrupo(channel) || !this.mayPin(channel) || this.#connection !== "online") return
     await this.flush()
     const apagadas = this.#apagadasDoCanal(channel)
     if (apagadas.size === 0) return
@@ -10006,7 +9232,7 @@ What was left behind:
    * and the body says what happened in full, for whoever does not know the field.
    */
   async deleteTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.mayModerate(channel)) throw new Error("you may not moderate in this channel", { cause: { channel } })
     const alvo = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)
     if (alvo?.state !== "closed") throw new Error("only a closed ticket can be deleted", { cause: { channel } })
@@ -10044,7 +9270,7 @@ What was left behind:
    * not know the `apelido` field.
    */
   async setNickname(channel: string, subject: string, nick: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel) || this.#eMural(channel)) {
       throw new Error("a nickname belongs to a channel", { cause: { channel } })
     }
@@ -10089,7 +9315,7 @@ What was left behind:
    * is all that remains, and it must say what happened without any button to press.
    */
   async openTicket(channel: string, room: string, subject: string): Promise<string> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     const assunto = subject.trim()
     if (!assunto) throw new Error("the ticket needs a subject")
     const id = crypto.randomUUID()
@@ -10134,7 +9360,7 @@ What was left behind:
    * discount it on read.
    */
   async setTicketState(channel: string, room: string, ticket: string, state: TicketState): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!TICKET_STATES.includes(state)) throw new Error("unknown ticket state", { cause: { state } })
     if (!this.mayDecideTicket(channel, room, ticket)) {
       throw new Error("only an attendant or the author may change the ticket", { cause: { channel } })
@@ -10168,7 +9394,7 @@ What was left behind:
    * another person's frame is another.
    */
   async takeTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.may(channel, "atender")) throw new Error("you may not attend tickets in this channel", { cause: { channel } })
     const assunto = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)?.subject ?? ""
     const at = Date.now()
@@ -10193,7 +9419,7 @@ What was left behind:
    * whoever took a ticket by mistake could only get rid of it by closing it.
    */
   async releaseTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.may(channel, "atender")) throw new Error("you may not attend tickets in this channel", { cause: { channel } })
     const assunto = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)?.subject ?? ""
     const at = Date.now()
@@ -10218,7 +9444,7 @@ What was left behind:
    * in sequence, which is what it is underneath.
    */
   async replyToTicket(channel: string, room: string, ticket: string, body: string): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     const texto = body.trim()
     if (!texto) throw new Error("the reply needs text")
     const at = Date.now()
@@ -10262,7 +9488,7 @@ What was left behind:
   }
 
   async republishRooms(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
-    if (!this.#groups.has(channel)) return
+    if (!this.#guarda.temGrupo(channel)) return
     if (!this.mayEditChannel(channel)) return
     await this.#enviarSalas(channel, opcoes)
   }
@@ -10458,7 +9684,7 @@ What was left behind:
     // rooms yes (S1): whoever joined a space got zero posts (S0).
     if (this.#eMural(channel) && channel !== this.feedChannel) return semReenvio()
     if (channel === this.canalDaConta || this.#eDirecta(channel)) return semReenvio()
-    if (!this.#groups.has(channel)) return semReenvio()
+    if (!this.#guarda.temGrupo(channel)) return semReenvio()
 
     const guardadas = entradasDoCanal(this.vault.contents, channel)
     /**
@@ -10684,7 +9910,7 @@ What was left behind:
    * Whoever manages the channel doesn't wait and doesn't go through here: they already said it.
    */
   #revezarSalas(channel: string): void {
-    if (!this.#groups.has(channel) || this.mayEditChannel(channel)) return
+    if (!this.#guarda.temGrupo(channel) || this.mayEditChannel(channel)) return
     if (channel === this.canalDaConta || this.#eDirecta(channel) || this.#eMural(channel)) return
     if (this.#revezamentos.has(channel)) return
     if (this.roomsOf(channel).length === 0 && this.categoriesOf(channel).length === 0) return
@@ -10708,7 +9934,7 @@ What was left behind:
         channel,
         setTimeout(() => {
           this.#revezamentos.delete(channel)
-          if (this.#connection !== "online" || !this.#groups.has(channel)) return
+          if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) return
           if ((this.#salasOuvidas.get(channel) ?? 0) !== ouvidasAntes) return
           const quemArrumaFalou =
             (this.#arrumacaoOuvida.get(channel) ?? 0) !== arrumacaoAntes ||
@@ -10816,7 +10042,7 @@ What was left behind:
    * replaced, and the rest saves by timestamp and rewrites the same as before.
    */
   async republishAuthority(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
-    if (!this.#groups.has(channel)) return
+    if (!this.#guarda.temGrupo(channel)) return
     // In pieces, a turn for the page between each part of the cascade. See `#enviarCascata`.
     const vez = async (): Promise<void> => {
       if (opcoes.emPedacos) await cederAVez()
@@ -11015,7 +10241,7 @@ What was left behind:
    *   (`retido`), so the caller can try again.
    */
   async republishEngagement(channel: string): Promise<Reenvio> {
-    if (!this.#groups.has(channel) || channel === this.canalDaConta) return semReenvio()
+    if (!this.#guarda.temGrupo(channel) || channel === this.canalDaConta) return semReenvio()
     const eu = this.identity.address
     const minhas = porOrdemDoServidor(entradasDoCanal(this.vault.contents, channel)).filter((entrada) => entrada.sender === eu)
     const apagadas = new Set(
@@ -11090,7 +10316,7 @@ What was left behind:
    * @returns like `republishEngagement`.
    */
   async republishTickets(channel: string): Promise<Reenvio> {
-    if (!this.#groups.has(channel) || channel === this.canalDaConta) return semReenvio()
+    if (!this.#guarda.temGrupo(channel) || channel === this.canalDaConta) return semReenvio()
     const eu = this.identity.address
     const minhas = porOrdemDoServidor(entradasDoCanal(this.vault.contents, channel)).filter((entrada) => entrada.sender === eu)
     const apagadas = new Set(
@@ -11158,7 +10384,7 @@ What was left behind:
   async #reenviarDoProprio(channel: string, soOsCondicionados = false): Promise<void> {
     if (channel === this.canalDaConta || channel === this.#commonRoom || this.#eDirecta(channel)) return
     return this.#umaDeCadaVez(`reenvio|${channel}`, async () => {
-      const grupo = this.#groups.get(channel)
+      const grupo = this.#guarda.grupoDe(channel)
       if (!grupo || estaRemovido(grupo) || this.#connection !== "online") return
       const contas = [...new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))].sort()
       let falhas = 0
@@ -11182,7 +10408,7 @@ What was left behind:
         this.vault.contents.reenviadoPara = { ...this.vault.contents.reenviadoPara, [channel]: contas }
       }
       this.#memoriaPorGravar = true
-      this.#gravarJa()
+      this.#gravador.gravarJa()
     })
   }
 
@@ -11206,7 +10432,7 @@ What was left behind:
    * channel's resend fires right away.
    */
   async #reenviarOndeFaltar(): Promise<void> {
-    const canais = [...this.#groups.keys()].sort()
+    const canais = [...this.#guarda.canaisDosGrupos()].sort()
     const depois = canais.findIndex((canal) => canal > this.#ultimoReenvioDaFila)
     const fila = depois < 0 ? canais : [...canais.slice(depois), ...canais.slice(0, depois)]
     for (const [i, channel] of fila.entries()) {
@@ -11214,7 +10440,7 @@ What was left behind:
       if (i > 0) await cederAVez()
       if (this.#connection !== "online") return
       if (channel === this.canalDaConta || channel === this.#commonRoom || this.#eDirecta(channel)) continue
-      const grupo = this.#groups.get(channel)
+      const grupo = this.#guarda.grupoDe(channel)
       if (!grupo) continue
       const contas = new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))
       const ditas = new Set(this.vault.contents.reenviadoPara?.[channel] ?? [])
@@ -11258,7 +10484,7 @@ What was left behind:
    * the device signal; role delegation (1.2) asks the same.
    */
   #todasAsFolhasDisseram(channel: string, capazes: Readonly<Record<string, number>>): boolean {
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo) return false
     const arvore = grupo.state.ratchetTree
     const meu = toBase64(this.identity.deviceSigningPublicKey)
@@ -11304,7 +10530,7 @@ What was left behind:
    * `typing`, which all clients know and none display.
    */
   async #anunciarReenvio(channel: string, pedirPerfis = false): Promise<void> {
-    if (channel === this.canalDaConta || channel === this.#commonRoom || !this.#groups.has(channel)) return
+    if (channel === this.canalDaConta || channel === this.#commonRoom || !this.#guarda.temGrupo(channel)) return
     // In a direct there is no wall or tickets to resend: only the profile request goes.
     if (this.#eDirecta(channel) && !pedirPerfis) return
     // With no connection nothing goes out, and a failed send wasted the ratchet for nothing.
@@ -11314,12 +10540,12 @@ What was left behind:
     // The same signal carries `CAPACIDADE_PERMISSOES` since 1.2.
     this.vault.contents.permissoesAnunciadas = { ...this.vault.contents.permissoesAnunciadas, [channel]: Date.now() }
     this.#memoriaPorGravar = true
-    this.#gravarJa()
+    this.#gravador.gravarJa()
   }
 
   /** On connection: announce resend in channels where this device has not yet done so. */
   async #anunciarReenvioEmFalta(): Promise<void> {
-    for (const [i, channel] of [...this.#groups.keys()].entries()) {
+    for (const [i, channel] of [...this.#guarda.canaisDosGrupos()].entries()) {
       if (i > 0) await cederAVez()
       if (this.#connection !== "online") return
       // A device that announced before 1.2 announces again, once, for the permissions model.
@@ -11345,7 +10571,7 @@ What was left behind:
         [channel]: maisRecentes({ ...doCanal, [chave]: Date.now() }, Session.CAPACIDADES_POR_CANAL, (at) => at),
       }
       this.#memoriaPorGravar = true
-      this.#gravarJa()
+      this.#gravador.gravarJa()
     }
     if (this.#reenvioPendente(channel) && this.#todasAsFolhasReenviam(channel) && this.#connection === "online") {
       void this.#reenviarDoProprio(channel, true).catch(() => {})
@@ -11363,7 +10589,7 @@ What was left behind:
       [channel]: maisRecentes({ ...doCanal, [chave]: Date.now() }, Session.CAPACIDADES_POR_CANAL, (at) => at),
     }
     this.#memoriaPorGravar = true
-    this.#gravarJa()
+    this.#gravador.gravarJa()
   }
 
   /** How many announced devices to remember per channel. The cap of leaves that matter, with headroom. */
@@ -11378,11 +10604,11 @@ What was left behind:
    * respond; there is no worse than today.
    */
   async #pedirPerfisEmFalta(): Promise<void> {
-    for (const [i, channel] of [...this.#groups.keys()].entries()) {
+    for (const [i, channel] of [...this.#guarda.canaisDosGrupos()].entries()) {
       if (i > 0) await cederAVez()
       if (this.#connection !== "online") return
       if (channel === this.canalDaConta || channel === this.#commonRoom) continue
-      const grupo = this.#groups.get(channel)
+      const grupo = this.#guarda.grupoDe(channel)
       if (!grupo) continue
       const contas = new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))
       const emFalta = contasSemPerfil(contas, this.identity.address, this.vault.contents.directory, (conta) => this.#retratoSemBlob(conta))
@@ -11451,7 +10677,7 @@ What was left behind:
     if (!this.vault.unlocked || sender === this.identity.address || this.#bloqueadoAqui(channel, sender)) return
     // Never in the common room (third review, N3-N6): no honest client sends F10 there, and the join resend covers newcomers.
     if (channel === this.#commonRoom) return
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo) return
     const agora = Date.now()
     // A leaf that joined since our profile went out and does not ask for profiles (1.3.26): a 1.3.25 device of an account already here.
@@ -11495,7 +10721,7 @@ What was left behind:
       (at) => at,
     )
     this.#memoriaPorGravar = true
-    this.#gravarJa()
+    this.#gravador.gravarJa()
     /*
       In a catch-up: answered once at its end. The requester is not written into
       `perfilPublicadoPara` yet: if the catch-up is cut, nothing went out, and the
@@ -11659,7 +10885,7 @@ What was left behind:
       delete this.vault.contents.perfilPorPublicar
       delete this.vault.contents.pendingProfileEdit
       this.#memoriaPorGravar = true
-      this.#agendarGravacao()
+      this.#gravador.agendarGravacao()
     }
   }
 
@@ -11890,7 +11116,7 @@ What was left behind:
           const { [channel]: _unsent, ...rest } = this.vault.contents.publishedProfileAt
           this.vault.contents.publishedProfileAt = marked === undefined ? rest : { ...rest, [channel]: marked }
           this.#memoriaPorGravar = true
-          this.#agendarGravacao()
+          this.#gravador.agendarGravacao()
         }
         // A channel we cannot currently send to. It will pick up the profile on the
         // next update, and whoever called knows, which is the difference between a
@@ -11906,7 +11132,7 @@ What was left behind:
           const { [channel]: _esquecido, ...resto } = this.vault.contents.publishedProfileAt
           this.vault.contents.publishedProfileAt = resto
           this.#memoriaPorGravar = true
-          this.#gravarJa()
+          this.#gravador.gravarJa()
         }
       }
     }
@@ -11970,7 +11196,7 @@ What was left behind:
     const waiting = budget.channels[channel]
     budget.channels[channel] = waiting ? { force: waiting.force || force, reason: waiting.reason } : { force, reason }
     this.#memoriaPorGravar = true
-    this.#agendarGravacao()
+    this.#gravador.agendarGravacao()
     this.#armProfileQueue()
   }
 
@@ -12010,12 +11236,12 @@ What was left behind:
       const { [channel]: _taken, ...rest } = budget.channels
       budget.channels = rest
       this.#memoriaPorGravar = true
-      if (!this.#groups.has(channel)) continue
+      if (!this.#guarda.temGrupo(channel)) continue
       await this.publishProfile([channel], entry.force, entry.reason).catch(() => [])
       // Back in the queue: the budget is spent until the timer.
       if (budget.channels[channel] !== undefined) break
     }
-    this.#agendarGravacao()
+    this.#gravador.agendarGravacao()
     this.#armProfileQueue()
   }
 
@@ -12040,7 +11266,7 @@ What was left behind:
    */
   #markProfilePublished(contents: VaultContents, channel: string, version: number, reason: ProfileSendReason): void {
     contents.publishedProfileAt[channel] = version
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     const contas = grupo ? [...new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))].sort() : []
     contents.perfilPublicadoPara = { ...contents.perfilPublicadoPara, [channel]: contas }
     if (channel !== this.#commonRoom && !this.#eDirecta(channel)) {
@@ -12078,7 +11304,7 @@ What was left behind:
    * reading it.
    */
   async criarConvite(channel: string, policy: InvitePolicy = {}): Promise<{ longa: string; curta: string | null }> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // Minting a link is inviting in the open, broader than naming someone, not
     // narrower, so it asks the same responsibility. See `invite`.
     if (!this.may(channel, "convidar")) throw new Error("you may not invite in this channel", { cause: { channel } })
@@ -12683,7 +11909,7 @@ What was left behind:
    * invite link only works while at least one member is connected.
    */
   async #admit(channel: string, address: string, keyPackage: Uint8Array, codeHash: string): Promise<void> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return
 
     /**
@@ -13402,6 +12628,8 @@ What was left behind:
       return
     }
     await this.#publicarManifestoCom(existente, [identity.deviceSigningPublicKey])
+    // The device that founds the manifest knows its devices from now on: a device imported later is new to it (and let in).
+    if (this.vault.contents.aparelhosConhecidos === undefined && existente === null) await this.#conhecerAparelhos([proprio])
   }
 
   // ------------------------------------------------------------- revocation
@@ -13448,7 +12676,7 @@ What was left behind:
       // All groups, the account channel included (I1): `channels` removes it,
       // because it is the list for the interface, and the revoked leaf kept
       // reading the state.
-      canais: () => [...this.#groups.keys()],
+      canais: () => [...this.#guarda.canaisDosGrupos()],
       tirarFolha: (canal, aparelho) => this.#tirarFolhaDoAparelho(canal, aparelho),
       enviar: async (canal, payload) => {
         await this.send(canal, payload)
@@ -13482,7 +12710,7 @@ What was left behind:
    * device has.
    */
   async #tirarFolhaDoAparelho(channel: string, aparelho: Uint8Array): Promise<boolean> {
-    if (!this.#groups.has(channel)) return false
+    if (!this.#guarda.temGrupo(channel)) return false
     const chave = toBase64(aparelho)
     const removeu = await this.#commitar(channel, async (group) => {
       const arvore = group.state.ratchetTree
@@ -14249,7 +13477,7 @@ What was left behind:
     const vida = this.#vida
     const comum = this.#commonRoom
     const jaLa = (canal: string): boolean | null => {
-      const group = this.#groups.get(canal)
+      const group = this.#guarda.grupoDe(canal)
       if (!group) return null
       const tree = group.state.ratchetTree
       return leavesOf(tree, this.identity.address).some((folha) => {
@@ -14431,6 +13659,18 @@ What was left behind:
         code: "device-new",
         route: "log",
       })
+      /*
+        A device that joined by the account file (1.3.26) never announces itself
+        to this device: it has no seat in any channel yet, and the signal travels
+        only inside a channel both share. Without this, an account with no other
+        channel never let it into the account channel, and nothing it wrote in the
+        account state (names, read marks) ever left it. Pairing already notes the
+        device on `pronto`. A device new in our own manifest is a 1.3.26 or later
+        core, which knows the account channel.
+      */
+      // The short memory of the guards must see this manifest, or the seat waits five minutes.
+      this.#manifestosRecentes.delete(this.identity.address)
+      this.#notarAparelhoComEstado(device.deviceKey)
     }
   }
 
@@ -14511,7 +13751,7 @@ What was left behind:
     if (segredo === null) return null
     c.segredoDoMural = toBase64(segredo)
     this.#memoriaPorGravar = true
-    this.#gravarJa()
+    this.#gravador.gravarJa()
     return segredo
   }
 
@@ -14524,7 +13764,7 @@ What was left behind:
   async ensureFeed(): Promise<string> {
     const channel = this.feedChannel
     if (!channel) throw new Error("this device does not know the account feed yet")
-    if (!this.#groups.has(channel)) {
+    if (!this.#guarda.temGrupo(channel)) {
       /*
         A feed the vault already knows does not get created again (Error 349,
         November 2, 2026).
@@ -14557,7 +13797,7 @@ What was left behind:
       */
       if (this.#cofreConheceOCanal(channel) || (this.vault.unlocked && this.vault.contents.fichasDosCanais?.[channel] !== undefined)) {
         await this.#esperarPeloGrupo(channel)
-        if (!this.#groups.has(channel)) throw new Error("this device does not know the account feed yet")
+        if (!this.#guarda.temGrupo(channel)) throw new Error("this device does not know the account feed yet")
         return channel
       }
       this.#fichaAoNascer.set(channel, { tipo: "mural", dono: this.identity.address })
@@ -14623,7 +13863,7 @@ What was left behind:
     const morada = moradaDaConta(identity.signingPrivateKey, parseAddress(identity.address).server)
     c.moradaDaConta = morada
     this.#memoriaPorGravar = true
-    this.#gravarJa()
+    this.#gravador.gravarJa()
     return morada
   }
 
@@ -14660,7 +13900,7 @@ What was left behind:
       these (P-11): it was the whole state, with the profile and its portrait.
       The channel leaves the list when a delta with its mark passes.
     */
-    if (this.#groups.has(this.canalDaConta)) {
+    if (this.#guarda.temGrupo(this.canalDaConta)) {
       const lista = this.vault.contents.lidasPorEnviar ?? []
       if (!lista.includes(channel)) this.vault.contents.lidasPorEnviar = [...lista, channel].slice(-LIDAS_MAX)
     }
@@ -14691,7 +13931,7 @@ What was left behind:
    * empty.
    */
   async #enviarLidasPorEnviar(): Promise<void> {
-    if (!this.vault.unlocked || !this.#groups.has(this.canalDaConta)) return
+    if (!this.vault.unlocked || !this.#guarda.temGrupo(this.canalDaConta)) return
     const lista = this.vault.contents.lidasPorEnviar
     if (!lista || lista.length === 0) return
     const marcas = this.vault.contents.lidas ?? {}
@@ -14836,7 +14076,7 @@ What was left behind:
   /** What changed in account state goes in the vault batch, like own messages. */
   #gravarEstado(): void {
     this.#memoriaPorGravar = true
-    this.#agendarGravacao()
+    this.#gravador.agendarGravacao()
   }
 
   /**
@@ -15078,7 +14318,7 @@ What was left behind:
     // May arrive from a timer after the session drops the identity.
     if (this.#identity === null || !this.vault.unlocked) return false
     const canal = this.canalDaConta
-    if (!this.#groups.has(canal)) return false
+    if (!this.#guarda.temGrupo(canal)) return false
     if (this.#connection !== "online") {
       if (marcarSeFalhar) this.#marcarEstadoPorEnviar()
       return false
@@ -15136,7 +14376,7 @@ What was left behind:
 
   async #passagemDoEstadoCompleto(): Promise<void> {
     const canal = this.canalDaConta
-    if (!this.#groups.has(canal) || !this.vault.unlocked) return
+    if (!this.#guarda.temGrupo(canal) || !this.vault.unlocked) return
     // The entire state goes only to a group that is truly the account's (B1).
     if ((await this.#canalDaContaConfiavel()) === null) {
       this.#marcarEstadoPorEnviar()
@@ -15310,7 +14550,7 @@ What was left behind:
         if (payload.saidos) {
           const largados: string[] = []
           for (const [canal, at] of Object.entries(payload.saidos)) {
-            if (canal === this.canalDaConta || this.#groups.has(canal)) continue
+            if (canal === this.canalDaConta || this.#guarda.temGrupo(canal)) continue
             if (!marcarSaida(c, canal, at)) continue
             mudou = true
             if (c.lugaresPorPedir?.[canal] !== undefined) {
@@ -15477,7 +14717,7 @@ What was left behind:
    * and only loses the "is typing" line of an updated client.
    */
   async sinalizarEscrita(channel: string, room?: string, ate: number = Date.now() + TYPING_TTL_MS): Promise<void> {
-    if (!this.#groups.has(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // Ephemeral: one that would wait for the connection is already stale. Before `auth.ok` it is dropped.
     if (this.#connection !== "online") return
     if (this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO)) {
@@ -15496,7 +14736,7 @@ What was left behind:
    */
   async sinalizarVoz(channel: string, payload: Payload): Promise<boolean> {
     if (payload.t !== "voice.join") return false
-    if (!this.#groups.has(channel) || this.#connection !== "online") return false
+    if (!this.#guarda.temGrupo(channel) || this.#connection !== "online") return false
     if (!this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO)) return false
     return this.#anti.voz(channel, payload)
   }
@@ -15527,12 +14767,12 @@ What was left behind:
    * by Welcome like the others.
    */
   async #anunciarAparelho(): Promise<void> {
-    if (!this.suportaBundle || this.#groups.has(this.canalDaConta)) return
+    if (!this.suportaBundle || this.#guarda.temGrupo(this.canalDaConta)) return
     const eu = this.identity.address as UserAddress
     const meu = toBase64(this.identity.deviceSigningPublicKey)
-    for (const canal of new Set([this.feedChannel, ...this.#groups.keys()])) {
+    for (const canal of new Set([this.feedChannel, ...this.#guarda.canaisDosGrupos()])) {
       if (canal === this.#commonRoom) continue
-      const grupo = this.#groups.get(canal)
+      const grupo = this.#guarda.grupoDe(canal)
       if (!grupo || estaRemovido(grupo)) continue
       const arvore = grupo.state.ratchetTree
       const irmaos = leavesOf(arvore, eu).filter((folha) => {
@@ -15556,8 +14796,8 @@ What was left behind:
     if (!this.vault.unlocked) return
     if (this.temChaveDeConta) await this.#cuidarDoCanalDaConta().catch(() => {})
     // Those left out (no key, or has it but isn't the creator) announce themselves.
-    if (!this.#groups.has(this.canalDaConta)) await this.#anunciarAparelho().catch(() => {})
-    if (this.vault.contents.estadoPorEnviar && this.#groups.has(this.canalDaConta)) await this.#enviarEstadoCompleto()
+    if (!this.#guarda.temGrupo(this.canalDaConta)) await this.#anunciarAparelho().catch(() => {})
+    if (this.vault.contents.estadoPorEnviar && this.#guarda.temGrupo(this.canalDaConta)) await this.#enviarEstadoCompleto()
     // The read marks the last page did not send (P-11): only them.
     await this.#enviarLidasPorEnviar().catch(() => {})
     this.#sendAccountPasswordOnce()
@@ -15575,7 +14815,7 @@ What was left behind:
    * device connects. Only after the first change (`versao >= 1`).
    */
   #sendAccountPasswordOnce(): void {
-    if (this.#accountPasswordSent || !this.vault.unlocked || !this.#groups.has(this.canalDaConta)) return
+    if (this.#accountPasswordSent || !this.vault.unlocked || !this.#guarda.temGrupo(this.canalDaConta)) return
     const palavraPasse = this.vault.palavraPasseDaConta()
     if (!palavraPasse || palavraPasse.versao < 1) return
     this.#accountPasswordSent = true
@@ -15605,13 +14845,13 @@ What was left behind:
     const meu = toBase64(this.identity.deviceSigningPublicKey)
     const anunciados = this.vault.contents.aparelhosComEstado ?? {}
     const canal = this.canalDaConta
-    if (!this.#groups.has(canal) && Object.keys(anunciados).every((chave) => chave === meu)) return
+    if (!this.#guarda.temGrupo(canal) && Object.keys(anunciados).every((chave) => chave === meu)) return
     const manifesto = await this.#manifestoPara(eu)
     if (manifesto === null) return
     const capazes = manifesto.devices
       .map((device) => toBase64(device.deviceKey))
       .filter((chave) => chave !== meu && anunciados[chave] !== undefined)
-    if (!this.#groups.has(canal)) {
+    if (!this.#guarda.temGrupo(canal)) {
       if (capazes.length === 0) return
       // Only one device creates it (I4): the one with the lowest key among those with the account key, and only if the channel does not yet exist on the server.
       if (!this.#criaOCanalDaConta(manifesto)) return
@@ -15640,10 +14880,35 @@ What was left behind:
       const reclamados = await this.#reclamarPacotes(eu, faltam, manifesto)
       await this.#seatInvite(canal, eu, reclamados)
     } catch (erro) {
-      if (erro instanceof AparelhoSemChaves || (erro as Error).message === "that person is already in this channel") return
+      if (erro instanceof AparelhoSemChaves) {
+        /*
+          A sibling with no key packages yet: a device that just joined by the
+          account file is in the manifest before it connects and publishes its
+          keys. Without a retry, the 10-minute brake stopped every new try, and
+          the new device stayed out of the account channel. Try again soon, a few times.
+        */
+        // The brake opens again in a few seconds, not ten minutes; the pass right after still does not claim again.
+        const reabre = agora - Session.CANAL_DA_CONTA_TRAVAO_MS + Session.ESPERA_PELAS_CHAVES_DO_IRMAO_MS
+        for (const chave of faltam) this.#convitesAoCanalDaConta.set(chave, reabre)
+        if (this.#retentativasDoCanalDaConta < Session.RETENTATIVAS_DO_CANAL_DA_CONTA) {
+          this.#retentativasDoCanalDaConta += 1
+          setTimeout(() => {
+            if (this.#connection === "online") void this.#cuidarDoCanalDaConta().catch(() => {})
+          }, Session.ESPERA_PELAS_CHAVES_DO_IRMAO_MS + 500)
+        }
+        return
+      }
+      this.#retentativasDoCanalDaConta = 0
+      if ((erro as Error).message === "that person is already in this channel") return
       this.#falhaDeLugar(canal, "canal da conta", erro)
     }
+    this.#retentativasDoCanalDaConta = 0
   }
+
+  /** Retries of the account channel seat while a sibling has no key packages yet. */
+  #retentativasDoCanalDaConta = 0
+  static RETENTATIVAS_DO_CANAL_DA_CONTA = 12
+  static ESPERA_PELAS_CHAVES_DO_IRMAO_MS = 10_000
 
   /**
    * Is this the device that creates the account channel? (I4, revision of slot 1.)
@@ -15745,7 +15010,7 @@ What was left behind:
    */
   async #canalDaContaConfiavel(): Promise<GroupSession | null> {
     const canal = this.canalDaConta
-    const grupo = this.#groups.get(canal)
+    const grupo = this.#guarda.grupoDe(canal)
     if (!grupo) return null
     const veredicto = await this.#confiarNoCanalDaConta(grupo)
     if (veredicto === "ok") return grupo
@@ -15858,7 +15123,7 @@ What was left behind:
     // time only when the server did not name the device (`#answerRejoinAgora`).
     const pedido = this.#lugaresPedidosPorMim.get(channel)
     if (device === undefined && pedido !== undefined && agora - pedido < REJOIN_TURN_MS * 20) return
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo || estaRemovido(grupo)) return
     this.#reparacoesDosIrmaos.set(travao, agora)
     const epocaAntes = epochOf(grupo)
@@ -15876,7 +15141,7 @@ What was left behind:
       .filter((chave): chave is Uint8Array => chave !== undefined)
       .filter((chave) => toBase64(chave) < meuAparelho).length
     await new Promise((resolve) => setTimeout(resolve, Session.PROVA_DE_VIDA_MS + (1 + vez) * REJOIN_TURN_MS))
-    const atual = this.#groups.get(channel)
+    const atual = this.#guarda.grupoDe(channel)
     if (!atual || estaRemovido(atual) || epochOf(atual) !== epocaAntes) return
     // Behind or deaf here: our commit would be refused, after spending a key package (1.3.25 review, finding 2).
     if (this.#naoPossoResponder(channel, atual)) return
@@ -16043,7 +15308,7 @@ What was left behind:
   async seat(channel: string, address: string): Promise<SeatOutcome> {
     // A block applies to personal channels: without this, reconciliation and `repairInvite` would seat again whoever blocked. See `block`.
     if (this.#bloqueadoAqui(channel, address)) throw new Error("that person is blocked")
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (group && [...memberAddresses(group.state.ratchetTree).values()].includes(address as UserAddress)) {
       // `live` is having broadcast AND no device missing: an account with one device speaking and another without a leaf yet has a seat to give, and `#invite` gives only that one. Proof of life is still per PERSON (`transmitters` by address); dropping it to the device, so a dead device does not live in another's shadow, is block F of the plan and is still open.
       if (hasTransmitted(this.vault.contents, channel, address)) {
@@ -16078,7 +15343,7 @@ What was left behind:
    * **And it is claim, not admit.** Admitting before removing was what is refused in `PersonProfile`, admission refuses those already in the tree, so it forced two leaves for the same person, and half the messages encrypted to a seat they cannot open. Claiming does not touch the tree: it spends a package on the server, and that is the only cost if removal fails next.
    */
   async #reseat(channel: string, address: string, device?: string, provado = false): Promise<void> {
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo) throw new Error("not a member of this channel", { cause: { channel } })
     /*
       **Only the leaf of the device that asked, when the server names it (1.3.25).**
@@ -16227,7 +15492,7 @@ What was left behind:
    * It is a sibling that went deaf. Whoever answers will remove leaves from the account that did not signal, and this one, healthy, cannot go with it. The signal is encrypted in the epoch this device has: if it is itself behind, it does not pass as alive, and that is right.
    */
   #provarVida(channel: string): void {
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo || estaRemovido(grupo)) return
     const pedido = this.#lugaresPedidosPorMim.get(channel)
     if (pedido !== undefined && Date.now() - pedido < REJOIN_TURN_MS * 20) return
@@ -16288,7 +15553,7 @@ What was left behind:
     // repair made while it waited is seen. Only the most recent request of the same
     // asker stays in the queue, and one older than the brake (a minute) is dropped:
     // in the common room a member far down the order waits minutes per request.
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     const chegada: ChegadaDoPedido = {
       em: Date.now(),
       epoca: grupo ? epochOf(grupo) : undefined,
@@ -16402,7 +15667,7 @@ What was left behind:
    */
   #provaDoPedido(frame: Extract<ServerFrame, { t: "channel.rejoin" }>): boolean {
     if (frame.device === undefined || frame.prova === undefined) return false
-    const grupo = this.#groups.get(frame.channel)
+    const grupo = this.#guarda.grupoDe(frame.channel)
     if (!grupo || !this.#temFolha(grupo, frame.address, frame.device)) return false
     let chave: Uint8Array
     try {
@@ -16423,7 +15688,7 @@ What was left behind:
   }
 
   async #answerRejoinAgora(channel: string, address: string, device?: string, chegada?: ChegadaDoPedido): Promise<void> {
-    let group = this.#groups.get(channel)
+    let group = this.#guarda.grupoDe(channel)
     if (!group) return
     /*
       Only behind, not deaf: wait for the catch-up, then answer (hotfix of 22/11/2026).
@@ -16435,7 +15700,7 @@ What was left behind:
       const limit = Date.now() + Session.CATCH_UP_BEFORE_ANSWER_MS
       while (Date.now() < limit && group !== undefined && this.#atrasadoEm(channel, group) && this.#connection === "online") {
         await new Promise((resolve) => setTimeout(resolve, 250))
-        group = this.#groups.get(channel)
+        group = this.#guarda.grupoDe(channel)
       }
       if (!group) return
     }
@@ -16505,7 +15770,7 @@ What was left behind:
     const espera = desde.em + Math.max(turn * REJOIN_TURN_MS, folhasDaConta > 1 ? Session.PROVA_DE_VIDA_MS : 0) - Date.now()
     if (espera > 0) await new Promise((resolve) => setTimeout(resolve, espera))
 
-    const current = this.#groups.get(channel)
+    const current = this.#guarda.grupoDe(channel)
     if (!current || this.#naoPossoResponder(channel, current)) return
     /*
       Somebody ahead of us repaired it while the request waited. With the device
@@ -16752,7 +16017,7 @@ What was left behind:
    * `null` when the repair would claim or commit.
    */
   async #reparacaoDeGraca(channel: string, address: string): Promise<"live" | "unproven" | null> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group || ![...memberAddresses(group.state.ratchetTree).values()].includes(address as UserAddress)) return null
     if (hasTransmitted(this.vault.contents, channel, address)) return (await this.#haLugarPorDar(group, address)) ? null : "live"
     // A seat we gave a moment ago: no proof either way yet. See `#lugaresDados`.
@@ -16799,7 +16064,7 @@ What was left behind:
    */
   async #voltarPeloCartao(sala: string): Promise<boolean> {
     return this.#umaDeCadaVez("sala-comum-cartao", async () => {
-      if (!this.#groups.has(sala) || !this.#undecryptable.has(sala)) return false
+      if (!this.#guarda.temGrupo(sala) || !this.#undecryptable.has(sala)) return false
       if (!(await this.#entrarComCartao(sala))) return false
       this.#ouveDeNovo(sala)
       return true
@@ -16903,7 +16168,7 @@ What was left behind:
   #portaDoHistorico(): PortaDoHistorico {
     const grupoDaConta = (): GroupSession | undefined => {
       const canal = this.canalDaConta
-      return canal ? this.#groups.get(canal) : undefined
+      return canal ? this.#guarda.grupoDe(canal) : undefined
     }
     return {
       eu: () => this.#quemRelata(),
@@ -16945,9 +16210,9 @@ What was left behind:
         if (!this.vault.unlocked) return
         mudar(this.vault.contents)
         this.#memoriaPorGravar = true
-        this.#agendarGravacao()
+        this.#gravador.agendarGravacao()
       },
-      temGrupo: (canal) => this.#groups.has(canal),
+      temGrupo: (canal) => this.#guarda.temGrupo(canal),
       bloqueado: (canal, autor) => autor !== this.identity.address && this.#bloqueadoAqui(canal, autor),
       lugar: (canal) => this.#lugarDaConta(canal),
       emitir: (evento) => {
@@ -17043,12 +16308,12 @@ What was left behind:
   }
 
   #portaDosMembros(): PortaDosMembros {
-    const grupo = (canal: string): GroupSession | undefined => this.#groups.get(canal)
+    const grupo = (canal: string): GroupSession | undefined => this.#guarda.grupoDe(canal)
     return {
       eu: () => this.#quemRelata(),
       conteudo: () => (this.vault.unlocked && this.#identity !== null ? this.vault.contents : null),
       canais: () =>
-        [...this.#groups.keys()].filter((canal) => {
+        [...this.#guarda.canaisDosGrupos()].filter((canal) => {
           const g = grupo(canal)
           return canal !== this.canalDaConta && g !== undefined && !estaRemovido(g) && !this.#eDirecta(canal)
         }),
@@ -17087,7 +16352,7 @@ What was left behind:
         if (!this.vault.unlocked) return
         mudar(this.vault.contents)
         this.#memoriaPorGravar = true
-        this.#agendarGravacao()
+        this.#gravador.agendarGravacao()
       },
       agora: () => Date.now(),
     }
@@ -17199,7 +16464,7 @@ What was left behind:
     if (!plano) return
     const novos = lugaresDoHistorico({
       canaisDoPlano: Object.keys(plano.canais),
-      temGrupo: (canal) => this.#groups.has(canal),
+      temGrupo: (canal) => this.#guarda.temGrupo(canal),
       salaComum: this.#commonRoom,
       canalDaConta: this.canalDaConta,
       arquivados: contents.canaisArquivados,
@@ -17245,7 +16510,7 @@ What was left behind:
    * leaf with this device (left, or never was here).
    */
   #cadeiaDeNoCanal(canal: string, autor: string, aparelho: string): { k: string; x: string } | null {
-    const g = this.#groups.get(canal)
+    const g = this.#guarda.grupoDe(canal)
     if (!g) return null
     const arvore = g.state.ratchetTree
     for (const folha of leavesOf(arvore, autor as UserAddress)) {
@@ -17320,7 +16585,7 @@ What was left behind:
     } catch {
       return null
     }
-    const g = this.#groups.get(canal)
+    const g = this.#guarda.grupoDe(canal)
     if (g) {
       const arvore = g.state.ratchetTree
       for (const folha of leavesOf(arvore, fundador as UserAddress)) {
@@ -17593,7 +16858,7 @@ What was left behind:
   #portaDaAntiEntropia(): PortaDaAntiEntropia {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const sessao = this
-    const grupo = (canal: string): GroupSession | undefined => this.#groups.get(canal)
+    const grupo = (canal: string): GroupSession | undefined => this.#guarda.grupoDe(canal)
     return {
       get eu() {
         return sessao.#quemRelata()
@@ -17649,7 +16914,7 @@ What was left behind:
       escoar: () => this.flush(),
       marcarParaGravar: () => {
         this.#memoriaPorGravar = true
-        this.#agendarGravacao()
+        this.#gravador.agendarGravacao()
       },
       aparelhoConfiavel: (canal, autor, aparelho, cadeia) => this.#aparelhoConfiavel(canal, autor, aparelho, cadeia),
       cadeiaDe: (canal, autor, aparelho) => this.#cadeiaDeNoCanal(canal, autor, aparelho),
@@ -17664,7 +16929,7 @@ What was left behind:
       servirVideo: (canal, sha, q, vez) => this.#videos.servir(canal, sha, q, vez),
       esperarVideo: (canal, anexo) => this.#videos.esperar(canal, [anexo]),
       aoMudar: (canal) => {
-        if (canal === this.canalDaConta || !this.#groups.has(canal)) return
+        if (canal === this.canalDaConta || !this.#guarda.temGrupo(canal)) return
         this.emit("sincronia", this.#estadoDaSincroniaDe(canal))
       },
       /*
@@ -17705,7 +16970,7 @@ What was left behind:
             if (guardado && guardado.payload["updatedAt"] === versao) this.vault.contents.directory[autor] = { ...guardado, parcial: true }
           }
           this.#memoriaPorGravar = true
-          this.#agendarGravacao()
+          this.#gravador.agendarGravacao()
           /*
             And the portraits, from their owners (1.3.26): outside the common room
             the members no longer resend whole profiles when the channel grows, so
@@ -17745,7 +17010,7 @@ What was left behind:
     const espera = esperaMs ?? Session.ESPERA_DO_PEDIDO_DE_PERFIS_MS + Math.random() * Session.ACASO_DO_PEDIDO_DE_PERFIS_MS
     this.#pedidoDePerfisNaSalaComum = setTimeout(() => {
       this.#pedidoDePerfisNaSalaComum = null
-      if (this.#connection !== "online" || !this.vault.unlocked || !this.#groups.has(sala)) return
+      if (this.#connection !== "online" || !this.vault.unlocked || !this.#guarda.temGrupo(sala)) return
       const eu = this.identity.address
       const diretorio = this.vault.contents.directory
       /*
@@ -17785,7 +17050,7 @@ What was left behind:
    * the next one, together with whatever else was asked for meanwhile.
    */
   pedirPerfisDe(channel: string, contas: readonly string[]): void {
-    if (channel === this.canalDaConta || !this.vault.unlocked || !this.#groups.has(channel)) return
+    if (channel === this.canalDaConta || !this.vault.unlocked || !this.#guarda.temGrupo(channel)) return
     const eu = this.identity.address
     const membros = new Set(this.membersOf(channel).map(String))
     const diretorio = this.vault.contents.directory
@@ -18838,7 +18103,7 @@ What was left behind:
     if (lista.length === 0) return
     queueMicrotask(() => {
       for (const canal of lista) {
-        if (canal === this.canalDaConta || !this.#groups.has(canal)) continue
+        if (canal === this.canalDaConta || !this.#guarda.temGrupo(canal)) continue
         this.emit("sincronia", this.#estadoDaSincroniaDe(canal))
       }
     })
@@ -18868,7 +18133,7 @@ What was left behind:
     for (const canal of this.#passadoDito) if (!agora.has(canal)) mudaram.push(canal)
     this.#passadoDito = agora
     for (const canal of mudaram) {
-      if (canal === this.canalDaConta || !this.#groups.has(canal)) continue
+      if (canal === this.canalDaConta || !this.#guarda.temGrupo(canal)) continue
       this.emit("sincronia", this.#estadoDaSincroniaDe(canal))
     }
   }
@@ -18972,7 +18237,7 @@ What was left behind:
    */
   async #aparelhoConfiavel(canal: string, autor: string, aparelho: string, cadeia: { k?: string; x?: string }): Promise<boolean> {
     if (estaRevogado(this.vault.contents, autor, aparelho)) return false
-    const g = this.#groups.get(canal)
+    const g = this.#guarda.grupoDe(canal)
     if (g) {
       const arvore = g.state.ratchetTree
       for (const folha of leavesOf(arvore, autor as UserAddress)) {
@@ -19140,8 +18405,8 @@ What was left behind:
           itself again, nor sent the state left unsent (a read marker that
           failed stayed that way until the next connection).
         */
-        if (!this.#groups.has(this.canalDaConta)) await this.#anunciarAparelho().catch(() => {})
-        if (this.vault.contents.estadoPorEnviar && this.#groups.has(this.canalDaConta)) {
+        if (!this.#guarda.temGrupo(this.canalDaConta)) await this.#anunciarAparelho().catch(() => {})
+        if (this.vault.contents.estadoPorEnviar && this.#guarda.temGrupo(this.canalDaConta)) {
           await this.#enviarEstadoCompleto().catch(() => {})
         }
         await this.#enviarLidasPorEnviar().catch(() => {})
@@ -19152,7 +18417,7 @@ What was left behind:
         await this.#pedirPerfisEmFalta().catch(() => {})
         this.#pedirPerfisNaSalaComum()
         // S4: the summary of the chosen one, where there were events since the last time.
-        await this.#anti.aPassagem([...this.#groups.keys()]).catch(() => {})
+        await this.#anti.aPassagem([...this.#guarda.canaisDosGrupos()]).catch(() => {})
       } while (this.#sincronizarDeNovo && this.#connection === "online")
     })()
     this.#sincroniaEmCurso = passagem
@@ -19187,7 +18452,7 @@ What was left behind:
   #aoVerOnline(address: string): void {
     if (address === this.identity.address || this.#connection !== "online") return
     // Anti-entropy (S4) has its own caps; the repair below is what has the ten-minute throttle.
-    void this.#anti.aoVerOnline(address, [...this.#groups.keys()]).catch(() => {})
+    void this.#anti.aoVerOnline(address, [...this.#guarda.canaisDosGrupos()]).catch(() => {})
     /*
       The deaf channels where this person sits ask for their seat soon (1.3.26): now
       there is someone to answer. Before, a direct with the peer offline waited up to
@@ -19197,7 +18462,7 @@ What was left behind:
       members coming and going never bring the requests back to every 30 s.
     */
     const surdosComEle = this.#pedidosDeLugar.ativos().filter((canal) => {
-      const grupo = this.#groups.get(canal)
+      const grupo = this.#guarda.grupoDe(canal)
       return grupo !== undefined && leavesOf(grupo.state.ratchetTree, address as UserAddress).length > 0
     })
     if (surdosComEle.length > 0) this.#pedidosDeLugar.adiantar(surdosComEle, { manterDegrau: true })
@@ -19243,9 +18508,9 @@ What was left behind:
         And a channel the account left or deleted on purpose (fix of 30/11/2026):
         nobody seats an account that is no longer in the tree.
       */
-      if (agora - lugar.desde > LUGAR_POR_PEDIR_MS || this.#groups.has(canal) || saidaDe(this.vault.contents, canal) !== undefined) {
+      if (agora - lugar.desde > LUGAR_POR_PEDIR_MS || this.#guarda.temGrupo(canal) || saidaDe(this.vault.contents, canal) !== undefined) {
         expirados.push(canal)
-        if (!this.#groups.has(canal)) semResposta.push(canal)
+        if (!this.#guarda.temGrupo(canal)) semResposta.push(canal)
         mudou = true
         continue
       }
@@ -19282,7 +18547,7 @@ What was left behind:
     for (const amigo of this.#amigosVivos()) {
       if (soPar !== null && amigo !== soPar) continue
       const feed = this.#feedDe(amigo)
-      if (feed && !this.#groups.has(feed)) canais.add(feed)
+      if (feed && !this.#guarda.temGrupo(feed)) canais.add(feed)
     }
     for (const canal of canais) this.#pedirLugar(canal)
     this.#armSeatRequests(guardados, proximos, expirados)
@@ -19321,7 +18586,7 @@ What was left behind:
     if (this.#connection !== "online") return
     let earliest = Number.POSITIVE_INFINITY
     for (const [channel, raw] of Object.entries(stored)) {
-      if (expired.includes(channel) || this.#groups.has(channel)) continue
+      if (expired.includes(channel) || this.#guarda.temGrupo(channel)) continue
       const when = next[channel]?.proxima ?? (typeof raw === "number" ? 0 : raw.proxima)
       if (when < earliest) earliest = when
     }
@@ -19358,7 +18623,7 @@ What was left behind:
     const left = contents.canaisArquivados ?? {}
     const lost: Record<string, LugarPorPedir> = {}
     for (const channel of new Set([...Object.keys(contents.history ?? {}), ...Object.keys(contents.estadoDoCanal ?? {})])) {
-      if (this.#groups.has(channel) || pending[channel] !== undefined || left[channel] !== undefined) continue
+      if (this.#guarda.temGrupo(channel) || pending[channel] !== undefined || left[channel] !== undefined) continue
       // Left or deleted on purpose, here or on a sibling: no seat to ask (fix of 30/11/2026).
       if (saidaDe(contents, channel) !== undefined) continue
       // The account channel and the common room have their own ways back (`#cuidarDoCanalDaConta`, `ensureCommonRoom`).
@@ -19397,7 +18662,7 @@ What was left behind:
     const known = { ...this.#lostGroupStates(agora), ...contents.lugaresPorPedir }
     return Object.entries(known)
       .filter(([channel, bruto]) => {
-        if (this.#groups.has(channel) || left[channel] !== undefined || channel === this.canalDaConta) return false
+        if (this.#guarda.temGrupo(channel) || left[channel] !== undefined || channel === this.canalDaConta) return false
         if (saidaDe(contents, channel) !== undefined) return false
         return !lugarCaducado(typeof bruto === "number" ? bruto : bruto.desde, agora)
       })
@@ -19414,7 +18679,7 @@ What was left behind:
   #limparLugaresPresos(): void {
     if (!this.vault.unlocked || this.vault.contents.lugaresLimpos === 1) return
     const contents = this.vault.contents
-    const presos = lugaresSemRasto(contents).filter((canal) => !this.#groups.has(canal))
+    const presos = lugaresSemRasto(contents).filter((canal) => !this.#guarda.temGrupo(canal))
     /*
       In memory, saved with the next vault write: the handshake neither waits nor
       writes for this. If the mark is lost, the sweep runs again, and finds the same.
@@ -19435,7 +18700,7 @@ What was left behind:
 
   /** Stop hearing the presence of channels this device no longer asks a seat in (`#subscribeSeatsToAsk`). */
   #largarSubscricaoDeLugares(channels: readonly string[]): void {
-    const semGrupo = channels.filter((canal) => !this.#groups.has(canal))
+    const semGrupo = channels.filter((canal) => !this.#guarda.temGrupo(canal))
     if (semGrupo.length === 0) return
     try {
       this.#send({ t: "channel.unsubscribe", channels: semGrupo })
@@ -19526,7 +18791,7 @@ What was left behind:
     if (!this.suportaBundle) return
     const eu = this.identity.address
     const meuAparelho = toBase64(this.identity.deviceSigningPublicKey)
-    const canais = soCanal !== undefined ? [soCanal] : [...this.#groups.keys()]
+    const canais = soCanal !== undefined ? [soCanal] : [...this.#guarda.canaisDosGrupos()]
     /*
       Devices the server had no key package for in this pass (1.3.26). Their pool is
       the same for every channel, like in `#assentarAparelho`: a channel missing only
@@ -19545,7 +18810,7 @@ What was left behind:
       // The account channel only takes devices that announced themselves: it's
       // `#cuidarDoCanalDaConta` that invites them, and a 0.5.7 leaf stays out.
       if (canal === this.canalDaConta) continue
-      const grupo = this.#groups.get(canal)
+      const grupo = this.#guarda.grupoDe(canal)
       if (!grupo || estaRemovido(grupo)) continue
       /*
         Only OUR devices (I8 of the revision). A direct's peer seats their own devices,
@@ -19583,7 +18848,7 @@ What was left behind:
         if (vez > 0) {
           const epocaAntes = epochOf(grupo)
           await new Promise((resolve) => setTimeout(resolve, vez * REJOIN_TURN_MS))
-          const agora = this.#groups.get(canal)
+          const agora = this.#guarda.grupoDe(canal)
           if (!agora || epochOf(agora) !== epocaAntes || !(await this.#haLugarPorDar(agora, eu))) continue
         }
         const anteriorDoTravao = this.vault.contents.repairAttempts[`${eu}|${chaveDoTravao}`]
@@ -19666,11 +18931,11 @@ What was left behind:
    * grace starts here (I2).
    */
   #rearmarSaidas(): void {
-    for (const [canal, grupo] of this.#groups) if (estaRemovido(grupo)) this.#fomosRemovidos(canal)
+    for (const [canal, grupo] of this.#guarda.paresDosGrupos()) if (estaRemovido(grupo)) this.#fomosRemovidos(canal)
   }
 
   async #largarSeRemovido(channel: string): Promise<void> {
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     // Meanwhile a Welcome that opened came in: it was a reseat, and the group is different.
     if (!grupo || !estaRemovido(grupo)) return
     // No connection: the reseat Welcome may be waiting on the server, we don't drop it.
@@ -19903,7 +19168,7 @@ What was left behind:
    * single recipient.
    */
   #parDoCanal(channel: string): string | null {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (group) {
       // By ACCOUNT not by leaf: an account with two devices has two leaves, and
       // counting leaves would turn a direct with two-device pair into a "room".
@@ -20156,7 +19421,7 @@ What was left behind:
 
   /** In a live direct: my last act is a withdrawal and theirs, next, is an accept. See M1. */
   #aceiteOrfao(channel: string, peer: string): boolean {
-    if (!this.#eDirecta(channel) || !this.#groups.has(channel)) return false
+    if (!this.#eDirecta(channel) || !this.#guarda.temGrupo(channel)) return false
     const actos = this.#porOrdemDoServidor(entradasDoCanal(this.vault.contents, channel)).filter((entrada) =>
       isFriendPayload(entrada.payload),
     )
@@ -20225,7 +19490,7 @@ What was left behind:
     */
     const tie = this.friendTies().get(address)
     if (tie?.link !== "pedido-enviado") throw new Error("there is no friend request to cancel")
-    const pedidoNumaSala = !this.#eDirecta(tie.channel) && this.#groups.has(tie.channel) ? tie.channel : null
+    const pedidoNumaSala = !this.#eDirecta(tie.channel) && this.#guarda.temGrupo(tie.channel) ? tie.channel : null
     const channel = this.#directaViva(address) ?? (await this.openDirect(address))
     return this.#umaDeCadaVez(`cancelar|${channel}`, async () => {
       await this.#emCurso.get(`friend|${channel}`)?.catch(() => {})
@@ -20321,7 +19586,7 @@ What was left behind:
    */
   async #sairDoFeedDe(address: string): Promise<void> {
     const feedDele = this.#feedDe(address)
-    if (!feedDele || feedDele === this.feedChannel || !this.#groups.has(feedDele)) return
+    if (!feedDele || feedDele === this.feedChannel || !this.#guarda.temGrupo(feedDele)) return
     await this.leaveChannel(feedDele)
   }
 
@@ -20345,7 +19610,7 @@ What was left behind:
    * case the cancellation goes only via the direct channel (core review).
    */
   #salaComPedidoAberto(sala: string): boolean {
-    const grupo = this.#groups.get(sala)
+    const grupo = this.#guarda.grupoDe(sala)
     if (!grupo) return false
     const ties = this.friendTies()
     for (const membro of new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))) {
@@ -20361,7 +19626,7 @@ What was left behind:
     const tie = this.friendTies().get(address)
     for (const canal of [tie?.channel, this.#directaCom(address)]) {
       if (!canal || !this.#eDirecta(canal)) continue
-      const grupo = this.#groups.get(canal)
+      const grupo = this.#guarda.grupoDe(canal)
       if (grupo && [...memberAddresses(grupo.state.ratchetTree).values()].map(String).includes(address)) return canal
     }
     return null
@@ -20516,7 +19781,7 @@ What was left behind:
       if (ficha.tipo !== "directa" || ficha.par !== address) continue
       // With two slips for the same peer (a development vault with the old and opaque form),
       // the one that has a group.
-      if (this.#groups.has(canal)) return canal
+      if (this.#guarda.temGrupo(canal)) return canal
       semGrupo ??= canal
     }
     return semGrupo ?? this.#directasCalculadas.get(address) ?? null
@@ -20568,7 +19833,7 @@ What was left behind:
    * or from their device manifest on the server. `null` without either.
    */
   async #chaveDaContaDe(address: string): Promise<Uint8Array | null> {
-    for (const grupo of this.#groups.values()) {
+    for (const grupo of this.#guarda.gruposVivos()) {
       const chave = memberAccountKey(grupo, address as UserAddress)
       if (chave) return chave
     }
@@ -20650,7 +19915,7 @@ What was left behind:
    */
   #fichaDoMuralQueChegou(contents: VaultContents, dono: string): void {
     const morada = this.#feedDe(dono)
-    if (!morada || !this.#groups.has(morada) || contents.fichasDosCanais?.[morada]) return
+    if (!morada || !this.#guarda.temGrupo(morada) || contents.fichasDosCanais?.[morada]) return
     const ficha: FichaDoCanal = { tipo: "mural", dono }
     if (registarFicha(contents, morada, ficha)) this.#anunciarFicha(morada, ficha)
   }
@@ -20823,7 +20088,7 @@ What was left behind:
     if (!this.vault.unlocked || (this.vault.contents.listasSeguidas ?? 0) === valor) return
     this.vault.contents.listasSeguidas = valor
     this.#memoriaPorGravar = true
-    this.#agendarGravacao()
+    this.#gravador.agendarGravacao()
   }
   /** The list was not shown because the feed already has too many lists in a row. In the vault. */
   get #listaPorEnviar(): boolean {
@@ -20834,7 +20099,7 @@ What was left behind:
     if (valor) this.vault.contents.listaPorEnviar = true
     else delete this.vault.contents.listaPorEnviar
     this.#memoriaPorGravar = true
-    this.#agendarGravacao()
+    this.#gravador.agendarGravacao()
   }
 
   #agendarLista(espera: number): void {
@@ -20882,7 +20147,7 @@ What was left behind:
     const minha = this.vault.contents.shownFriends?.[this.identity.address]
     if (!minha) return
     if (reemissao && minha.shown.length === 0) return
-    if (!this.#groups.has(feed)) {
+    if (!this.#guarda.temGrupo(feed)) {
       if (minha.shown.length === 0) return
       await this.ensureFeed()
     }
@@ -20901,7 +20166,7 @@ What was left behind:
 
   /** Who is in my feed and cannot read the list: not a friend, not being accepted. */
   #intrusosNoFeed(feed: string): string[] {
-    const grupo = this.#groups.get(feed)
+    const grupo = this.#guarda.grupoDe(feed)
     if (!grupo) return []
     const ties = this.friendTies()
     const contas = new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))
@@ -20988,7 +20253,7 @@ What was left behind:
   }
 
   async #honrarSaidaAgora(channel: string, address: string): Promise<void> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group || address === this.identity.address) return
     // Already left, or never was. Repeating is harmless, and it needs to be: the
     // event stays in the channel and passes again on each recovery.
@@ -21010,7 +20275,7 @@ What was left behind:
     const epochAntes = epochOf(group)
     await new Promise((resolve) => setTimeout(resolve, (vez + 1) * REJOIN_TURN_MS))
 
-    const agora = this.#groups.get(channel)
+    const agora = this.#guarda.grupoDe(channel)
     if (!agora) return
     // Someone ahead of us already committed the removal. A second commit on top
     // of it is the fracture that the queue exists to prevent.
@@ -21060,7 +20325,7 @@ What was left behind:
       and the channel stops forever - it does not error, does not warn, and the
       symptom is a room that goes silent.
       */
-    if (!this.#groups.has(channel)) return false
+    if (!this.#guarda.temGrupo(channel)) return false
     const removeu = await this.#commitar(channel, async (group, tentativa) => {
       // A refused first try means the epoch moved: with this flag, that is someone else's repair.
       if (opcoes.desistirSeAEpocaMexer === true && tentativa > 1) return null
@@ -21186,7 +20451,7 @@ What was left behind:
      * place: reseating whoever cut would undo the cut on top of it.
      */
     const lacos = this.friendTies()
-    for (const [channel, group] of this.#groups) {
+    for (const [channel, group] of this.#guarda.paresDosGrupos()) {
       if (!this.#eDirecta(channel)) continue
       const peer = this.#parDoCanal(channel)
       if (!peer) continue
@@ -21251,7 +20516,7 @@ What was left behind:
       if ((!tie.severed || tie.link === "amigos") && !this.isBlocked(tie.peer)) continue
       if (soPar !== null && tie.peer !== soPar) continue
       const feedDele = this.#feedDe(tie.peer)
-      if (!feedDele || !this.#groups.has(feedDele)) continue
+      if (!feedDele || !this.#guarda.temGrupo(feedDele)) continue
       try {
         await this.#sairDoFeedDe(tie.peer)
       } catch {
@@ -21288,7 +20553,7 @@ What was left behind:
      */
     for (const { address } of this.blocked()) {
       if (soPar !== null && address !== soPar) continue
-      const meuFeed = this.#groups.get(this.feedChannel)
+      const meuFeed = this.#guarda.grupoDe(this.feedChannel)
       try {
         if (meuFeed && leavesOf(meuFeed.state.ratchetTree, address as UserAddress).length > 0) {
           await this.#unseat(this.feedChannel, address)
@@ -21540,7 +20805,7 @@ What was left behind:
    * it closes a request that, for whoever joined late, never was open.
    */
   async #reenviarUltimoActo(channel: string): Promise<void> {
-    if (!this.#groups.has(channel) || !this.vault.unlocked) return
+    if (!this.#guarda.temGrupo(channel) || !this.vault.unlocked) return
     const par = this.#parDoCanal(channel)
     if (!par) return
     /*
@@ -21820,7 +21085,7 @@ What was left behind:
 
   async #honourInvite(tie: InviteTie): Promise<void> {
     if (!tie.mine || tie.state !== "aceite") return
-    const group = this.#groups.get(tie.target)
+    const group = this.#guarda.grupoDe(tie.target)
     // We are no longer members of the channel: there is no seat we can give.
     if (!group) return
     if (!(await this.#haLugarPorDar(group, tie.peer))) return
@@ -21926,13 +21191,13 @@ What was left behind:
         opaque direct, which the server refuses (slice 4). We wait for the Welcome,
         and then request a seat, like whoever loses the debut.
       */
-      if (!this.#groups.has(channel) && !this.temChaveDeConta) {
+      if (!this.#guarda.temGrupo(channel) && !this.temChaveDeConta) {
         await this.#esperarPeloGrupo(channel)
-        if (!this.#groups.has(channel)) throw new Error("this device has not received this conversation yet")
+        if (!this.#guarda.temGrupo(channel)) throw new Error("this device has not received this conversation yet")
         return
       }
-      if (!this.#groups.has(channel)) await this.#esperarSePerdeuAEstreia(channel, address)
-      const group = this.#groups.get(channel)
+      if (!this.#guarda.temGrupo(channel)) await this.#esperarSePerdeuAEstreia(channel, address)
+      const group = this.#guarda.grupoDe(channel)
       if (!group) {
         this.#fichaAoNascer.set(channel, { tipo: "directa", par: address })
         await this.createSpaceChannel(channel)
@@ -22000,7 +21265,7 @@ What was left behind:
    * is on the way, so the seat request goes right away.
    */
   async #esperarPeloGrupo(channel: string, pedirJa = false): Promise<void> {
-    const entrou = (): boolean => this.#groups.has(channel)
+    const entrou = (): boolean => this.#guarda.temGrupo(channel)
     /*
       "Already used" can mean the peer's Welcome is in this socket right now:
       whoever lost the debut of a direct gets `empty: false` when its claim
@@ -22046,7 +21311,7 @@ What was left behind:
       */
       if (eMoradaOpaca(channel) && resposta.empty === false) {
         await this.#esperarPeloGrupo(channel, true)
-        if (!this.#groups.has(channel)) throw new Error("this conversation is waiting for the other person")
+        if (!this.#guarda.temGrupo(channel)) throw new Error("this conversation is waiting for the other person")
       }
       return
     }
@@ -22064,10 +21329,10 @@ What was left behind:
     */
     if (usado) {
       const ate = Date.now() + Session.ESPERA_PELO_WELCOME_A_CAMINHO_MS
-      while (!this.#groups.has(channel) && Date.now() < ate) await new Promise((resolve) => setTimeout(resolve, 100))
+      while (!this.#guarda.temGrupo(channel) && Date.now() < ate) await new Promise((resolve) => setTimeout(resolve, 100))
     }
     await this.#esperarPeloGrupo(channel, usado)
-    if (!this.#groups.has(channel)) {
+    if (!this.#guarda.temGrupo(channel)) {
       this.emit("status", {
         detail: `${channel}: o Welcome de quem abriu a conversa não chegou a tempo; esta conversa foi criada deste lado`,
         level: "info",
@@ -23129,7 +22394,7 @@ What was left behind:
    * be in a page it already read.
    */
   #buracoAoVivo(channel: string, seq: number): void {
-    if (!this.#groups.has(channel)) return
+    if (!this.#guarda.temGrupo(channel)) return
     const aberto = this.#buracos.get(channel)
     if (aberto !== undefined && aberto.seq <= seq && aberto.geracao === this.#geracaoDaLigacao) return
     if (aberto === undefined || aberto.seq > seq) {
@@ -23404,7 +22669,7 @@ What was left behind:
         continue
       }
       const lembrarDesde = costNow()
-      if (suspeito === undefined) await this.#rememberSeq(channel, ancora, true, Session.JANELA_DA_RECUPERACAO_MS)
+      if (suspeito === undefined) await this.#gravador.rememberSeq(channel, ancora, true, Session.JANELA_DA_RECUPERACAO_MS)
       addCatchUpCost("rememberSeq", costNow() - lembrarDesde)
       if (esperar || !page.more) break
       if (guard >= Session.PAGINAS_POR_PASSAGEM) continuarEm = Session.PAUSA_ENTRE_PASSAGENS_MS
@@ -23425,7 +22690,7 @@ What was left behind:
       // Until the end of what the server has, and nothing entered in the group's
       // epoch: it's the usual hole, with the usual retry attempts.
       if (!this.#insistirNoBuraco(channel, suspeito)) avancar(cursor)
-      await this.#rememberSeq(channel, ancora)
+      await this.#gravador.rememberSeq(channel, ancora)
     }
   }
 
@@ -23457,7 +22722,7 @@ What was left behind:
       setTimeout(() => {
         this.#continuacoes.delete(channel)
         this.#continuacoesPorRecusa.delete(channel)
-        if (geracao !== this.#geracaoDaLigacao || this.#connection !== "online" || !this.#groups.has(channel)) {
+        if (geracao !== this.#geracaoDaLigacao || this.#connection !== "online" || !this.#guarda.temGrupo(channel)) {
           this.#avisarRecuperacao()
           return
         }
@@ -23608,186 +22873,20 @@ What was left behind:
     this.#buracos.set(channel, { seq, tentativas, geracao: this.#geracaoDaLigacao })
     return true
   }
+  /** The vault write lane (D9 split, stage E2). See `sessao/gravador.ts`. */
+  readonly #gravador = new Gravador(this.#pg())
 
-  /**
-   * `defer`: the write goes out in the next vault window (`Vault.updateEmBreve`),
-   * and the caller doesn't wait for it. It's the live path: an entry in `!984`
-   * was ~115 events and ~115 vault writes in full, and that's what froze the app
-   * (slow-after-enter, 4/11/2026). Recovery keeps writing page by page and
-   * waiting, because it decides where the next one starts.
-   */
-  async #rememberSeq(channel: string, seq: number, adiar = false, janelaMs?: number): Promise<void> {
-    const advanced = (this.vault.contents.lastSeq[channel] ?? -1) < seq
-    if (
-      !advanced &&
-      this.#pendingHistory.length === 0 &&
-      this.#pendingDirectory.length === 0 &&
-      this.#pendingSpaceMeta.length === 0 &&
-      this.#pendingAuthority.length === 0 &&
-      this.#pendingRoleDefs.length === 0 &&
-      this.#pendingRooms.length === 0 &&
-      this.#pendingCategories.length === 0 &&
-      this.#pendingTransmitters.length === 0 &&
-      this.#pendingShownFriends.length === 0 &&
-      this.#pendingAutoriasDosPerfis.length === 0 &&
-      !this.#memoriaPorGravar &&
-      // And the gaps, which are the reason this list exists: it happened in this
-      // project to write into live content and the write to go out early because
-      // "nothing is dirty", with tests asserting about memory. A gap that doesn't
-      // reach disk is the same silent loss it exists to name.
-      this.#lacunasPorGravar.length === 0
-    )
-      return
-    /*
-      The groups to write go in the SAME write as the anchor, and that's the fix.
-
-      The anchor went alone: the vault is rewritten in full, but `contents.groups`
-      was only updated by `flush`, which runs a second and a half later. This
-      write put on disk the anchor already past the commit next to the group
-      BEFORE it. Reloading in that window left the two things mismatched forever:
-      recovery starts after the commit, and the group never sees it. One of the
-      three epochs in the common room on 12/9/2026 came in through here.
-
-      Serializing the group here costs little next to what was already paid, the
-      whole vault is encrypted on each write, and leaves the order guaranteed by
-      the write itself: the `seq` event was already applied in memory when this
-      runs, so the group going to disk is always at `seq` or after.
-    */
-    if (advanced) {
-      const vistas = this.#consumidasAoVivo.get(channel)
-      if (vistas) {
-        for (const vista of [...vistas.keys()]) if (vista <= seq) vistas.delete(vista)
-        if (vistas.size === 0) this.#consumidasAoVivo.delete(channel)
-      }
-    }
-    const grupos = [...this.#dirty]
-    this.#dirty.clear()
-    const escrever = (contents: VaultContents): void => {
-      if (advanced) contents.lastSeq[channel] = seq
-      // History rides in the same write. The vault re-encrypts wholesale on
-      // every update, so an extra write per message would double the cost for
-      // nothing — the payload just gets a little bigger.
-      this.#drainRecords(contents)
-      if (adiar) this.#adiarGrupos(contents, grupos)
-      else this.#escreverGrupos(contents, grupos)
-    }
-    if (adiar) {
-      /*
-        The mutation already entered content, with the anchor and groups at the
-        same moment. A write that fails leaves it that way in memory, and the
-        next one carries it; the dirty marks reset as in the waiting path, and
-        the failure is said in the log, as `#onFrame` would say it.
-      */
-      void this.vault.updateEmBreve(escrever, janelaMs).catch((erro: unknown) => {
-        for (const canal of grupos) this.#dirty.add(canal)
-        this.emit("status", {
-          detail: `gravação do cofre adiada: ${(erro as Error)?.message ?? String(erro)}`,
-          level: "error",
-          code: "event-failed",
-          route: "log",
-        })
-      })
-      return
-    }
-    try {
-      await this.vault.update(escrever)
-    } catch (erro) {
-      // The same marks that `flush` resets, for the same reason: work stays undone
-      // and the next write carries it.
-      for (const canal of grupos) this.#dirty.add(canal)
-      throw erro
-    }
+  async flush(): Promise<void> {
+    return this.#gravador.flush()
   }
 
-  /**
-   * The groups of a deferred write, kept as they are NOW and serialized only when
-   * the vault is written (hotfix 1.3.12).
-   *
-   * `exportSession` of a group of 100 leaves costs a few ms, and the live path ran
-   * it on every event: a burst of ~500 frames from old admins was 1.3 s of page
-   * thread in a 100-member room (`scripts/medir-sala-carregada.mjs`), and grows
-   * with the tree. A `GroupSession` is never changed in place (each event gives a
-   * new one), so the reference taken here, next to the anchor written into the
-   * contents in the same mutation, serializes later to the same bytes it would
-   * have had now: the anchor and the group on disk still match.
-   */
-  #gruposAdiados = new Map<string, GroupSession>()
-
-  /**
-   * Only the BYTES wait for the write. The channel card goes in now, in the same
-   * mutation as before (review finding 3): it is state the session reads at once
-   * (`fichaDoCanal`), and its notice to siblings must not run inside the vault's
-   * serialization.
-   */
-  #adiarGrupos(contents: VaultContents, canais: readonly string[]): void {
-    for (const canal of canais) {
-      const session = this.#groups.get(canal)
-      if (!session) continue
-      this.#gruposAdiados.set(canal, session)
-      this.#escreverFicha(contents, canal, session)
+  /** What the group export reaches outside itself (D9 split, stage E3). See `PortaDaGuarda`. */
+  #pgg(): PortaDaGuarda {
+    return {
+      vault: () => this.vault,
+      escreverFicha: (contents, canal, grupo) => this.#escreverFicha(contents, canal, grupo),
+      sujos: () => this.#dirty,
     }
-  }
-
-  /** Called by the vault right before it serializes: the bytes, and nothing else. See `#gruposAdiados`. */
-  #escreverGruposAdiados(contents: VaultContents): void {
-    if (this.#gruposAdiados.size === 0) return
-    const adiados = [...this.#gruposAdiados]
-    this.#gruposAdiados.clear()
-    for (const [canal, session] of adiados) contents.groups[canal] = this.#exportar(session)
-  }
-
-  /**
-   * A group's bytes for the vault, kept by the state object they came from
-   * (return from a minimized window).
-   *
-   * Every MLS operation gives a new state object (ts-mls never changes one in
-   * place), so the same object always encodes to the same bytes. A write after
-   * a long absence exported every group that changed in one task (680 ms on a
-   * slow laptop in a room of 400), right when the person came back.
-   * `#preExportar` now does it a group at a time, before the write; the write
-   * reuses what is here and exports only what changed since.
-   */
-  #exportar(session: GroupSession): string {
-    let bytes = this.#exportados.get(session.state)
-    if (bytes === undefined) {
-      bytes = toBase64(exportSession(session))
-      this.#exportados.set(session.state, bytes)
-    }
-    return bytes
-  }
-
-  #exportados = new WeakMap<object, string>()
-
-  /**
-   * Before a batched write: export the changed groups one at a time, yielding
-   * between them, so the write's snapshot (which must stay in one task) only
-   * reuses them. Changes that arrive meanwhile give a new state, which the
-   * snapshot exports itself: the anchor never gets ahead of its group.
-   */
-  async #preExportar(): Promise<void> {
-    const canais = new Set<string>([...this.#gruposAdiados.keys(), ...this.#dirty])
-    for (const canal of canais) {
-      const session = this.#gruposAdiados.get(canal) ?? this.#groups.get(canal)
-      if (!session || this.#exportados.has(session.state)) continue
-      this.#exportar(session)
-      await cederAVez()
-    }
-  }
-
-  /** The in-memory state of these channels, for inside a vault write. */
-  #escreverGrupos(contents: VaultContents, canais: string[]): void {
-    for (const canal of canais) {
-      const session = this.#groups.get(canal)
-      if (!session) continue
-      // Newer than anything deferred for this channel: the deferred copy must not overwrite it.
-      this.#gruposAdiados.delete(canal)
-      this.#escreverGrupo(contents, canal, session)
-    }
-  }
-
-  #escreverGrupo(contents: VaultContents, canal: string, session: GroupSession): void {
-    contents.groups[canal] = this.#exportar(session)
-    this.#escreverFicha(contents, canal, session)
   }
 
   #escreverFicha(contents: VaultContents, canal: string, session: GroupSession): void {
@@ -23847,7 +22946,7 @@ What was left behind:
     this.#pedidosDeLugarCriados ??= new PedidosDeLugar(
       {
         estado: (canal) => {
-          if (!this.#groups.has(canal) || !this.#undecryptable.has(canal)) return "ouve"
+          if (!this.#guarda.temGrupo(canal) || !this.#undecryptable.has(canal)) return "ouve"
           // Catching up can fix it without anybody: a seat request now could
           // cost a reseat (and the history) for nothing.
           return this.aRecuperar(canal) ? "adiar" : "surdo"
@@ -24789,7 +23888,7 @@ What was left behind:
    * event gets its own try/catch; failures are expected and silent.
    */
   async backfillBefore(channel: string, beforeSeq?: number, limit = 100): Promise<number> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     const bound = beforeSeq ?? this.#oldestKnownSeq(channel)
     if (!group || bound === undefined || bound <= 0) return 0
 
@@ -24874,7 +23973,7 @@ What was left behind:
         const result = await this.#umDeCadaVezNoGrupo(channel, async () => {
           // Read HERE INSIDE, and it is this move that is the whole fix: read
           // outside, the state that rereads is no longer what the send left.
-          const live = this.#groups.get(channel)
+          const live = this.#guarda.grupoDe(channel)
           if (!live) return null
           const aberto = await receive(live, fromBase64(event.ciphertext))
           await this.#persistGroup(channel, aberto.session)
@@ -25086,7 +24185,7 @@ What was left behind:
   async #ensureCommonRoomAgora(): Promise<void> {
     const sala = this.#commonRoom
     if (!sala) return
-    if (this.#groups.has(sala)) {
+    if (this.#guarda.temGrupo(sala)) {
       /**
        * Now inside: check whether the gate is set for whoever comes next.
        *
@@ -25128,7 +24227,7 @@ What was left behind:
     try {
       await this.#tentarEntrarNaSalaComum(sala)
     } finally {
-      if (!this.#groups.has(sala)) this.#insistirNaSalaComum()
+      if (!this.#guarda.temGrupo(sala)) this.#insistirNaSalaComum()
     }
   }
 
@@ -25369,7 +24468,7 @@ What was left behind:
 
   async #publicarCartao(canal: string): Promise<void> {
     if (canal !== this.#commonRoom) return
-    const grupo = this.#groups.get(canal)
+    const grupo = this.#guarda.grupoDe(canal)
     if (!grupo) return
     /*
       Someone who knows they are behind does not post a blank.
@@ -25424,7 +24523,7 @@ What was left behind:
    * harmless, and the server keeps one.
    */
   #cardMissing(channel: string): void {
-    if (channel !== this.#commonRoom || !this.#groups.has(channel)) return
+    if (channel !== this.#commonRoom || !this.#guarda.temGrupo(channel)) return
     if (!this.#podeAgora(this.#cardsAgain, channel, Session.CARD_AGAIN_MS)) return
     this.#salaComumTemCartao = false
     this.#cartaoPublicadoNaEpoca = null
@@ -25586,7 +24685,7 @@ What was left behind:
     const result = await this.#umDeCadaVezNoGrupo(channel, async () => {
       // Read HERE INSIDE, not before entering the queue: whoever waited their turn
       // must read the state left by whoever went ahead, or the queue serves no purpose.
-      const group = this.#groups.get(channel)
+      const group = this.#guarda.grupoDe(channel)
       if (!group) return null
       epocaAntes = epochOf(group)
       /*
@@ -25976,7 +25075,7 @@ None of this touches the deafness counter: whoever reads it is the next
         if (result.payload.capacidades && !hasTransmitted(this.vault.contents, channel, result.sender)) {
           this.#pendingTransmitters.push({ channel, address: result.sender })
           this.#memoriaPorGravar = true
-          this.#agendarGravacao()
+          this.#gravador.agendarGravacao()
         }
         return
       }
@@ -26103,7 +25202,7 @@ None of this touches the deafness counter: whoever reads it is the next
           })
         } else if (notarRevogado(this.vault.contents, result.sender, lida.aparelho)) {
           this.#memoriaPorGravar = true
-          this.#agendarGravacao()
+          this.#gravador.agendarGravacao()
           this.#manifestosRecentes.delete(result.sender)
           if (result.sender === this.identity.address && lida.aparelho === toBase64(this.identity.deviceSigningPublicKey)) {
             this.emit("status", {
@@ -26243,7 +25342,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * answers them (`#responderAPedidoDePerfis`) if `pp` cannot heal them.
    */
   #perfilPorReenviar(channel: string): boolean {
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!this.vault.unlocked || !grupo) return true
     /*
       A direct and the common room (A-123). They always got it, as the proof that
@@ -26398,7 +25497,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * claim. Hearing either counts the same: this one stays quiet.
    */
   #arrumarParaQuemEntrou(channel: string, aoVivo = true, retoma = false): void {
-    if (!this.#groups.has(channel) || !this.mayEditChannel(channel)) return
+    if (!this.#guarda.temGrupo(channel) || !this.mayEditChannel(channel)) return
     if (this.#arrumacoesPorVez.has(channel)) return
     const vigia = this.#vigiasDaArrumacao.get(channel)
     if (vigia) {
@@ -26460,7 +25559,7 @@ None of this touches the deafness counter: whoever reads it is the next
     const dizer = (): void => {
       // A disconnect cleared the turn (and a new connection may hold its own): stay quiet.
       if (this.#arrumacoesPorVez.get(channel) !== relogio) return
-      if (this.#connection !== "online" || !this.#groups.has(channel)) {
+      if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) {
         this.#arrumacoesPorVez.delete(channel)
         return
       }
@@ -26481,7 +25580,7 @@ None of this touches the deafness counter: whoever reads it is the next
         const escuta = setTimeout(() => {
           if (this.#arrumacoesPorVez.get(channel) !== escuta) return
           this.#arrumacoesPorVez.delete(channel)
-          if (this.#connection !== "online" || !this.#groups.has(channel)) return
+          if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) return
           // Two claims at once: the one first in the fixed order speaks, the other yields.
           const acima = (this.#reivindicacoes.get(channel) ?? [])
             .filter((r) => r.n > reivindicadasAntes)
@@ -26516,7 +25615,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * by device key: the leaves of the tree, which every member reads the same.
    */
   #aparelhosDaArrumacao(channel: string, contas: readonly string[]): { conta: string; aparelho: string }[] {
-    const arvore = this.#groups.get(channel)?.state.ratchetTree
+    const arvore = this.#guarda.grupoDe(channel)?.state.ratchetTree
     if (!arvore) return []
     const porConta = new Map<string, string[]>()
     for (const [folha, conta] of memberAddresses(arvore)) {
@@ -26566,7 +25665,7 @@ None of this touches the deafness counter: whoever reads it is the next
     const relogio = setTimeout(() => {
       if (this.#vigiasDaArrumacao.get(channel) !== relogio) return
       this.#vigiasDaArrumacao.delete(channel)
-      if (this.#connection !== "online" || !this.#groups.has(channel)) return
+      if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) return
       if ((this.#caudaDaArrumacao.get(channel) ?? 0) !== caudaAntes) return
       this.estatisticasDaArrumacao.retomas += 1
       this.#arrumarParaQuemEntrou(channel, aoVivo, true)
@@ -26633,7 +25732,7 @@ None of this touches the deafness counter: whoever reads it is the next
   #directaSozinha(channel: string): void {
     if (!this.#eDirecta(channel)) return
     const so = (): boolean => {
-      const grupo = this.#groups.get(channel)
+      const grupo = this.#guarda.grupoDe(channel)
       if (!grupo || estaRemovido(grupo)) return false
       const contas = new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))
       return contas.size === 1 && contas.has(this.identity.address)
@@ -26666,7 +25765,7 @@ None of this touches the deafness counter: whoever reads it is the next
    *   On `"entregue"` skip republishing authority, rooms and our profile (they already went). On `"recebido"` skip authority, rooms and turn-taking: someone who just joined only repeated to others what they already have (before 1.1 they had nothing and repeated nothing). The profile of the newcomer goes out the same way: the others do not have it.
    */
   #announceLocalEpoch(channel: string, retrato?: "entregue" | "recebido", entramos = false): void {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return
     if (channel === this.feedChannel) this.#outroEventoNoFeed()
     const cresceu = this.#noteMembership(channel)
@@ -26734,7 +25833,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * The decision itself is `chegouAlguemNovo`, pure and exported: it compared only the TOTAL of leaves, and an equal total read as "nobody joined". What stays here is the write of what we saw.
    */
   #noteMembership(channel: string): boolean {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return false
     const agora = [...memberAddresses(group.state.ratchetTree).values()]
     const antes = this.#memberCounts.get(channel)
@@ -27232,7 +26331,7 @@ None of this touches the deafness counter: whoever reads it is the next
       skip it forever, and with it the `space.meta` that names the room (slice 3:
       with the opaque address, without it the room has no name).
     */
-    if (kind !== "welcome" && !this.#groups.has(channel)) return
+    if (kind !== "welcome" && !this.#guarda.temGrupo(channel)) return
     const recusa = await this.#applyEventSafely(channel, kind, ciphertext, seq, true, minuto, retidaMs)
     /*
       The anchor moves past unread frames but never over ones that have not
@@ -27265,7 +26364,7 @@ None of this touches the deafness counter: whoever reads it is the next
       }
       return
     }
-    await this.#rememberSeq(channel, seq, adiar)
+    await this.#gravador.rememberSeq(channel, seq, adiar)
     // "ignored" results are deliberately silent: a hostile relay can inject junk
     // at will, and surfacing every drop would turn that into a channel straight
     // to the user.
@@ -27452,7 +26551,7 @@ None of this touches the deafness counter: whoever reads it is the next
 
   /** The account of leaf 0 of this channel: the one who created the group, if still there. See `escolherFundador`. */
   #contaNaFolhaZero(channel: string): string | null {
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo) return null
     const conta = addressAtLeaf(grupo.state.ratchetTree, 0)
     return conta ? String(conta) : null
@@ -27498,7 +26597,7 @@ None of this touches the deafness counter: whoever reads it is the next
     // By the local side, not by the address the channel name suggests: the server
     // in a direct's name is the creator's. See `#bloqueadoPorParteLocal`.
     if (this.#welcomeDeBloqueado(channel)) return
-    const hadChannel = this.#groups.has(channel)
+    const hadChannel = this.#guarda.temGrupo(channel)
     for (const [id, stored] of [...this.#keyPackages, ...this.#metadesLargadas]) {
       const pair = importKeyPackage(stored)
       try {
@@ -27724,7 +26823,7 @@ None of this touches the deafness counter: whoever reads it is the next
       c0.historico?.plano?.canais[channel] === undefined
     const desdeDoLugar = semRasto ? Math.min(quando, agoraDoLugar) : agoraDoLugar
     const pedirLugar =
-      !this.#groups.has(channel) &&
+      !this.#guarda.temGrupo(channel) &&
       !welcomeAntesDaSaida(c0, channel, quando) &&
       (c0.lugaresPorPedir?.[channel] !== undefined || !lugarCaducado(desdeDoLugar, agoraDoLugar))
     void this.vault.updateEmBreve((contents) => {
@@ -27772,7 +26871,7 @@ None of this touches the deafness counter: whoever reads it is the next
    */
   #desempateDaDirecta(channel: string, doWelcome: GroupSession, seqDoWelcome: number): DesempateDaDirecta {
     if (!this.#eDirecta(channel)) return null
-    const nosso = this.#groups.get(channel)
+    const nosso = this.#guarda.grupoDe(channel)
     if (!nosso || estaRemovido(nosso)) return null
     const eu = this.identity.address
     const par = this.#parDoCanal(channel)
@@ -27869,7 +26968,7 @@ None of this touches the deafness counter: whoever reads it is the next
    *    its own repair, and holding there would hold the repair's own state.
    */
   #surdoParaEnviar(channel: string): boolean {
-    if (channel === this.canalDaConta || !this.#groups.has(channel)) return false
+    if (channel === this.canalDaConta || !this.#guarda.temGrupo(channel)) return false
     return surdezAvisada(this.#undecryptable.get(channel), Date.now(), DEAF_FAILURES)
   }
 
@@ -27935,8 +27034,110 @@ None of this touches the deafness counter: whoever reads it is the next
 
   // ------------------------------------------------------------ persistence
 
+  /**
+   * The contributors to the vault write lane (D9 split, stage E2), in the order
+   * `#drenarRegistos` and `#flushAgora` write them. This replaces the two
+   * hand-written guards (`#rememberSeq`, `#flushAgora`), which had to list the
+   * same things and once did not (September 2026: a write skipped because
+   * "nothing is dirty" while live content had changed). `ancora`: also counted
+   * by the anchor write's guard; the group, key package and commit marks are
+   * the flush's alone, because the anchor write always carries the groups.
+   *
+   * A method and not a field, so the seam adds no state to the class (the
+   * ceiling counts fields); it is called only when a write is weighed.
+   *
+   * The lists that ride on another (`#pendingApelidos`, `#pendingSucessoes`,
+   * `#pendingApagadas`, `#pendingPerfisProprios`) are filled in the same step
+   * as `#pendingHistory` or `#pendingDirectory`; see
+   * `session.gravador-completo.test.ts`.
+   */
+  #contribuintes(): readonly { nome: string; ancora: boolean; temPorGravar: () => boolean }[] {
+    return [
+      { nome: "grupos", ancora: false, temPorGravar: () => this.#dirty.size > 0 },
+      { nome: "pacotes", ancora: false, temPorGravar: () => this.#keyPackagesDirty },
+      { nome: "commits", ancora: false, temPorGravar: () => this.#commitsPorConfirmarSujos },
+      { nome: "historia", ancora: true, temPorGravar: () => this.#pendingHistory.length > 0 },
+      { nome: "directorio", ancora: true, temPorGravar: () => this.#pendingDirectory.length > 0 },
+      { nome: "espaco", ancora: true, temPorGravar: () => this.#pendingSpaceMeta.length > 0 },
+      { nome: "autoridade", ancora: true, temPorGravar: () => this.#pendingAuthority.length > 0 },
+      { nome: "cargos", ancora: true, temPorGravar: () => this.#pendingRoleDefs.length > 0 },
+      { nome: "salas", ancora: true, temPorGravar: () => this.#pendingRooms.length > 0 },
+      { nome: "categorias", ancora: true, temPorGravar: () => this.#pendingCategories.length > 0 },
+      { nome: "transmissores", ancora: true, temPorGravar: () => this.#pendingTransmitters.length > 0 },
+      { nome: "amigosMostrados", ancora: true, temPorGravar: () => this.#pendingShownFriends.length > 0 },
+      { nome: "autoriasDosPerfis", ancora: true, temPorGravar: () => this.#pendingAutoriasDosPerfis.length > 0 },
+      { nome: "memoria", ancora: true, temPorGravar: () => this.#memoriaPorGravar },
+      { nome: "lacunas", ancora: true, temPorGravar: () => this.#lacunasPorGravar.length > 0 },
+    ]
+  }
+
+  /**
+   * What the vault write lane reaches outside itself (D9 split, stage E2). Each
+   * function is what the lane's code did inline before; see `PortaDoGravador`.
+   */
+  #pg(): PortaDoGravador {
+    return {
+      vault: () => this.vault,
+      emitir: (evento, dados) => this.emit(evento, dados),
+      haPorGravar: (ancora) => this.#haPorGravar(ancora),
+      tirarGrupos: () => {
+        const grupos = [...this.#dirty]
+        this.#dirty.clear()
+        return grupos
+      },
+      devolverGrupos: (grupos) => {
+        for (const canal of grupos) this.#dirty.add(canal)
+      },
+      tirarMarcas: () => {
+        this.#keyPackagesDirty = false
+        const marcas = { commits: this.#commitsPorConfirmarSujos, memoria: this.#memoriaPorGravar }
+        this.#commitsPorConfirmarSujos = false
+        this.#memoriaPorGravar = false
+        return marcas
+      },
+      devolverMarcas: (marcas) => {
+        this.#keyPackagesDirty = true
+        if (marcas.commits) this.#commitsPorConfirmarSujos = true
+        if (marcas.memoria) this.#memoriaPorGravar = true
+      },
+      escreverTudo: (contents, grupos, marcas) => {
+        if (this.#connection === "online") this.#markOnline()
+        const marcaOnline = contents.lastOnlineAt ?? 0
+        this.#drainRecords(contents)
+        this.#guarda.escreverGrupos(contents, [...grupos])
+        if (marcas.commits) this.#escreverPorConfirmar(contents)
+        contents.pendingKeyPackages = [...this.#keyPackages.values()].map((stored) => this.#pacoteParaOCofre(stored))
+        return marcaOnline
+      },
+      marcaOnlineGravada: (marca) => {
+        this.#marcaOnlineGravada = Math.max(this.#marcaOnlineGravada, marca)
+      },
+      escreverAncora: (contents, canal, seq, avancou, grupos, adiar) => {
+        if (avancou) contents.lastSeq[canal] = seq
+        this.#drainRecords(contents)
+        if (adiar) this.#guarda.adiarGrupos(contents, grupos)
+        else this.#guarda.escreverGrupos(contents, [...grupos])
+      },
+      esquecerConsumidas: (canal, seq) => {
+        const vistas = this.#consumidasAoVivo.get(canal)
+        if (vistas) {
+          for (const vista of [...vistas.keys()]) if (vista <= seq) vistas.delete(vista)
+          if (vistas.size === 0) this.#consumidasAoVivo.delete(canal)
+        }
+      },
+      aRecuperar: () => this.#recuperacoes.size > 0 || this.#recuperacoesPorFazer.size > 0,
+      preExportar: () => this.#guarda.preExportar(),
+      janelaDaRecuperacao: () => Session.JANELA_DA_RECUPERACAO_MS,
+      flushMs: () => Session.FLUSH_MS,
+    }
+  }
+
+  /** Some contributor has something only in memory. `ancora`: only those the anchor write counts. */
+  #haPorGravar(ancora: boolean): boolean {
+    return this.#contribuintes().some((c) => (!ancora || c.ancora) && c.temPorGravar())
+  }
+
   static readonly FLUSH_MS = 1500
-  #flushTimer: ReturnType<typeof setTimeout> | null = null
   #dirty = new Set<string>()
   #keyPackagesDirty = false
 
@@ -27949,221 +27150,9 @@ None of this touches the deafness counter: whoever reads it is the next
    * `FLUSH_MS`, which MLS tolerates far better than a torn write.
    */
   async #persistGroup(channel: string, session: GroupSession): Promise<void> {
-    this.#groups.set(channel, session)
+    this.#guarda.assentarGrupo(channel, session)
     this.#dirty.add(channel)
-    this.#agendarGravacao()
-  }
-
-  /**
-   * A flush in the next microtask, with no one waiting for it. Several
-   * requests at the same instant give one. See the end of `#sendPayload`.
-   */
-  #gravarJa(): void {
-    if (this.#gravacaoJaAgendada) return
-    this.#gravacaoJaAgendada = true
-    queueMicrotask(() => {
-      this.#gravacaoJaAgendada = false
-      void this.flush().catch((erro: unknown) => this.#falhaAoGravar(erro))
-    })
-  }
-  #gravacaoJaAgendada = false
-
-  /**
-   * The write a send waits for before its frame leaves, shared by the sends that
-   * reach this point in the same turn of the event loop (hotfix 1.3.13).
-   *
-   * Sends to different channels at once (the profile at connection, see
-   * `publishProfile`) each wrote the whole vault, one after the other: the
-   * shared write in the vault only joins callers that arrive while a write is in
-   * flight, and the encryption is synchronous, so they never overlapped. Here
-   * they wait for one `flush` at the end of the turn. Each send has its ratchet
-   * and group in memory before it asks, so the one write holds all of them, and
-   * no frame leaves before it is on disk. `flush` called directly (the page
-   * leaving, closing the app) does not pass here and still writes at once.
-   */
-  #flushDosEnvios(): Promise<void> {
-    if (this.#flushDosEnviosArmado) return this.#flushDosEnviosArmado
-    // `cederAVez`, not `setTimeout(0)`: a hidden tab throttles timers to 1 s, and
-    // to 1 per minute after 5 minutes in Chromium, which would stretch a series
-    // of sends (a state cascade for someone joining) to many minutes.
-    const armado = cederAVez().then(() => {
-      // Cleared BEFORE the flush: a send that arrives from here on is not in its snapshot.
-      this.#flushDosEnviosArmado = null
-      return this.flush()
-    })
-    this.#flushDosEnviosArmado = armado
-    return armado
-  }
-  #flushDosEnviosArmado: Promise<void> | null = null
-
-  /** Batch flush `FLUSH_MS` later, if none is already scheduled. */
-  #agendarGravacao(): void {
-    if (this.#flushTimer) return
-    /*
-      During a recovery, the recovery window and not `FLUSH_MS` (12/11/2026).
-      Every event a recovery opens marks its group dirty, and this timer wrote
-      the whole vault every 1.5 s through a long recovery: on a phone, tens of
-      writes of 0.5 to 1 s. What must be on disk at once (our sends, commits,
-      key packages) does not come through here: it writes itself.
-    */
-    const aRecuperar = this.#recuperacoes.size > 0 || this.#recuperacoesPorFazer.size > 0
-    this.#flushTimer = setTimeout(() => {
-      this.#flushTimer = null
-      // The failure must be handled HERE, and there is nowhere else to handle it:
-      // no one is waiting for this promise. See `#falhaAoGravar`.
-      void this.#preExportar()
-        .then(() => this.flush())
-        .catch((erro: unknown) => this.#falhaAoGravar(erro))
-      /*
-        Outside a recovery, `FLUSH_MS` or the vault's own window when it grew
-        because the snapshot is slow (see
-        `Vault.janelaDaGravacao`): this batch carries only what the server
-        gives back, like the vault's deferred write.
-      */
-    }, aRecuperar ? Session.JANELA_DA_RECUPERACAO_MS : Math.max(Session.FLUSH_MS, this.vault.janelaDaGravacao))
-  }
-
-  /**
-   * The flush timer, disarmed.
-   *
-   * It exists in two places, exit and drop secrets, and the decision is the
-   * same in both: whoever closes the door does not leave a clock running behind.
-   */
-  #cancelarFlushAdiado(): void {
-    if (!this.#flushTimer) return
-    clearTimeout(this.#flushTimer)
-    this.#flushTimer = null
-  }
-
-  /**
-   * A recording that failed with no one waiting for the promise.
-   *
-   * The timer-delayed flush has no one to wait for it: `#persistGroup`
-   * drops it with a `void` and moves on. Without this, a vault rejection,    * and realistically it's IndexedDB full, on an account uploading photos, would show up
-   * as `unhandledrejection` in the live app, not just in tests. What the
-   * user saw was nothing: no warning, no write, and messages disappearing
-   * on every reload.
-   *
-   * We don't retry here on purpose. The `flush` resets dirty marks
-   * before throwing, so the work stays undone and the next change
-   * sets another timer, which is the right moment, because that's when
-   * there's more to write. Retrying 1,5 em 1,5 segundos against a full disk
-   * would waste battery getting the same rejection, and one warning per second.
-   *
-   * The full-disk message interrupts because only the user can fix it
-   * (delete photos, or conversations). Everything else, a vault already closed, which is what
-   * remains in a timer that escapes `disconnect()`, is mechanical, and
-   * mechanics go to the log. Same rules as `#connected`, with
-   * invite keys and catch-up.
-   */
-  #falhaAoGravar(erro: unknown): void {
-    const mensagem = erro instanceof Error ? erro.message : String(erro)
-    const cheio = mensagem.includes("storage is full")
-    this.emit("status", {
-      detail: cheio ? mensagem : `could not save to the vault: ${mensagem}`,
-      level: "error",
-      code: "persist-failed",
-      route: cheio ? "toast" : "log",
-    })
-  }
-
-  async flush(): Promise<void> {
-    if (catchUpCostSink()) {
-      const desde = costNow()
-      try {
-        return await this.#flushAgora()
-      } finally {
-        addCatchUpCost("flush", costNow() - desde)
-      }
-    }
-    return this.#flushAgora()
-  }
-
-  async #flushAgora(): Promise<void> {
-    // Key packages are tracked separately from groups. They change without any
-    // group changing — publishing a batch, or burning one on a join — and an
-    // early return that only looked at `#dirty` meant their private halves were
-    // never written. The symptom is brutal and silent: the pool on the server
-    // looks healthy, but after a restart no invitation can be accepted, because
-    // the half needed to answer a Welcome was never persisted.
-    if (
-      this.#dirty.size === 0 &&
-      !this.#keyPackagesDirty &&
-      !this.#commitsPorConfirmarSujos &&
-      this.#pendingHistory.length === 0 &&
-      this.#pendingDirectory.length === 0 &&
-      /*
-        And the other six, which `#drainRecords` drains two lines below.
-
-        The list was halfway: these six were missing, and a newly received
-        channel presentation, role or room could wait for a write that this
-        guard was skipping because "nothing is dirty". It is the same trap the
-        gaps note describes, left standing beside it. The guard in
-        `#rememberSeq` has the full list: these two run together, and whoever
-        adds a `#pending…` must add it in both places.
-      */
-      this.#pendingSpaceMeta.length === 0 &&
-      this.#pendingAuthority.length === 0 &&
-      this.#pendingRoleDefs.length === 0 &&
-      this.#pendingRooms.length === 0 &&
-      this.#pendingCategories.length === 0 &&
-      this.#pendingTransmitters.length === 0 &&
-      this.#pendingShownFriends.length === 0 &&
-      this.#pendingAutoriasDosPerfis.length === 0 &&
-      !this.#memoriaPorGravar &&
-      // And the gaps. The September trap was exactly this: write to live content
-      // and `flush` exit early because nothing is dirty, with all tests asserting
-      // about memory and disk saying the opposite.
-      this.#lacunasPorGravar.length === 0
-    ) {
-      /*
-        Nothing dirty does not mean nothing to write: the live path already
-        put groups and anchor in content, and writing them may be deferred
-        (`#rememberSeq` with `adiar`). A `flush` always ends with disk equal
-        to memory, and some depend on it: the send that just spent a ratchet
-        generation, the page exit, the app close.
-      */
-      await this.vault.gravarAdiada()
-      return
-    }
-
-    const pending = [...this.#dirty]
-    this.#dirty.clear()
-    this.#keyPackagesDirty = false
-    const commitsSujos = this.#commitsPorConfirmarSujos
-    this.#commitsPorConfirmarSujos = false
-    const memoriaSuja = this.#memoriaPorGravar
-    this.#memoriaPorGravar = false
-
-    let marcaOnline = 0
-    try {
-      await this.vault.update((contents) => {
-        if (this.#connection === "online") this.#markOnline()
-        marcaOnline = contents.lastOnlineAt ?? 0
-        this.#drainRecords(contents)
-        this.#escreverGrupos(contents, pending)
-        if (commitsSujos) this.#escreverPorConfirmar(contents)
-        contents.pendingKeyPackages = [...this.#keyPackages.values()].map((stored) => this.#pacoteParaOCofre(stored))
-      })
-    } catch (error) {
-      /**
-       * A failed write must leave the work outstanding, not consumed.
-       *
-       * The dirty set was cleared before the write — so a rejection (a full
-       * IndexedDB quota is the realistic one, on an account carrying real
-       * photos) used to mean the channel was quietly dropped from the list of
-       * things to save. Its group state had already advanced in memory, and
-       * the only copy of that advance now lived in a tab that could be closed
-       * at any moment. Putting the marks back means the next flush tries
-       * again, and the caller still learns it failed.
-       */
-      for (const channel of pending) this.#dirty.add(channel)
-      this.#keyPackagesDirty = true
-      if (commitsSujos) this.#commitsPorConfirmarSujos = true
-      if (memoriaSuja) this.#memoriaPorGravar = true
-      throw error
-    }
-    this.#marcaOnlineGravada = Math.max(this.#marcaOnlineGravada, marcaOnline)
+    this.#gravador.agendarGravacao()
   }
 
   /**
@@ -28182,39 +27171,14 @@ None of this touches the deafness counter: whoever reads it is the next
     // The media store opens with the vault: what arrives next is absorbed into it (design §5).
     await this.vault.armazemPronto()
     this.#cuidarDoArmazem()
+    // The groups, from the vault or the group store, decoded once (1.3.41). See `GuardaDosGrupos.restaurar`.
+    const { restored, failed } = await this.#guarda.restaurar()
     const contents = this.vault.contents
-    const restored: string[] = []
-    const failed: string[] = []
-
-    for (const [channel, blob] of Object.entries(contents.groups)) {
-      /*
-        What is already live in memory does not get replaced by what is in
-        the vault.
-        
-        This runs on every connection, not just the first. Everything the
-        vault has came out of memory, so memory is always equal or ahead, and
-        restoring the vault over it would undo, on every network drop, what had
-        been applied since the last write. A commit undone that way leaves the
-        device one epoch behind with the anchor already past it: the partition.
-        */
-      if (this.#groups.has(channel)) {
-        restored.push(channel)
-        continue
-      }
-      try {
-        this.#groups.set(channel, await importSession(channel, fromBase64(blob)))
-        // Read from the vault, so anything kept for a deferred write is older than this.
-        this.#gruposAdiados.delete(channel)
-        restored.push(channel)
-      } catch {
-        failed.push(channel)
-      }
-    }
 
     for (const [channel, lista] of Object.entries(contents.pendingCommits ?? {})) {
       // Like the groups: what is live in memory is what counts.
-      if (this.#commitsPorConfirmar.has(channel) || !this.#groups.has(channel)) continue
-      const epocaDoGrupo = epochOf(this.#groups.get(channel) as GroupSession)
+      if (this.#commitsPorConfirmar.has(channel) || !this.#guarda.temGrupo(channel)) continue
+      const epocaDoGrupo = epochOf(this.#guarda.grupoDe(channel) as GroupSession)
       const vivos: CommitNosso[] = []
       for (const guardado of lista) {
         try {
@@ -28250,7 +27214,7 @@ None of this touches the deafness counter: whoever reads it is the next
 
   /** The live group for a channel, for the voice layer's key derivation. */
   groupFor(channel: string): GroupSession | undefined {
-    return this.#groups.get(channel)
+    return this.#guarda.grupoDe(channel)
   }
 
   /**
@@ -28262,7 +27226,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * server wanting to slip an extra reader in, nor trimmed to hide one.
    */
   membersOf(channel: string): UserAddress[] {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return []
     // PEOPLE, not leaves. `memberAddresses` is per leaf and repeats the address
     // of someone with two devices: the member list showed the same person twice,
@@ -28366,7 +27330,7 @@ None of this touches the deafness counter: whoever reads it is the next
   #pedirRosterSeVencido(channel: string): void {
     if (!this.#serverCapabilities.includes(CAPACIDADE_MEMBROS_DO_CANAL)) return
     if (this.#connection !== "online") return
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return
     const agora = Date.now()
     if (agora - (this.#rosterPedidoEm.get(channel) ?? -Infinity) < Session.ROSTER_INTERVALO_MS) return
@@ -28382,7 +27346,7 @@ None of this touches the deafness counter: whoever reads it is the next
 
   #recebiRoster(frame: Extract<ServerFrame, { t: "channel.members" }>): void {
     const channel = frame.channel
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return
     const antes = this.#visiveis(channel).join("|")
     if (frame.contas === undefined) {
@@ -28435,11 +27399,11 @@ None of this touches the deafness counter: whoever reads it is the next
     const ligados = this.#visiveis(channel).filter((conta) => conta === eu || this.#presentes.has(conta))
     const vez = ligados.sort().indexOf(eu)
     if (vez < 0 || vez >= Session.VARREDURA_VEZES) return
-    const grupo = this.#groups.get(channel)
+    const grupo = this.#guarda.grupoDe(channel)
     if (!grupo) return
     const epochAntes = epochOf(grupo)
     await new Promise((resolve) => setTimeout(resolve, (vez + 1) * REJOIN_TURN_MS))
-    const depois = this.#groups.get(channel)
+    const depois = this.#guarda.grupoDe(channel)
     if (!depois || epochOf(depois) !== epochAntes) return
     // The roster can have changed during the wait: only who is still gone.
     const aindaAfastados = new Set<string>(this.#afastados(channel))
@@ -28464,7 +27428,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * somebody removed from the channel mid-call cannot decode what follows.
    */
   async mediaKey(channel: string, address: UserAddress, folha?: number): Promise<MediaKeyMaterial | null> {
-    const group = this.#groups.get(channel)
+    const group = this.#guarda.grupoDe(channel)
     if (!group) return null
 
     /*
@@ -28671,50 +27635,4 @@ function gatewayUrlDe(host: string): string {
 function refDoIcone(payload: unknown): string | null {
   const ref = (payload as { icon?: { ref?: unknown } } | undefined)?.icon?.ref
   return typeof ref === "string" ? ref : null
-}
-
-/**
- * Two state payloads say the same thing: equal field by field, key order aside,
- * with `autoria` left out (a signature over the same content, by the same author,
- * may differ in bytes). See `#estadoRepetido`.
- *
- * The stored copy went through the media store: an attachment there holds
- * `{ ref }` where the wire holds the `inline` (A-022). With `mesmaMedia`, an
- * attachment with `ref` on one side and `inline` on the other is the same when
- * `mesmaMedia(inline, ref)` says so (`mesmoTextoQueARef`), and the rest of it is
- * equal. Without it, `ref` against `inline` is a difference.
- */
-export function mesmoEstado(guardado: unknown, recebido: unknown, mesmaMedia?: (inline: string, ref: string) => boolean): boolean {
-  if (guardado === null || typeof guardado !== "object" || recebido === null || typeof recebido !== "object") return false
-  const { autoria: _a, ...semA } = guardado as Record<string, unknown>
-  const { autoria: _b, ...semB } = recebido as Record<string, unknown>
-  return igualProfundo(semA, semB, mesmaMedia)
-}
-
-function igualProfundo(a: unknown, b: unknown, mesmaMedia?: (inline: string, ref: string) => boolean): boolean {
-  if (a === b) return true
-  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  if (Array.isArray(a)) {
-    const lista = b as unknown[]
-    return a.length === lista.length && a.every((valor, i) => igualProfundo(valor, lista[i], mesmaMedia))
-  }
-  let x = a as Record<string, unknown>
-  let y = b as Record<string, unknown>
-  if (mesmaMedia) {
-    const porRef = typeof x["ref"] === "string" && typeof y["inline"] === "string" && y["ref"] === undefined && x["inline"] === undefined
-    const porInline = typeof y["ref"] === "string" && typeof x["inline"] === "string" && x["ref"] === undefined && y["inline"] === undefined
-    if (porRef || porInline) {
-      const [comRef, comInline] = porRef ? [x, y] : [y, x]
-      if (!mesmaMedia(comInline["inline"] as string, comRef["ref"] as string)) return false
-      const { ref: _r, ...semRef } = comRef
-      const { inline: _i, ...semInline } = comInline
-      x = semRef
-      y = semInline
-    }
-  }
-  // An absent key and an `undefined` one are the same: that is how JSON reads both.
-  const chaves = new Set([...Object.keys(x), ...Object.keys(y)].filter((k) => x[k] !== undefined || y[k] !== undefined))
-  for (const chave of chaves) if (!igualProfundo(x[chave], y[chave], mesmaMedia)) return false
-  return true
 }

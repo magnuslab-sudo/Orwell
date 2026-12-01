@@ -1,8 +1,8 @@
 import { mostrarFaixa } from "./faixa.js"
-import { marcarArranque } from "@enclave/client-core"
+import { definirPerfilDeMemoria, marcarArranque } from "@enclave/client-core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { App, arrancarLingua, ErrorBoundary, folhaDaAuroraPronta, noteStart, onReloadLoop, OutroSeparador, ReloadLoopCard, reloadPage, Splash, strings, TextoDeErro, tocarSomDeActualizacao, translateError } from "@enclave/ui"
+import { App, arrancarLingua, CONSULTA_DO_TELEMOVEL, ErrorBoundary, folhaDaAuroraPronta, noteStart, onReloadLoop, OutroSeparador, ReloadLoopCard, reloadPage, Splash, strings, TextoDeErro, tocarSomDeActualizacao, translateError } from "@enclave/ui"
 import "@enclave/ui/styles.css"
 import { createBrowserBridge, ouvirBloqueios, type PonteDoBrowser } from "./bridge.js"
 import { armazenamentoDoSeparador, lerAmigoDeArranque, lerConviteDeArranque, lerEmparelhamentoDeArranque } from "./convite-arranque.js"
@@ -39,6 +39,13 @@ const amigoDeArranque = lerAmigoDeArranque({
   storage: armazenamentoDoSeparador(),
   base: import.meta.env.BASE_URL,
 })
+
+/*
+  The memory budget of this tab (A-082), chosen once, after the three startup
+  links and before anything keeps bytes: the phone profile by the same test as
+  the phone layout.
+*/
+definirPerfilDeMemoria(typeof window.matchMedia === "function" && window.matchMedia(CONSULTA_DO_TELEMOVEL).matches ? "telemovel" : "computador")
 
 // The bundle has loaded and runs: the first startup mark (see `marcasDeArranque.ts`).
 // After the three startup links, which are read and cleared before anything else.

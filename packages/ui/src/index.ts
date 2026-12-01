@@ -83,3 +83,6 @@ export type { Lingua, PreferenciaDeLingua } from "./strings.js"
 export { onReloadLoop, reloadLoopBlocked, reloadPage } from "./lib/reloadPage.js"
 export { noteStart, type ReloadReason } from "./lib/crashSignal.js"
 export { ReloadLoopCard } from "./components/ReloadLoopCard.js"
+
+// The phone test the layout uses; the web app also chooses its memory budget profile by it (A-082).
+export { CONSULTA_DO_TELEMOVEL } from "./hooks/useTelemovel.js"

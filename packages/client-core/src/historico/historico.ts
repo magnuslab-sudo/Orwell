@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
+import { orcamentoDeMemoria } from "../orcamentoDeMemoria.js"
 import {
   abrirBloco,
   abrirSinal,
@@ -498,7 +499,11 @@ export async function comprimir(texto: Uint8Array): Promise<Uint8Array> {
 }
 
 /** The reverse of `comprimir`. `null` past `max` bytes of text, or on bad input. */
-export async function descomprimir(bytes: Uint8Array, max = TECTOS_DO_FIO_DO_HISTORICO.descomprimidoMax): Promise<Uint8Array | null> {
+export async function descomprimir(
+  bytes: Uint8Array,
+  // The device's budget (A-082): today's 64 MiB on a computer, 8 MiB on a phone.
+  max = Math.min(TECTOS_DO_FIO_DO_HISTORICO.descomprimidoMax, orcamentoDeMemoria().tecto("descomprimido")),
+): Promise<Uint8Array | null> {
   if (bytes.length === 0) return null
   if (bytes[0] === 0) return bytes.subarray(1)
   if (bytes[0] !== 1 || typeof DecompressionStream === "undefined") return null

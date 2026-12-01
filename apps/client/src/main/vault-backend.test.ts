@@ -91,3 +91,37 @@ describe("apagar o cofre da secretária", () => {
     await expect(new DesktopVaultBackend(pasta).clear()).resolves.toBeUndefined()
   })
 })
+
+describe("the group records on the desktop (1.3.41)", () => {
+  const pastas: string[] = []
+  afterEach(() => {
+    disco.estado.codigo = null
+    for (const pasta of pastas.splice(0)) rmSync(pasta, { recursive: true, force: true })
+  })
+  const b = (n: number): Uint8Array => new Uint8Array([n, n, n])
+
+  it("records go before the vault, deletions after, per account folder, and the account's deletion takes them", async () => {
+    const pasta = mkdtempSync(join(tmpdir(), "orwell-grupos-"))
+    pastas.push(pasta)
+    const backend = new DesktopVaultBackend(pasta)
+    await backend.write(b(1), { gravar: [["0.!a:s", b(10)], ["0.!b/../x:s", b(11)]], apagar: [] })
+    expect((await backend.grupos.listar()).sort()).toEqual(["0.!a:s", "0.!b/../x:s"])
+    expect(await backend.grupos.ler("0.!b/../x:s")).toEqual(b(11))
+    await backend.write(b(2), { gravar: [["1.!a:s", b(12)]], apagar: ["0.!a:s"] })
+    expect((await backend.grupos.listar()).sort()).toEqual(["0.!b/../x:s", "1.!a:s"])
+    await backend.clear()
+    expect(await backend.grupos.listar()).toEqual([])
+    expect(existsSync(join(pasta, "grupos"))).toBe(false)
+  })
+
+  it("a full disk on a record leaves the vault as it was (the record comes first)", async () => {
+    const pasta = mkdtempSync(join(tmpdir(), "orwell-grupos-"))
+    pastas.push(pasta)
+    const backend = new DesktopVaultBackend(pasta)
+    await backend.write(b(1))
+    disco.estado.codigo = "ENOSPC"
+    await expect(backend.write(b(2), { gravar: [["0.!a:s", b(10)]], apagar: [] })).rejects.toThrow("vault storage is full")
+    disco.estado.codigo = null
+    expect(await backend.read()).toEqual(b(1))
+  })
+})

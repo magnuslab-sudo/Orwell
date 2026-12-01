@@ -22,6 +22,7 @@ import {
   upsertDirectory,
   Vault,
   VERSAO_DO_COFRE,
+  versaoAEscrever,
   versaoLegivel,
   type StoredChatMessage,
   type VaultBackend,
@@ -500,7 +501,7 @@ describe("a versão do cofre", () => {
     await primeiro.update((contents) => {
       contents.profile.displayName = "Ana"
     })
-    expect(ficheiroDe(backend).version).toBe(VERSAO_DO_COFRE)
+    expect(ficheiroDe(backend).version).toBe(versaoAEscrever({}))
 
     const vault = new Vault(backend)
     await vault.unlock()
@@ -559,7 +560,8 @@ describe("a versão do cofre", () => {
   it("um cofre novo nasce na versão 3, sem nada por migrar", async () => {
     const backend = new BackendComChaveDoSistema()
     await new Vault(backend).create(null)
-    expect(VERSAO_DO_COFRE).toBe(3)
+    // 4 is the highest this build reads (1.3.41, the group store); a vault without groups in the store is written as 3.
+    expect(VERSAO_DO_COFRE).toBe(4)
     expect(ficheiroDe(backend).version).toBe(3)
     const vault = new Vault(backend)
     await vault.unlock()
@@ -620,7 +622,7 @@ describe("o cabeçalho do cofre e os cofres do beta", () => {
     await new Vault(backend).create(null)
     const texto = new TextDecoder().decode(backend.bytes as Uint8Array)
     expect(texto.startsWith(CABECALHO_DO_COFRE)).toBe(true)
-    expect(ficheiroDe(backend).version).toBe(VERSAO_DO_COFRE)
+    expect(ficheiroDe(backend).version).toBe(versaoAEscrever({}))
     expect(await new Vault(backend).versaoNoDisco()).toBe("orwv2")
   })
 

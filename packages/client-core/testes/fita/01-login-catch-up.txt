@@ -1,0 +1,341 @@
+# events
+## no channel
+channels
+channels
+## c1
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 message
+message c1 profile
+## c2
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 message
+message c2 profile
+
+# frames sent
+## no channel
+hello
+auth.begin
+auth.finish
+channel.subscribe
+welcome.resync
+manifest.get
+manifest.get
+## c1
+channel.backfill c1
+channel.sinal c1
+channel.sinal c1
+channel.sinal c1
+channel.sinal c1
+channel.sinal c1
+channel.send c1 application
+## c2
+channel.backfill c2
+channel.sinal c2
+channel.sinal c2
+channel.sinal c2
+channel.sinal c2
+channel.sinal c2
+channel.send c2 application
+
+# keys the vault writes changed
+gruposNoArmazem
+history
+lastSeq
+profileRepairChannels
+transmitters

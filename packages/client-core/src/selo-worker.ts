@@ -1,6 +1,8 @@
 import { selarTexto, type SeloEmCurso, type SeloPorFazer } from "./seloDoCofre.js"
 import { decifrarBlob } from "./armazem/blob.js"
 import type { RefDeMedia } from "./armazem/tipos.js"
+import { abrirCofre, ERRO_DA_CHAVE_DO_COFRE, type AbridorDoCofre, type CofreBruto } from "./aberturaDoCofre.js"
+import type { VaultContents } from "./vault.js"
 
 /**
  * The vault seal, off the page thread.
@@ -24,7 +26,13 @@ export type PedidoDeSelo =
   | { id: number; porFazer: SeloPorFazer; key: Uint8Array; nonce: Uint8Array }
   /** A media blob to open (the store's `decifrador`): the same thread, the same rule for the key. */
   | { id: number; blob: Uint8Array; key: Uint8Array; nonce: Uint8Array; sha: string; classe: RefDeMedia["c"] }
-export type RespostaDeSelo = { id: number; selo: SeloEmCurso } | { id: number; bytes: Uint8Array } | { id: number; erro: string }
+  /** The vault to open at unlock (A-079): the file bytes, moved here. */
+  | { id: number; abrir: CofreBruto; key: Uint8Array; nonce: Uint8Array }
+export type RespostaDeSelo =
+  | { id: number; selo: SeloEmCurso }
+  | { id: number; bytes: Uint8Array }
+  | { id: number; conteudo: Partial<VaultContents> }
+  | { id: number; erro: string }
 
 /** The scope a Worker gives: enough of it for this file, so tests can fake it. */
 export interface EscopoDoSelo {
@@ -37,6 +45,10 @@ export function servirSelo(escopo: EscopoDoSelo): void {
   escopo.onmessage = ({ data }) => {
     const { id, key, nonce } = data
     try {
+      if ("abrir" in data) {
+        escopo.postMessage({ id, conteudo: abrirCofre(data.abrir, key, nonce) })
+        return
+      }
       if ("blob" in data) {
         const bytes = decifrarBlob(data.blob, key, nonce, data.sha, data.classe)
         escopo.postMessage({ id, bytes }, [bytes.buffer as ArrayBuffer])
@@ -166,3 +178,40 @@ export function decifradorNoWorker(
     return resposta
   }
 }
+
+/**
+ * The vault's opening in the Worker (A-079): what `Vault.abridor` takes. The
+ * file bytes are moved to the Worker, the contents come back as a clone. A
+ * Worker that cannot start, or stops, makes the call reject with something
+ * other than the wrong-key message, and the vault then opens on its own thread.
+ */
+export function abridorNoWorker(criar: () => TrabalhadorDoSelo): AbridorDoCofre {
+  let proximo = 1
+  return (bruto, key, nonce) =>
+    new Promise<Partial<VaultContents>>((resolver, rejeitar) => {
+      let trabalhador: TrabalhadorDoSelo
+      try {
+        trabalhador = criar()
+      } catch (erro) {
+        key.fill(0)
+        rejeitar(erro)
+        return
+      }
+      const id = proximo++
+      trabalhador.onmessage = ({ data }) => {
+        if (data.id !== id) return
+        trabalhador.terminate()
+        if ("conteudo" in data) resolver(data.conteudo)
+        else rejeitar(new Error("erro" in data ? data.erro : "vault opener answered something else"))
+      }
+      trabalhador.onerror = () => {
+        trabalhador.terminate()
+        rejeitar(new Error("vault opener stopped"))
+      }
+      // A copy is moved, never the bytes the backend gave: a backend may hand out its own buffer.
+      const raw = bruto.raw.slice()
+      trabalhador.postMessage({ id, abrir: { ...bruto, raw }, key, nonce }, [raw.buffer as ArrayBuffer, key.buffer as ArrayBuffer])
+    })
+}
+
+export { ERRO_DA_CHAVE_DO_COFRE }
