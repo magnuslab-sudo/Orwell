@@ -1,6 +1,8 @@
 import {
   APARELHOS_POR_CONTA,
   CAPACIDADE_APARELHOS,
+  CAPACIDADE_REVOGACAO,
+  chaveDaPreferenciaDoAparelho,
   ClientFrame,
   generateDeviceKey,
   generateIdentity,
@@ -15,6 +17,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   ERRO_CONTA_CHEIA_NO_IMPORTAR,
+  ErroDeContaCheia,
   ERRO_FICHEIRO_DE_APARELHO_REVOGADO,
   ERRO_PASSAGEM_RECUSADA,
   TRAMAS_DA_PASSAGEM,
@@ -83,6 +86,8 @@ interface Cenario {
   erroNoLogin?: Extract<ServerFrame, { t: "error" }>
   /** Push this to the connection right after `auth.ok`, like the server does (`keypackage.low`). */
   depoisDoLogin?: ServerFrame[]
+  /** `lastSeen` in `manifest.result` (1.4.0, D3). */
+  ultimoUso?: { deviceKey: string; day: number }[]
 }
 
 function conta(aparelhosExtra = 0) {
@@ -130,7 +135,12 @@ function correr(pedido: PedidoDePassagem, cenario: Cenario) {
         for (const extra of cenario.depoisDoLogin ?? []) s.responder(extra)
         return
       case "manifest.get":
-        s.responder({ t: "manifest.result", address: frame.address, manifest: publicado })
+        s.responder({
+          t: "manifest.result",
+          address: frame.address,
+          manifest: publicado,
+          ...(cenario.ultimoUso ? { lastSeen: cenario.ultimoUso } : {}),
+        })
         return
       case "manifest.publish": {
         const veredicto = cenario.veredicto?.(tentativa++, frame.manifest) ?? {
@@ -216,6 +226,58 @@ describe("a ligação de passagem", () => {
     await expect(resultado).rejects.toThrow(ERRO_CONTA_CHEIA_NO_IMPORTAR)
     expect(tiposEnviados(servidor)).not.toContain("manifest.publish")
     expect(servidor.fechou).toBe(true)
+  })
+
+  describe("conta cheia num servidor com revogação (1.4.0)", () => {
+    it("sem escolha: devolve a escolha com o menos usado e os nomes, e não publica nada", async () => {
+      const { pedido, manifesto, outros } = conta(APARELHOS_POR_CONTA - 1)
+      const [o0, o1] = outros.map((outro) => toBase64(outro.deviceSigningPublicKey)) as [string, string]
+      pedido.preferencias = {
+        [chaveDaPreferenciaDoAparelho(o1)]: JSON.stringify({ chave: o1, tipo: "ipad", cliente: "Safari", nome: "Sala" }),
+      }
+      const { servidor, resultado } = correr(pedido, {
+        capacidades: [CAPACIDADE_APARELHOS, CAPACIDADE_REVOGACAO],
+        manifesto: manifesto(4),
+        ultimoUso: [
+          { deviceKey: o0, day: 20_010 },
+          { deviceKey: o1, day: 20_001 },
+        ],
+      })
+      const erro = (await resultado.catch((e: unknown) => e)) as ErroDeContaCheia
+      expect(erro).toBeInstanceOf(ErroDeContaCheia)
+      // o1 was used on day 20001; the others count from the day they were added (1970), so the file's own device
+      // (the only key holder) is protected and the oldest phone leaves.
+      expect(erro.escolha.aparelhos).toHaveLength(4)
+      expect(erro.escolha.aparelhos.find((a) => a.deviceKey === o1)).toMatchObject({ tipo: "ipad", nome: "Sala", ultimoDia: 20_001 })
+      expect(erro.escolha.aparelhos.find((a) => a.deviceKey === o0)?.ultimoDia).toBe(20_010)
+      expect(erro.escolha.aparelhos.filter((a) => a.protegido === "device-replace-last-key")).toHaveLength(1)
+      expect([o0, o1]).not.toContain(erro.escolha.proposto)
+      expect(tiposEnviados(servidor)).not.toContain("manifest.publish")
+    })
+
+    it("com escolha: um só manifest.publish, sem o escolhido, com o novo, e o escolhido em revoke", async () => {
+      const { pedido, manifesto, outros, nova } = conta(APARELHOS_POR_CONTA - 1)
+      const sai = toBase64(outros[1]!.deviceSigningPublicKey)
+      pedido.substituir = sai
+      const { servidor, resultado } = correr(pedido, { capacidades: [CAPACIDADE_APARELHOS, CAPACIDADE_REVOGACAO], manifesto: manifesto(4) })
+      expect(await resultado).toEqual({ versao: 5, revogado: sai })
+      const publicacoes = servidor.enviadas.filter((frame) => frame.t === "manifest.publish")
+      expect(publicacoes).toHaveLength(1)
+      const publicacao = publicacoes[0] as Extract<ClientFrame, { t: "manifest.publish" }>
+      expect(publicacao.revoke).toEqual([sai])
+      const chaves = publicacao.manifest.devices.map((device) => device.deviceKey)
+      expect(chaves).toHaveLength(4)
+      expect(chaves).not.toContain(sai)
+      expect(chaves).toContain(toBase64(nova.publicKey))
+    })
+
+    it("o último aparelho com a chave da conta não sai, nem escolhido", async () => {
+      const { pedido, manifesto, antigo } = conta(APARELHOS_POR_CONTA - 1)
+      pedido.substituir = toBase64(antigo.deviceSigningPublicKey)
+      const { servidor, resultado } = correr(pedido, { capacidades: [CAPACIDADE_APARELHOS, CAPACIDADE_REVOGACAO], manifesto: manifesto(4) })
+      await expect(resultado).rejects.toThrow("device-replace-last-key")
+      expect(tiposEnviados(servidor)).not.toContain("manifest.publish")
+    })
   })
 
   it("o aparelho do ficheiro já saiu da conta: o servidor recusa o login, e a frase diz isso", async () => {

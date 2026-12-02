@@ -67,6 +67,8 @@ export function RoomProperties({
   seccaoAfk,
   seccaoPermissoes,
   seccaoDenuncias,
+  geremBans,
+  seccaoBanimentos,
 }: {
   channel: string
   initial: { name: string; topic?: string | undefined; icon?: string | undefined; iconRef?: string | undefined } | null
@@ -135,6 +137,10 @@ export function RoomProperties({
    * Only shown to those `souFundador` allows, in the "Moderation" tab.
    */
   seccaoDenuncias?: React.ReactNode
+  /** May see and lift bans (`mayManageBans`, 1.4.0): shows the "Bans" tab. */
+  geremBans?: boolean | undefined
+  /** The ban list, already mounted (`SeccaoBanimentos`), for the "Bans" tab. */
+  seccaoBanimentos?: React.ReactNode
 }): React.JSX.Element {
   const heading = useId()
   const confirmar = useConfirmar()
@@ -164,6 +170,7 @@ export function RoomProperties({
     gereCargos: gerePapeis,
     temSalas: seccaoAfk !== undefined && seccaoAfk !== null,
     ehFundador: comDenuncias,
+    geremBans: geremBans === true && seccaoBanimentos !== undefined && seccaoBanimentos !== null,
   })
   const [seccao, setSeccao] = useState<SeccaoDoCanal>(() => seccaoDoCanalValida(seccaoInicial, visiveis))
   // A section that is no longer visible (lost the tab when the panel was open) falls back to General.
@@ -383,6 +390,8 @@ export function RoomProperties({
             {mayEdit && <p className="hint">{strings.roomProperties.moderacaoBreve}</p>}
           </>
         )
+      case "banimentos":
+        return seccaoBanimentos ?? null
       case "eventos":
         return <p className="hint">{strings.roomProperties.eventosBreve}</p>
     }

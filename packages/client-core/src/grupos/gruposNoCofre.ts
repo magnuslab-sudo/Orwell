@@ -56,6 +56,17 @@ export async function lerGrupo(vault: Vault, contents: VaultContents, canal: str
   return importarCompacto(canal, fromBase64(inline))
 }
 
+/**
+ * This channel's group as stored, NOT decoded: the bytes `importarCompacto` takes,
+ * or null without one (1.4.0, sealed groups on phones). See `GuardaDosGrupos.restaurar`.
+ */
+export async function lerBytesDoGrupo(vault: Vault, contents: VaultContents, canal: string): Promise<Uint8Array | null> {
+  const armazem = vault.grupos
+  if (armazem) return (await armazem.ler(contents, canal))?.bytes ?? null
+  const inline = contents.groups[canal]
+  return inline === undefined ? null : fromBase64(inline)
+}
+
 /** The channel has no group on this device any more. Inside `vault.update`. */
 export function esquecerGrupo(vault: Vault, contents: VaultContents, canal: string): void {
   delete contents.groups[canal]

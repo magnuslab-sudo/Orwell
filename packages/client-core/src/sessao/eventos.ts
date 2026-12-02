@@ -1,5 +1,7 @@
 import type { AvisoDeSuspensao, FonteDeMedia, FriendTie, Payload, UserAddress } from "@enclave/protocol"
 import type { PairEvento } from "../emparelhar.js"
+import type { AvisoDasSalas } from "../salasPrivadas.js"
+import type { IrmaoNaChamada } from "../conta/aparelhos.js"
 import type { SincroniaDoCanal } from "../sincronia/instantaneo.js"
 import type { EventoDoVideo } from "../videos.js"
 import type { StoredProfile } from "../vault.js"
@@ -29,6 +31,11 @@ export interface ReceivedMessage {
   seq: number
   sender: UserAddress
   payload: Payload
+  /**
+   * A line copied into a private room or out of one (1.4.0) that its author's client never
+   * signed: who copied it. The screen says "copied by" this person, never the author's own words.
+   */
+  copiadaPor?: string
   /**
    * The message just arrived, in a live frame from the server (3/11/2026).
    *
@@ -158,6 +165,8 @@ export type StatusCode =
   | "manifest-rollback"
   /** An invite key that does not verify (chain, count, or outside the manifest) was discarded before the commit. See `#pacotesAdmissiveis`. */
   | "keypackage-invalid"
+  /** Private rooms (1.4.0): a refused `filho.meta`, a dropped or held write, a seat that waits. See `salasPrivadas.ts`. */
+  | AvisoDasSalas
   /** The profile repair round did not publish to all channels, so it was NOT considered complete. See `publishProfile`. */
   | "profile-repair-pending"
   /**
@@ -171,8 +180,16 @@ export type StatusCode =
   | "device-revoke-invalid"
   /** A message in a read-only room from someone who may not write there, dropped (12/11/2026). */
   | "read-only-dropped"
-  /** The server refused this app as older than its minimum version (`versao-antiga`, from 1.3.44, armed by the 1.4.0 server). The app shows the update screen. */
+  /** The server refused this app as older than its minimum version (`versao-antiga`, 1.4.0 launch). The app shows the update screen. */
   | "app-out-of-date"
+  /** The public common room (1.4.0): this account was banned from it. Toast. See `salaPublica.ts`. */
+  | "public-room-banned"
+  /** The public common room refused a frame. Log only. */
+  | "public-room-refused"
+  /** The public common room served an event that did not verify; dropped. Log only. */
+  | "public-room-invalid-event"
+  /** Text in a voice room or call signalling in a text room, dropped from the cut minute on (1.4.0). See `RoomKindRule`. */
+  | "wrong-kind-dropped"
   /** Stored messages hidden from the screen: their author may not write in that read-only room (1.3.38). */
   | "read-only-hidden"
   /** A poll from someone without `votacoes` (1.3.21), read as a plain message. See `#votacaoSemPoder`. */
@@ -239,11 +256,26 @@ export type SessionEvents = {
      * finish; the interface says so, and locks as for a removal.
      */
     emparelhamentoPorAcabar?: true
+    /**
+     * In `device-revoked` with `removido` only (1.4.0): a new device took this
+     * device's place, added at this time (Unix seconds). The gate says so.
+     */
+    substituidoEm?: number
   }
   connection: { state: ConnectionState; detail?: string }
   channels: { channels: string[] }
   /** Voice signalling, surfaced for the call layer to consume. */
-  voice: { channel: string; from: UserAddress; payload: Payload }
+  voice: {
+    channel: string
+    from: UserAddress
+    payload: Payload
+    /**
+     * The signal came from ANOTHER device of this account (1.4.0, decision 2):
+     * which one, with its name from the account state. The call uses it to keep
+     * one call per account on the mesh path too, and to name the device.
+     */
+    aparelho?: IrmaoNaChamada
+  }
   /**
    * Someone is typing. Live, and live only.
    *

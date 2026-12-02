@@ -1,6 +1,12 @@
 import {
   APARELHOS_POR_CONTA,
   CAPACIDADE_APARELHOS,
+  CAPACIDADE_REVOGACAO,
+  aparelhoQueSai,
+  aparelhosComSubstituicao,
+  nomesDosAparelhos,
+  recusaDaEscolha,
+  type TipoDeAparelho,
   PROTOCOL_VERSION,
   identityFromPrivateKey,
   parseServerName,
@@ -59,11 +65,59 @@ export interface PedidoDePassagem {
   chaveNova: Uint8Array
   /** The highest manifest version of the account the file saw: a lower one is a rollback. */
   versaoVista?: number | undefined
+  /**
+   * The account preferences the file carries (1.4.0): the device names known
+   * when the file was exported, for the replacement choice. Absent: no names.
+   */
+  preferencias?: Readonly<Record<string, string>> | undefined
+  /** The devices the file knew to hold the account key (`aparelhosComChave`). The file's own device is added here. */
+  comChave?: readonly string[] | undefined
+  /**
+   * The device that leaves when the account is full (1.4.0, decision 1), as the
+   * person confirmed it. Absent on a full account: the handover throws
+   * `ErroDeContaCheia` with the choice, and publishes nothing.
+   */
+  substituir?: string | undefined
 }
 
 /** What the handover answers. `versao` is the manifest that names the new key; `null` for a server without manifests. */
 export interface ResultadoDaPassagem {
   versao: number | null
+  /** The device that left the account so this one fits (1.4.0). The new vault notes it as revoked. */
+  revogado?: string
+}
+
+/** One device of a full account, for the choice on the import screen. */
+export interface AparelhoNaEscolha {
+  deviceKey: string
+  addedAt: number
+  tipo?: TipoDeAparelho
+  cliente?: string
+  nome?: string
+  ultimoDia?: number
+  protegido?: "device-replace-self" | "device-replace-last-key"
+}
+
+/** The choice the person makes before the import replaces a device. */
+export interface EscolhaDoImportar {
+  /** The least recently used device that may leave. `null`: none may leave. */
+  proposto: string | null
+  aparelhos: AparelhoNaEscolha[]
+}
+
+/** The account is full: the person picks the device that leaves, and the import runs again with `substituir`. */
+export const ERRO_CONTA_CHEIA_ESCOLHER = "this account is full, so choose the device that leaves"
+
+/**
+ * Thrown when the account is full and no device was chosen. Nothing was
+ * published. `escolha` carries the four devices with names and guards.
+ */
+export class ErroDeContaCheia extends Error {
+  readonly escolha: EscolhaDoImportar
+  constructor(escolha: EscolhaDoImportar) {
+    super(ERRO_CONTA_CHEIA_ESCOLHER)
+    this.escolha = escolha
+  }
 }
 
 /** The handover as `Vault.importVault` calls it: the session gives it (`Session.passagemDoImportar`). */
@@ -160,14 +214,73 @@ async function passar(ligacao: LigacaoDePassagem, pedido: PedidoDePassagem, ambi
     const actual = manifestoVerificado(lido.manifest, antigo.address, pedido.versaoVista)
     // Already in: an import that published and then failed (a lost reply, a failed vault write, a closed tab), tried
     // again. The retry has the same key because the import keeps its seed until the vault is written (`pendingImportKeys.ts`).
-    if (actual !== null && actual.devices.some((device) => device.deviceKey === nova)) return { versao: actual.version }
+    if (actual !== null && actual.devices.some((device) => device.deviceKey === nova)) {
+      // A replacement that published and lost its answer: the device that left is gone from the list.
+      const saiu = pedido.substituir !== undefined && !actual.devices.some((device) => device.deviceKey === pedido.substituir)
+      return { versao: actual.version, ...(saiu ? { revogado: pedido.substituir! } : {}) }
+    }
     // The device of the file is not in the list: it left the account, and the server would refuse it anyway.
     if (actual !== null && !actual.devices.some((device) => device.deviceKey === antiga)) {
       throw new Error(ERRO_FICHEIRO_DE_APARELHO_REVOGADO)
     }
-    // Refuse, never trim: see the module comment.
-    if (actual !== null && actual.devices.length >= APARELHOS_POR_CONTA) throw new Error(ERRO_CONTA_CHEIA_NO_IMPORTAR)
     const segundos = agora()
+    /*
+      Full (1.4.0, decision 1): never trim, REPLACE. The device that leaves
+      goes in the `revoke` list of the same manifest, so the server locks it out
+      for good and it cannot add itself back. The person picks it first: without
+      `substituir` nothing is published and the choice goes back to the screen.
+      A server without revocation keeps the old refusal (764).
+    */
+    if (actual !== null && actual.devices.length >= APARELHOS_POR_CONTA) {
+      if (!ola.capabilities.includes(CAPACIDADE_REVOGACAO)) throw new Error(ERRO_CONTA_CHEIA_NO_IMPORTAR)
+      const nomes = nomesDosAparelhos(pedido.preferencias ?? {})
+      const doServidor = new Map((lido.lastSeen ?? []).map((linha) => [linha.deviceKey, linha.day]))
+      const candidatos = actual.devices.map((device) => {
+        const doFicheiro = nomes.get(device.deviceKey)?.visto
+        const servidor = doServidor.get(device.deviceKey)
+        const ultimoDia = servidor === undefined ? doFicheiro : doFicheiro === undefined ? servidor : Math.max(servidor, doFicheiro)
+        return { deviceKey: device.deviceKey, addedAt: device.addedAt, ultimoDia }
+      })
+      // No device of the account acts here: the new one is not in the list. The file's device holds the key.
+      const escolha = aparelhoQueSai(candidatos, { comChave: new Set([...(pedido.comChave ?? []), antiga]) })
+      if (pedido.substituir === undefined) {
+        throw new ErroDeContaCheia({
+          proposto: escolha.proposto,
+          aparelhos: candidatos.map((candidato) => {
+            const nome = nomes.get(candidato.deviceKey)
+            const protegido = escolha.protegidos.get(candidato.deviceKey)
+            return {
+              deviceKey: candidato.deviceKey,
+              addedAt: candidato.addedAt,
+              ...(nome ? { tipo: nome.tipo, cliente: nome.cliente } : {}),
+              ...(nome?.nome ? { nome: nome.nome } : {}),
+              ...(candidato.ultimoDia !== undefined ? { ultimoDia: candidato.ultimoDia } : {}),
+              ...(protegido ? { protegido } : {}),
+            }
+          }),
+        })
+      }
+      const recusa = recusaDaEscolha(escolha, pedido.substituir, candidatos)
+      if (recusa !== null) throw new Error(recusa)
+      const sai = pedido.substituir
+      const version = Math.max(actual.version, pedido.versaoVista ?? 0) + 1
+      const devices = aparelhosComSubstituicao(
+        actual.devices.map((device) => ({ deviceKey: fromBase64(device.deviceKey), addedAt: device.addedAt })),
+        pedido.chaveNova,
+        sai,
+        segundos,
+      )
+      ligacao.enviar({
+        t: "manifest.publish",
+        manifest: signDeviceManifest(pedido.chaveDaConta, { address: antigo.address, version, devices, signedAt: segundos }),
+        revoke: [sai],
+      })
+      const veredicto = await ligacao.esperar("manifest.published", (frame) => frame.address === antigo.address)
+      if (veredicto.ok) return { versao: veredicto.version, revogado: sai }
+      if (veredicto.reason === "stale-version") continue
+      if (veredicto.reason === "not-yours" || veredicto.reason === "revoked-device") throw new Error(ERRO_FICHEIRO_DE_APARELHO_REVOGADO)
+      throw new Error(ERRO_PASSAGEM_RECUSADA)
+    }
     const devices = [
       ...(actual?.devices ?? [{ deviceKey: antiga, addedAt: segundos }]).map((device) => ({
         deviceKey: fromBase64(device.deviceKey),

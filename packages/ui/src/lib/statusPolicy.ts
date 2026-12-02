@@ -46,6 +46,8 @@ export interface SessionStatus {
   removido?: true | undefined
   /** Only in `device-revoked` (1.3.20): never in the manifest, so the pairing did not finish. */
   emparelhamentoPorAcabar?: true | undefined
+  /** In `device-revoked` with `removido` (1.4.0): when a new device took this one's place, in Unix seconds. */
+  substituidoEm?: number | undefined
 }
 
 export interface RoutingContext {
@@ -116,6 +118,9 @@ export function fraseDoStatus(status: SessionStatus, labelFor: (channel: string)
       return translateError("this channel no longer exists here")
     case "invite-rejected":
       return translateError(chaveDoConviteRecusado(status.detail))
+    case "public-room-banned":
+      // The public common room (1.4.0): a moderator banned this account. Said once, as a toast.
+      return translateError("public-room-banned")
     case "device-revoked":
       // The account removed this device from another device, or its pairing did not
       // finish (never in the manifest). The UI takes the person to the gate.

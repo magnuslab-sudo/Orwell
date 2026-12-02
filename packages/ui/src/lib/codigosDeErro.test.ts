@@ -57,3 +57,15 @@ describe("os códigos de erro", () => {
     expect(codigoDoErro("nunca visto")).toBe(CODIGO_DESCONHECIDO)
   })
 })
+
+describe("the voice/text rule (1.4.0)", () => {
+  it("both refusals the core throws have their code and a sentence in both languages", async () => {
+    const { ERRO_TEXTO_NA_SALA_DE_VOZ, ERRO_CHAMADA_NA_SALA_DE_TEXTO } = await import("@enclave/client-core")
+    expect(codigoDoErro(ERRO_TEXTO_NA_SALA_DE_VOZ)).toBe(472)
+    expect(codigoDoErro(ERRO_CHAMADA_NA_SALA_DE_TEXTO)).toBe(473)
+    for (const chave of [ERRO_TEXTO_NA_SALA_DE_VOZ, ERRO_CHAMADA_NA_SALA_DE_TEXTO]) {
+      expect(errosEn[chave], chave).toBeTruthy()
+      expect(errosPt[chave], chave).toBeTruthy()
+    }
+  })
+})

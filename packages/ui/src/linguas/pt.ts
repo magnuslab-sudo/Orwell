@@ -502,6 +502,46 @@ export const pt = {
   },
 
   /**
+   * Os aparelhos da conta (1.4.0, decisão 1, D3, D7): nomes, último uso, e o
+   * aparelho que sai quando entra um quinto.
+   */
+  aparelhosDaConta: {
+    tipos: {
+      iphone: "iPhone",
+      ipad: "iPad",
+      android: "Android",
+      mac: "Mac",
+      windows: "Windows",
+      linux: "Linux",
+      outro: "Aparelho",
+    },
+    nomePadrao: (tipo: string, cliente: string): string => (cliente ? `${tipo} · ${cliente}` : tipo),
+    semNome: (data: string): string => `Aparelho acrescentado a ${data}`,
+    ultimoUso: (data: string): string => `Usado pela última vez a ${data}`,
+    usadoHoje: "Usado hoje",
+    sai: (nome: string, quando: string): string => `Esta conta tem 4 aparelhos. ${nome}, ${String(quando).toLowerCase()}, sai da conta.`,
+    saiCurto: (nome: string): string => `${nome} sai da conta.`,
+    nenhumPodeSair: "Esta conta tem 4 aparelhos, e nenhum aparelho pode sair para dar lugar ao novo. Remove primeiro um aparelho.",
+    escolherOutro: "Escolher outro aparelho",
+    escolherTitulo: "Que aparelho sai?",
+    escolherLead: "O aparelho novo fica no lugar do aparelho que escolheres. O aparelho que escolheres sai da conta e de todos os canais.",
+    escolherConfirmar: "Escolher este aparelho",
+    protegidoEste: "Este aparelho. É ele que acrescenta o novo, por isso fica.",
+    protegidoChave: "O último aparelho principal da conta. Fica.",
+    renomear: "Mudar o nome",
+    renomearTitulo: "Mudar o nome do aparelho",
+    renomearCampo: "Nome",
+    renomearPadrao: "Usar o nome de origem",
+    renomearGuardar: "Guardar",
+    renomeado: "O aparelho tem um nome novo.",
+    remover: "Remover",
+    substituido: (data: string): string => `Um aparelho novo ficou no lugar deste aparelho a ${data}.`,
+    cheioTitulo: "Esta conta tem 4 aparelhos",
+    cheioLead: "Para acrescentar este aparelho, um aparelho tem de sair. O aparelho que sai deixa todos os canais.",
+    cheioConfirmar: "Tirar o aparelho e continuar",
+  },
+
+  /**
    * The names of the five destinations, and the boundary they do not cross.
    *
    * ## What changed, on 20 August 2026
@@ -1626,6 +1666,10 @@ export const pt = {
   },
 
   call: {
+    noutroAparelhoTitulo: "Entrar na chamada aqui?",
+    noutroAparelhoPergunta: (aparelho: string | null): string =>
+      aparelho ? `Estás numa chamada em ${aparelho}. Entrar aqui e sair de lá?` : "Estás numa chamada noutro aparelho. Entrar aqui e sair de lá?",
+    noutroAparelhoEntrar: "Entrar aqui",
     /**
      * The screen button for whoever lacks `transmitir` (12/11/2026): grey, and this
      * sentence on hover, on keyboard focus and on tap. It says what to do, not only no.
@@ -2680,6 +2724,13 @@ export const pt = {
     expelConfirmLabel: (name: string): string => `Escreve "${name}" para confirmar`,
     expelConfirm: "Expulsar",
     expelDone: (name: string): string => `${name} foi expulso do canal`,
+    ban: "Banir do canal",
+    banTitle: (name: string): string => `Banir ${name} do canal`,
+    banBody:
+      "Esta pessoa sai deste canal em todos os aparelhos e não pode voltar a entrar. Os outros canais não mudam. Um moderador pode tirar o ban.",
+    banConfirmLabel: (name: string): string => `Escreve "${name}" para confirmar`,
+    banConfirm: "Banir",
+    banDone: (name: string): string => `${name} foi banido do canal`,
     adminChanged: "Cargos actualizados.",
     /**
      * What happened when invite was pressed, said without overpromising.
@@ -3549,6 +3600,38 @@ export const pt = {
     created: "Sala criada.",
     afkLabel: "Sala AFK",
     afkNote: "Quem estiver silenciado numa sala de voz vem para aqui sozinho. Só há uma sala AFK por canal.",
+    privateLabel: "Sala privada",
+    privateOn: "Só o fundador, os administradores e as pessoas a quem dás acesso vêem esta sala. Escolhes quem em Acesso.",
+    privateOff: "Todos os membros do canal vêem esta sala.",
+  },
+
+  salaPrivada: {
+    copiadaPor: (nome: string): string => `Copiada por ${nome}. O autor não a assinou.`,
+    cadeado: "Sala privada",
+    acesso: "Acesso",
+    acessoTitulo: (sala: string): string => `Quem vê ${sala}`,
+    acessoLead: "O fundador e os administradores vêem sempre esta sala. Dá acesso a cargos ou a pessoas.",
+    sempre: "Tem sempre acesso",
+    fundador: "Fundador",
+    admins: "Administradores",
+    cargos: "Cargos",
+    pessoas: "Pessoas",
+    semCargos: "Este canal ainda não tem cargos.",
+    guardar: "Guardar",
+    aGuardar: "A guardar…",
+    guardado: "Acesso guardado.",
+    porActualizar: (n: number): string =>
+      n === 1 ? "1 pessoa tem de actualizar o Orwell para ver esta sala." : `${n} pessoas têm de actualizar o Orwell para ver esta sala.`,
+    tornarPrivada: "Tornar privada",
+    abrirATodos: "Abrir a todos",
+    confirmarPrivadaTitulo: (categoria: string): string => `Tornar ${categoria} privada`,
+    confirmarPrivadaTexto:
+      "Só o fundador, os administradores e os cargos desta categoria vão ver as salas dela. As mensagens antigas vão com as salas. Quem já as podia ler fica com as cópias nos seus aparelhos.",
+    confirmarAbrirTitulo: (sala: string): string => `Abrir ${sala} a todos`,
+    confirmarAbrirTexto:
+      "Todos os membros do canal vão ver esta sala. Todas as mensagens antigas dela ficam visíveis a todos os membros. Não as podes voltar a tornar privadas.",
+    confirmar: "Confirmar",
+    cancelar: "Cancelar",
   },
 
   /**
@@ -3766,13 +3849,21 @@ export const pt = {
       membros: "Membros",
       convites: "Convites",
       moderacao: "Moderação",
+      banimentos: "Banimentos",
       eventos: "Eventos",
     },
     /* The line of each section that has no content yet: says what will be there. */
     salasNota: "Para criar uma sala, usa \"Nova sala\" no menu do canal. Para mudar o nome de uma sala ou para a fechar, abre o menu dessa sala.",
     membrosBreve: "Aqui vai aparecer a lista dos membros do canal, com os cargos de cada um. Para dar um cargo agora, abre o perfil da pessoa.",
     convitesBreve: "Aqui vai aparecer a lista dos convites do canal, com o prazo e os usos de cada um. Para convidar agora, usa \"Convidar\" no menu do canal.",
-    moderacaoBreve: "Aqui vão aparecer as pessoas banidas e silenciadas, e as regras automáticas do canal.",
+    moderacaoBreve: "Aqui vão aparecer as pessoas silenciadas e as regras automáticas do canal. As pessoas banidas estão em Banimentos.",
+    banimentos: {
+      titulo: "Banimentos",
+      vazia: "Ninguém está banido deste canal.",
+      desde: (data: string, por: string): string => `Banido a ${data} por ${por}`,
+      levantar: "Tirar o ban",
+      aLevantar: "A tirar…",
+    },
     eventosBreve: "Aqui vai aparecer a sala de eventos: a mensagem para quem entra e o aviso de quem sai.",
     /*
       The founder's reports inbox, in the Moderation section (Task 6 of the
@@ -5136,9 +5227,14 @@ export const errosPt: Record<string, FraseDeErro> = {
   "the everyone role is built in": 'O cargo "Toda a gente" vem com o canal. Não se apaga nem se dá a ninguém.',
   "you may not change the permissions of this room": "Não podes mudar as permissões deste lugar.",
   "you may not write in this room": "Não podes escrever nesta sala. Só alguns cargos escrevem aqui.",
+  "text does not go in a voice room": "Esta sala é de voz. Aqui não se escreve. Escreve numa sala de texto.",
+  "a call does not go in a text room": "Esta sala é de texto. Aqui não há chamadas. Entra numa sala de voz.",
   "you may not share your screen in this room": "Neste canal, só alguns cargos podem partilhar o ecrã. Pede a um administrador do canal que te dê esta permissão.",
   "you may not move people in this channel": "O teu papel não te deixa mover pessoas neste canal.",
   "the server was too busy to take the voice order": "O servidor está ocupado. A pessoa não mudou. Tenta outra vez daqui a um minuto.",
+  "you may not manage this private room": "O teu cargo não te deixa gerir esta sala privada.",
+  "not a private room": "Esta sala não é uma sala privada.",
+  "a private room cannot hold private rooms": "Não podes criar uma sala privada dentro de uma sala privada.",
   "you already administer this channel": "Já administras este canal.",
   "this channel already has an administrator": "Este canal já tem quem o administre.",
   "only an administrator may edit this channel": "Só quem administra este canal pode mudar as propriedades e as salas.",
@@ -5195,7 +5291,8 @@ export const errosPt: Record<string, FraseDeErro> = {
     "A chamada não se montou neste servidor. Tenta outra vez. Se repetir, copia o diagnóstico nas Configurações.",
   "the call has no send path": "A chamada não tem caminho de envio. Entra de novo na chamada.",
   "the call dropped and did not come back": "A chamada caiu e não voltou. Entra outra vez.",
-  "you joined the call on another device": "Entraste na chamada noutro aparelho.",
+  "you joined the call on another device": (detalhe) =>
+    typeof detalhe["aparelho"] === "string" ? `Entraste na chamada em ${detalhe["aparelho"]}.` : "Entraste na chamada noutro aparelho.",
 
   /* Core notices that are not errors, said through the same table (I9). */
   "you are no longer a member of this channel": "Já não és membro deste canal.",
@@ -5469,6 +5566,12 @@ export const errosPt: Record<string, FraseDeErro> = {
   "device-revoke-unsupported": "Este servidor não sabe revogar aparelhos. Nada mudou.",
   "device-key-invalid": "A chave deste aparelho não é válida. Nada mudou.",
   "device-revoke-self": "Não podes revogar este aparelho a partir dele próprio. Revoga-o a partir de outro aparelho.",
+  /* O quinto aparelho e os nomes dos aparelhos (1.4.0). */
+  "device-replace-self": "É este aparelho que acrescenta o novo, por isso não pode sair. Escolhe outro aparelho.",
+  "device-replace-last-key": "Este é o último aparelho principal da conta, por isso não pode sair. Escolhe outro aparelho.",
+  "device-replace-not-in-manifest": "Este aparelho já não está na lista da conta. Escolhe outra vez.",
+  "this account is full, so choose the device that leaves": "Esta conta tem 4 aparelhos. Escolhe o aparelho que sai.",
+  "device-rename-invalid": "Escreve um nome com 1 a 40 caracteres.",
   "device-revoke-manifest-unread": "Não foi possível ler a lista de aparelhos da conta. Nada mudou. Tenta outra vez.",
   "device-not-in-manifest": "Este aparelho não está na lista da conta. Nada mudou.",
   "device-revoke-manifest-refused": (detalhe) =>
@@ -5481,6 +5584,22 @@ export const errosPt: Record<string, FraseDeErro> = {
       : "O aparelho saiu da conta, mas ainda está em alguns canais. Revoga outra vez para acabar.",
   "device-revoked": "Este aparelho saiu da conta.",
   "pairing-unfinished": "Este aparelho não acabou de se juntar à conta. Entra outra vez.",
+  "public-room-banned": "Um moderador tirou esta conta do canal do Orwell. Não podes ler nem escrever lá.",
+  "the public room refused this send": (detalhe) =>
+    detalhe["code"] === "pub-banido"
+      ? "Um moderador tirou esta conta do canal do Orwell. Não podes escrever lá."
+      : detalhe["code"] === "pub-ritmo"
+        ? "Enviaste mensagens demais. Espera um minuto e tenta outra vez."
+        : detalhe["code"] === "pub-grande"
+          ? "Esta mensagem é grande demais para o canal do Orwell. Envia um ficheiro mais pequeno."
+          : detalhe["code"] === "pub-tipo"
+            ? "O canal do Orwell não aceita este tipo de mensagem."
+            : "O canal do Orwell não aceitou esta mensagem. Tenta outra vez.",
+  "public-event-too-large": "Esta mensagem é grande demais para o canal do Orwell. Envia um ficheiro mais pequeno.",
+  "this server has no public room": "Este servidor não tem canal do Orwell.",
+  "could not join the voice room": "Não conseguiste entrar nesta sala de voz. Tenta outra vez.",
+  "you may not ban this person here": "Não podes banir esta pessoa neste canal.",
+  "this account is banned from this channel": "Esta pessoa está banida deste canal. Um moderador tem de tirar o ban primeiro.",
   "this account file is from a device that left the account":
     "Este ficheiro já não abre a conta. Usa um mais recente.",
   "this account is full, so the file cannot add a device":

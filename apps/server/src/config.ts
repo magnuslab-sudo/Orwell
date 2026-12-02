@@ -1,3 +1,4 @@
+import { CONFIG_DA_SALA_PUBLICA_POR_OMISSAO, type ConfigDaSalaPublica } from "./sala-publica.js"
 import { ed25519 } from "@noble/curves/ed25519.js"
 import { p256 } from "@noble/curves/nist.js"
 import {
@@ -123,6 +124,12 @@ export interface ServerConfig {
    */
   versaoMinimaDoCliente?: string
   /**
+   * When the minimum starts to apply (`ENCLAVE_VERSAO_MINIMA_DESDE`, epoch ms; 1.4.0,
+   * decision D5). Absent or 0: at once. The minimum can then be set on the
+   * release day and take effect fourteen days later, without a second deploy.
+   */
+  versaoMinimaDesde?: number
+  /**
    * Who may create an account here (`ENCLAVE_REGISTO`, 1.3.25): `aberto`, the
    * default, lets any new account in, as before; `convite` only with a
    * registration invite code (`scripts/convites-de-registo.mjs`); `fechado`
@@ -221,6 +228,11 @@ export interface ServerConfig {
    * what a test that builds its own config gets. See `push.ts`.
    */
   push?: ConfiguracaoDoPush | undefined
+  /**
+   * The public common room (1.4.0, decision D1): `ENCLAVE_SALA_PUBLICA=on`.
+   * Absent, the common room stays one MLS group, as before. See `sala-publica.ts`.
+   */
+  salaPublica?: ConfigDaSalaPublica | undefined
   /*
     There is no opaque-addresses switch (`ENCLAVE_SO_MORADAS_OPACAS`, slice 4): in
     1.0 "Arca" is the only mode (slice 6a). An old `.env` that still has it
@@ -285,9 +297,15 @@ function lerVersao(versao: string): [number, number, number] | null {
  * old: no app from 1.0 onward fails to send it, and all earlier ones omit it,
  * so its absence is the very mark of a beta app.
  */
-export function eVersaoAntiga(config: Pick<ServerConfig, "versaoMinimaDoCliente">, versao: string | undefined): boolean {
+export function eVersaoAntiga(
+  config: Pick<ServerConfig, "versaoMinimaDoCliente" | "versaoMinimaDesde">,
+  versao: string | undefined,
+  agora = Date.now(),
+): boolean {
   const minima = config.versaoMinimaDoCliente ? lerVersao(config.versaoMinimaDoCliente) : null
   if (!minima) return false
+  // A minimum set ahead of its day (D5) refuses no one before that day.
+  if (config.versaoMinimaDesde !== undefined && agora < config.versaoMinimaDesde) return false
   const dela = versao === undefined ? null : lerVersao(versao)
   if (!dela) return true
   for (let i = 0; i < 3; i++) {
@@ -395,6 +413,15 @@ function readContaNova(env: NodeJS.ProcessEnv): LimitesDeContaNova | undefined {
  * clients into a server that no longer understands them, and read as
  * "impossible version" would reject everyone.
  */
+/** A time from the environment: ISO 8601 or epoch ms. Empty: 0 (no time). */
+function readMomento(nome: string, raw: string | undefined): number {
+  const valor = (raw ?? "").trim()
+  if (valor === "") return 0
+  const em = /^\d+$/.test(valor) ? Number(valor) : Date.parse(valor)
+  if (!Number.isSafeInteger(em) || em < 0) throw new Error(`${nome} must be a time (ISO 8601 or epoch ms), got ${JSON.stringify(raw)}`)
+  return em
+}
+
 function readVersaoMinima(raw: string | undefined): string {
   const valor = (raw ?? "").trim()
   if (valor === "") return ""
@@ -739,6 +766,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       .map(parseServerName),
     sinal: readTectosDoSinal(env),
     versaoMinimaDoCliente: readVersaoMinima(env.ENCLAVE_VERSAO_MINIMA_DO_CLIENTE),
+    versaoMinimaDesde: readMomento("ENCLAVE_VERSAO_MINIMA_DESDE", env.ENCLAVE_VERSAO_MINIMA_DESDE),
     registo: readRegisto(env.ENCLAVE_REGISTO),
     provaDeTrabalho: readProvaDeTrabalho(env),
     limiteDeRede: readLimiteDeRede(env),
@@ -766,6 +794,42 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     denunciasDias: readDenunciasDias(env.ENCLAVE_DENUNCIAS_DIAS),
     denunciaAtrasoHoras: readDenunciaAtrasoHoras(env.ENCLAVE_DENUNCIA_ATRASO_HORAS),
     push: readPush(env),
+    salaPublica: readSalaPublica(env),
+  }
+}
+
+/**
+ * The public common room. Off unless `ENCLAVE_SALA_PUBLICA=on`, and then only
+ * with a common room (`ENCLAVE_COMMON_ROOM`). The other names tune it:
+ *
+ * - `ENCLAVE_SALA_PUBLICA_CHAVE`: the 32-byte key that seals stored events,
+ *   base64url. Empty: `sala-publica.key` in the data directory (keep it out of
+ *   the database backups, or the backups hold readable text).
+ * - `ENCLAVE_SALA_COMUM_MLS_ATE`: the time (ISO 8601 or epoch ms) from which the
+ *   old MLS common room takes no more sends. Empty: it stays open for old clients.
+ * - `ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO`, `_LEITURAS_POR_MINUTO`,
+ *   `_EFEMEROS_POR_MINUTO`, `_PAGINA_BYTES`, `_EVENTO_BYTES`: the caps.
+ */
+export function readSalaPublica(env: NodeJS.ProcessEnv): ConfigDaSalaPublica | undefined {
+  const ligada = (env.ENCLAVE_SALA_PUBLICA ?? "").trim()
+  if (ligada === "" || ligada === "off") return undefined
+  if (ligada !== "on") throw new Error(`ENCLAVE_SALA_PUBLICA must be on or off, got ${JSON.stringify(ligada)}`)
+  if ((env.ENCLAVE_COMMON_ROOM ?? "").trim() === "") throw new Error("ENCLAVE_SALA_PUBLICA=on needs ENCLAVE_COMMON_ROOM")
+  const corte = (env.ENCLAVE_SALA_COMUM_MLS_ATE ?? "").trim()
+  const corteEm = corte === "" ? 0 : /^\d+$/.test(corte) ? Number(corte) : Date.parse(corte)
+  if (!Number.isSafeInteger(corteEm) || corteEm < 0) {
+    throw new Error(`ENCLAVE_SALA_COMUM_MLS_ATE must be a time (ISO 8601 or epoch ms), got ${JSON.stringify(corte)}`)
+  }
+  const base = CONFIG_DA_SALA_PUBLICA_POR_OMISSAO
+  return {
+    ...base,
+    chave: (env.ENCLAVE_SALA_PUBLICA_CHAVE ?? "").trim(),
+    corteDaSalaAntigaEm: corteEm,
+    enviosPorMinuto: readNumeroDoTravao("ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO", env.ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO, base.enviosPorMinuto),
+    leiturasPorMinuto: readNumeroDoTravao("ENCLAVE_SALA_PUBLICA_LEITURAS_POR_MINUTO", env.ENCLAVE_SALA_PUBLICA_LEITURAS_POR_MINUTO, base.leiturasPorMinuto),
+    efemerosPorMinuto: readNumeroDoTravao("ENCLAVE_SALA_PUBLICA_EFEMEROS_POR_MINUTO", env.ENCLAVE_SALA_PUBLICA_EFEMEROS_POR_MINUTO, base.efemerosPorMinuto),
+    paginaBytes: readNumeroDoTravao("ENCLAVE_SALA_PUBLICA_PAGINA_BYTES", env.ENCLAVE_SALA_PUBLICA_PAGINA_BYTES, base.paginaBytes, base.paginaBytes),
+    eventoBytes: readNumeroDoTravao("ENCLAVE_SALA_PUBLICA_EVENTO_BYTES", env.ENCLAVE_SALA_PUBLICA_EVENTO_BYTES, base.eventoBytes, base.eventoBytes),
   }
 }
 

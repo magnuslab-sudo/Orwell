@@ -60,7 +60,7 @@ export class Cascata {
    * Whoever manages the channel doesn't wait and doesn't go through here: they already said it.
    */
   revezarSalas(channel: string): void {
-    if (!this.#p.temGrupo(channel) || this.#p.mayEditChannel(channel)) return
+    if (!this.#p.temGrupo(channel) || this.#p.mayEditChannel(channel) || this.#p.eVoz(channel)) return
     if (channel === this.#p.canalDaConta() || this.#p.eDirecta(channel) || this.#p.eMural(channel)) return
     if (this.#revezamentos.has(channel)) return
     if (this.#p.roomsOf(channel).length === 0 && this.#p.categoriesOf(channel).length === 0) return
@@ -198,6 +198,8 @@ export class Cascata {
    */
   /** `f10`: F10 requests were read in the catch-up that ends here; the forced profile answers them too (N3-S2). */
   dizerAQuemEntrou(channel: string, aoVivo: boolean, f10 = false): void {
+    // A voice group of the public room carries a call, nothing else (plan 3.2).
+    if (this.#p.eVoz(channel)) return
     /*
       Not in the common room (12/11/2026). There every online member republished
       its profile on every join: one join cost one send per online member, and

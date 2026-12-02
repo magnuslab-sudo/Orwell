@@ -96,6 +96,7 @@ export const TIPOS_COM_AUTORIA = [
   "channel.category",
   "space.meta",
   "profile",
+  "filho.meta",
 ] as const
 export type TipoComAutoria = (typeof TIPOS_COM_AUTORIA)[number]
 

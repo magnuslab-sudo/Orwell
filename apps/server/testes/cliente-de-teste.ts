@@ -28,6 +28,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WebSocket } from "ws"
+import type { TipoDeAparelho } from "@enclave/protocol"
 import { buildServer, type Enclave, type OpcoesDoServidor } from "../src/app.js"
 import type { ServerConfig } from "../src/config.js"
 
@@ -357,7 +358,7 @@ export interface ContaDeTeste {
 export async function contasDeTeste(
   servidor: ServidorDeTeste,
   nomes: readonly string[],
-  opcoes: { salaComum?: boolean } = {},
+  opcoes: { salaComum?: boolean; descricaoDoAparelho?: { tipo: TipoDeAparelho; cliente: string } } = {},
 ): Promise<ContaDeTeste[]> {
   const contas: ContaDeTeste[] = []
   for (const nome of nomes) {
@@ -365,7 +366,7 @@ export async function contasDeTeste(
     const vault = new Vault(backend)
     await vault.create("frase-passe-de-teste")
     const armazem = new ArmazemEmMemoria()
-    const session = new Session(vault, { armazem })
+    const session = new Session(vault, { armazem, ...(opcoes.descricaoDoAparelho ? { descricaoDoAparelho: opcoes.descricaoDoAparelho } : {}) })
     const identidade = await session.createIdentity(servidor.casa)
     const avisos: string[] = []
     session.on("status", (evento) => {

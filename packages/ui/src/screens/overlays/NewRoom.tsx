@@ -28,6 +28,7 @@ export function NewRoom({
   categoria = "",
   minutosAfk,
   cargos,
+  privada,
 }: {
   onSubmit: (next: {
     room: string
@@ -38,6 +39,8 @@ export function NewRoom({
     afk?: { minutos: number }
     /** Born read-only, with these roles writing. Only in a text room. See `QuemEscreve`. */
     soLeitura?: SoLeitura
+    /** Born private, in its own group (1.4.0). Present only when the switch was offered. */
+    privada?: boolean
   }) => Promise<void>
   onCancel: () => void
   /** The categories that already exist, to pick instead of typing. */
@@ -56,6 +59,12 @@ export function NewRoom({
    * room overrides.
    */
   cargos?: readonly ChannelRole[] | undefined
+  /**
+   * The "Private room" switch (1.4.0) and where it starts, by the D2 rule
+   * (`nascePrivada`): off everywhere, a room is open unless made private. Absent hides it
+   * (a host without private rooms, or someone who may not make one).
+   */
+  privada?: { porOmissao: boolean } | undefined
 }): React.JSX.Element {
   const heading = useId()
   const [name, setName] = useState("")
@@ -79,6 +88,7 @@ export function NewRoom({
   const [soLeitura, setSoLeitura] = useState<SoLeitura>({ soLeitura: false, quemEscreve: [] })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [eprivada, setPrivada] = useState(privada?.porOmissao ?? false)
 
   const submit = (event: React.FormEvent<HTMLFormElement>): void => {
     // Without this the browser navigates and reloads the page in the middle of
@@ -111,6 +121,7 @@ export function NewRoom({
       ...(escolha === "polls" ? { layout: "polls" } : {}),
       ...(escolha === "voice" && afk && minutosAfk !== undefined ? { afk: { minutos: minutosAfk } } : {}),
       ...((escolha === "text" || escolha === "polls") && cargos !== undefined && soLeitura.soLeitura ? { soLeitura } : {}),
+      ...(privada !== undefined ? { privada: eprivada } : {}),
     }).catch((cause: Error) => {
       setBusy(false)
       setError(traduzirErro(cause))
@@ -214,6 +225,12 @@ export function NewRoom({
 
         {/* Said only where it matters: the ticket caveat speaks about a choice the
             person just made, and showing it always taught them to ignore both. */}
+        {privada !== undefined && (
+          <>
+            <Interruptor ligado={eprivada} onMudar={setPrivada} rotulo={strings.newRoom.privateLabel} />
+            <p className="hint">{eprivada ? strings.newRoom.privateOn : strings.newRoom.privateOff}</p>
+          </>
+        )}
         {escolha === "tickets" && <p className="hint">{strings.newRoom.ticketsNote}</p>}
         {escolha === "polls" && <p className="hint">{strings.newRoom.pollsNote}</p>}
         {escolha === "voice" && minutosAfk !== undefined && (
@@ -227,7 +244,7 @@ export function NewRoom({
         {(escolha === "text" || escolha === "polls") && cargos !== undefined && (
           <EscolhaDeQuemEscreve valor={soLeitura} onMudar={setSoLeitura} roles={cargos} />
         )}
-        <p className="hint">{strings.newRoom.note}</p>
+        {!eprivada && <p className="hint">{strings.newRoom.note}</p>}
         {error && (
           <p className="error">
             <TextoDeErro texto={error} />

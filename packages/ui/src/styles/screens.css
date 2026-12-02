@@ -7731,7 +7731,75 @@ button.tag-pill[aria-pressed="true"] {
 
 .aparelhos-lista .aparelho-accoes {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   justify-content: flex-end;
+}
+
+/* 1.4.0: the device name on its own line, and the last use under it. */
+.aparelhos-lista .aparelho-nome {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.aparelhos-lista .aparelho-renomear {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.aparelhos-lista .aparelho-renomear input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+/* The device that signs out when a fifth one joins (1.4.0): the sentence, and the four to choose from. */
+.quem-sai {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.quem-sai-lista {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.quem-sai-lista legend {
+  font-weight: 600;
+  padding: 0 var(--space-1);
+}
+
+.quem-sai-opcao {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.quem-sai-opcao > .field-note {
+  grid-column: 2;
+}
+
+.quem-sai-opcao.protegido {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.quem-sai-nome {
+  overflow-wrap: anywhere;
 }
 
 /* The slide tracks where the page came from; without it the switch stays readable. */

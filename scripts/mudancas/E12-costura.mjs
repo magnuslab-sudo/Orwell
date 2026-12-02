@@ -66,6 +66,8 @@ const TROCAS = [
   ["this.profile.updatedAt", "this.#pc().perfilActualizadoEm()"],
   ["this.canalDaConta", "this.#pc().canalDaConta()"],
   ["this.#eDirecta(", "this.#pc().eDirecta("],
+  // 1.4.0: a voice group of the public room carries a call, nothing else.
+  ["this.#vozPublica.eVoz(", "this.#pc().eVoz("],
   ["this.#eMural(", "this.#pc().eMural("],
   ["this.#enviarCategorias(", "this.#pc().enviarCategorias("],
   ["this.#enviarSalas(", "this.#pc().enviarSalas("],
@@ -121,6 +123,7 @@ s = s.replace(
       respostaF10: (canal, marca) => this.#respostaF10PorCrescimento.set(canal, marca),
       perfilActualizadoEm: () => this.profile.updatedAt,
       eDirecta: (canal) => this.#eDirecta(canal),
+      eVoz: (canal) => this.#vozPublica.eVoz(canal),
       eMural: (canal) => this.#eMural(canal),
       enviarCategorias: (canal, opcoes) => this.#enviarCategorias(canal, opcoes),
       enviarSalas: (canal, opcoes) => this.#enviarSalas(canal, opcoes),

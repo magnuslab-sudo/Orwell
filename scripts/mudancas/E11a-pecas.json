@@ -1,0 +1,9 @@
+{
+  "estagio": "E11a (1.4.0): top-level pieces the devices path and the rest of the session share",
+  "topo": ["umSoCommit", "AparelhoSemChaves", "PacotesReclamados", "gatewayUrlDe"],
+  "exportar": ["umSoCommit", "PacotesReclamados", "gatewayUrlDe"],
+  "destino": "packages/client-core/src/sessao/pecasDosAparelhos.ts",
+  "cabecalho": "import type { decodeKeyPackage } from \"@enclave/crypto\"\nimport type { DeviceManifest } from \"@enclave/protocol\"\nimport { isLoopbackHost } from \"../ligacoes.js\"\n\n/*\n  Top-level pieces of the session that the devices path (stage E11) and the\n  rest of the session share (D9 split, 1.4.0). Moved from `session.ts` as they\n  were; `session.ts` re-exports `AparelhoSemChaves`, so nothing that imports it\n  changes.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { umSoCommit, AparelhoSemChaves, gatewayUrlDe, type PacotesReclamados } from \"./sessao/pecasDosAparelhos.js\"\nexport { AparelhoSemChaves } from \"./sessao/pecasDosAparelhos.js\"\n"
+}

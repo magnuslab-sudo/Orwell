@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { medir, type RelogioDoArranque } from "./arranque.js"
+import { ESQUEMA_DA_SALA_PUBLICA } from "./sala-publica.js"
 
 /**
  * Homeserver storage.
@@ -47,7 +48,11 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
     return aberta
   })
 
-  medir(relogio, "esquema", () => criarEsquema(db))
+  medir(relogio, "esquema", () => {
+    criarEsquema(db)
+    // The public common room (1.4.0). See `sala-publica.ts`.
+    db.exec(ESQUEMA_DA_SALA_PUBLICA)
+  })
   medir(relogio, "migracoes", () => {
     migrarKeyPackages(db)
     migrarInvites(db)
@@ -55,6 +60,7 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
     migrarChannelClaims(db)
     migrarPushPrivados(db)
     migrarDispositivoDoWelcome(db)
+    migrarUltimoUsoDosAparelhos(db)
     criarIndicesParciaisDeEvents(db)
   })
 
@@ -83,7 +89,9 @@ function criarEsquema(db: DatabaseSync): void {
     -- aqui.
     --
     -- O que esta tabela ensina ao operador, e o modelo de ameaças di-lo: quantos
-    -- aparelhos tem cada conta, e o minuto em que cada um entrou.
+    -- aparelhos tem cada conta, o minuto em que cada um entrou e, desde a 1.4.0
+    -- (decisão D3), o último DIA em que cada um entrou (last_seen_day, por
+    -- migração: ver migrarUltimoUsoDosAparelhos).
     --
     -- Até quatro linhas por conta (APARELHOS_POR_CONTA, no protocolo); acima
     -- disso sai a mais antiga por added_minute. Foi uma linha por conta até
@@ -703,6 +711,26 @@ function migrarPushPrivados(db: DatabaseSync): void {
   if (!colunas.some((coluna) => coluna.name === "privados")) {
     db.exec("ALTER TABLE push_subscriptions ADD COLUMN privados TEXT")
   }
+}
+
+/**
+ * The `devices.last_seen_day` column (1.4.0, decision D3): the last DAY
+ * (days since 1970-01-01 UTC) a device logged in. Day resolution on purpose: it
+ * is enough to say which device the person uses least, and it keeps no usage
+ * pattern within the day. NULL in rows from before the column and for a device
+ * that never logged in as itself; NULL reads as "unknown".
+ *
+ * The same step as `migrarKeyPackages`. Idempotent.
+ */
+function migrarUltimoUsoDosAparelhos(db: DatabaseSync): void {
+  const colunas = db.prepare("PRAGMA table_info(devices)").all() as { name: string }[]
+  if (!colunas.some((coluna) => coluna.name === "last_seen_day")) {
+    db.exec("ALTER TABLE devices ADD COLUMN last_seen_day INTEGER")
+  }
+}
+
+export function currentDay(): number {
+  return Math.floor(Date.now() / 86_400_000)
 }
 
 export function currentMinute(): number {

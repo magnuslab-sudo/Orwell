@@ -1129,11 +1129,12 @@ describe("emparelhamento: PC + telemóvel na mesma conta", () => {
   }, 30_000)
 
   /**
-   * The limit of four refuses; it does not expel.
+   * Against a server WITHOUT revocation, the limit of four refuses; it does not expel.
    *
-   * With the account full, the fifth pairing would remove from the manifest the oldest
-   * device, the computer. Refusal happens BEFORE there is a certificate, which is the
-   * only time when refusing costs nothing.
+   * Since 1.4.0 a full account replaces a device by revocation in the same
+   * manifest (`session.quinto-aparelho.rede.test.ts`). This relay does not
+   * announce `device-revocation`, so the old refusal holds: it happens BEFORE
+   * there is a certificate, which is the only time when refusing costs nothing.
    */
   it("uma conta com quatro aparelhos recusa o quinto emparelhamento, sem assinar nada", async () => {
     const ana = await conta()

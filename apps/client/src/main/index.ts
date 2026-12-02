@@ -18,6 +18,7 @@ import {
   type PostExtras,
   type StoredProfile,
   type VideoAPublicar,
+  salasPrivadasDaBarra,
 } from "@enclave/client-core"
 import { ContasDoAparelho } from "@enclave/client-core/contas"
 import { kindOf } from "@enclave/crypto"
@@ -26,7 +27,9 @@ import { kindOf } from "@enclave/crypto"
 import {
   CAPABILITY_PAIRING_PAKE,
   CAPACIDADE_REVOGACAO,
+  descreverPlataforma,
   MOTIVOS,
+  nascePrivada,
   NOTA_MAX,
   ProvaDeTrabalho,
   TYPING_TTL_MS,
@@ -89,7 +92,7 @@ import { type LinguaDoAnfitriao, linguaDoAnfitriao, linguasDoSistemaElectron, te
 import { escreverTema, FICHEIRO_DO_TEMA, FUNDO_DA_JANELA, lerTemaGuardado, temaValido, temaVisto, type TemaEscolhido } from "./tema-da-janela.js"
 import { CANAIS_DE_ATALHOS, DEFINICOES_DE_ACESSIBILIDADE, criarAtalhosGlobais } from "./atalhos.js"
 import { montarBandeja, sanearAviso, type Bandeja } from "./bandeja.js"
-import { ligarCanais, type RegistarLeitura, type Resposta } from "./canais.js"
+import { ligarCanais, provarQueAtravessa, type RegistarLeitura, type Resposta } from "./canais.js"
 import { embrulharErros } from "./envelope.js"
 import {
   DEFINICOES_DE_GRAVACAO_DE_ECRA,
@@ -358,6 +361,8 @@ const miniaturaNaJanela = (bytes: Uint8Array, tipo: string) =>
   )
 const session = new Session(vault, {
   versaoDaApp: app.getVersion(),
+  // What this device is, for its name in the account state (1.4.0): "Mac · Orwell app".
+  descricaoDoAparelho: descreverPlataforma(process.platform),
   armazem: armazemDeMedia,
   miniaturista: miniaturistaDaSecretaria(undefined, miniaturaNaJanela),
   // Media blobs open in a worker thread, like the vault seal: this process answers the window.
@@ -1064,7 +1069,7 @@ function registerIpc(window: BrowserWindow): void {
     await shell.openExternal(ENDERECO_DAS_DESCARGAS)
     return { ok: true }
   })
-  // The update screen of an app below the server's minimum (from 1.3.44): a language, never an address.
+  // The update screen of an app below the server's minimum (1.4.0): a language, never an address.
   tratar(CANAIS_DE_ACTUALIZACAO.abrirNaLingua, async (_event, lingua: unknown) => {
     await shell.openExternal(lingua === "pt" ? ENDERECO_DAS_DESCARGAS_PT : ENDERECO_DAS_DESCARGAS)
     return { ok: true }
@@ -1346,7 +1351,7 @@ function registerIpc(window: BrowserWindow): void {
     be hundreds of MB. It is opened BEFORE disconnecting the session: a file
     that no longer opens does not leave the account disconnected for nothing.
   */
-  tratar("vault:import", async (_event, ficheiro: unknown, passphrase: string) => {
+  tratar("vault:import", async (_event, ficheiro: unknown, passphrase: string, opcoesDoImportar?: { substituir?: unknown }) => {
     let dados: Uint8Array | FonteDeBytes
     let fechar: (() => Promise<void>) | null = null
     if (typeof ficheiro === "string") {
@@ -1363,13 +1368,23 @@ function registerIpc(window: BrowserWindow): void {
     try {
       session.disconnect()
       session.reset()
-      const resultado = await vault.importVault(dados, passphrase, {
-        armazem: session.armazem,
-        // A new device of the account, added to the manifest before anything is written (1.3.26, `passagem.ts`).
-        passagem: (pedido) => session.passagemDoImportar(pedido),
-        // The same new key on a retry: a failed import never takes a second seat (`pendingImportKeys.ts`).
-        pendingImportKeys,
-      })
+      let resultado
+      try {
+        resultado = await vault.importVault(dados, passphrase, {
+          armazem: session.armazem,
+          // A new device of the account, added to the manifest before anything is written (1.3.26, `passagem.ts`).
+          passagem: (pedido) => session.passagemDoImportar(pedido),
+          // The same new key on a retry: a failed import never takes a second seat (`pendingImportKeys.ts`).
+          pendingImportKeys,
+          ...(typeof opcoesDoImportar?.substituir === "string" ? { substituir: opcoesDoImportar.substituir } : {}),
+        })
+      } catch (erro) {
+        // A full account (1.4.0): nothing was written; the screen asks which device leaves.
+        // The choice crosses as a result: an error over IPC keeps only its message.
+        const escolha = (erro as { escolha?: unknown }).escolha
+        if (escolha !== undefined) return { ok: false, contaCheia: structuredClone(escolha) }
+        throw erro
+      }
       ficheiroDeContaEscolhido = null
       return { ok: true, ...resultado }
     } finally {
@@ -1479,6 +1494,15 @@ function registerIpc(window: BrowserWindow): void {
   })
   tratar("pairing:revoke", async (_event, deviceKey: string) => {
     await session.revokeDevice(deviceKey)
+    return { ok: true }
+  })
+  tratar("pairing:rename", async (_event, deviceKey: string, nome: unknown) => {
+    await session.renomearAparelho(String(deviceKey), typeof nome === "string" ? nome : null)
+    return { ok: true }
+  })
+  tratar("pairing:replacement", () => session.propostaDeSubstituicao())
+  tratar("pairing:choose-leaving", async (_event, deviceKey: unknown) => {
+    await session.escolherAparelhoQueSai(typeof deviceKey === "string" ? deviceKey : null)
     return { ok: true }
   })
 
@@ -1660,6 +1684,12 @@ function registerIpc(window: BrowserWindow): void {
   // anyway; this just wires the UI gesture to whoever could already do it.
   tratar("channel:expel", async (_event, channel: string, address: string) => {
     await session.expel(channel, address as UserAddress)
+    return { ok: true }
+  })
+
+  // The ban from the Orwell channel (public common room, 1.4.0). The server checks `banir` again.
+  tratar("channel:ban", async (_event, channel: string, address: string, banned: boolean) => {
+    await session.banMember(channel, address, banned)
     return { ok: true }
   })
 
@@ -2132,6 +2162,37 @@ function registerIpc(window: BrowserWindow): void {
   }
 
   ligarCanais({ registarPedido, registarLeitura, sessao: session })
+
+  /*
+    Private rooms (1.4.0): the same calls the web bridge makes (`channels.privadas`).
+    The reads answer synchronously, in the envelope every channel read uses; the
+    changes are requests, and the core's errors reach the interface with their codes.
+  */
+  const lerPrivada = <A extends unknown[], R>(canal: string, ler: (...argumentos: A) => R): void =>
+    registarLeitura(canal, (...argumentos: A): Resposta<R> => {
+      try {
+        return provarQueAtravessa(canal, { ok: true, valor: ler(...argumentos) })
+      } catch (erro) {
+        return { ok: false, erro: (erro as Error).message }
+      }
+    })
+  lerPrivada("channel:private:born-private", (channel: string) => nascePrivada({ comunidadeOficial: channel === session.commonRoom, cargosDaSala: [] }))
+  lerPrivada("channel:private:rooms", (channel: string) => salasPrivadasDaBarra(session, channel))
+  lerPrivada("channel:private:parent", (canal: string) => session.salasPrivadas.paiDe(canal))
+  lerPrivada("channel:private:access", (filho: string) => session.salasPrivadas.acessoDe(filho) ?? null)
+  lerPrivada("channel:private:to-update", (filho: string) => session.salasPrivadas.porActualizar(filho).length)
+  tratar(
+    "channel:private:create",
+    (_event, channel: string, sala: Parameters<typeof session.salasPrivadas.criarSalaD2>[1], privada: boolean) =>
+      session.salasPrivadas.criarSalaD2(channel, sala, { escolha: privada ? "privada" : "aberta" }),
+  )
+  tratar("channel:private:set-access", async (_event, filho: string, acesso: { roles: string[]; members: string[] }) => {
+    await session.salasPrivadas.definirAcesso(filho, acesso)
+  })
+  tratar("channel:private:make-private", (_event, channel: string, categoria: string) => session.converterCategoriaEmPrivada(channel, categoria))
+  tratar("channel:private:open", async (_event, filho: string) => {
+    await session.salasPrivadas.abrirSala(filho)
+  })
 
   tratar("voice:active", (_event, active: boolean) => {
     callInProgress = active

@@ -58,6 +58,13 @@ function foraDoProduto(caminho: string): boolean {
 const TOLERADAS: Readonly<Record<string, string>> = {
   // The send module's constant (moved from session.ts in 1.3.42, E5a): a literal there, with code 396.
   "packages/client-core/src/session.ts::ERRO_ORDEM_DE_VOZ_SEM_LUGAR": "constant from `sessao/tiposDoEnvio.ts`, with code 396",
+  // The fifth device (1.4.0): `recusaDaEscolha` returns one of three literal keys, each with a code (749-751).
+  "packages/client-core/src/conta/aparelhos.ts::recusa": "one of three keys of `recusaDaEscolha`, with codes 749 to 751",
+  "packages/client-core/src/passagem.ts::recusa": "one of three keys of `recusaDaEscolha`, with codes 749 to 751",
+  // Private rooms (1.4.0): the seat of an account whose devices are all older than 1.4.0. The engine
+  // catches it and logs `private-room-seat-waits`; the interface never seats into a private room itself.
+  "packages/client-core/src/session.ts::that person needs to update Orwell to see this room": "caught by the private-room engine, goes to the log",
+  "packages/client-core/src/session.ts::that person may not see this private room": "guard of the honest sender; the engine seats only those entitled, never reaches the screen",
   // Importing the account file (1.3.26): the constant comes from `passagem.ts`, where it is a literal with a code (765).
   "packages/client-core/src/vault.ts::ERRO_FICHEIRO_SEM_CHAVE_DA_CONTA": "constante de `passagem.ts`, com código 765",
   // One password on all devices (1.3.26): constants from `palavraPasseDaConta.ts`, literals with codes 140 and 141.
@@ -96,7 +103,7 @@ const TOLERADAS: Readonly<Record<string, string>> = {
   // Núcleo.
   "packages/client-core/src/armazem/contentor.ts::a media sha must be 32 bytes":
     "guarda do contrato: `exportarComImagens` só passa shas que `shaEmBruto` aceitou",
-  "packages/client-core/src/session.ts::uma operação com mais de um commit não sabe ainda esperar pelos veredictos":
+  "packages/client-core/src/sessao/pecasDosAparelhos.ts::uma operação com mais de um commit não sabe ainda esperar pelos veredictos":
     "erro de programação: nenhuma operação faz dois commits",
   "packages/client-core/src/session.ts::archive time is invalid":
     "guarda do contrato: a interface só passa horas válidas (`migrar` passa `max(0, at)` de `readClosedDirects`, que só deixa números finitos)",
@@ -117,13 +124,13 @@ const TOLERADAS: Readonly<Record<string, string>> = {
     "apanhado em `GuardaDosGrupos.restaurar`: o canal fica sem grupo e a reparação do lugar trata dele; nunca chega ao ecrã",
   "packages/client-core/src/selo-worker.ts::vault opener stopped":
     "apanhado pelo cofre, que volta a ler o ficheiro e abre na página; nunca chega ao ecrã",
-  "packages/client-core/src/session.ts::manifesto":
+  "packages/client-core/src/conta/aparelhosDaSessao.ts::manifesto":
     'apanhado em `emparelhar.ts` (`#assinar`) e trocado pela razão `PairFalha` "manifesto" (716)',
-  "packages/client-core/src/session.ts::manifesto-cheio":
+  "packages/client-core/src/conta/aparelhosDaSessao.ts::manifesto-cheio":
     'apanhado em `emparelhar.ts` (`#assinar`) e trocado pela razão `PairFalha` "manifesto-cheio" (717)',
-  "packages/client-core/src/session.ts::manifesto por ler":
+  "packages/client-core/src/conta/aparelhosDaSessao.ts::manifesto por ler":
     'apanhado em `emparelhar.ts` (`#concluir`) e trocado pela razão `PairFalha` "manifesto" (716)',
-  "packages/client-core/src/session.ts::manifesto recusado":
+  "packages/client-core/src/conta/aparelhosDaSessao.ts::manifesto recusado":
     'apanhado em `emparelhar.ts` (`#concluir`) e trocado pela razão `PairFalha` "manifesto" (716)',
   "packages/client-core/src/session.ts::hello.message":
     "as razões do `#failPending` (206, 208, 209); uma frase do servidor no `hello` é o imprevisto, e é o 900",
@@ -132,15 +139,19 @@ const TOLERADAS: Readonly<Record<string, string>> = {
   "packages/client-core/src/session.ts::motivo":
     "as razões de `#falharConfirmacoes`: 206, 208, 209, 345",
   "packages/client-core/src/session.ts::reason": "as razões do `#failPending`: 206, 208, 209",
-  "packages/client-core/src/session.ts::evento.razao":
+  "packages/client-core/src/conta/aparelhosDaSessao.ts::evento.razao":
     "uma razão `PairFalha`, que a interface traduz por `translatePairingError` (`CHAVES_DO_EMPARELHAMENTO`)",
   // The short-code pairing (1.3.26, `Session.pairAsHostByCode`): the same `PairFalha`.
-  "packages/client-core/src/session.ts::event.razao":
+  "packages/client-core/src/conta/aparelhosDaSessao.ts::event.razao":
     "a `PairFalha` reason, which the interface translates with `translatePairingError` (`CHAVES_DO_EMPARELHAMENTO`)",
   "packages/client-core/src/emparelhar.ts::razao":
     "uma razão `PairFalha`, que a interface traduz por `translatePairingError` (`CHAVES_DO_EMPARELHAMENTO`)",
   "packages/client-core/src/erros-do-browser.ts::chave": "é a chave da tabela dos erros do browser, que este teste verifica à parte",
   "packages/client-core/src/call.ts::erro.message": "re-atira a chave de uma `RecusaDoSfu`, que este teste verifica à parte",
+  // The voice/text rule (1.4.0). Both come from `roomKindRule.ts`, and the test below checks they have codes.
+  "packages/client-core/src/session.ts::recusaDaSala":
+    "the output of `RoomKindRule.refusalOnSend`: only `ERRO_TEXTO_NA_SALA_DE_VOZ` (472) or `ERRO_CHAMADA_NA_SALA_DE_TEXTO` (473)",
+  "packages/client-core/src/call.ts::ERRO_CHAMADA_NA_SALA_DE_TEXTO": "the constant of `roomKindRule.ts`, code 473",
   // The media store (Task 10).
   "packages/client-core/src/armazem/armazem.ts::a new media class needs a new nonce":
     "erro de programação: `reclassificar` recebe sempre uma referência com chave e nonce novos",
@@ -173,6 +184,8 @@ const TOLERADAS: Readonly<Record<string, string>> = {
     "apanhado dentro de `link-preview.ts`; a interface mostra uma frase fixa",
   // Interface.
   "packages/ui/src/App.tsx::App must be rendered inside a bridge provider": "erro de programação",
+  // 1.4.0: the person said no to "Entrar aqui e sair de lá?"; the callers check it and show nothing.
+  "packages/ui/src/App.tsx::call-not-taken": "a pessoa disse que não; nunca chega ao ecrã",
   "packages/ui/src/components/Toast.tsx::useToast must be used inside a ToastContext provider": "erro de programação",
   "packages/ui/src/hooks/useConfirmar.tsx::useConfirmar precisa de um ConfirmarProvider por cima": "erro de programação",
   "packages/ui/src/lib/qr.ts::a QR code holds up to ${QR_MAX_BYTES} bytes; this text has ${payload.length}":

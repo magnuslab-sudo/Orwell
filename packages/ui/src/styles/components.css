@@ -2537,3 +2537,18 @@ span.mention {
   text-transform: uppercase;
   cursor: default;
 }
+
+/* A private room's lock in the sidebar (1.4.0). The text colour of the row, so it holds in every theme; no motion. */
+.cadeado-da-sala {
+  flex: none;
+  margin-inline-start: 4px;
+  opacity: 0.75;
+  color: currentColor;
+}
+
+/* "Copied by" on a copied line its author never signed (1.4.0). Muted text, every theme. */
+.message-copiada {
+  margin-inline-start: 6px;
+  font-size: 0.8em;
+  opacity: 0.75;
+}

@@ -1,0 +1,31 @@
+{
+  "estagio": "E13 (1.4.0), seam: the common room's MLS path reaches the session through one port",
+  "membros": [
+    "#acceptCommonRoom",
+    "escolherSalaComum",
+    "ensureCommonRoom",
+    "#ensureCommonRoomAgora",
+    "#tentarEntrarNaSalaComum",
+    "#entrarComCartao",
+    "#cartaoTimer",
+    "#agendarCartao",
+    "#publicarCartao",
+    "#cardMissing",
+    "#cardsAgain",
+    "#cartaoAdiado",
+    "#cartaoPublicadoNaEpoca",
+    "#epocaFuturaVista",
+    "#atrasadoEm",
+    "#salaComumTemCartao",
+    "#entradaExternaPorConfirmar",
+    "#contarDesmentido",
+    "#salaComumTimer",
+    "#salaComumTentativas",
+    "#insistirNaSalaComum",
+    "#esperaDaFila",
+    "#pararDeInsistir"
+  ],
+  "metodo": "#pSalaComum",
+  "tipo": "PortaDaSalaComumMls",
+  "doc": "The port of the common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`)."
+}

@@ -46,6 +46,8 @@ export interface SessionEventHandlers {
     room: string
     /** What the person transmits in that room, read from the announcement (phase 1i). */
     transmite?: "ecra" | "musica" | "ecra+musica"
+    /** Another device of this account (1.4.0). */
+    aparelho?: { deviceKey: string; tipo?: string; cliente?: string; nome?: string }
   }) => void
   /**
    * This account was moved to a voice room by request of whoever has that

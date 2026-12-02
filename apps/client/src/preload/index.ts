@@ -79,10 +79,12 @@ contextBridge.exposeInMainWorld("enclaveHost", {
       process chose; a `Blob` goes as bytes; text as always.
     */
     escolherFicheiroDeConta: () => ipcRenderer.invoke("vault:escolher-ficheiro"),
-    import: async (ficheiro: Blob | string | { escolhido: true }, passphrase: string) => {
-      if (typeof ficheiro === "string") return ipcRenderer.invoke("vault:import", ficheiro, passphrase)
-      if (!(ficheiro instanceof Blob)) return ipcRenderer.invoke("vault:import", { escolhido: true }, passphrase)
-      return ipcRenderer.invoke("vault:import", new Uint8Array(await ficheiro.arrayBuffer()), passphrase)
+    import: async (ficheiro: Blob | string | { escolhido: true }, passphrase: string, opcoes?: { substituir?: string }) => {
+      // Only the device that leaves a full account crosses (1.4.0): a string, or nothing.
+      const extra = typeof opcoes?.substituir === "string" ? [{ substituir: opcoes.substituir }] : []
+      if (typeof ficheiro === "string") return ipcRenderer.invoke("vault:import", ficheiro, passphrase, ...extra)
+      if (!(ficheiro instanceof Blob)) return ipcRenderer.invoke("vault:import", { escolhido: true }, passphrase, ...extra)
+      return ipcRenderer.invoke("vault:import", new Uint8Array(await ficheiro.arrayBuffer()), passphrase, ...extra)
     },
     createProvisional: (passphrase: string | null) => ipcRenderer.invoke("vault:createProvisional", passphrase),
     createProvisionalToSeal: () => ipcRenderer.invoke("vault:createProvisionalToSeal"),
@@ -112,6 +114,9 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     seal: (frase: string) => ipcRenderer.invoke("pairing:seal", frase),
     devices: () => ipcRenderer.invoke("pairing:devices"),
     revoke: (deviceKey: string) => ipcRenderer.invoke("pairing:revoke", deviceKey),
+    rename: (deviceKey: string, nome: string | null) => ipcRenderer.invoke("pairing:rename", deviceKey, nome),
+    replacement: () => ipcRenderer.invoke("pairing:replacement"),
+    chooseLeaving: (deviceKey: string | null) => ipcRenderer.invoke("pairing:choose-leaving", deviceKey),
     juntar: (link: string) => ipcRenderer.invoke("pairing:juntar", link),
     juntarAvisar: () => ipcRenderer.invoke("pairing:juntar-avisar"),
     juntarTrocar: (passphrase: string | null) => ipcRenderer.invoke("pairing:juntar-trocar", passphrase),
@@ -405,6 +410,22 @@ this channel.
     */
     mayExpel: (channel: string) => ler(LEITURAS_DE_CANAL.podeExpulsar, channel),
     expel: (channel: string, address: string) => ipcRenderer.invoke("channel:expel", channel, address),
+    mayBan: (channel: string, address: string) => ler(LEITURAS_DE_CANAL.podeBanir, channel, address),
+    bans: (channel: string) => ler(LEITURAS_DE_CANAL.banimentos, channel),
+    mayManageBans: (channel: string) => ler(LEITURAS_DE_CANAL.podeGerirBans, channel),
+    // Private rooms (1.4.0): the reads are synchronous, the changes requests. See `channel:private:*` in main.
+    privadas: {
+      nascePrivada: (channel: string) => ler("channel:private:born-private", channel),
+      salas: (channel: string) => ler("channel:private:rooms", channel),
+      paiDe: (canal: string) => ler("channel:private:parent", canal),
+      acesso: (filho: string) => ler("channel:private:access", filho),
+      porActualizar: (filho: string) => ler("channel:private:to-update", filho),
+      criarSala: (channel: string, sala: unknown, privada: boolean) => ipcRenderer.invoke("channel:private:create", channel, sala, privada),
+      definirAcesso: (filho: string, acesso: unknown) => ipcRenderer.invoke("channel:private:set-access", filho, acesso),
+      tornarPrivada: (channel: string, categoria: string) => ipcRenderer.invoke("channel:private:make-private", channel, categoria),
+      abrir: (filho: string) => ipcRenderer.invoke("channel:private:open", filho),
+    },
+    ban: (channel: string, address: string, banned: boolean) => ipcRenderer.invoke("channel:ban", channel, address, banned),
     channelInvites: () => ipcRenderer.invoke("channel:invites"),
     acceptChannelInvite: (dmChannel: string, target: string) =>
       ipcRenderer.invoke("channel:invite-accept", dmChannel, target),

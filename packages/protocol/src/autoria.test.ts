@@ -53,6 +53,7 @@ function exemplos(): Record<string, unknown>[] {
     { t: "channel.category", category: "Geral", updatedAt: 11 },
     { t: "space.meta", name: "Lagar", updatedAt: 12 },
     { t: "profile", displayName: "Ana", updatedAt: 13, avatar: ANEXO },
+    { t: "filho.meta", parent: "!pai:orwell.pt", access: { roles: ["equipa"], members: [] }, updatedAt: 14 },
   ].map((p) => Payload.parse(p) as Record<string, unknown>)
 }
 
@@ -182,7 +183,9 @@ describe("contra o esquema da 0.5.7 tal como saiu (commit bb23e7a)", () => {
 
   it("lê cada tipo com autoria, sem a autoria, e sem reprovar", async () => {
     const { decodePayload: decodeAntigo } = await esquemaAntigo()
-    for (const payload of exemplos()) {
+    // `filho.meta` (1.4.0) is the one exception by design: it travels only in child groups,
+    // whose leaves all declare `EXTENSAO_SALAS_PRIVADAS`, so no old client ever decodes it.
+    for (const payload of exemplos().filter((p) => p["t"] !== "filho.meta")) {
       const lido = decodeAntigo(encodePayload(comAutoria(payload) as Payload))
       expect(lido["t"]).toBe(payload["t"])
       expect(lido).not.toHaveProperty("autoria")

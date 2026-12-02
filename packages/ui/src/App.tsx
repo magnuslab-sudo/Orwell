@@ -111,6 +111,10 @@ import {
   shortName,
   stampOf,
 } from "./lib/format.js"
+import { nomeDoAparelho, type DescricaoDeAparelho } from "./lib/nomeDoAparelho.js"
+
+/** The person said no to "Join here and leave there?" (1.4.0): not an error, no notice. */
+const CHAMADA_NAO_TOMADA = "call-not-taken"
 import { citacaoDe as citacaoNoIndice, indiceDasCitacoes, type Citacao, type RespostaPendente } from "./lib/respostas.js"
 import { prefersReducedMotion } from "./lib/scroll.js"
 import { cacheDeMedia } from "./lib/cacheDeMedia.js"
@@ -266,6 +270,8 @@ import { NotificationPanel } from "./screens/overlays/NotificationPanel.js"
 import { ConvidarSheet, type ModoDeConvite } from "./screens/overlays/ConvidarSheet.js"
 import { Prompt } from "./screens/overlays/Prompt.js"
 import { ExpelModal } from "./screens/chat/ExpelModal.js"
+import { BanModal } from "./screens/chat/BanModal.js"
+import { SeccaoBanimentos } from "./screens/overlays/SeccaoBanimentos.js"
 import { DenunciarSheet } from "./screens/chat/DenunciarSheet.js"
 import { RoomPicker } from "./screens/overlays/RoomPicker.js"
 import { withMove, itemDeMover, itensDaCategoria, itensDaPessoaEmVoz, itensDaSala, itensDoCanal } from "./screens/chat/menuItems.js"
@@ -277,6 +283,7 @@ import { asQueFicaramParaTras, largarCategoriaEm } from "./screens/chat/reordena
 import { NewCategory } from "./screens/overlays/NewCategory.js"
 import { CategoryProperties } from "./screens/overlays/CategoryProperties.js"
 import { NewRoom } from "./screens/overlays/NewRoom.js"
+import { AcessoDaSala, ConfirmarPrivacidade, type PessoaDoAcesso } from "./screens/salasPrivadas/AcessoDaSala.js"
 import { TicketsScreen } from "./screens/tickets/TicketsScreen.js"
 import { useTickets } from "./hooks/useTickets.js"
 import { RoomProperties } from "./screens/overlays/RoomProperties.js"
@@ -396,6 +403,7 @@ export function toChatMessage(channel: string, entry: StoredChatMessage): ChatMe
     sender: entry.sender,
     // The order mark of a send without echo, so it folds where it was said (16/11/2026).
     ...(entry.seq < 0 && entry.apos !== undefined ? { apos: entry.apos } : {}),
+    ...(entry.copiadaPor ? { copiadaPor: entry.copiadaPor } : {}),
     payload: normalPayload(entry.payload),
   }
 }
@@ -1203,6 +1211,8 @@ function Shell({
   const [aparelhoRevogado, setAparelhoRevogado] = useState(false)
   /** The same refusal, for a device that was never in the manifest: its pairing did not finish (1.3.20). */
   const [emparelhamentoPorAcabar, setEmparelhamentoPorAcabar] = useState(false)
+  /** When a new device took this device's place (1.4.0), in Unix seconds. */
+  const [substituidoEm, setSubstituidoEm] = useState<number | null>(null)
   /**
    * The same revocation, read instantly. On cold startup the order is: the
    * silent attempt opens the vault, `connect()` gets `device-revoked`, the core
@@ -1492,8 +1502,31 @@ function Shell({
   const [callChannel, setCallChannel] = useState<string | null>(null)
   /** Call joins in flight: a network-change check waits while one runs (a reconnect mid SFU join is Error 401). */
   const chamadasAEntrar = useRef(0)
+  /**
+   * The account's call on ANOTHER device (1.4.0, decision 2): the channel and
+   * the device, from the activity of our own address. Before joining here the
+   * person is asked "Join here and leave there?", as in Discord.
+   */
+  const chamadaNoutroAparelho = useRef<{ canal: string; nome: string | null } | null>(null)
+  /** `useConfirmar` comes later in this component; the join reads it at call time. */
+  const confirmarRef = useRef<ReturnType<typeof useConfirmar>>(async () => false)
+  /** The call channel of this device, read inside the join. */
+  const callChannelRef = useRef<string | null>(null)
+  callChannelRef.current = callChannel
   const juntarAChamada = useCallback(
-    (canal: string, opcoes?: { video?: boolean; room?: string }): Promise<void> => {
+    async (canal: string, opcoes?: { video?: boolean; room?: string }): Promise<void> => {
+      const noutro = chamadaNoutroAparelho.current
+      // Only when this device is not in a call: a move between rooms is not taking the call.
+      if (noutro !== null && callChannelRef.current === null) {
+        const sim = await confirmarRef.current({
+          titulo: strings.call.noutroAparelhoTitulo,
+          corpo: strings.call.noutroAparelhoPergunta(noutro.nome),
+          verbo: strings.call.noutroAparelhoEntrar,
+        })
+        if (!sim) throw new Error(CHAMADA_NAO_TOMADA)
+        // Taken here: the other device ends its call (`noutro-aparelho`).
+        chamadaNoutroAparelho.current = null
+      }
       chamadasAEntrar.current += 1
       const pedido = opcoes ? bridge.call.join(canal, opcoes) : bridge.call.join(canal)
       return pedido.finally(() => {
@@ -1590,6 +1623,10 @@ function Shell({
   const [categoriaDaNovaSala, setCategoriaDaNovaSala] = useState("")
   /** Internal channel (room) under the context menu. */
   const [roomMenu, setRoomMenu] = useState<{ room: string; at: { x: number; y: number } } | null>(null)
+  /** The Access sheet of a private room (1.4.0), with the community's people already read. */
+  const [acessoEm, setAcessoEm] = useState<{ filho: string; nome: string; pessoas: PessoaDoAcesso[] } | null>(null)
+  /** The confirmation before a private room is opened or a category made private (1.4.0). */
+  const [confirmarPrivacidade, setConfirmarPrivacidade] = useState<{ tipo: "tornar-privada" | "abrir"; nome: string; alvo: string } | null>(null)
   /** Right click on a category header. See `itensDaCategoria`. */
   const [categoriaMenu, setCategoriaMenu] = useState<{ category: string; at: { x: number; y: number } } | null>(null)
   /**
@@ -1645,7 +1682,8 @@ function Shell({
    */
   const [visibilidadeDe, setVisibilidadeDe] = useState<string | null>(null)
   /** The text room whose "who writes" sheet is open (read-only rooms, 12/11/2026). Always in the open channel. */
-  const [quemEscreveEm, setQuemEscreveEm] = useState<{ room: string; nome: string } | null>(null)
+  /** `canal`: a private room's own group (1.4.0); absent, the open channel. */
+  const [quemEscreveEm, setQuemEscreveEm] = useState<{ room: string; nome: string; canal?: string } | null>(null)
   /**
    * The removal waiting for confirmation: who, and from which channel.
    *
@@ -1654,6 +1692,8 @@ function Shell({
    * progress".
    */
   const [expelling, setExpelling] = useState<{ who: string; channel: string } | null>(null)
+  // The ban from the Orwell channel (public common room, 1.4.0). See `BanModal`.
+  const [aBanir, setABanir] = useState<{ who: string; channel: string } | null>(null)
   /**
    * The person to report, and the shared channel through which they were found.
    * No channel (the Friends list), the report goes without messages. See
@@ -1823,6 +1863,7 @@ function Shell({
   // subscriptions registered once on mount.
   const pushToast = useToast()
   const confirmar = useConfirmar()
+  confirmarRef.current = confirmar
   /** The rooms this device cannot read now (1.3.25, P5). The room says so; the outbox waits for them. */
   const [canaisSurdos, setCanaisSurdos] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => {
@@ -3267,6 +3308,7 @@ function Shell({
    * See `lib/statusPolicy.ts` for the rule and why it exists.
    */
   const handleStatus = useCallback((status: SessionStatus) => {
+
     /*
       Someone asked us for friendship and canceled the request: the entry leaves
       the bell. There is no notification for this, just as there is none for a refusal.
@@ -3347,6 +3389,8 @@ function Shell({
       aparelhoRevogadoRef.current = true
       setAparelhoRevogado(true)
       setEmparelhamentoPorAcabar(status.emparelhamentoPorAcabar === true)
+      // A new device took this one's place (1.4.0): the gate says when.
+      setSubstituidoEm(status.substituidoEm ?? null)
       /*
         Removed in Settings › Devices on another device, with the proof the core
         checked (`removido`, 12/11/2026): the account becomes
@@ -4033,7 +4077,13 @@ function Shell({
       setScreenStream(null)
       vigiaDaQueda.current.chamadaAcabou()
     },
-    onCallError: (detail, cause) => {
+    onCallError: (detail, causa) => {
+      // The call moved to another device of the account (1.4.0): the notice names it.
+      const irmao = causa as DescricaoDeAparelho | null | undefined
+      const cause =
+        detail === "you joined the call on another device" && irmao && (irmao.tipo !== undefined || irmao.nome !== undefined)
+          ? { aparelho: nomeDoAparelho(irmao) }
+          : causa
       // The core dropped the call because it did not remake it: voice fell without me leaving.
       if (detail === ERRO_DA_CHAMADA_QUE_CAIU) {
         const queda = vigiaDaQueda.current.chamadaCaiu()
@@ -4081,6 +4131,11 @@ function Shell({
     // Track who is in a call, per channel, so a call in progress is visible
     // rather than something you have to be told about out of band.
     onCallActivity: (event) => {
+      // Our own account on another device (1.4.0): remember its call for the question before joining here.
+      if (event.from === notifyRef.current.me && event.aparelho) {
+        if (event.joined) chamadaNoutroAparelho.current = { canal: event.channel, nome: nomeDoAparelho(event.aparelho as DescricaoDeAparelho) }
+        else if (chamadaNoutroAparelho.current?.canal === event.channel) chamadaNoutroAparelho.current = null
+      }
       // A move or disconnect we sent, now obeyed: only now say it happened.
       const chaveDoPedido = `${event.channel}\n${event.from}`
       const pedido = pedidosDeMover.current.get(chaveDoPedido)
@@ -4555,7 +4610,7 @@ function Shell({
       void pedido.catch((error: Error) => {
         setCallChannel(null)
         setCallRoom("")
-        pushToast(traduzirErro(error), "error")
+        if (error.message !== CHAMADA_NAO_TOMADA) pushToast(traduzirErro(error), "error")
       })
     },
     [juntarAChamada, pushToast],
@@ -5175,7 +5230,12 @@ function Shell({
    * `visible` right below needs to know what rooms exist to decide
    * where a message is read.
    */
-  const salasEmBruto = useRooms(bridge, active, messages, quemVe)
+  /*
+    A private room (1.4.0) is its own group, but it is drawn with its community: when its group
+    is open, the sidebar still shows the community's rooms. See `ChannelRoom.privada`.
+  */
+  const canalDaBarra = active ? (bridge.channels.privadas?.paiDe(active) ?? active) : active
+  const salasEmBruto = useRooms(bridge, canalDaBarra, messages, quemVe)
   // The same lists while nothing changed in them (1.3.15): each message rebuilt them, and the memoized sidebar rendered.
   const salasDoCanal = useMesmoValor(salasEmBruto.rooms)
   useEffect(() => {
@@ -5185,6 +5245,16 @@ function Shell({
   const roomsFechadas = useMesmoValor(salasEmBruto.closed)
   const categoriasDeclaradas = useMesmoValor(salasEmBruto.categories)
   const refreshRooms = salasEmBruto.refresh
+  /*
+    Private rooms (1.4.0) change in their own groups, which this channel's messages do not
+    cover: a room made at its first message, an access list that seats someone, a room
+    opened to everyone. Read the rooms again when the channel list or the conversation
+    moves; `useRooms` keeps the same lists when nothing changed.
+  */
+  const temSalasPrivadas = bridge.channels.privadas !== undefined
+  useEffect(() => {
+    if (temSalasPrivadas) refreshRooms()
+  }, [temSalasPrivadas, refreshRooms, channels, messages.length])
   // The cap on rooms this account creates (1.3.26): read again when the open channel or its number of rooms changes.
   const { quota: roomQuota, canCreate: canCreateRoom } = useRoomQuota(
     bridge.session.roomQuota,
@@ -6059,7 +6129,10 @@ function Shell({
   const abrirSala = (room: string): void => {
     if (!active) return
     const sala = roomGroups.flatMap((grupo) => grupo.rooms).find((candidata) => candidata.room === room)
-    setActiveRooms((actual) => ({ ...actual, [active]: room }))
+    // A private room opens its own group; any other room, the community's (1.4.0).
+    const destino = sala?.privada ?? canalDaBarra ?? active
+    if (destino !== active) abrirConversa(destino)
+    setActiveRooms((actual) => ({ ...actual, [destino]: room }))
     setEscolhaDeVotacoes(null)
     /*
       Choosing a room ends the journey, and the drawer slides out.
@@ -6072,12 +6145,12 @@ function Shell({
       */
     setSidebarOpen(false)
     if (sala?.kind !== "voice") return
-    setCallChannel(active)
+    setCallChannel(destino)
     setCallRoom(room)
-    void juntarAChamada(active, { room }).catch((error: Error) => {
+    void juntarAChamada(destino, { room }).catch((error: Error) => {
       setCallChannel(null)
       setCallRoom("")
-      pushToast(traduzirErro(error), "error")
+      if (error.message !== CHAMADA_NAO_TOMADA) pushToast(traduzirErro(error), "error")
     })
   }
 
@@ -6992,7 +7065,9 @@ function Shell({
    * to whoever has the model in front.
    */
   const rooms = useMemo(
-    () => channels.filter((channel) => !isFeed(channel) && !isDirect(channel)),
+    // A private room's own group is not a community of its own (1.4.0): it is drawn inside its community.
+    () => channels.filter((channel) => !isFeed(channel) && !isDirect(channel) && !bridge.channels.privadas?.paiDe(channel)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the bridge is stable
     [channels],
   )
   // The cap on channels this account creates (1.3.26): the "+" goes, and a sentence says why.
@@ -7821,7 +7896,7 @@ function Shell({
     void juntarAChamada(canal, { room: sala }).catch((error: Error) => {
       setCallChannel(null)
       setCallRoom("")
-      pushToast(traduzirErro(error), "error")
+      if (error.message !== CHAMADA_NAO_TOMADA) pushToast(traduzirErro(error), "error")
     })
   }
   avisarAmigoRef.current = (quem: string, tipo: TipoDeAvisoDeAmigo, onde?: SitioDoAviso): void => {
@@ -8040,6 +8115,18 @@ function Shell({
    * wrong channel, and worse, the editor let you create and delete them as if they
    * belonged to that one.
    */
+  /** Open a private room's Access sheet (1.4.0): the community's people, without the founder and admins, who always see it. */
+  const abrirAcesso = async (filho: string, nome: string): Promise<void> => {
+    const pai = canalDaBarra
+    if (!pai) return
+    const membros = await bridge.channels.members(pai).catch(() => [] as string[])
+    const fundador = bridge.channels.founder(pai)
+    const pessoas = membros
+      .filter((quem) => quem !== fundador && !(bridge.channels.rolesFor?.(pai, quem) ?? []).includes("admin"))
+      .map((quem) => ({ address: quem, name: nameFor(quem) }))
+    setAcessoEm({ filho, nome, pessoas })
+  }
+
   const papeisDe = useCallback(
     (channel: string) => bridge.channels.roles?.(channel) ?? [],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `papeisVersao` is the trigger for re-reading
@@ -8415,6 +8502,8 @@ function Shell({
       // on purpose, and whoever arranges rooms does not expel anyone. Absent is "cannot",
       // which is the safe reading for the only gesture without a way back.
       podeExpulsar: canal !== null && (bridge.channels.mayExpel?.(canal) ?? false),
+      // The ban (1.4.0): the Orwell channel and communities, `banir` over this person, from the core.
+      podeBanir: canal !== null && (bridge.channels.mayBan?.(canal, who) ?? false),
       // Phase 3: the nickname in this channel. I mute mine always; others' only if moderating.
       podeModerar: canal !== null && address !== null && (bridge.channels.mayModerate?.(canal, address) ?? false),
       temApelido: canal !== null && (bridge.channels.nicknames?.(canal)?.[who] ?? "") !== "",
@@ -8470,6 +8559,10 @@ function Shell({
         expulsar: () => {
           if (canal === null) return
           setExpelling({ who, channel: canal })
+        },
+        banir: () => {
+          if (canal === null) return
+          setABanir({ who, channel: canal })
         },
         alternarAdministrador: () => {
           if (canal === null) return
@@ -9134,6 +9227,7 @@ function Shell({
           />
         ) : stage === "removido" ? (
           <AparelhoRemovido
+            substituidoEm={substituidoEm}
             onFicheiro={() => sairDoAparelhoRemovido("ficheiro")}
             onOutroAparelho={() => sairDoAparelhoRemovido("outro-aparelho")}
           />
@@ -9960,7 +10054,7 @@ function Shell({
           {...(editaOCanal && !canCreateRoom && roomQuota ? { roomCapTip: strings.sidebar.roomLimit(roomQuota) } : {})}
           presenceForChannel={presenceForChannel}
           presenceHint={presenceHint}
-          active={active}
+          active={canalDaBarra}
           callChannel={callChannel}
           ringing={emChamadaPorCanal}
           nameFor={nameFor}
@@ -10801,6 +10895,11 @@ function Shell({
           />
         )}
 
+        {/* The ban from the Orwell channel (1.4.0), with the name written, as for expel. */}
+        {aBanir && (
+          <BanModal who={aBanir.who} channel={aBanir.channel} name={nameFor(aBanir.who)} onClose={() => setABanir(null)} />
+        )}
+
         {/* Report a person, from their menu or from the profile's "⋯". */}
         {aDenunciar && (
           <DenunciarSheet
@@ -10820,11 +10919,28 @@ function Shell({
           (() => {
             const sala = roomGroups.flatMap((grupo) => grupo.rooms).find((r) => r.room === roomMenu.room)
             if (!sala) return null
+            // A private room (1.4.0) has its own short menu: open, and for managers Access and "Open to everyone".
+            const filho = bridge.channels.privadas ? sala.privada : undefined
+            const gerePrivada = filho !== undefined && (bridge.channels.mayEdit?.(canalDaBarra ?? active) ?? false)
+            const itensPrivados = filho
+              ? [
+                  { label: sala.kind === "voice" ? strings.menu.joinRoom : strings.menu.open, onSelect: () => abrirSala(roomMenu.room) },
+                  ...(gerePrivada
+                    ? [
+                        { label: strings.salaPrivada.acesso, separatorBefore: true, onSelect: () => void abrirAcesso(filho, sala.name) },
+                        ...(sala.kind === "text" && bridge.channels.permissoes
+                          ? [{ label: strings.soLeitura.menu, onSelect: () => setQuemEscreveEm({ room: sala.room, nome: sala.name, canal: filho }) }]
+                          : []),
+                        { label: strings.salaPrivada.abrirATodos, onSelect: () => setConfirmarPrivacidade({ tipo: "abrir", nome: sala.name, alvo: filho }) },
+                      ]
+                    : []),
+                ]
+              : null
             return (
               <ContextMenu
                 at={roomMenu.at}
                 onClose={() => setRoomMenu(null)}
-                items={itensDaSala({
+                items={itensPrivados ?? itensDaSala({
                   sala,
                   podeOrganizar: bridge.channels.mayEdit?.(active) ?? false,
                   /* The phone: the order without dragging (`itemDeMover`). */
@@ -10913,6 +11029,10 @@ function Shell({
                 // older host does not bring it, and the entry does not appear.
                 ...(bridge.channels.setCategory
                   ? { visibilidade: () => setVisibilidadeDe(categoriaMenu.category) }
+                  : {}),
+                // Make it private (1.4.0, D6): a confirmation first, because old messages move.
+                ...(bridge.channels.privadas
+                  ? { tornarPrivada: () => setConfirmarPrivacidade({ tipo: "tornar-privada", nome: categoriaMenu.category, alvo: categoriaMenu.category }) }
                   : {}),
                 apagar: () => apagarCategoria(categoriaMenu.category),
               },
@@ -11028,14 +11148,18 @@ function Shell({
           (() => {
             const p = bridge.channels.permissoes
             const lugar = { sala: quemEscreveEm.room }
+            // A private room's overrides live in its own group; the roles offered are those its access list names.
+            const canalDaSala = quemEscreveEm.canal ?? active
+            const acesso = quemEscreveEm.canal ? bridge.channels.privadas?.acesso(quemEscreveEm.canal) : null
+            const cargosDaSala = acesso ? papeisDe(canalDaBarra ?? active).filter((papel) => acesso.roles.includes(papel.role)) : papeis
             return (
               <QuemEscreve
-                roles={papeis}
-                initial={soLeituraDe(p.sobreposicoes(active, lugar))}
+                roles={cargosDaSala}
+                initial={soLeituraDe(p.sobreposicoes(canalDaSala, lugar))}
                 onCancel={() => setQuemEscreveEm(null)}
                 onSubmit={async (escolha) => {
                   // Re-read now: someone may have changed the other overrides while the sheet was open.
-                  await p.setSobreposicoes(active, lugar, comSoLeitura(p.sobreposicoes(active, lugar), escolha))
+                  await p.setSobreposicoes(canalDaSala, lugar, comSoLeitura(p.sobreposicoes(canalDaSala, lugar), escolha))
                   refreshRooms()
                   setPapeisVersao((n) => n + 1)
                   setQuemEscreveEm(null)
@@ -11045,6 +11169,44 @@ function Shell({
             )
           })()}
 
+        {/* Private rooms (1.4.0): who sees one, and the two changes that move messages. */}
+        {acessoEm && bridge.channels.privadas && canalDaBarra && (
+          <AcessoDaSala
+            sala={acessoEm.nome}
+            cargos={papeisDe(canalDaBarra)
+              .filter((papel) => papel.role !== "admin" && papel.role !== "@todos")
+              .map((papel) => ({ role: papel.role, name: papel.name }))}
+            pessoas={acessoEm.pessoas}
+            acesso={bridge.channels.privadas.acesso(acessoEm.filho) ?? { roles: [], members: [] }}
+            porActualizar={bridge.channels.privadas.porActualizar(acessoEm.filho)}
+            onGuardar={async (acesso) => {
+              await bridge.channels.privadas?.definirAcesso(acessoEm.filho, acesso)
+              setAcessoEm(null)
+              refreshRooms()
+              pushToast(strings.salaPrivada.guardado)
+            }}
+            onFechar={() => setAcessoEm(null)}
+          />
+        )}
+        {confirmarPrivacidade && bridge.channels.privadas && canalDaBarra && (
+          <ConfirmarPrivacidade
+            tipo={confirmarPrivacidade.tipo}
+            nome={confirmarPrivacidade.nome}
+            onCancelar={() => setConfirmarPrivacidade(null)}
+            onConfirmar={async () => {
+              const privadas = bridge.channels.privadas
+              if (!privadas) return
+              if (confirmarPrivacidade.tipo === "abrir") {
+                await privadas.abrir(confirmarPrivacidade.alvo)
+                if (active === confirmarPrivacidade.alvo) abrirConversa(canalDaBarra)
+              } else {
+                await privadas.tornarPrivada(canalDaBarra, confirmarPrivacidade.alvo)
+              }
+              setConfirmarPrivacidade(null)
+              refreshRooms()
+            }}
+          />
+        )}
         {novaSalaEm && (
           <NewRoom
             categorias={roomGroups.map((grupo) => grupo.category).filter(Boolean)}
@@ -11057,8 +11219,24 @@ function Shell({
             {...(bridge.channels.permissoes && (bridge.channels.mayEdit?.(novaSalaEm) ?? false)
               ? { cargos: papeisDe(novaSalaEm) }
               : {})}
+            /* The "Private room" switch (1.4.0), for whoever organizes the channel. Starts by the D2 rule. */
+            {...(bridge.channels.privadas && (bridge.channels.mayEdit?.(novaSalaEm) ?? false)
+              ? { privada: { porOmissao: bridge.channels.privadas.nascePrivada(novaSalaEm) } }
+              : {})}
             onCancel={fecharNovaSala}
-            onSubmit={async ({ soLeitura, ...next }) => {
+            onSubmit={async ({ soLeitura, privada, ...next }) => {
+              if (privada && bridge.channels.privadas) {
+                // Who writes, born with the room (Discord parity: by default everyone with access writes).
+                await bridge.channels.privadas.criarSala(
+                  novaSalaEm,
+                  { ...next, position: Date.now(), ...(soLeitura ? { perms: comSoLeitura(undefined, soLeitura) } : {}) },
+                  true,
+                )
+                refreshRooms()
+                fecharNovaSala()
+                pushToast(strings.newRoom.created)
+                return
+              }
               await bridge.channels.setRoom(novaSalaEm, {
                 ...next,
                 position: Date.now(),
@@ -11095,6 +11273,18 @@ function Shell({
             official={oficialFor(propriedades)}
             roles={papeisDe(propriedades)}
             mayManageRoles={bridge.channels.mayManageRoles?.(propriedades) ?? false}
+            geremBans={bridge.channels.mayManageBans?.(propriedades) ?? false}
+            seccaoBanimentos={
+              bridge.channels.bans && bridge.channels.ban ? (
+                <SeccaoBanimentos
+                  carregar={() => bridge.channels.bans?.(propriedades) ?? []}
+                  nomeDe={nameFor}
+                  levantar={async (quem) => {
+                    await bridge.channels.ban?.(propriedades, quem, false)
+                  }}
+                />
+              ) : undefined
+            }
             souFundador={address !== null && bridge.channels.founder?.(propriedades) === address}
             cargoAdmin={bridge.channels.adminRole?.(propriedades) ?? null}
             membros={membrosParaCargos}

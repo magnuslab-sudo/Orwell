@@ -6,6 +6,8 @@ import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { useToast } from "../../components/Toast.js"
 import { useConfirmar } from "../../hooks/useConfirmar.js"
 import { formatShortDate } from "../../lib/format.js"
+import { nomeDoAparelho, quandoFoiUsado } from "../../lib/nomeDoAparelho.js"
+import { NOME_DO_APARELHO_MAX } from "@enclave/protocol"
 import { strings, traduzirErro } from "../../strings.js"
 import { Armazem } from "./Armazem.js"
 import { JuntarContas } from "./JuntarContas.js"
@@ -25,8 +27,11 @@ type Revogacao = { deviceKey: string; que: "a-revogar" } | { deviceKey: string; 
  * The "Devices" section of Settings: the devices on this account, the button
  * to add one, and "Revoke" on each of the others.
  *
- * The list is the manifest, and shows what it has: the date each device was
- * added and a key digest. No names, and none are invented. This device shows
+ * The list is the manifest. Since 1.4.0 each line shows the device name from
+ * the account state ("iPhone · Safari", or the name the person gave it), the
+ * last day it was used, the date it was added and a key digest. An older device
+ * that never wrote its name shows "Device added on <date>". "Rename" writes the
+ * name to the account state, never in clear on the server. This device shows
  * marked.
  *
  * Add only shows to those who have the account key AND are on a server that
@@ -64,6 +69,9 @@ export function Aparelhos(): React.JSX.Element {
   const [revogacao, setRevogacao] = useState<Revogacao | null>(null)
   /** Devices marked as revoked that still need retry. See `ficouMarcado`. */
   const [marcados, setMarcados] = useState<ReadonlyMap<string, AparelhoDaConta>>(new Map())
+  /** The device whose name is being edited, and the text. */
+  const [aRenomear, setARenomear] = useState<{ deviceKey: string; texto: string; erro: string | null; aGuardar: boolean } | null>(null)
+  const renomear = bridge.pairing?.rename
 
   const recarregar = useCallback((): void => {
     if (!bridge.pairing) return
@@ -82,6 +90,19 @@ export function Aparelhos(): React.JSX.Element {
   const revogar = bridge.pairing?.revoke
   const podeRevogar = estado?.temChaveDeConta === true && estado.servidorRevoga === true && revogar !== undefined
   const aRevogar = revogacao?.que === "a-revogar"
+
+  const guardarNome = (nome: string | null): void => {
+    if (!renomear || aRenomear === null) return
+    const deviceKey = aRenomear.deviceKey
+    setARenomear({ ...aRenomear, aGuardar: true, erro: null })
+    renomear(deviceKey, nome)
+      .then(() => {
+        setARenomear(null)
+        toast(strings.aparelhosDaConta.renomeado)
+        recarregar()
+      })
+      .catch((erro: Error) => setARenomear((antes) => (antes ? { ...antes, aGuardar: false, erro: traduzirErro(erro) } : antes)))
+  }
 
   const pedirRevogacao = (aparelho: AparelhoDaConta): void => {
     if (!revogar || aRevogar || aparelho.esteAparelho) return
@@ -127,12 +148,62 @@ export function Aparelhos(): React.JSX.Element {
                 const desta = revogacao?.deviceKey === aparelho.deviceKey ? revogacao : null
                 return (
                   <li key={aparelho.deviceKey} className={aparelho.esteAparelho ? "este" : undefined}>
-                    <span>
-                      {strings.settings.deviceAddedAt(formatShortDate(aparelho.addedAt * 1000))}
+                    <span className="aparelho-nome">
+                      {nomeDoAparelho(aparelho)}
                       {aparelho.esteAparelho ? ` (${strings.settings.thisDevice})` : ""}
                       {marcados.has(aparelho.deviceKey) ? ` (${strings.settings.revokePending})` : ""}
                     </span>
+                    {quandoFoiUsado(aparelho.ultimoDia) && <span className="field-note">{quandoFoiUsado(aparelho.ultimoDia)}</span>}
+                    {(aparelho.nome || aparelho.tipo) && (
+                      <span className="field-note">{strings.settings.deviceAddedAt(formatShortDate(aparelho.addedAt * 1000))}</span>
+                    )}
                     <code title={aparelho.deviceKey}>{aparelho.deviceKey.slice(0, 12)}</code>
+                    {aRenomear?.deviceKey === aparelho.deviceKey && (
+                      <form
+                        className="aparelho-renomear"
+                        onSubmit={(event) => {
+                          event.preventDefault()
+                          guardarNome(aRenomear.texto)
+                        }}
+                      >
+                        <input
+                          type="text"
+                          aria-label={strings.aparelhosDaConta.renomearCampo}
+                          value={aRenomear.texto}
+                          maxLength={NOME_DO_APARELHO_MAX}
+                          disabled={aRenomear.aGuardar}
+                          autoFocus
+                          onChange={(event) => setARenomear({ ...aRenomear, texto: event.target.value, erro: null })}
+                        />
+                        <Button variant="primary" type="submit" disabled={aRenomear.aGuardar}>
+                          {strings.aparelhosDaConta.renomearGuardar}
+                        </Button>
+                        {aparelho.nome && (
+                          <Button variant="ghost" type="button" disabled={aRenomear.aGuardar} onClick={() => guardarNome(null)}>
+                            {strings.aparelhosDaConta.renomearPadrao}
+                          </Button>
+                        )}
+                        <Button variant="ghost" type="button" disabled={aRenomear.aGuardar} onClick={() => setARenomear(null)}>
+                          {strings.common.cancel}
+                        </Button>
+                        {aRenomear.erro && (
+                          <p className="error" role="alert">
+                            <TextoDeErro texto={aRenomear.erro} />
+                          </p>
+                        )}
+                      </form>
+                    )}
+                    {renomear && aRenomear?.deviceKey !== aparelho.deviceKey && (
+                      <div className="aparelho-accoes">
+                        <Button
+                          variant="ghost"
+                          onClick={() => setARenomear({ deviceKey: aparelho.deviceKey, texto: aparelho.nome ?? nomeDoAparelho(aparelho), erro: null, aGuardar: false })}
+                          ariaLabel={`${strings.aparelhosDaConta.renomear} ${nomeDoAparelho(aparelho)}`}
+                        >
+                          {strings.aparelhosDaConta.renomear}
+                        </Button>
+                      </div>
+                    )}
                     {podeRevogar && aparelho.esteAparelho && <p className="field-note">{strings.settings.revokeSelf}</p>}
                     {podeRevogar && !aparelho.esteAparelho && (
                       <div className="aparelho-accoes">
@@ -140,7 +211,7 @@ export function Aparelhos(): React.JSX.Element {
                           variant="danger"
                           disabled={aRevogar}
                           onClick={() => pedirRevogacao(aparelho)}
-                          ariaLabel={`${strings.settings.revoke} ${aparelho.deviceKey.slice(0, 12)}`}
+                          ariaLabel={`${strings.settings.revoke} ${nomeDoAparelho(aparelho)}`}
                         >
                           {strings.settings.revoke}
                         </Button>

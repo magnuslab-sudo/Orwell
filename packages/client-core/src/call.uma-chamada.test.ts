@@ -354,3 +354,78 @@ describe("uma chamada por conta: o aparelho que perde a chamada", () => {
     expect(entradas(p)).toHaveLength(2)
   })
 })
+
+/**
+ * One call per account on the mesh path too (1.4.0, decision 2): direct
+ * calls and engines without insertable streams have no SFU, so no server ends
+ * the other device's call. The device hears its own account join on another
+ * device (the session says which, `aparelho`) and ends its call, with a notice
+ * that names the device.
+ */
+describe("one call per account, on the mesh", () => {
+  const OUTRO = "!outro:s"
+  const MAC = { deviceKey: "M".repeat(43), tipo: "mac" as const, cliente: "Orwell app" }
+  function malha(): Ponte {
+    const p = ponte(ALICE)
+    delete (p as { sfu?: unknown }).sfu
+    return p
+  }
+  const entrada = (joinId: string, room?: string): Payload =>
+    ({ t: "voice.join", at: Date.now(), video: false, sframe: false, alone: false, joinId, ...(room ? { room } : {}) }) as Payload
+  function comCausas(call: Call): { detail: string; cause?: unknown }[] {
+    const erros: { detail: string; cause?: unknown }[] = []
+    call.on("error", (evento) => erros.push(evento))
+    return erros
+  }
+
+  it("another device of the account joins another call: this call ends, says goodbye, and names the device", async () => {
+    const p = malha()
+    const alice = new Call(p)
+    const erros = comCausas(alice)
+    await alice.join(CANAL)
+    expect(p.pedidosSfu).toEqual([])
+    await alice.handleSignal(OUTRO, ALICE, entrada("j-1"), MAC)
+    expect(alice.channel).toBeNull()
+    expect(erros).toEqual([{ detail: CHAMADA_NOUTRO_APARELHO, cause: MAC }])
+    expect(despedidas(p)).toHaveLength(1)
+  })
+
+  it("the same call: it ends without voice.leave, which would remove the other device from the others' list", async () => {
+    const p = malha()
+    const alice = new Call(p)
+    await alice.join(CANAL)
+    await alice.handleSignal(CANAL, ALICE, entrada("j-1"), MAC)
+    expect(alice.channel).toBeNull()
+    expect(despedidas(p)).toHaveLength(0)
+  })
+
+  it("a repeated announcement does not end a call this device took back: the last gesture wins", async () => {
+    const p = malha()
+    const alice = new Call(p)
+    const erros = comCausas(alice)
+    // Heard while not in a call: noted, nothing to end.
+    await alice.handleSignal(CANAL, ALICE, entrada("j-1"), MAC)
+    await alice.join(CANAL)
+    await alice.handleSignal(CANAL, ALICE, entrada("j-1"), MAC)
+    expect(alice.channel).toBe(CANAL)
+    expect(erros).toEqual([])
+    // A new call on the other device (a new joinId) ends this one.
+    await alice.handleSignal(CANAL, ALICE, entrada("j-2"), MAC)
+    expect(alice.channel).toBeNull()
+  })
+
+  it("over the SFU the client leaves it to the server, and our own echo without a device is not a sibling", async () => {
+    const p = ponte(ALICE)
+    const alice = new Call(p)
+    await alice.join(CANAL)
+    await alice.handleSignal(OUTRO, ALICE, entrada("j-1"), MAC)
+    expect(alice.channel).toBe(CANAL)
+    const q = malha()
+    const bruno = new Call(q)
+    await bruno.join(CANAL)
+    await bruno.handleSignal(OUTRO, ALICE, entrada("j-1"))
+    expect(bruno.channel).toBe(CANAL)
+    await alice.leave()
+    await bruno.leave()
+  })
+})

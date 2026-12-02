@@ -4,6 +4,7 @@ import { Autoria, ItemRelatado, RelatosNoFio } from "./autoria.js"
 import { ParteDeVideo, PartesDoVideo, PosterDoVideo } from "./video.js"
 import { TECTO_DO_NOME_DA_MUSICA } from "./musica.js"
 import { RichDoc } from "./rich.js"
+import { FilhoCopia, FilhoMeta } from "./filho.js"
 
 /**
  * The plaintext layer — everything here lives *inside* an MLS application
@@ -1236,6 +1237,15 @@ export const Payload = z.discriminatedUnion("t", [
      */
     relatos: RelatosNoFio.optional(),
     /**
+     * Opening a private room (1.4.0, D2 "can be opened later"): the `relatos` are the
+     * room's history, each item signed over THIS child address, not over the community.
+     * A receiver that knows the field verifies them against it, and only from a sender
+     * who may manage rooms. An older client drops the field, verifies the items against
+     * the community, and drops each one as a report that does not verify: it misses the
+     * old messages and nothing else (no ignored payload, no deafness).
+     */
+    abertura: z.string().min(1).max(255).optional().catch(undefined),
+    /**
      * A chunk of a post's video bytes, in the same vehicle. A 0.7.2 or 0.8.0
      * client throws the field away and reads an expired `typing`. See
      * `video.ts`.
@@ -1788,6 +1798,16 @@ export const Payload = z.discriminatedUnion("t", [
     subject: z.string(),
     roles: z.array(z.string().max(32)).max(16),
     assignedAt: Timestamp,
+    /**
+     * The ban (A-015, 1.4.0): `banned` with its own stamp, newest wins, apart
+     * from the roles. Absent says nothing about the ban: an old writer that
+     * republishes roles without the field does not lift it. Only `banir` over
+     * the subject counts (`podeBanirEm`). A writer that carries a ban sends the
+     * subject's roles as they are and `assignedAt: 0`, so no client takes it as
+     * a role change. An old client drops the field; a malformed one drops only
+     * itself (`.catch`).
+     */
+    ban: z.object({ banned: z.boolean(), at: Timestamp }).optional().catch(undefined),
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
   }),
@@ -2731,6 +2751,13 @@ export const Payload = z.discriminatedUnion("t", [
     sig: Base64Url.max(128),
   }),
 
+  /*
+    Private rooms (1.4.0). Travel only inside a child group, whose every leaf
+    declares `EXTENSAO_SALAS_PRIVADAS`, so no old client ever decrypts them. See
+    `filho.ts` for the forms and `salasPrivadas.ts` for the rules.
+  */
+  FilhoMeta,
+  FilhoCopia,
   // ------------------------------------------------------------ cofre do canal
 
   /**

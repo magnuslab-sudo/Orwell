@@ -1,8 +1,8 @@
-import { exportSession, type GroupSession } from "@enclave/crypto"
+import { epochOf, exportSession, importarCompactoCom, loadSuite, type GroupSession } from "@enclave/crypto"
 import { toBase64 } from "@enclave/protocol"
 import { cederAVez, type VaultContents } from "../vault.js"
 import { canaisComGrupo } from "./armazemDeGrupos.js"
-import { escreverGrupo as gravarGrupoNoCofre, lerGrupo, prepararGrupo } from "./gruposNoCofre.js"
+import { escreverGrupo as gravarGrupoNoCofre, lerBytesDoGrupo, lerGrupo, prepararGrupo } from "./gruposNoCofre.js"
 import { migrarGrupos } from "./migracao.js"
 import type { PortaDaGuarda } from "../sessao/portas.js"
 
@@ -19,6 +19,16 @@ export class GuardaDosGrupos {
     this.#p = porta
   }
   #groups = new Map<string, GroupSession>()
+  /**
+   * Groups kept as their stored bytes, not decoded (1.4.0, phones, decision
+   * D2): the groups of private rooms this device has not used since it opened.
+   * The first `grupoDe` decodes one from these bytes, synchronously, so nothing
+   * changes for the code that asks. Membership (`temGrupo`, `canaisDosGrupos`)
+   * counts them. See `restaurar`.
+   */
+  #selados = new Map<string, { bytes: Uint8Array; epoca: bigint }>()
+  /** The suite the sealed groups decode with, loaded before the first one is sealed. */
+  #suiteDosSelados: GroupSession["suite"] | null = null
 
   /*
     The only accesses to `#groups` (D9 split, stage E3 seam): the map gets one
@@ -26,19 +36,62 @@ export class GuardaDosGrupos {
     exactly what the Map call did.
   */
   grupoDe(canal: string): GroupSession | undefined {
-    return this.#groups.get(canal)
+    return this.#groups.get(canal) ?? this.#acordar(canal)
   }
   temGrupo(canal: string): boolean {
-    return this.#groups.has(canal)
+    return this.#groups.has(canal) || this.#selados.has(canal)
   }
   assentarGrupo(canal: string, grupo: GroupSession): Map<string, GroupSession> {
+    this.#selados.delete(canal)
     return this.#groups.set(canal, grupo)
   }
   tirarDoMapa(canal: string): boolean {
-    return this.#groups.delete(canal)
+    const selado = this.#selados.delete(canal)
+    return this.#groups.delete(canal) || selado
   }
-  canaisDosGrupos(): MapIterator<string> {
+  canaisDosGrupos(): IterableIterator<string> {
+    if (this.#selados.size === 0) return this.#groups.keys()
+    return new Set([...this.#groups.keys(), ...this.#selados.keys()]).values()
+  }
+  /**
+   * The epoch of this channel's group, live or sealed, without decoding a sealed
+   * one (its epoch was read when it was sealed). The connection's epoch floor reads it.
+   */
+  epocaDe(canal: string): bigint | undefined {
+    const vivo = this.#groups.get(canal)
+    return vivo !== undefined ? epochOf(vivo) : this.#selados.get(canal)?.epoca
+  }
+  /**
+   * The channels whose group is decoded now: the sweeps that run on every
+   * connection (resends, announcements, profile requests, history between
+   * devices) walk these, so they never open a group a phone keeps sealed.
+   */
+  canaisVivos(): MapIterator<string> {
     return this.#groups.keys()
+  }
+  /** Whether this channel's group is kept sealed (not decoded) right now. */
+  selado(canal: string): boolean {
+    return this.#selados.has(canal)
+  }
+  /** How many groups are kept sealed (not decoded) right now. For diagnostics and tests. */
+  quantosSelados(): number {
+    return this.#selados.size
+  }
+  /**
+   * A sealed group, decoded now and made live. A record that does not decode is
+   * dropped, as `restaurar` drops one: the channel then reads as one with no group.
+   */
+  #acordar(canal: string): GroupSession | undefined {
+    const bytes = this.#selados.get(canal)?.bytes
+    if (bytes === undefined || this.#suiteDosSelados === null) return undefined
+    this.#selados.delete(canal)
+    try {
+      const grupo = importarCompactoCom(this.#suiteDosSelados, canal, bytes)
+      this.#groups.set(canal, grupo)
+      return grupo
+    } catch {
+      return undefined
+    }
   }
   gruposVivos(): MapIterator<GroupSession> {
     return this.#groups.values()
@@ -47,10 +100,11 @@ export class GuardaDosGrupos {
     return this.#groups
   }
   quantosGrupos(): number {
-    return this.#groups.size
+    return this.#groups.size + this.#selados.size
   }
   largarTodosOsGrupos(): void {
     this.#groups.clear()
+    this.#selados.clear()
   }
 
   /**
@@ -164,7 +218,7 @@ export class GuardaDosGrupos {
    * fails to decode is dropped rather than fatal: one corrupt channel must not
    * stop the app from opening the other twenty.
    */
-  async restaurar(): Promise<{ restored: string[]; failed: string[] }> {
+  async restaurar(selar?: (canal: string) => boolean): Promise<{ restored: string[]; failed: string[] }> {
     const vault = this.#p.vault()
     await migrarGrupos(vault)
     const contents = vault.contents
@@ -186,6 +240,21 @@ export class GuardaDosGrupos {
         continue
       }
       try {
+        // A group this device need not decode yet (phones, 1.4.0): its bytes only. See `#selados`.
+        if (selar?.(channel)) {
+          const bytes = await lerBytesDoGrupo(vault, contents, channel)
+          if (!bytes) {
+            failed.push(channel)
+            continue
+          }
+          this.#suiteDosSelados ??= await loadSuite()
+          // Decoded once, for its epoch, and let go: what stays resident is the bytes.
+          const epoca = epochOf(importarCompactoCom(this.#suiteDosSelados, channel, bytes))
+          this.#selados.set(channel, { bytes, epoca })
+          this.largarAdiado(channel)
+          restored.push(channel)
+          continue
+        }
         const grupo = await lerGrupo(vault, contents, channel)
         if (!grupo) {
           failed.push(channel)

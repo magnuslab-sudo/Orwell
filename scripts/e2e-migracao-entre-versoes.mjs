@@ -219,16 +219,22 @@ try {
     await outra.session.send(channel, line(`ana depois do reload ${tag}`))
     check(`${tag}: after the reload both ways still work`, (await until(() => hears(outra, channel, `depois do reload ${tag}`), 90_000)) && (await until(() => hears(bruno, channel, `ana depois do reload ${tag}`), 90_000)))
 
-    // 5. A downgrade is refused, never opened empty.
+    // 5. A downgrade is refused, never opened empty. An old core with the same vault
+    //    version as this one (1.3.43 and 1.4.0 both write version 5) opens it, with its history.
     await outra.session.flush()
     let recusa = null
+    let velho = null
     try {
-      const velho = new old.Vault(Object.assign(new MemoryVaultBackend(), { bytes: backend.bytes.slice() }))
+      velho = new old.Vault(Object.assign(new MemoryVaultBackend(), { bytes: backend.bytes.slice() }))
       await velho.unlock(FRASE)
     } catch (erro) {
       recusa = erro?.message ?? String(erro)
     }
-    check(`${tag}: ${version} refuses the migrated vault as newer (${recusa})`, recusa === "this vault was written by a newer version of the app")
+    if ((old.VERSAO_DO_COFRE ?? 0) < current.VERSAO_DO_COFRE) {
+      check(`${tag}: ${version} refuses the migrated vault as newer (${recusa})`, recusa === "this vault was written by a newer version of the app")
+    } else {
+      check(`${tag}: ${version} writes the same vault version, and opens it with its history (${recusa})`, recusa === null && hears({ vault: velho }, channel, `depois do reload ${tag}`))
+    }
 
     for (const s of open.splice(0)) s.disconnect()
     srv.fechar()

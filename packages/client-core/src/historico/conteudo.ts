@@ -179,6 +179,11 @@ export interface ContextoDoIrmao {
   temGrupo: (canal: string) => boolean
   /** The account's first position in the channel, as this device knows it. `undefined`: unknown. */
   lugar: (canal: string) => { seq: number; em: number } | null | undefined
+  /**
+   * A channel that must not go to THIS sibling (1.4.0): a private room's child group, when
+   * the sibling's leaf does not declare `EXTENSAO_SALAS_PRIVADAS`. Absent: none.
+   */
+  foraDoIrmao?: (canal: string) => boolean
 }
 
 /** The conversation of a channel, for the inventory (`CanalNoInventario.q`). `undefined` when the span is too wide. */
@@ -270,6 +275,7 @@ export function inventarioDe(contents: VaultContents, contexto: ContextoDoIrmao,
   const canais: CanalNoInventario[] = []
   for (const c of canaisComEntradas(contents)) {
     if (c === contexto.canalDaConta) continue
+    if (contexto.foraDoIrmao?.(c)) continue
     const entradas = entradasDoCanal(contents, c)
     if (entradas.length === 0) continue
     const u = entradas.reduce((maior, entrada) => (entrada.at > maior ? entrada.at : maior), 0)

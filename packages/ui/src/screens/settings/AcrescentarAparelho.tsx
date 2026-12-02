@@ -3,7 +3,8 @@ import { copiarTexto } from "../../lib/copiar.js"
 import { APARELHOS_MUDARAM } from "../../lib/ficheiroDaConta.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { useBridge } from "../../App.js"
-import type { PairEvento } from "../../bridge.js"
+import type { PairEvento, PropostaDeSubstituicao } from "../../bridge.js"
+import { QuemSai } from "../../components/QuemSai.js"
 import { AvisoDoEnvio, useHistoricoDosIrmaos } from "../../components/BarraDoHistorico.js"
 import { Button } from "../../components/Button.js"
 import { Modal } from "../../components/Modal.js"
@@ -45,6 +46,33 @@ export function AcrescentarAparelho({ onClose, onConcluido }: { onClose: () => v
   const switchingToCode = useRef(false)
   /** A code was typed: the QR of this screen is no longer the pairing. */
   const [byCode, setByCode] = useState(false)
+  /**
+   * A full account (1.4.0): the device that signs out for the new one, shown
+   * with the six words, before the person confirms. `undefined`: not read yet.
+   */
+  const [proposta, setProposta] = useState<PropostaDeSubstituicao | null | undefined>(undefined)
+  const [sai, setSai] = useState<string | null>(null)
+  const [erroDaEscolha, setErroDaEscolha] = useState<string | null>(null)
+
+  const lerProposta = (): void => {
+    const replacement = bridge.pairing?.replacement
+    if (!replacement) return
+    void replacement()
+      .then((lida) => {
+        setProposta(lida)
+        setSai(lida?.proposto ?? null)
+      })
+      .catch(() => setProposta(null))
+  }
+
+  const escolher = (deviceKey: string): void => {
+    const chooseLeaving = bridge.pairing?.chooseLeaving
+    if (!chooseLeaving) return
+    setErroDaEscolha(null)
+    chooseLeaving(deviceKey)
+      .then(() => setSai(deviceKey))
+      .catch((erro: Error) => setErroDaEscolha(translateError(erro.message, erro.cause)))
+  }
 
   useEffect(() => {
     if (!bridge.pairing?.typeCode) return
@@ -85,6 +113,8 @@ export function AcrescentarAparelho({ onClose, onConcluido }: { onClose: () => v
           return
         case "sas":
           setFase({ que: "sas", palavras: evento.palavras, confirmado: false })
+          // The list is read again here, next to the words: it is what the person confirms.
+          lerProposta()
           return
         case "concluido":
           setFase({ que: "concluido" })
@@ -180,6 +210,14 @@ export function AcrescentarAparelho({ onClose, onConcluido }: { onClose: () => v
           <>
             <p className="field-note">{strings.juntarAparelho.palavrasNaConta}</p>
             <PalavrasDoSas palavras={fase.palavras} />
+            {proposta && (
+              <QuemSai aparelhos={proposta.aparelhos} sai={sai} onEscolher={escolher} desactivado={fase.confirmado} />
+            )}
+            {erroDaEscolha && (
+              <p className="field-note warn" role="alert">
+                <TextoDeErro texto={erroDaEscolha} />
+              </p>
+            )}
             {fase.confirmado ? (
               <p className="field-note" role="status">
                 {strings.juntarAparelho.confirmadoAqui}
@@ -189,7 +227,7 @@ export function AcrescentarAparelho({ onClose, onConcluido }: { onClose: () => v
                 <Button variant="ghost" type="button" onClick={() => responder(false)}>
                   {strings.juntarAparelho.nao}
                 </Button>
-                <Button variant="primary" type="button" onClick={() => responder(true)}>
+                <Button variant="primary" type="button" disabled={proposta !== undefined && proposta !== null && sai === null} onClick={() => responder(true)}>
                   {strings.juntarAparelho.sim}
                 </Button>
               </div>

@@ -14,7 +14,7 @@ import {
 // The same build as the harness (`@enclave/client-core`), so the classes are the same ones.
 import {
   ArmazemEmMemoria,
-  ERRO_CONTA_CHEIA_NO_IMPORTAR,
+  ERRO_CONTA_CHEIA_ESCOLHER,
   ERRO_FICHEIRO_DE_APARELHO_REVOGADO,
   Session,
   Vault,
@@ -145,7 +145,7 @@ describe("importar o ficheiro da conta num aparelho novo", () => {
     await ate(() => corpos(bruno!, canal).includes("depois de remover"), "o Bruno lê o original depois de remover", 20_000)
   }, 240_000)
 
-  it("conta cheia: o importar recusa com a frase própria, e ninguém sai da conta", async () => {
+  it("conta cheia: o importar pede a escolha de quem sai (1.4.0), e sem ela ninguém sai da conta", async () => {
     const [ana] = await contasDeTeste(servidor, ["Ana"], { salaComum: false })
     abertas.push(ana!)
     for (let i = 0; i < 3; i++) abertas.push(await emparelharAparelho(ana!, `Ana ${i}`))
@@ -161,7 +161,7 @@ describe("importar o ficheiro da conta num aparelho novo", () => {
     const vault = new Vault(disco)
     const session = new Session(vault)
     await expect(vault.importVault(ficheiro, FRASE, { passagem: (pedido) => session.passagemDoImportar(pedido) })).rejects.toThrow(
-      ERRO_CONTA_CHEIA_NO_IMPORTAR,
+      ERRO_CONTA_CHEIA_ESCOLHER,
     )
     // Nothing was written here, and nobody left the account.
     expect(new TextDecoder().decode(disco.bytes!)).toBe("conta-de-outra-pessoa")

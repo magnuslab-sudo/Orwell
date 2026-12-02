@@ -12,7 +12,7 @@ import {
 // The same build as the harness (`@enclave/client-core`), so the classes are the same ones.
 import {
   ArmazemEmMemoria,
-  ERRO_CONTA_CHEIA_NO_IMPORTAR,
+  ERRO_CONTA_CHEIA_ESCOLHER,
   pendingImportKeysIn,
   Session,
   Vault,
@@ -115,7 +115,9 @@ describe("a failed import never takes a seat", () => {
     await expect(importOnce(file, undefined, "reply-lost")).rejects.toThrow("the connection dropped")
     await expect(importOnce(file, undefined, "reply-lost")).rejects.toThrow("the connection dropped")
     expect(await deviceKeys(ana)).toHaveLength(4)
-    await expect(importOnce(file, undefined)).rejects.toThrow(ERRO_CONTA_CHEIA_NO_IMPORTAR)
+    // Since 1.4.0 a full account does not refuse: it asks which device leaves, and publishes nothing until then.
+    await expect(importOnce(file, undefined)).rejects.toThrow(ERRO_CONTA_CHEIA_ESCOLHER)
+    expect(await deviceKeys(ana)).toHaveLength(4)
   }, 120_000)
 
   it("four failed imports in a row leave one extra key, and the fifth goes in with that key", async () => {

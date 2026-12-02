@@ -14,9 +14,12 @@ import {
   type ArmazemBackend,
   type ConnectionState,
   type DerivarChaveDoCofre,
+  type EscolhaDoImportar,
+  type IrmaoNaChamada,
   type MediaKeyMaterial,
   type Miniaturista,
   type Transmissao,
+  salasPrivadasDaBarra,
 } from "@enclave/client-core"
 // By its own path: accounts are pure logic, and bridge tests that swap the
 // entire core for a double still have the real one.
@@ -24,7 +27,16 @@ import { CONTA_PRINCIPAL, ContasDoAparelho } from "@enclave/client-core/contas"
 import { abridorNoWorker, decifradorNoWorker, seladorNoWorker, type TrabalhadorDoSelo } from "@enclave/client-core/selo-worker"
 import { resolverNumTrabalhador, type TrabalhadorDaProva } from "@enclave/client-core/prova-worker"
 import { kindOf } from "@enclave/crypto"
-import { CAPABILITY_PAIRING_PAKE, CAPACIDADE_REVOGACAO, TYPING_TTL_MS, type Payload, type Sobreposicao, type UserAddress } from "@enclave/protocol"
+import {
+  CAPABILITY_PAIRING_PAKE,
+  CAPACIDADE_REVOGACAO,
+  TYPING_TTL_MS,
+  descreverNavegador,
+  nascePrivada,
+  type Payload,
+  type Sobreposicao,
+  type UserAddress,
+} from "@enclave/protocol"
 import { aoFalharUmOuvinte, ehIos, guardChannelReads, recordDiagnostic, type DefinicoesDoPush, type EnclaveBridge, type Profile } from "@enclave/ui"
 import { BrowserVaultBackend, type MotivoDaPerda } from "./vault-backend.js"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
@@ -269,6 +281,9 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   */
   const session = new Session(vault, {
     versaoDaApp: pacote.version,
+    // What this device is, for its name in the account state (1.4.0): "iPhone · Safari".
+    descricaoDoAparelho:
+      typeof navigator === "object" ? descreverNavegador(navigator.userAgent, (navigator.maxTouchPoints ?? 0) > 1) : null,
     armazem: opcoes.armazem ?? new BrowserArmazemBackend({ conta }),
     miniaturista: "miniaturista" in opcoes ? (opcoes.miniaturista ?? null) : miniaturistaDaWeb(),
     // Media blobs open in a Worker too: a 1 MB photo is ~150 ms on a slow laptop.
@@ -391,6 +406,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     salaAfk: (channel: string, room: string): boolean => session.salaAfk(channel)?.room === room,
     // Screen sharing is a role power (12/11/2026). See `podeTransmitir` in `CallBridge`.
     podeTransmitir: (channel: string, room: string, address: UserAddress): boolean => session.mayTransmit(channel, room, address),
+    // Voice rooms take calls, text rooms do not (1.4.0). See `roomTakesCalls` in `CallBridge`.
+    roomTakesCalls: (channel: string, room: string): boolean => session.roomTakesCalls(channel, room),
 
     /**
      * The worker where media encryption runs when the engine lacks insertable streams.
@@ -547,14 +564,15 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
 
   // Call signalling never reaches the timeline; it is routed straight through.
   const activityHandlers = new Set<
-    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao }) => void
+    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao; aparelho?: IrmaoNaChamada }) => void
   >()
 
   session.on("voice", (event) => {
     // Never swallow a signalling failure. A bare `void` here turned every error
     // into a silent unhandled rejection, which is why a call that could not be
     // set up said "connecting" for ever instead of saying what went wrong.
-    void call.handleSignal(event.channel, event.from, event.payload).catch((error: unknown) => {
+    // `aparelho`: the signal came from another device of this account (1.4.0, one call per account).
+    void call.handleSignal(event.channel, event.from, event.payload, event.aparelho).catch((error: unknown) => {
       call.emit("error", erroDaChamada(error, "call signalling failed"))
     })
     /*
@@ -579,7 +597,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // in rooms where we are not (phase 1i).
       const transmite = transmissaoDoAnuncio(event.payload)
       for (const handler of activityHandlers) {
-        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}) })
+        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}), ...(event.aparelho ? { aparelho: event.aparelho } : {}) })
       }
     }
   })
@@ -832,7 +850,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         for await (const parte of await vault.exportarComImagens(passphrase, session.armazem)) partes.push(new Blob([parte as Uint8Array<ArrayBuffer>]))
         return { ficheiro: new Blob(partes, { type: "application/octet-stream" }) }
       },
-      import: async (ficheiro, passphrase) => {
+      import: async (ficheiro, passphrase, opcoesDoImportar) => {
         // The file is read in slices (`Blob.slice`): the container with the images never enters a string whole.
         // The `{ escolhido }` mark belongs to the desktop (the main-process dialog): there is no file chosen that way here.
         if (typeof ficheiro !== "string" && !(ficheiro instanceof Blob)) throw new Error("this is not an enclave account file")
@@ -841,13 +859,22 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         session.disconnect()
         session.reset()
         // Once the vault is in, the images never make this throw: the missing ones are counted.
-        const resultado = await vault.importVault(dados, passphrase, {
-          armazem: session.armazem,
-          // A new device of the account, added to the manifest before anything is written (1.3.26, `passagem.ts`).
-          passagem: (pedido) => session.passagemDoImportar(pedido),
-          // The same new key on a retry: a failed import never takes a second seat (`pendingImportKeys.ts`).
-          pendingImportKeys: pendingImportKeysInLocalStorage(),
-        })
+        let resultado
+        try {
+          resultado = await vault.importVault(dados, passphrase, {
+            armazem: session.armazem,
+            // A new device of the account, added to the manifest before anything is written (1.3.26, `passagem.ts`).
+            passagem: (pedido) => session.passagemDoImportar(pedido),
+            // The same new key on a retry: a failed import never takes a second seat (`pendingImportKeys.ts`).
+            pendingImportKeys: pendingImportKeysInLocalStorage(),
+            ...(opcoesDoImportar?.substituir !== undefined ? { substituir: opcoesDoImportar.substituir } : {}),
+          })
+        } catch (erro) {
+          // A full account (1.4.0): nothing was written; the screen asks which device leaves.
+          const escolha = (erro as { escolha?: EscolhaDoImportar }).escolha
+          if (escolha !== undefined) return { ok: false, contaCheia: escolha }
+          throw erro
+        }
         // The imported account has its own passphrase; the old tab key is void.
         clearSessionKey(chaveDoSeparador)
         return { ok: true, ...resultado }
@@ -962,6 +989,15 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       devices: () => session.aparelhosDaConta(),
       revoke: async (deviceKey) => {
         await session.revokeDevice(deviceKey)
+        return { ok: true }
+      },
+      rename: async (deviceKey, nome) => {
+        await session.renomearAparelho(deviceKey, nome)
+        return { ok: true }
+      },
+      replacement: () => session.propostaDeSubstituicao(),
+      chooseLeaving: async (deviceKey) => {
+        await session.escolherAparelhoQueSai(deviceKey)
         return { ok: true }
       },
       // "Add the Other Account" (phase 8.2). The order lives in the core; here only
@@ -1168,6 +1204,35 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         await session.upsertRoom(channel, next)
         return { ok: true }
       },
+      // Private rooms (1.4.0). The rules are in the core (`salasPrivadas.ts`); this only passes calls.
+      privadas: {
+        // Open by default everywhere (Discord parity); the switch makes it private.
+        nascePrivada: (channel) => nascePrivada({ comunidadeOficial: channel === session.commonRoom, cargosDaSala: [] }),
+        criarSala: async (channel, sala, privada) => {
+          const { room, name, category, kind, position, perms } = sala
+          return session.salasPrivadas.criarSalaD2(
+            channel,
+            {
+              room,
+              name,
+              ...(category ? { category } : {}),
+              ...(kind ? { kind } : {}),
+              ...(position !== undefined ? { position } : {}),
+              ...(perms ? { perms: perms as NonNullable<Parameters<typeof session.salasPrivadas.criarSalaD2>[1]["perms"]> } : {}),
+            },
+            { escolha: privada ? "privada" : "aberta" },
+          )
+        },
+        salas: (channel) => salasPrivadasDaBarra(session, channel),
+        paiDe: (canal) => session.salasPrivadas.paiDe(canal),
+        acesso: (filho) => session.salasPrivadas.acessoDe(filho) ?? null,
+        definirAcesso: (filho, acesso) => session.salasPrivadas.definirAcesso(filho, acesso),
+        porActualizar: (filho) => session.salasPrivadas.porActualizar(filho).length,
+        tornarPrivada: (channel, categoria) => session.converterCategoriaEmPrivada(channel, categoria),
+        abrir: async (filho) => {
+          await session.salasPrivadas.abrirSala(filho)
+        },
+      },
       tickets: (channel, room) => session.ticketsOf(channel, room),
       ticketThread: (channel, room, ticket) => session.ticketThreadOf(channel, room, ticket),
       openTicket: async (channel, room, subject) => ({ ok: true, id: await session.openTicket(channel, room, subject) }),
@@ -1255,6 +1320,14 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       },
       mayManageRoles: (channel) => session.mayManageRoles(channel),
       mayExpel: (channel) => session.may(channel, "expulsar"),
+      // The Orwell channel (public common room, 1.4.0): ban and lift the ban.
+      mayBan: (channel, address) => session.mayBan(channel, address),
+      bans: (channel) => session.bansOf(channel),
+      mayManageBans: (channel) => session.mayManageBans(channel),
+      ban: async (channel, address, banned) => {
+        await session.banMember(channel, address, banned)
+        return { ok: true }
+      },
       // The real guard is in the core and rejects just the same; this only opens the gate to those who could already cross it.
       expel: async (channel, address) => {
         await session.expel(channel, address as UserAddress)

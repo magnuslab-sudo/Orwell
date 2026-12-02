@@ -60,6 +60,20 @@ services:
       # "1.0.0" on cutover day refuses beta apps with the error versao-antiga. Listed because of
       # the trap above.
       ENCLAVE_VERSAO_MINIMA_DO_CLIENTE: ${ENCLAVE_VERSAO_MINIMA_DO_CLIENTE:-}
+      # When that minimum starts to apply (ISO 8601 or epoch ms; empty: at once). RELEASE DAY
+      # of 1.4.0 (forced update, owner 2026-12-01): the minimum is 1.4.0 and this is launch +
+      # 48 h, after the 24 h of the urgent Windows manifest; ENCLAVE_SALA_COMUM_MLS_ATE and the
+      # clients' ROOM_KINDS_SPLIT_SINCE_MINUTE at the same time.
+      ENCLAVE_VERSAO_MINIMA_DESDE: ${ENCLAVE_VERSAO_MINIMA_DESDE:-}
+      # The public common room (1.4.0): "on" makes the common room a room the server keeps,
+      # with signed events, in place of one MLS group. Off (empty) by default. The key seals
+      # stored events (empty: sala-publica.key in the data directory; keep it out of the
+      # database backups). The last one closes the OLD MLS common room to sends from that time
+      # (ISO 8601 or epoch ms). See docs/plans/2026-12-01-v140-sala-publica-cutover.md.
+      ENCLAVE_SALA_PUBLICA: ${ENCLAVE_SALA_PUBLICA:-}
+      ENCLAVE_SALA_PUBLICA_CHAVE: ${ENCLAVE_SALA_PUBLICA_CHAVE:-}
+      # RELEASE DAY of 1.4.0: launch + 48 h, the same time as ENCLAVE_VERSAO_MINIMA_DESDE.
+      ENCLAVE_SALA_COMUM_MLS_ATE: ${ENCLAVE_SALA_COMUM_MLS_ATE:-}
       # Who may create an account (1.3.25): aberto (default, as before), convite (a new account
       # needs a code from scripts/convites-de-registo.mjs) or fechado (no new accounts). Existing
       # accounts and their new devices always get in. Any other value stops the server at start.

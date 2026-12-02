@@ -16,7 +16,7 @@ import {
 import { randomBytes } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { epochDeCartao, epochDeCommit, epochDeMensagem } from "./cabecalho-mls.js"
-import { currentMinute, currentSecond, type StoredEvent } from "./db.js"
+import { currentDay, currentMinute, currentSecond, type StoredEvent } from "./db.js"
 import { gerarConviteDeRegisto, hashDoConviteDeRegisto } from "./registo.js"
 
 /** What happened to an event we tried to store. See `appendEvent`. */
@@ -381,33 +381,57 @@ export class Store {
    * Rotation preserves the behavior for a user who reinstalls from scratch: a new
    * vault is a new device key, so a new row, and without rotation the fifth
    * reinstall would be rejected by an invisible limit. The oldest goes by
-   * `added_minute`, which is when the device was ADDED, not the last time it was
-   * used: storing "last seen" would put each machine's usage pattern into this
-   * table, which is exactly the metadata it does not keep. Logging in again from the same
-   * device does not change its age.
+   * `added_minute`, which is when the device was ADDED. Logging in again from
+   * the same device does not change its age.
+   *
+   * **The last-use day (1.4.0, decision D3).** `usar` writes today's day
+   * number in `last_seen_day`. Day only, never the minute: it is what the account
+   * needs to propose which device leaves when a fifth one joins, and it keeps no
+   * pattern within the day. The gateway passes `usar` false for the account-file
+   * handover, which logs in with the exporting device's key without using it.
+   * The day goes back only to the account itself (`lastSeenOf`).
    *
    * Nothing depends on what stays here, and it bears saying: whoever validates a
    * leaf validates the chain it carries, and an account's list of active devices
    * is the manifest it signed (`device_manifests`), not this table.
    * This is what the server knows; that is what the account says.
    */
-  registerDevice(address: string, deviceKey: Uint8Array): void {
+  registerDevice(address: string, deviceKey: Uint8Array, usar = true): void {
     this.#transaction(() => {
       this.#db
         .prepare("INSERT OR IGNORE INTO devices (address, device_key, added_minute) VALUES (?, ?, ?)")
         .run(address, deviceKey, currentMinute())
-      // The `rowid` breaks ties between two devices added in the same minute: the one
-      // written first is the oldest.
+      if (usar) {
+        this.#db
+          .prepare("UPDATE devices SET last_seen_day = ? WHERE address = ? AND device_key = ? AND (last_seen_day IS NULL OR last_seen_day < ?)")
+          .run(currentDay(), address, deviceKey, currentDay())
+      }
+      // The least recently used row goes first (1.4.0), by the same day the client
+      // uses to propose which device leaves: a row without a day counts from the
+      // day it was added. The `rowid` breaks ties between two devices added in
+      // the same minute: the one written first is the oldest.
       this.#db
         .prepare(
           `DELETE FROM devices WHERE address = ? AND rowid IN (
              SELECT rowid FROM devices WHERE address = ?
-             ORDER BY added_minute ASC, rowid ASC
+             ORDER BY coalesce(last_seen_day, added_minute / 1440) ASC, added_minute ASC, rowid ASC
              LIMIT max(0, (SELECT count(*) FROM devices WHERE address = ?) - ?)
            )`,
         )
         .run(address, address, address, APARELHOS_POR_CONTA)
     })
+  }
+
+  /**
+   * The last login day of each device this account registered (D3), for
+   * `manifest.result` to the account itself. Devices with no day yet are left
+   * out: the client reads absent as unknown.
+   */
+  lastSeenOf(address: string): { deviceKey: string; day: number }[] {
+    const rows = this.#db
+      .prepare("SELECT device_key, last_seen_day FROM devices WHERE address = ? AND last_seen_day IS NOT NULL ORDER BY added_minute ASC, rowid ASC")
+      .all(address) as { device_key: Uint8Array; last_seen_day: number }[]
+    return rows.map((row) => ({ deviceKey: toBase64(row.device_key), day: Number(row.last_seen_day) }))
   }
 
   /** The device keys this account registered, from oldest to newest. */
@@ -722,15 +746,19 @@ export class Store {
       }
 
       // Never below the floor retention left behind (`expireEvents`): a `seq` that
-      // went back would read as old to every client that already passed it.
+      // went back would read as old to every client that already passed it. And
+      // never on a number the public room (1.4.0) used in the same channel: a
+      // client's history keeps both logs of the common room under one numbering.
       const row = this.#db
         .prepare(
           `SELECT MAX(
              (SELECT COALESCE(MAX(seq), -1) + 1 FROM events WHERE channel = ?),
+             (SELECT COALESCE(MAX(seq), -1) + 1 FROM public_events WHERE canal = ?),
+             (SELECT COALESCE(MAX(seq), -1) + 1 FROM public_state WHERE canal = ?),
              COALESCE((SELECT seq_floor FROM channel_activity WHERE channel = ?), 0)
            ) AS next`,
         )
-        .get(input.channel, input.channel) as { next: number } | undefined
+        .get(input.channel, input.channel, input.channel, input.channel) as { next: number } | undefined
 
       const seq = row?.next ?? 0
       const minute = currentMinute()

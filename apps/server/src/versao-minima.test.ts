@@ -1,7 +1,7 @@
 import { PROTOCOL_VERSION, CODIGO_VERSAO_ANTIGA, type ClientFrame, type ServerFrame } from "@enclave/protocol"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { WebSocket } from "ws"
-import { loadConfig } from "./config.js"
+import { eVersaoAntiga, loadConfig } from "./config.js"
 import { levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 
 /**
@@ -120,5 +120,24 @@ describe("ENCLAVE_VERSAO_MINIMA_DO_CLIENTE", () => {
     expect(() => com("1.0")).toThrow(/ENCLAVE_VERSAO_MINIMA_DO_CLIENTE/)
     expect(() => com("v1.0.0")).toThrow(/ENCLAVE_VERSAO_MINIMA_DO_CLIENTE/)
     expect(() => com("arca")).toThrow(/ENCLAVE_VERSAO_MINIMA_DO_CLIENTE/)
+  })
+})
+
+describe("a minimum set ahead of its day (1.4.0, decision D5)", () => {
+  it("refuses no one before ENCLAVE_VERSAO_MINIMA_DESDE, and old apps from then on", () => {
+    const dia = Date.UTC(2026, 11, 29)
+    const config = { versaoMinimaDoCliente: "1.3.39", versaoMinimaDesde: dia }
+    expect(eVersaoAntiga(config, "1.3.36", dia - 1)).toBe(false)
+    expect(eVersaoAntiga(config, "1.3.36", dia)).toBe(true)
+    expect(eVersaoAntiga(config, "1.3.39", dia)).toBe(false)
+    expect(eVersaoAntiga({ versaoMinimaDoCliente: "1.3.39" }, "1.3.36", 0)).toBe(true)
+  })
+
+  it("reads the day from the environment, ISO 8601 or epoch ms, and refuses anything else", () => {
+    const base = { ENCLAVE_DATA_DIR: "/tmp/x" }
+    expect(loadConfig({ ...base, ENCLAVE_VERSAO_MINIMA_DESDE: "2026-12-29T00:00:00Z" } as NodeJS.ProcessEnv).versaoMinimaDesde).toBe(Date.UTC(2026, 11, 29))
+    expect(loadConfig({ ...base, ENCLAVE_VERSAO_MINIMA_DESDE: "1798502400000" } as NodeJS.ProcessEnv).versaoMinimaDesde).toBe(1798502400000)
+    expect(loadConfig(base as NodeJS.ProcessEnv).versaoMinimaDesde).toBe(0)
+    expect(() => loadConfig({ ...base, ENCLAVE_VERSAO_MINIMA_DESDE: "amanhã" } as NodeJS.ProcessEnv)).toThrow("ENCLAVE_VERSAO_MINIMA_DESDE")
   })
 })

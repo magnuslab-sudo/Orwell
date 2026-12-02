@@ -90,6 +90,18 @@ function sessaoFalsa(): SessaoDeCanais & { rebentar: boolean } {
       feito.push(`mayCreatePoll:${channel}:${address ?? ""}`)
       return address !== "@sem-cargo:servidor"
     },
+    mayBan(channel, address) {
+      feito.push(`mayBan:${channel}:${address}`)
+      return address !== "@fundador:servidor"
+    },
+    bansOf(channel) {
+      feito.push(`bansOf:${channel}`)
+      return [{ address: "@bruno:servidor", at: 5, by: "@ana:servidor" }]
+    },
+    mayManageBans(channel) {
+      feito.push(`mayManageBans:${channel}`)
+      return true
+    },
     mayEditChannel(channel) {
       feito.push(`mayEditChannel:${channel}`)
       return true
@@ -308,7 +320,7 @@ function montar(): {
 const CANAL = "!geral:servidor"
 
 describe("o processo principal expõe as operações de canal todas", () => {
-  it("regista os 61 nomes, e nenhum fica por registar", () => {
+  it("regista os 64 nomes, e nenhum fica por registar", () => {
     const { leituras, pedidos } = montar()
 
     for (const nome of Object.values(LEITURAS_DE_CANAL)) expect(leituras.has(nome)).toBe(true)
@@ -347,7 +359,9 @@ describe("o processo principal expõe as operações de canal todas", () => {
     // `permissoes`, and one request, `setSobreposicoes`. And the vault's reactions
     // (`reaccoesGuardadas`, 1.3.25), a request. And the conversation of one ticket
     // from the vault (`ticketThread`, 1.3.37), a read.
-    expect(leituras.size).toBe(35)
+    // And the ban from the Orwell channel (1.4.0), a read: `mayBan`.
+    // And the ban list (1.4.0): `bans` and `mayManageBans`, two reads.
+    expect(leituras.size).toBe(38)
     expect(pedidos.size).toBe(26)
   })
 
@@ -413,6 +427,10 @@ describe("cada leitura chama o método certo, com os argumentos por ordem", () =
     [LEITURAS_DE_CANAL.podeMover, [CANAL], `may:${CANAL}:mover`, true],
     [LEITURAS_DE_CANAL.podeConvidar, [CANAL], `may:${CANAL}:convidar`, true],
     [LEITURAS_DE_CANAL.podeExpulsar, [CANAL], `may:${CANAL}:expulsar`, true],
+    [LEITURAS_DE_CANAL.podeBanir, [CANAL, "@bruno:servidor"], `mayBan:${CANAL}:@bruno:servidor`, true],
+    [LEITURAS_DE_CANAL.podeBanir, [CANAL, "@fundador:servidor"], `mayBan:${CANAL}:@fundador:servidor`, false],
+    [LEITURAS_DE_CANAL.banimentos, [CANAL], `bansOf:${CANAL}`, [{ address: "@bruno:servidor", at: 5, by: "@ana:servidor" }]],
+    [LEITURAS_DE_CANAL.podeGerirBans, [CANAL], `mayManageBans:${CANAL}`, true],
     [LEITURAS_DE_CANAL.podeTransmitir, [CANAL, "palco", "@ana:servidor"], `mayTransmit:${CANAL}:palco`, true],
     [LEITURAS_DE_CANAL.podeTransmitir, [CANAL, "palco-fechado"], `mayTransmit:${CANAL}:palco-fechado`, false],
     [LEITURAS_DE_CANAL.podeCriarVotacoes, [CANAL], `mayCreatePoll:${CANAL}:`, true],

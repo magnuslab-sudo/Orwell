@@ -111,6 +111,13 @@ describe("the tape", () => {
     const { fita: f, session } = await reabrirGravando(bento!, [ana!])
     await session.connect()
     await ate(() => corpos(session, c1).includes("c1 149") && corpos(session, c2).includes("c2 149"), "Bento caught up", 120_000)
+    /*
+      The login ends with the profile repair round, whose last write can come more than
+      the quiet window after the catch-up under a full suite's load (seen twice in the
+      1.4.0 release run: only \`profileRepairChannels\` was in the window). Wait for the
+      round's own end; if it never comes, the comparison below fails as before.
+    */
+    await ate(() => JSON.stringify(f.escritas).includes("profileRepairRound"), "the profile repair round ended", 30_000).catch(() => {})
     await conferir("01-login-catch-up", f)
   }, 240_000)
 

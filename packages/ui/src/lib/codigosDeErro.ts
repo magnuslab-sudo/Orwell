@@ -252,6 +252,10 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // A move or a disconnect the server refused for rate for 30 s (A-070). 396,
   // next to the other numbers that branches written at the same time do not take.
   "the server was too busy to take the voice order": 396,
+  // Private rooms (1.4.0, branch v140-salas-privadas): 397 to 399.
+  "you may not manage this private room": 397,
+  "not a private room": 398,
+  "a private room cannot hold private rooms": 399,
 
   "the call could not be set up on this server": 401,
   "the call has no send path": 402,
@@ -289,6 +293,10 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // The AFK room (2/11/2026). Block 470-479, to avoid collision with screen share audio.
   "the afk room has no voice and no text": 470,
   "only a voice room can be the afk room": 471,
+  // Voice rooms voice only, text rooms text only (1.4.0, decision 3), in the same
+  // block as the AFK room: what a room of each kind takes. See `RoomKindRule`.
+  "text does not go in a voice room": 472,
+  "a call does not go in a text room": 473,
   // The captured DJ sources (2/11/2026). Block 480-489. See `somDoDj.ts`.
   "the chosen source gave no sound": 480,
   "this device does not give the system sound": 481,
@@ -451,6 +459,22 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // The `status` "device-revoked" on the session, and the server's `error` with
   // the same code: this device was removed from the account on another device.
   "device-revoked": 748,
+  // 749-753: the fifth device replaces one, and device names (1.4.0, `conta/aparelhos.ts`, `passagem.ts`).
+  "device-replace-self": 749,
+  "device-replace-last-key": 750,
+  "device-replace-not-in-manifest": 751,
+  "this account is full, so choose the device that leaves": 752,
+  "device-rename-invalid": 753,
+  // The public common room (1.4.0, `client-core/src/salaPublica.ts`). Block 830-839, away
+  // from the blocks other 1.4.0 branches take. Codes are never reused.
+  "public-room-banned": 830,
+  "the public room refused this send": 831,
+  "public-event-too-large": 832,
+  "this server has no public room": 833,
+  "could not join the voice room": 834,
+  // The ban in communities (A-015).
+  "you may not ban this person here": 835,
+  "this account is banned from this channel": 836,
   // "Report a bug" (12/11/2026). 760 and up, so a code taken in another branch since 748 does not collide.
   "the bug report is not valid": 760,
   "too many bug reports sent": 761,

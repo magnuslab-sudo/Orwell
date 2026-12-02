@@ -403,6 +403,8 @@ export const MessageRow = memo(function MessageRow({
               </span>
             )}
             <time title={formatarDataEHora(message.payload.sentAt)}>{formatTime(message.payload.sentAt)}</time>
+            {/* A copied line its author never signed (1.4.0): whose word it is. */}
+            {message.copiadaPor && <span className="message-copiada">{strings.salaPrivada.copiadaPor(nameFor?.(message.copiadaPor) ?? message.copiadaPor)}</span>}
           </header>
         )}
         {/* Rendered as text, never as markup. A message is data. */}

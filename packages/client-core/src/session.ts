@@ -23,6 +23,7 @@ import {
   credentialOfKeyPackage,
   declaraPermissoes,
   declaraRetrato,
+  declaraSalasPrivadas,
   declaredEpoch,
   decodeKeyPackage,
   deviceKeyAtLeaf,
@@ -73,6 +74,9 @@ import {
   EXTENSAO_PERFIS_A_PEDIDO,
   lerRetrato,
   verifyDeviceChain,
+  CAPACIDADE_SALA_PUBLICA,
+  ambitoDaChamada,
+  podeBanirEm,
 } from "@enclave/protocol"
 import {
   AntiEntropia,
@@ -83,7 +87,7 @@ import {
   type DesfechoDoAnexo,
   type PortaDaAntiEntropia,
 } from "./sincronia/pedido.js"
-import { aparelhoPeloManifesto, receberItem, type QuemRelata, type VeredictoDoRelato } from "./sincronia/relato.js"
+import { aparelhoPeloManifesto, partirRelatos, receberItem, type QuemRelata, type VeredictoDoRelato } from "./sincronia/relato.js"
 import { construirDenuncia, semAsMinhas, type AlvoDaDenuncia, type DenunciaPreparada } from "./denuncia-construir.js"
 import { denunciaRecebidaDe, denunciasParaOsIrmaos, fundirDenuncias, payloadsDasDenuncias } from "./denuncia-recebida.js"
 import {
@@ -119,6 +123,12 @@ import { comAnexo, type SincroniaDoCanal } from "./sincronia/instantaneo.js"
 import type { Folha } from "./sincronia/eleicao.js"
 import {
   accountIdFromSigningKey,
+  EXTENSAO_SALAS_PRIVADAS,
+  FilhoMeta,
+  type ItemRelatado,
+  historiaDoFilhoParaIrmao,
+  pacotesAlvo,
+  verificarAutoria,
   fromBase64,
   generateIdentity,
   identityFromPrivateKey,
@@ -208,6 +218,8 @@ import {
   APARELHOS_POR_CONTA,
   PAIR_SECRET_BYTES,
   aparelhosDoManifestoSeguinte,
+  aparelhosComSubstituicao,
+  type TipoDeAparelho,
   identityFromDeviceCert,
   temChaveDeConta,
   signDeviceManifest,
@@ -303,6 +315,8 @@ import {
 } from "./fixadas.js"
 import { AnfitriaoDeEmparelhamento, ConvidadoDeEmparelhamento, type CofreDeAparelho, type PairEvento } from "./emparelhar.js"
 import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, SALA_COMUM_FORA, querSalaComum } from "./salaComum.js"
+import { AVISO_SALA_PUBLICA_BANIDO, SalaPublica } from "./salaPublica.js"
+import { ePerguntaDePresenca, VozPublica } from "./vozPublica.js"
 import {
   comContaJuntada,
   contasJuntadas,
@@ -330,6 +344,8 @@ import {
 } from "./revogacao.js"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bootstrapPeersFor } from "./bootstrap.js"
+import { SalasPrivadas } from "./salasPrivadas.js"
+import { AparelhosDaConta, substituidoEm, type AparelhoComNome, type IrmaoNaChamada, type PropostaDeSubstituicao } from "./conta/aparelhos.js"
 import { Emitter } from "./emitter.js"
 import {
   apagadoNoArquivo,
@@ -419,13 +435,16 @@ import {
   type VideoAPublicar,
 } from "./videos.js"
 import { lugarLimitado, tempoDoMinuto, tempoLimitado } from "./serverTime.js"
+import { RoomKindRule } from "./roomKindRule.js"
+import { ROOM_KINDS_SPLIT_SINCE_MINUTE } from "@enclave/protocol"
+import type { RoomKind } from "@enclave/protocol"
 import { isLoopbackHost, INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
 import type { PortaDaCascata, PortaDaGuarda, PortaDaLeitura, PortaDasPermissoesDaSessao, PortaDoGravador } from "./sessao/portas.js"
 import type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
 import { Gravador } from "./sessao/gravador.js"
 import { PausaDaLigacao } from "./pausaDaLigacao.js"
 import { CofreDoCanal, REGRAS_DO_COFRE } from "./cofreDoCanal.js"
-import { CAPACIDADE_COFRE_CIFRADO, nomeDoFacto, type ItemRelatado } from "@enclave/protocol"
+import { CAPACIDADE_COFRE_CIFRADO, nomeDoFacto } from "@enclave/protocol"
 import { GuardaDosGrupos } from "./grupos/guardaDosGrupos.js"
 import { canaisComGrupo } from "./grupos/armazemDeGrupos.js"
 import { esquecerGrupo } from "./grupos/gruposNoCofre.js"
@@ -437,15 +456,23 @@ import { lacunasAMostrar, lacunasSaradas } from "./sessao/lacunas.js"
 import { DEAF_FAILURES, DEAF_WINDOW_MS, surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
 import { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
 import { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
-export { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
-export { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
-export { surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
+import { homeserverOf, CAPACIDADE_UM_COMMIT_POR_EPOCA, soltar, type CommitNosso, type EstadoDaRecuperacao } from "./sessao/pecas.js"
+import type { PortaDaSalaComumMls } from "./sessao/portas.js"
+import { SalaComumMls } from "./salaComum/mls.js"
+import { umSoCommit, AparelhoSemChaves, gatewayUrlDe, type PacotesReclamados } from "./sessao/pecasDosAparelhos.js"
+import type { PortaDosAparelhosDaSessao } from "./sessao/portas.js"
+import { AparelhosDaSessao } from "./conta/aparelhosDaSessao.js"
+import { ceder, comSeq, refDoIcone } from "./sessao/pecasPequenas.js"
 import { Registo } from "./sessao/registo.js"
 import { ADMIN_ROLE, TIPOS_DA_CASCATA, quandoOcioso, type OpcoesDaCascata } from "./sessao/tipos.js"
 import { Cascata } from "./comunidade/cascata.js"
 import { ProjeccaoDasPermissoes } from "./projeccoes/permissoes.js"
 export { ADMIN_ROLE } from "./sessao/tipos.js"
 export type { OpcoesDaCascata } from "./sessao/tipos.js"
+export { AparelhoSemChaves } from "./sessao/pecasDosAparelhos.js"
+export { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
+export { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
+export { surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
 export { mesmoEstado } from "./sessao/igualdade.js"
 export type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
 export { INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
@@ -493,27 +520,8 @@ type Recusa = "permanente" | "recuperavel"
  */
 type Desfecho = "prova" | "lido" | "saltado" | "buraco" | Recusa
 
-/**
- * One channel's recovery in `#catchUpChannel`. `aAplicar`: events being applied
- * now (a call from inside one must not wait for it). `retomarNa`: the newer
- * connection that asked this one to hand the channel over when it ends.
- */
-interface EstadoDaRecuperacao {
-  repetir: boolean
-  promessa: Promise<void>
-  geracao: number
-  aAplicar: number
-  retomarNa: number | null
-}
-
 /** A wait in `#pending`, with the `ref` of its request when it sent one. See `#await`. */
 type Esperante = ((frame: ServerFrame) => void) & { ref?: string }
-
-/**
- * The server accepts one commit per epoch per channel and rejects the rest with `stale-epoch`.
- * See `channel.rejected` in the protocol.
- */
-const CAPACIDADE_UM_COMMIT_POR_EPOCA = "commit-per-epoch"
 
 /**
  * What this client guarantees to the server, said in the `hello`.
@@ -553,6 +561,8 @@ const GARANTIAS_DO_CLIENTE = [
   CAPACIDADE_MANIFESTO_AO_VIVO,
   // Hotfix of 22/11/2026: this client posts the common room card again when told it is missing.
   CAPABILITY_CARD_MISSING,
+  // 1.4.0: this client joins the public common room. See `salaPublica.ts`.
+  CAPACIDADE_SALA_PUBLICA,
 ]
 
 /** Finds a nonce for a proof-of-work challenge. The hosts give one that runs in a worker. See `prova-worker.ts`. */
@@ -619,17 +629,6 @@ class BuracoDeEpoca extends Error {
   }
 }
 
-interface CommitNosso {
-  /** The exact bytes that went on the wire: the server stores them unchanged. */
-  commit: Uint8Array
-  /** The epoch it was assembled on. Only valid while the group is at that epoch. */
-  base: bigint
-  /** The group after it. */
-  session: GroupSession
-  /** The Welcome from a join, which only goes out after the commit is accepted. */
-  welcome?: { bytes: Uint8Array; recipient: string; device?: string } | undefined
-}
-
 /** The server rejected one of our commits: the epoch it was assembled on has passed. */
 class CommitRecusado extends Error {
   constructor(
@@ -659,16 +658,6 @@ class AtualizacaoExigida extends Error {
  */
 function limiteDaVotacao(minuto?: number): number {
   return minuto !== undefined ? tempoDoMinuto(minuto) - 1 : Date.now()
-}
-
-/** A commit from a single operation, which is what all of them produce today. */
-function umSoCommit(commits: Uint8Array[]): Uint8Array {
-  const [commit, ...resto] = commits
-  // The form is still a list (see `removeMembers`), but applying only after the
-  // echo needs a verdict per commit. An operation with two commits has to learn
-  // to wait for both before reaching here.
-  if (!commit || resto.length > 0) throw new Error("uma operação com mais de um commit não sabe ainda esperar pelos veredictos")
-  return commit
 }
 
 /**
@@ -713,30 +702,6 @@ export type RepairOutcome = SeatOutcome | "cooldown" | "device-unreachable"
 /** "that person has no invite keys" for the whole account, not a device (`AparelhoSemChaves`). */
 function semChavesDoOutroLado(erro: unknown): boolean {
   return !(erro instanceof AparelhoSemChaves) && erro instanceof Error && erro.message === "that person has no invite keys"
-}
-
-export class AparelhoSemChaves extends Error {
-  /** The devices the claim named and the server had no key package for (1.3.26). Empty when unknown. */
-  readonly aparelhos: readonly string[]
-  constructor(address: string, aparelhos: readonly string[] = []) {
-    // Same key as the case where the account has no keys: for the reader, what to
-    // do is the same (the person opens the app). The address goes in `cause`, never
-    // in the message.
-    super("that person has no invite keys", { cause: { address, aparelho: true } })
-    this.name = "AparelhoSemChaves"
-    this.aparelhos = aparelhos
-  }
-}
-
-/**
- * Key packages claimed from the server and already verified, waiting for a commit.
- *
- * Exists so `#reseat` can claim before removing: see there, and see
- * `#reclamarPacotes`.
- */
-interface PacotesReclamados {
-  manifesto: DeviceManifest | null
-  pacotes: { deviceKey: string; pacote: ReturnType<typeof decodeKeyPackage> }[]
 }
 
 /**
@@ -970,25 +935,6 @@ export type LugarPorPedir = { desde: number; tentativas: number; proxima: number
  * answering (fix of 30/11/2026). See `PRAZO_DO_LUGAR_MS`.
  */
 const LUGAR_POR_PEDIR_MS = PRAZO_DO_LUGAR_MS
-
-/** The `seq` to store in a record, only when it is from the server (our send has -1). */
-/**
- * A timer that does not keep the process alive (Node). In the browser, a
- * number, and nothing to do.
- */
-/** Yield to the page (or the process) between two steps of background work. */
-function ceder(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
-
-function soltar<T>(relogio: T): T {
-  ;(relogio as { unref?: () => void }).unref?.()
-  return relogio
-}
-
-function comSeq(seq: number): { seq?: number } {
-  return seq >= 0 ? { seq } : {}
-}
 
 /** Whether two `role.define` payloads give the same powers (and the same `removed`). See `seqDoEmpate`. */
 function mesmosPoderes(antes: unknown, depois: unknown): boolean {
@@ -1273,6 +1219,20 @@ export class Session extends Emitter<SessionEvents> {
    * a server.
    */
   readonly #versaoDaApp: string | undefined
+  readonly #descricaoDoAparelho: { tipo: TipoDeAparelho; cliente: string } | null
+  /**
+   * Names, last use and the fifth-device replacement (1.4.0). The module lives in
+   * `conta/aparelhos.ts`; the session only builds its port and calls it from hooks.
+   */
+  readonly #aparelhos = new AparelhosDaConta({
+    chaveDesteAparelho: () => toBase64(this.identity.deviceSigningPublicKey),
+    temChaveDeConta: () => temChaveDeConta(this.identity),
+    preferencias: () => this.preferencias(),
+    definirPreferencia: (chave, valor) => this.definirPreferencia(chave, valor),
+    irmaosComChave: () => Object.keys(this.vault.contents.aparelhosComChave ?? {}),
+    descricao: () => this.#descricaoDoAparelho,
+    agora: () => Date.now(),
+  })
 
   /**
    * This device's media store (design §1): the bytes of images and files,
@@ -1301,10 +1261,17 @@ export class Session extends Emitter<SessionEvents> {
        * batches (`resolverProvaDeTrabalho`). See `prepararContaNova`.
        */
       resolverProva?: ResolverDaProva
+      /**
+       * What this device is ("iphone", "Safari"), from the user agent on the web
+       * and `process.platform` on the desktop (1.4.0). Written to the account state
+       * as this device's name (`conta/aparelhos.ts`). Absent: no name is written.
+       */
+      descricaoDoAparelho?: { tipo: TipoDeAparelho; cliente: string } | null
     } = {},
   ) {
     super()
     this.#versaoDaApp = opcoes.versaoDaApp
+    this.#descricaoDoAparelho = opcoes.descricaoDoAparelho ?? null
     // The crash signal's mark carries the held live bytes: a memory kill in catch-up names its size.
     setRetainedLiveSource(() => {
       let total = 0
@@ -1332,6 +1299,11 @@ export class Session extends Emitter<SessionEvents> {
       this.emit("media", evento)
     })
     vault.ligarArmazem(this.#armazem)
+    // A membership change in a community or in a private room may move who is entitled (1.4.0).
+    // The engine is made only when this device holds a private room (or already made one).
+    this.on("epoch", ({ channel }) => {
+      if (this.#salasPrivadas || (this.vault.unlocked && this.vault.contents.filhos !== undefined)) this.salasPrivadas.epocaMudou(channel)
+    })
   }
 
   get identity(): Identity {
@@ -1836,7 +1808,11 @@ export class Session extends Emitter<SessionEvents> {
    */
   get channels(): string[] {
     const proprio = this.#identity !== null ? this.canalDaConta : null
-    return [...this.#guarda.canaisDosGrupos()].filter((channel) => channel !== proprio)
+    const canais = [...this.#guarda.canaisDosGrupos()].filter((channel) => channel !== proprio && !this.#vozPublica.eVoz(channel))
+    // The public common room has no group (1.4.0): it is in the list while the account wants it.
+    const publica = this.#salaPublica.canal
+    if (publica !== null && !canais.includes(publica) && this.vault.unlocked && this.querSalaComum()) canais.push(publica)
+    return canais
   }
 
   /**
@@ -2228,10 +2204,12 @@ export class Session extends Emitter<SessionEvents> {
       this.#novasAte.clear()
       this.#chavesFixadas.clear()
       this.#serverRetentionDays = hello.retentionDays
-      this.#commonRoom = this.#acceptCommonRoom(hello.commonRoom)
-      this.#salaComumTemCartao = hello.commonRoomGroupInfo === true
+      this.#commonRoom = this.#salaComumMls.acceptCommonRoom(hello.commonRoom)
+      // The common room is public on this server (1.4.0): it is joined through `salaPublica.ts`, not MLS.
+      this.#salaPublica.activar(this.#commonRoom !== null && hello.capabilities.includes(CAPACIDADE_SALA_PUBLICA) ? this.#commonRoom : null)
+      this.#salaComumMls.salaComumTemCartao = hello.commonRoomGroupInfo === true
       // A new connection reads here whether the room has a card: what an earlier one published may have been taken.
-      this.#cartaoPublicadoNaEpoca = null
+      this.#salaComumMls.cartaoPublicadoNaEpoca = null
       // Before proving who we are: no point authenticating an account the server no
       // longer recognizes.
       if (await this.#reconcileAccountsReset(hello.accountsResetAtMinute)) {
@@ -2366,8 +2344,9 @@ export class Session extends Emitter<SessionEvents> {
     */
     this.#epocaAoLigar.clear()
     for (const canal of restored) {
-      const grupo = this.#guarda.grupoDe(canal)
-      if (grupo) this.#epocaAoLigar.set(canal, epochOf(grupo))
+      // Without decoding a group a phone keeps sealed (1.4.0). See `GuardaDosGrupos.epocaDe`.
+      const epoca = this.#guarda.epocaDe(canal)
+      if (epoca !== undefined) this.#epocaAoLigar.set(canal, epoca)
     }
     /*
       GENERATION ALWAYS GOES UP, and it was inside `if (restored.length > 0)`.
@@ -2699,7 +2678,9 @@ export class Session extends Emitter<SessionEvents> {
      * anyone. It's what puts everyone now with a manifest and no gesture for
      * the day pairing publishes v2 over it. See `#garantirManifesto`.
      */
-    void this.#garantirManifesto().catch(() => {})
+    void this.#aparelhosDaSessao.garantirManifesto()
+      .then(() => this.#aparelhosDaSessao.depoisDoManifesto())
+      .catch(() => {})
 
     /**
      * Ask to join the shared room, and only now.
@@ -2718,7 +2699,7 @@ export class Session extends Emitter<SessionEvents> {
      * for the request to catch someone awake.
      */
     if (morreu()) return
-    this.#pararDeInsistir()
+    this.#salaComumMls.pararDeInsistir()
     void this.ensureCommonRoom().catch(() => {})
 
     /**
@@ -2988,7 +2969,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#chavesProntas = false
     // Exit grace too: restarts at the end of the next handshake (I2).
     this.#limparSaidasPorConfirmar()
-    this.#pararDeInsistir()
+    this.#salaComumMls.pararDeInsistir()
     this.#failPending("the session ended")
     /*
       Disarm the timer BEFORE saving, and this order loses nothing: the flush
@@ -3090,7 +3071,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#lugaresPedidosPorMim.clear()
     this.#convitesAoCanalDaConta.clear()
     this.#reparacaoDoCanalDaConta.clear()
-    this.#pararDeInsistir()
+    this.#salaComumMls.pararDeInsistir()
     this.#identity = null
     this.#guarda.largarTodosOsGrupos()
     this.#commitsPorConfirmar.clear()
@@ -3172,10 +3153,10 @@ export class Session extends Emitter<SessionEvents> {
     // only gate map no one cleaned, and holding it closes the gate for the rest of
     // the session. See `#largarRetidas`.
     this.#aLargar.clear()
-    this.#epocaFuturaVista.clear()
-    this.#cartaoAdiado = false
+    this.#salaComumMls.epocaFuturaVista.clear()
+    this.#salaComumMls.cartaoAdiado = false
     // A new connection reads in `hello.ok` whether the room has a card: what this one published may have been taken.
-    this.#cartaoPublicadoNaEpoca = null
+    this.#salaComumMls.cartaoPublicadoNaEpoca = null
     for (const temporizador of this.#continuacoes.values()) clearTimeout(temporizador)
     this.#continuacoes.clear()
     this.#continuacoesPorRecusa.clear()
@@ -3184,7 +3165,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#avisarRecuperacao()
     this.#cascata.crescidosNaRecuperacao.clear()
     this.#f10NoFimDaRecuperacao.clear()
-    this.#entradaExternaPorConfirmar.clear()
+    this.#salaComumMls.entradaExternaPorConfirmar.clear()
     this.#pendingAuthority = []
     this.#pendingRooms = []
     this.#pendingCategories = []
@@ -3235,6 +3216,10 @@ export class Session extends Emitter<SessionEvents> {
    * (`session.anel-welcome-em-transito.rede`, "fora do login").
    */
   static CHAVES_POR_HORA_POR_AVISO = 240
+  /** The hourly cap with many private rooms (1.4.0): never above this, whatever the count. */
+  static CHAVES_POR_HORA_COM_SALAS_MAX = 960
+  /** The largest single nudge top-up with many private rooms (1.4.0). */
+  static CHAVES_POR_AVISO_MAX = 60
   /** What nudge-driven top-ups minted in the last hour: when, and how many. Oldest first. */
   readonly #cunhadasPorAviso: { em: number; n: number }[] = []
   /** Key packages this session ever minted. Read before and after a nudge's top-up. */
@@ -3277,7 +3262,11 @@ export class Session extends Emitter<SessionEvents> {
     const agora = Date.now()
     while (this.#cunhadasPorAviso.length > 0 && agora - (this.#cunhadasPorAviso[0] as { em: number }).em >= 3_600_000) this.#cunhadasPorAviso.shift()
     const naHora = this.#cunhadasPorAviso.reduce((soma, c) => soma + c.n, 0)
-    if (naHora >= Session.CHAVES_POR_HORA_POR_AVISO) {
+    // Private rooms (1.4.0): each one this account holds is one more seat per device when access
+    // moves, so the hourly cap and each top-up grow with them (`pacotesAlvo`), within fixed ceilings.
+    const salasPrivadas = Object.keys(this.vault.unlocked ? (this.vault.contents.filhos ?? {}) : {}).length
+    const tectoNaHora = Math.min(Session.CHAVES_POR_HORA_POR_AVISO + 4 * salasPrivadas, Session.CHAVES_POR_HORA_COM_SALAS_MAX)
+    if (naHora >= tectoNaHora) {
       this.emit("status", {
         detail: `keypackage.low ignorado: ${naHora} chaves geradas por avisos na última hora (reserva ${remaining})`,
         level: "info",
@@ -3287,7 +3276,9 @@ export class Session extends Emitter<SessionEvents> {
       return Promise.resolve()
     }
     const antes = this.#cunhadasAoTodo
-    this.#reposicaoDeChaves = (this.#anelPreso(remaining) ? this.#reiniciarAnelDepoisDosWelcomes() : this.topUpKeyPackages(20))
+    this.#reposicaoDeChaves = (
+      this.#anelPreso(remaining) ? this.#reiniciarAnelDepoisDosWelcomes() : this.topUpKeyPackages(pacotesAlvo(20, salasPrivadas, Session.CHAVES_POR_AVISO_MAX))
+    )
       // Never silent (25/11/2026): a browser without WebCrypto Ed25519 threw here on
       // every nudge, and nothing said so. A dead socket also lands here; the next
       // connect refills, so this goes to the log only.
@@ -3889,9 +3880,9 @@ What was left behind:
     // very function, so what was waiting for its turn no longer opens anywhere.
     this.#retidasAoVivo.delete(channel)
     this.#bytesRetidos.delete(channel)
-    this.#epocaFuturaVista.delete(channel)
+    this.#salaComumMls.epocaFuturaVista.delete(channel)
     this.#recuperacoesPorFazer.delete(channel)
-    this.#entradaExternaPorConfirmar.delete(channel)
+    this.#salaComumMls.entradaExternaPorConfirmar.delete(channel)
     this.#orfaos.delete(channel)
     this.#memberCounts.delete(channel)
     // The server roster and the sweep brake describe this life of the channel only (P7).
@@ -3978,6 +3969,13 @@ What was left behind:
    * successful exit. See `#confirmado`.
    */
   async leaveChannel(channel: string): Promise<void> {
+    // Leaving the public common room (1.4.0): the choice, then `pub.leave`. Its history stays, as an archive.
+    if (this.#salaPublica.cobre(channel)) {
+      await this.escolherSalaComum(false)
+      await this.#salaPublica.sair()
+      this.emit("channels", { channels: this.channels })
+      return
+    }
     if (!this.#guarda.temGrupo(channel) || channel !== this.#commonRoom) return this.#sairDoCanal(channel)
     /*
       Leaving the common room is saying you do not want it. Without this, leaving
@@ -4750,6 +4748,8 @@ What was left behind:
    * permission does is decide what THIS client publishes.
    */
   async invite(channel: string, address: string, note?: string, extra: { sucessao?: string } = {}): Promise<void> {
+    // A banned account is not admitted (A-015): said here, before any key is spent.
+    if (this.banidoNoCanal(channel, address)) throw new Error("this account is banned from this channel", { cause: { channel, address } })
     if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.may(channel, "convidar")) throw new Error("you may not invite in this channel", { cause: { channel } })
     const group = this.#guarda.grupoDe(channel)
@@ -5232,6 +5232,11 @@ What was left behind:
   async #invite(channel: string, address: string, jaReclamados?: PacotesReclamados): Promise<void> {
     const group = this.#guarda.grupoDe(channel)
     if (!group) throw new Error("not a member of this channel", { cause: { channel } })
+    // A private room takes only entitled accounts (1.4.0), checked before any key package is spent.
+    // Honest members remove anything else (`planoDeMembros`).
+    if (this.vault.contents.filhos?.[channel] && !this.salasPrivadas.podeEntrar(channel, address)) {
+      throw new Error("that person may not see this private room", { cause: { address } })
+    }
 
     /**
      * Someone already there does not get invited again.
@@ -5277,7 +5282,12 @@ What was left behind:
       const pedidos = naArvore && manifestoPrevio !== null ? this.#faltam(group.state.ratchetTree, address, manifestoPrevio) : undefined
       reclamados = await this.#reclamarPacotes(address, pedidos, manifestoPrevio)
     }
-    const { manifesto, pacotes } = reclamados
+    const { manifesto } = reclamados
+    // A private room takes only leaves that declare the capability (1.4.0): an old client never sees one.
+    const pacotes = this.vault.contents.filhos?.[channel]
+      ? this.salasPrivadas.pacotesParaOCanal(channel, address, reclamados.pacotes, (p) => declaraSalasPrivadas(p.pacote))
+      : reclamados.pacotes
+    if (pacotes.length === 0) throw new Error("that person needs to update Orwell to see this room", { cause: { address } })
 
     /*
       One commit at a time, PER CHANNEL. See `#umDeCadaVezNoGrupo`.
@@ -5414,6 +5424,9 @@ What was left behind:
     atual: GroupSession,
     pacotes: Parameters<typeof declaraRetrato>[0][],
   ): Promise<{ result: AddMembersResult; estadoNoRetrato: boolean }> {
+    // The one place members are added: a banned account is never admitted here (A-015).
+    const banido = pacotes.map((pacote) => credentialOfKeyPackage(pacote)?.address).find((address) => address !== undefined && this.banidoNoCanal(channel, address))
+    if (banido !== undefined) throw new Error("this account is banned from this channel", { cause: { channel, address: banido } })
     const leem = pacotes.filter((pacote) => declaraRetrato(pacote)).length
     let retrato: RetratoMontado | null = null
     if (leem > 0 && Session.RETRATO_NO_WELCOME && channel !== this.canalDaConta) {
@@ -5499,6 +5512,10 @@ What was left behind:
     payload: Payload,
     opcoes: { daPessoa?: boolean; withSend?: (contents: VaultContents, bytes: number) => void } = {},
   ): Promise<void> {
+    // The account's state to its siblings names no private room unless every sibling can be in one (1.4.0).
+    if (channel === this.canalDaConta && payload.t.startsWith("estado.")) payload = this.#estadoSemFilhos(payload)
+    // A private room reserved without a group (lazy creation, D2): the first message makes it (1.4.0).
+    if (this.vault.contents.filhosPorNascer?.[channel] && payload.t !== "filho.meta") await this.salasPrivadas.materializar(channel)
     /*
       Read-only rooms (12/11/2026): this app does not write where the room does
       not let it. Asked through `mayWrite`, the public question, so a test can play
@@ -5511,12 +5528,19 @@ What was left behind:
         throw new Error("you may not write in this room", { cause: { channel } })
       }
     }
+    // Voice rooms take no text, text rooms take no call (1.4.0). Receivers drop it anyway: see `RoomKindRule`.
+    const recusaDaSala = this.roomRefusal(channel, payload)
+    if (recusaDaSala !== null) throw new Error(recusaDaSala, { cause: { channel } })
     // Creating polls needs `votacoes` (1.3.21). Asked through `mayCreatePoll`, for the reason of `mayWrite`.
     if (payload.t === "message" && payload.poll !== undefined && !this.mayCreatePoll(channel)) {
       throw new Error("you may not create polls in this channel", { cause: { channel } })
     }
     // What a new account may not send yet (1.3.26). The server holds the line on what it can see; this says it in words.
     this.#recusarPelaContaNova(channel, payload)
+    // A call in the public room: its voice group (plan 3.2). See `#enviarVozPublica`.
+    if (this.#salaPublica.cobre(channel) && payload.t.startsWith("voice.")) return this.#enviarVozPublica(channel, payload)
+    // The public common room (1.4.0): signed and sent through `salaPublica.ts`.
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.enviar(this.#comMencoesConferidas(channel, this.identity.address, payload))
     if (this.#reterNoSurdo(channel, payload)) return
     await this.#sendPayload(channel, this.#comMencoesConferidas(channel, this.identity.address, payload), opcoes.daPessoa === true, opcoes.withSend)
   }
@@ -5693,6 +5717,10 @@ What was left behind:
    * calls `send`: it is the point where a test sees what leaves.
    */
   async sendBatch(channel: string, payloads: readonly Payload[]): Promise<void> {
+    if (this.#salaPublica.cobre(channel)) {
+      for (const payload of payloads) await this.send(channel, payload)
+      return
+    }
     await this.#enviarEmLote(channel, payloads)
   }
 
@@ -6815,6 +6843,11 @@ What was left behind:
     return {
       vault: () => this.vault,
       emitir: (evento, dados) => this.emit(evento, dados),
+      estadoProprio: (canal) => this.#estadoProprioDePermissoes(canal),
+      estadoDoFilho: (canal, proprio) => this.salasPrivadas.estadoDoFilho(canal, proprio),
+      escritaRecusadaNoFilho: (canal, autor, payload, seq) => this.salasPrivadas.escritaRecusada(canal, autor, payload, seq),
+      temSalasPrivadas: () => this.#salasPrivadas !== null && this.#salasPrivadas !== undefined,
+      aGravarCopia: () => this.#aGravarCopia,
       sujar: () => {
         this.#memoriaPorGravar = true
       },
@@ -6922,11 +6955,64 @@ What was left behind:
     return { powers: poderesConhecidos(bruto.powers), definido: true }
   }
 
+  #estadoProprioDePermissoes(channel: string): EstadoDePermissoes {
+    const cargos = new Map<string, CargoDefinido>(this.rolesOf(channel).map((papel) => [papel.role, { powers: papel.powers, rank: papel.rank }]))
+    const salas = this.vault.contents.channelRooms[channel] ?? {}
+    const categorias = this.vault.contents.channelCategories?.[channel] ?? {}
+    return {
+      fundador: this.#permissoes.fundadorConhecido(channel),
+      cargosDe: (address) => this.rolesFor(channel, address),
+      cargo: (role) => cargos.get(role),
+      todos: this.todosOf(channel).powers,
+      categoriaDaSala: (room) => {
+        const entrada = salas[room]
+        return entrada ? this.#categoriaDaSala(channel, (entrada.payload as { category?: unknown }).category, entrada.at) : ""
+      },
+      sobreposicoesDaSala: (room) => sobreposicoesDe(salas[room]?.payload),
+      sobreposicoesDaCategoria: (category) => sobreposicoesDe(categorias[category]?.payload),
+    }
+  }
+
   /**
    * The server minute from which polls are judged (`PODER_DAS_VOTACOES_DESDE_MINUTO`).
    * A static so a test with a real server, whose clock is today, can move it.
    */
   static VOTACOES_JULGADAS_DESDE_MINUTO = PODER_DAS_VOTACOES_DESDE_MINUTO
+
+  /**
+   * The server minute from which the voice/text rule drops on arrival
+   * (`ROOM_KINDS_SPLIT_SINCE_MINUTE`). A static so a test with a real server can move it.
+   */
+  static ROOM_KINDS_SPLIT_SINCE_MINUTE = ROOM_KINDS_SPLIT_SINCE_MINUTE
+
+  /** The voice/text rule (1.4.0, decision 3). See `roomKindRule.ts`. */
+  #roomKinds = new RoomKindRule({
+    isDirect: (channel) => this.#eDirecta(channel),
+    storedRooms: (channel) => this.vault.contents.channelRooms[channel],
+    pendingRooms: (channel) => this.#pendingRooms.filter((pendente) => pendente.channel === channel),
+    mayManageRooms: (channel, address) => this.powersOf(channel, address).includes("gerirsalas"),
+    sinceMinute: () => Session.ROOM_KINDS_SPLIT_SINCE_MINUTE,
+    now: () => Date.now(),
+    dropped: (channel, detail) => this.emit("status", { detail, level: "info", code: "wrong-kind-dropped", route: "log", channel }),
+  })
+
+  /** The kind of this room as this device knows it, or undefined. See `RoomKindRule.kindOf`. */
+  roomKindOf(channel: string, room: string): RoomKind | undefined {
+    return this.#roomKinds.kindOf(channel, room)
+  }
+
+  /** Whether a call may live in this room (1.4.0). For the call engine. */
+  roomTakesCalls(channel: string, room: string): boolean {
+    return this.#roomKinds.takesCalls(channel, room)
+  }
+
+  /**
+   * The error `send` throws for this payload by the voice/text rule, or null.
+   * The public question, like `mayWrite`, so a test can play an altered client.
+   */
+  roomRefusal(channel: string, payload: Payload): string | null {
+    return this.#roomKinds.refusalOnSend(channel, payload)
+  }
 
   /**
    * Whether `address` may create polls in this channel (`votacoes`, 1.3.21).
@@ -7250,6 +7336,8 @@ What was left behind:
 
   /** Whether this account has this power in this channel, or in this room. */
   may(channel: string, power: Power, room?: string): boolean {
+    // The public common room has no MLS group to remove a leaf from: there the ban takes the place of expel (1.4.0).
+    if (power === "expulsar" && this.#salaPublica.cobre(channel)) return false
     return this.permissoesEm(channel, this.identity.address, room).includes(power)
   }
 
@@ -7298,7 +7386,7 @@ What was left behind:
     channel: string,
     next: { role: string; name: string; powers: Power[]; colour?: string; position?: number; rank?: number },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // Before the generic one, so the person reads the right reason: not lack of
     // power, it's that there is no power here to have. See `SEM_ADMINISTRACAO_EM_CONVERSA`.
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
@@ -7384,7 +7472,7 @@ What was left behind:
    * right: `powersOf` only counts roles that exist now.
    */
   async deleteRole(channel: string, role: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (role === ADMIN_ROLE) throw new Error("the admin role is built in")
     // The `@todos` also does not delete: it applies to everyone. It empties.
@@ -7415,7 +7503,7 @@ What was left behind:
    * client refusing what does not come from whoever commands.
    */
   async assignRoles(channel: string, subject: string, roles: string[]): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (subject === this.founderOf(channel)) throw new Error("the founder cannot lose the role", { cause: { channel } })
     const conhecidos = new Set([ADMIN_ROLE, ...this.rolesOf(channel).map((papel) => papel.role)])
@@ -7444,7 +7532,7 @@ What was left behind:
    * changes roles above the one dragging, and delegation never reaches there.
    */
   async reorderRoles(channel: string, ordem: string[]): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (!this.#permissoes.mandaEm(channel, this.identity.address)) throw new Error("only an administrator may manage roles", { cause: { channel } })
     const actuais = new Map(this.rolesOf(channel).map((papel) => [papel.role, papel]))
@@ -7470,7 +7558,7 @@ What was left behind:
    * and do not take any key from anyone.
    */
   async setSobreposicoes(channel: string, lugar: Lugar, perms: Sobreposicao[]): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     const lidas = Sobreposicao.array().max(16).parse(perms)
     const estado = this.#permissoes.estadoDePermissoes(channel)
@@ -7617,7 +7705,7 @@ What was left behind:
    * Empty `room` is the default room of the channel.
    */
   async moveVoice(channel: string, subject: string, room: string, de?: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (subject === this.identity.address) {
       throw new Error("to change room, join it")
     }
@@ -7663,7 +7751,7 @@ What was left behind:
    * See `voice.move` in the protocol.
    */
   async disconnectVoice(channel: string, subject: string, de?: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (subject === this.identity.address) throw new Error("to leave the call, leave it")
     if (!this.#podeMoverDe(channel, this.identity.address, { room: SALA_DA_PERGUNTA, de, desligar: true })) {
       throw new Error("you may not move people in this channel", { cause: { channel } })
@@ -7802,7 +7890,7 @@ What was left behind:
    * marks the channel deaf, which triggers the repair that clears history.
    */
   async updateSpaceMeta(channel: string, next: { name: string; topic?: string; icon?: string; iconRef?: string }): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // The guard lives here, not just in the interface: hiding a button does not
     // stop anyone from calling the bridge. What protects is to refuse to publish.
     if (!this.mayEditChannel(channel)) throw new Error("only an administrator may edit this channel", { cause: { channel } })
@@ -8110,7 +8198,7 @@ What was left behind:
       reordenar?: boolean
     },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // `manage rooms` (1.2), which whoever has `rename` has (`IMPLICATIONS`): nobody loses anything.
     if (!this.may(channel, "gerirsalas")) throw new Error("only an administrator may edit this channel", { cause: { channel } })
     const nome = next.category.trim()
@@ -8163,7 +8251,7 @@ What was left behind:
       perms?: Sobreposicao[]
     },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // `manage rooms` in THIS room (1.2): an overlap can remove it in just one room.
     if (!this.may(channel, "gerirsalas", next.room)) {
       throw new Error("only an administrator may edit this channel", { cause: { channel } })
@@ -8344,7 +8432,7 @@ What was left behind:
       thumbnail?: string
     },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     /**
      * Real refusal, not the hidden button.
      *
@@ -8380,7 +8468,7 @@ What was left behind:
 
   /** Remove a message from the top of the room. The other half of the same responsibility. */
   async unpinMessage(channel: string, room: string, id: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.mayPin(channel)) throw new Error("you may not pin in this channel", { cause: { channel } })
 
     const fixadas = this.pinnedOf(channel, room)
@@ -8900,7 +8988,8 @@ What was left behind:
   }
 
   async republishRooms(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) return
+    // The public common room has no group (1.4.0): its founder republishes there too, signed.
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) return
     if (!this.mayEditChannel(channel)) return
     await this.#enviarSalas(channel, opcoes)
   }
@@ -9326,7 +9415,8 @@ What was left behind:
    * replaced, and the rest saves by timestamp and rewrites the same as before.
    */
   async republishAuthority(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) return
+    // The public common room has no group (1.4.0): its founder republishes there too, signed.
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) return
     // In pieces, a turn for the page between each part of the cascade. See `#enviarCascata`.
     const vez = async (): Promise<void> => {
       if (opcoes.emPedacos) await cederAVez()
@@ -9716,7 +9806,7 @@ What was left behind:
    * channel's resend fires right away.
    */
   async #reenviarOndeFaltar(): Promise<void> {
-    const canais = [...this.#guarda.canaisDosGrupos()].sort()
+    const canais = [...this.#guarda.canaisVivos()].sort()
     const depois = canais.findIndex((canal) => canal > this.#ultimoReenvioDaFila)
     const fila = depois < 0 ? canais : [...canais.slice(depois), ...canais.slice(0, depois)]
     for (const [i, channel] of fila.entries()) {
@@ -9803,6 +9893,7 @@ What was left behind:
       respostaF10: (canal, marca) => this.#respostaF10PorCrescimento.set(canal, marca),
       perfilActualizadoEm: () => this.profile.updatedAt,
       eDirecta: (canal) => this.#eDirecta(canal),
+      eVoz: (canal) => this.#vozPublica.eVoz(canal),
       eMural: (canal) => this.#eMural(canal),
       enviarCategorias: (canal, opcoes) => this.#enviarCategorias(canal, opcoes),
       enviarSalas: (canal, opcoes) => this.#enviarSalas(canal, opcoes),
@@ -9868,7 +9959,7 @@ What was left behind:
 
   /** On connection: announce resend in channels where this device has not yet done so. */
   async #anunciarReenvioEmFalta(): Promise<void> {
-    for (const [i, channel] of [...this.#guarda.canaisDosGrupos()].entries()) {
+    for (const [i, channel] of [...this.#guarda.canaisVivos()].entries()) {
       if (i > 0) await cederAVez()
       if (this.#connection !== "online") return
       // A device that announced before 1.2 announces again, once, for the permissions model.
@@ -9928,7 +10019,7 @@ What was left behind:
    * respond; there is no worse than today.
    */
   async #pedirPerfisEmFalta(): Promise<void> {
-    for (const [i, channel] of [...this.#guarda.canaisDosGrupos()].entries()) {
+    for (const [i, channel] of [...this.#guarda.canaisVivos()].entries()) {
       if (i > 0) await cederAVez()
       if (this.#connection !== "online") return
       if (channel === this.canalDaConta || channel === this.#commonRoom) continue
@@ -10327,6 +10418,9 @@ What was left behind:
    *   it does not wait for the budget. A status or activity change is not one.
    */
   async publishProfile(channels: string[] = this.channels, force = false, reason: ProfileSendReason = "changed", edit = false): Promise<string[]> {
+    // The public common room is in clear to the server: a profile never goes there (encryption rule, 2026-12-01).
+    // A group a phone keeps sealed is not opened for a resend; a real edit opens it (1.4.0).
+    channels = channels.filter((canal) => !this.#salaPublica.cobre(canal) && (edit || !this.#guarda.selado(canal)))
     const profile = this.profile
     /*
       With no name, the profile goes out in OUR wall only, and nowhere else: it
@@ -10911,6 +11005,7 @@ What was left behind:
     producers: { id: string; kind: "audio" | "video"; address: UserAddress; fonte?: FonteDeMedia | undefined }[]
   }> {
     // `tomar` only on the join a person asked for: see `tomar` in `sfu.scope.join`.
+    channel = await this.#canalDoSfu(channel, scope)
     const frame = await this.#pedirSfu(
       { t: "sfu.scope.join", channel, scope, ...(opcoes.tomar === true ? { tomar: true } : {}) },
       "sfu.scope.joined",
@@ -10935,6 +11030,7 @@ What was left behind:
    * is the clean exit, for when it exists.
    */
   sfuSairDoAmbito(channel: string, scope: string): void {
+    if (this.#salaPublica.cobre(channel)) channel = this.#vozPublica.actual() ?? channel
     this.#ambitosSfu.delete(`${channel}|${scope}`)
     // An exit that breaks because the connection already dropped is not an error:
     // the server dropped everything it had to drop when the socket died.
@@ -10950,6 +11046,7 @@ What was left behind:
     scope: string,
     direction: "envio" | "recepcao",
   ): Promise<{ id: string; iceParameters: unknown; iceCandidates: unknown; dtlsParameters: unknown }> {
+    channel = await this.#canalDoSfu(channel, scope)
     const frame = await this.#pedirSfu(
       { t: "sfu.transport.create", channel, scope, direction },
       "sfu.transport.created",
@@ -11078,7 +11175,7 @@ What was left behind:
         frame.t === "sfu.producer.new"
           ? {
               t: "producer.new",
-              channel: frame.channel,
+              channel: this.#canalVisivel(frame.channel),
               scope: frame.scope,
               producer: frame.producer,
               kind: frame.kind,
@@ -11088,7 +11185,7 @@ What was left behind:
               // information that there was none.
               ...(frame.fonte ? { fonte: frame.fonte } : {}),
             }
-          : { t: "producer.closed", channel: frame.channel, scope: frame.scope, producer: frame.producer },
+          : { t: "producer.closed", channel: this.#canalVisivel(frame.channel), scope: frame.scope, producer: frame.producer },
       )
       return true
     }
@@ -11097,7 +11194,7 @@ What was left behind:
     // there is no call on this connection to keep the socket awake for.
     if (frame.t === "sfu.scope.closed") {
       this.#ambitosSfu.delete(`${frame.channel}|${frame.scope}`)
-      this.emit("sfu", { t: "scope.closed", channel: frame.channel, scope: frame.scope, mesmaChamada: frame.mesmaChamada === true })
+      this.emit("sfu", { t: "scope.closed", channel: this.#canalVisivel(frame.channel), scope: frame.scope, mesmaChamada: frame.mesmaChamada === true })
       return true
     }
 
@@ -11881,974 +11978,166 @@ What was left behind:
     return this.#serverRetentionDays
   }
 
-  /**
-   * Publish the device manifest for this account, if it does not have one yet.
-   *
-   * Asks first and publishes second, and the order matters: two devices of the
-   * same account connecting at the same time (the day there are two) both see
-   * "there is none", both publish v1, and the server stores the first and
-   * rejects the second with `stale-version`, which is the right outcome, so
-   * the rejection does not count against anyone. v1 is always that one device
-   * alone; pairing adds the second one, with v2.
-   *
-   * A device that already has a manifest and is in it does not republish: it
-   * stores the version it saw, so the vault anti-rewind anchor is filled for
-   * the account itself too.
-   *
-   * **A device that already has a manifest and is NOT in it adds itself to it.**
-   * Since the claim in the bundle exists, the manifest decides who is admitted:
-   * a device the account does not list does not enter any channel through an
-   * invite from a new client. Today such a device is born in one way only, from
-   * importing a vault exported before device keys existed (`loadIdentity` forges
-   * a new one), and without this that account would become unshared in silence.
-   * This device has the account key, so the authority to say it is here; what
-   * gets published is the manifest that was there plus this device, not this
-   * device alone, so two vaults of the same account do not erase each other on
-   * each connection. Above `APARELHOS_POR_CONTA` the oldest by `addedAt` goes
-   * out, the same rule as the server table.
-   *
-   * What this is NOT: pairing. When revocation exists (block G), a device
-   * removed from the manifest by another cannot be put back this way; whoever does block G
-   * must close it at the same time.
-   */
-  async #garantirManifesto(): Promise<void> {
-    if (!this.suportaAparelhos) return
-    const identity = this.identity
-    /**
-     * The gate: without the account key no manifest gets published, and it is
-     * not an error. A paired device is in the manifest because whoever paired it
-     * put it there (v2 published by the computer BEFORE the certificate); it has
-     * nothing to sign another with, and it must not: that is what makes
-     * revocation work (docs/PLANO_MULTIDISPOSITIVO.md §10).
-     */
-    if (!temChaveDeConta(identity)) return
-    /**
-     * "Did not read" and "does not exist" are different things, and here the
-     * difference is the whole account. This publishes the next version signed by
-     * the account key, and the server accepts it for being larger: if a
-     * `manifest.get` that expired (the bucket ran out, the server went silent)
-     * counted as "no manifest", what got published was THIS device alone on top
-     * of a manifest with others, and the others were shut out of all future
-     * invites. Without a read, nothing gets published; the next connection tries
-     * again.
-     */
-    const proprio = toBase64(identity.deviceSigningPublicKey)
-    /*
-      A device this vault knows is revoked does not go back in. The server
-      with `CAPACIDADE_REVOGACAO` already rejects it (at login and at manifest);
-      this is the same rule on this side, for a server that does not have it.
-    */
-    if (estaRevogado(this.vault.contents, identity.address, proprio)) return
-    const leitura = await this.#lerManifesto(identity.address, 10_000)
-    if (!leitura.lido) return
-    const existente = leitura.manifesto
-    if (existente !== null && existente.devices.some((device) => toBase64(device.deviceKey) === proprio)) return
-    /*
-      Account full: do not add. Adding would force cutting by the cap to remove
-      another device, and the cut device would add itself again on the next
-      connection: that was the cap ping-pong. The server
-      no longer revokes it (it only revokes what comes in the `revoke` list, see
-      `aparelhosRevogados`), but the cycle kept going. To make room you revoke
-      one, on purpose (`revokeDevice`).
-    */
-    if (existente !== null && existente.devices.length >= APARELHOS_POR_CONTA) {
-      this.emit("status", {
-        detail: "este aparelho não está no manifesto da conta, e a conta já tem o máximo de aparelhos",
-        level: "error",
-        code: "manifest-full",
-        route: "log",
-      })
-      return
-    }
-    await this.#publicarManifestoCom(existente, [identity.deviceSigningPublicKey])
-    // The device that founds the manifest knows its devices from now on: a device imported later is new to it (and let in).
-    if (this.vault.contents.aparelhosConhecidos === undefined && existente === null) await this.#conhecerAparelhos([proprio])
-  }
-
-  // ------------------------------------------------------------- revocation
-
-  /**
-   * Remove a device from this account: manifest without it, leaf out of every
-   * channel, and `device.revoke` in each channel. See `revogacao.ts`.
-   *
-   * Only on a device with the account key, and never the device itself. Revoking
-   * cuts read access from the next epoch onward; what the device already had,
-   * it keeps.
-   *
-   * Throws with stable English key (see `revogarAparelho`). After the manifest
-   * goes out, a channel that fails does not stop the others; at the end it
-   * throws `device-revoke-incomplete` with the channels in `cause`, and calling
-   * again resumes without publishing another manifest.
-   */
-  async revokeDevice(deviceKey: string): Promise<void> {
-    const relatorio = await revogarAparelho(this.#portaDeRevogacao(), deviceKey)
-    // The short memory of the guards must see the manifest without the device now.
-    this.#manifestosRecentes.delete(this.identity.address)
-    if (relatorio.falhas.length > 0) {
-      throw new Error("device-revoke-incomplete", { cause: { channels: canaisComFalha(relatorio) } })
-    }
-  }
-
-  #portaDeRevogacao(): SessaoParaRevogar {
-    const identity = this.identity
+  /** The port of the account's devices: manifest, revocation, pairing, joined accounts and successions (D9 split, stage E11, `conta/aparelhosDaSessao.ts`). */
+  #pAparelhos(): PortaDosAparelhosDaSessao {
     return {
-      address: identity.address,
-      chaveDeConta: temChaveDeConta(identity) ? identity.signingPrivateKey : undefined,
-      chaveDesteAparelho: identity.deviceSigningPublicKey,
-      servidorRevoga: this.#serverCapabilities.includes(CAPACIDADE_REVOGACAO),
-      lerManifestoProprio: () => this.#lerManifesto(identity.address, 10_000),
-      versaoVista: () => deviceManifestSeen(this.vault.contents, identity.address),
-      publicarManifesto: async (wire, revogar) => {
-        this.#send({ t: "manifest.publish", manifest: wire, revoke: [...revogar] })
-        const veredicto = await this.#await("manifest.published").catch(() => null)
-        if (veredicto === null || veredicto.t !== "manifest.published") return { ok: false, reason: SEM_RESPOSTA }
-        if (!veredicto.ok) return { ok: false, reason: veredicto.reason ?? "refused" }
-        await this.#lembrarManifesto(identity.address, veredicto.version)
-        return { ok: true }
-      },
-      // All groups, the account channel included (I1): `channels` removes it,
-      // because it is the list for the interface, and the revoked leaf kept
-      // reading the state.
-      canais: () => [...this.#guarda.canaisDosGrupos()],
-      tirarFolha: (canal, aparelho) => this.#tirarFolhaDoAparelho(canal, aparelho),
-      enviar: async (canal, payload) => {
-        await this.send(canal, payload)
-      },
-      lembrarRevogado: (aparelho) =>
-        this.vault.update((contents) => {
-          notarRevogado(contents, identity.address, aparelho)
-        }),
-      esquecerRevogado: (aparelho) =>
-        this.vault.update((contents) => {
-          esquecerRevogado(contents, identity.address, aparelho)
-        }),
-      jaRevogado: (aparelho) => estaRevogado(this.vault.contents, identity.address, aparelho),
-      canaisAvisados: (aparelho) => canaisAvisados(this.vault.contents, aparelho),
-      lembrarAvisado: (aparelho, canal) =>
-        this.vault.update((contents) => {
-          notarAvisado(contents, aparelho, canal)
-        }),
+      absorverPerfilProprio: (...a) => this.#absorverPerfilProprio(...a),
+      announceLocalEpoch: (...a) => this.#announceLocalEpoch(...a),
+      aparelhos: () => this.#aparelhos,
+      APARELHOS_CONHECIDOS_MAX: () => Session.APARELHOS_CONHECIDOS_MAX,
+      aquecerRetratoProprio: (...a) => this.#aquecerRetratoProprio(...a),
+      assentarAparelhosEmFalta: (...a) => this.#assentarAparelhosEmFalta(...a),
+      await: (...a) => this.#await(...a),
+      channels: () => this.channels,
+      commitar: (...a) => this.#commitar(...a),
+      commonRoomInterno: () => this.#commonRoom,
+      connect: (...a) => this.connect(...a),
+      connectionInterno: () => this.#connection,
+      cuidarDoCanalDaConta: (...a) => this.#cuidarDoCanalDaConta(...a),
+      definirPreferencia: (...a) => this.definirPreferencia(...a),
+      deviceManifestOf: (...a) => this.deviceManifestOf(...a),
+      directaViva: (...a) => this.#directaViva(...a),
+      disconnect: (...a) => this.disconnect(...a),
+      emit: (...a) => this.emit(...a),
+      eMural: (...a) => this.#eMural(...a),
+      enviarEstado: (...a) => this.#enviarEstado(...a),
+      ESPERAS_DE_ASSENTO_MS: () => Session.ESPERAS_DE_ASSENTO_MS,
+      estadoParaEmparelhar: (...a) => this.#estadoParaEmparelhar(...a),
+      falhaDeLugar: (...a) => this.#falhaDeLugar(...a),
+      friendTies: (...a) => this.friendTies(...a),
+      guarda: () => this.#guarda,
+      identity: () => this.identity,
+      invite: (...a) => this.invite(...a),
+      leaveAllChannels: (...a) => this.leaveAllChannels(...a),
+      lembrarManifesto: (...a) => this.#lembrarManifesto(...a),
+      lerManifesto: (...a) => this.#lerManifesto(...a),
+      loadIdentity: (...a) => this.loadIdentity(...a),
+      manifestosRecentes: () => this.#manifestosRecentes,
+      notarAparelhoComEstado: (...a) => this.#notarAparelhoComEstado(...a),
+      on: (...a) => this.on(...a),
+      openDirect: (...a) => this.openDirect(...a),
+      pendingSucessoes: () => this.#pendingSucessoes,
+      PRAZO_DO_ASSENTO_MS: () => Session.PRAZO_DO_ASSENTO_MS,
+      preferencias: (...a) => this.preferencias(...a),
+      reset: (...a) => this.reset(...a),
+      seatInvite: (...a) => this.#seatInvite(...a),
+      send: (...a) => this.send(...a),
+      sendFriendRequest: (...a) => this.sendFriendRequest(...a),
+      sendInterno: (...a) => this.#send(...a),
+      serverCapabilitiesInterno: () => this.#serverCapabilities,
+      suportaAparelhos: () => this.suportaAparelhos,
+      suportaEmparelhamento: () => this.suportaEmparelhamento,
+      unfriend: (...a) => this.unfriend(...a),
+      vault: () => this.vault,
+      versaoDaApp: () => this.#versaoDaApp,
+      vida: () => this.#vida,
     }
   }
+  /** The account's devices: manifest, revocation, pairing, joined accounts and successions (D9 split, stage E11, `conta/aparelhosDaSessao.ts`). */
+  readonly #aparelhosDaSessao = new AparelhosDaSessao(this.#pAparelhos())
 
-  /**
-   * Remove ONE leaf from the account itself in a channel: the one for the
-   * revoked device.
-   *
-   * The twin of `#unseat`, which removes all leaves from an address; here only
-   * the one the credential says is this device, and the others from the account
-   * stay. In the group queue by `#commitar`, and one commit only (`umSoCommit`):
-   * the single removal brings UpdatePath because of the patch to `ts-mls`, and
-   * that is what makes the next epoch not derive from the one the revoked
-   * device has.
-   */
-  async #tirarFolhaDoAparelho(channel: string, aparelho: Uint8Array): Promise<boolean> {
-    if (!this.#guarda.temGrupo(channel)) return false
-    const chave = toBase64(aparelho)
-    const removeu = await this.#commitar(channel, async (group) => {
-      const arvore = group.state.ratchetTree
-      const folhas = leavesOf(arvore, this.identity.address).filter((folha) => {
-        const k = deviceKeyAtLeaf(arvore, folha)
-        return k !== undefined && toBase64(k) === chave
-      })
-      if (folhas.length === 0) return null
-      const removal = await removeMembers(group, folhas)
-      return { commit: umSoCommit(removal.commits), session: removal.session }
-    })
-    if (removeu) this.#announceLocalEpoch(channel)
-    return removeu
+  revokeDevice(...a: Parameters<AparelhosDaSessao["revokeDevice"]>): ReturnType<AparelhosDaSessao["revokeDevice"]> {
+    return this.#aparelhosDaSessao.revokeDevice(...a)
   }
 
-  /**
-   * Publish the next manifest: what was there plus these keys.
-   *
-   * The only function that signs manifests, and serves both paths: the device
-   * itself adding itself (`#garantirManifesto`) and pairing adding the phone
-   * (`emparelharComoAnfitriao`). Signature, monotone version, cap of four and
-   * anti-rewind anchor all come from here, once. The cap is
-   * `aparelhosDoManifestoSeguinte`, which cuts by the oldest of the OTHERS and
-   * never by this device: a manifest without the key of who signs it is the
-   * account hiding from itself.
-   *
-   * The version is the last one this device saw from its own account, plus one.
-   * It was fixed at `1`, and that locked the account: as soon as there was a v2
-   * (or the server lost track and this vault remembered more), each connection
-   * published a v1 the server rejects forever with `stale-version`. With an
-   * existing manifest, its version is what counts: `#lerManifesto` just stored
-   * it as seen.
-   *
-   * @returns the version published, or `null` if the server did not accept it
-   * or this device does not have the account key.
-   */
-  async #publicarManifestoCom(existente: DeviceManifest | null, novas: Uint8Array[]): Promise<number | null> {
-    const identity = this.identity
-    if (!temChaveDeConta(identity)) return null
-    const agora = Math.floor(Date.now() / 1000)
-    const version = (deviceManifestSeen(this.vault.contents, identity.address) ?? 0) + 1
-    const devices = aparelhosDoManifestoSeguinte(existente?.devices ?? [], novas, identity.deviceSigningPublicKey, agora)
-    this.#send({
-      t: "manifest.publish",
-      manifest: signDeviceManifest(identity.signingPrivateKey, {
-        address: identity.address,
-        version,
-        devices,
-        signedAt: agora,
-      }),
-    })
-    const veredicto = await this.#await("manifest.published").catch(() => null)
-    if (veredicto === null || veredicto.t !== "manifest.published" || !veredicto.ok) return null
-    await this.#lembrarManifesto(identity.address, veredicto.version)
-    return veredicto.version
+  aparelhosDaConta(...a: Parameters<AparelhosDaSessao["aparelhosDaConta"]>): ReturnType<AparelhosDaSessao["aparelhosDaConta"]> {
+    return this.#aparelhosDaSessao.aparelhosDaConta(...a)
   }
 
-  // --------------------------------------------------------- emparelhamento
-
-  /**
-   * The devices in this account, from the manifest, for the Settings list.
-   *
-   * `null` when there is no manifest to say so: server without `devices`,
-   * account that never published one, or a read that did not arrive. The
-   * interface then shows only this device, which is what we know. No names:
-   * the manifest does not have them, and making them up here would be writing
-   * on the screen what no one said.
-   */
-  async aparelhosDaConta(): Promise<{ deviceKey: string; addedAt: number; esteAparelho: boolean }[] | null> {
-    const identity = this.identity
-    const manifesto = await this.deviceManifestOf(identity.address)
-    if (manifesto === null) return null
-    const proprio = toBase64(identity.deviceSigningPublicKey)
-    return manifesto.devices.map((device) => {
-      const deviceKey = toBase64(device.deviceKey)
-      return { deviceKey, addedAt: device.addedAt, esteAparelho: deviceKey === proprio }
-    })
+  renomearAparelho(...a: Parameters<AparelhosDaSessao["renomearAparelho"]>): ReturnType<AparelhosDaSessao["renomearAparelho"]> {
+    return this.#aparelhosDaSessao.renomearAparelho(...a)
   }
 
-  /** The pairing in progress on this device, from one of the two sides, or none. */
-  #anfitriao: AnfitriaoDeEmparelhamento | null = null
-  #convidado: ConvidadoDeEmparelhamento | null = null
-
-  /**
-   * Add a device to this account: open the box and show the QR.
-   *
-   * This is the side that HAS the account. Resolves with the link (for the QR
-   * and to copy) when the server confirms the box; from then on everything
-   * comes through the `pair` event: `ligado`, `sas` with the words, `concluido`
-   * or `falhou`. The person responds to the words with `confirmarSas()` or
-   * `recusarSas()`.
-   *
-   * One at a time: starting another cancels the previous one.
-   */
-  async emparelharComoAnfitriao(): Promise<{ pairId: string; link: string }> {
-    const identity = this.identity
-    if (!temChaveDeConta(identity)) throw new Error("this device has no account key")
-    if (!this.suportaEmparelhamento) throw new Error("this server cannot pair devices")
-    if (this.#connection !== "online") throw new Error("no connection to the server")
-    // The own portrait, already read from the store: the snapshot goes out without waiting (`#estadoParaEmparelhar`).
-    await this.#aquecerRetratoProprio().catch(() => {})
-    this.#anfitriao?.cancelar()
-
-    const anfitriao = new AnfitriaoDeEmparelhamento(
-      identity,
-      homeserverOf(identity),
-      formatPairLink,
-      (frame) => this.#send(frame),
-      (evento) => this.emit("pair", evento),
-      this.#hostHooks(identity),
-    )
-    this.#anfitriao = anfitriao
-    return new Promise((resolve, reject) => {
-      const desligar = this.on("pair", (evento) => {
-        if (evento.fase === "aguarda") {
-          desligar()
-          resolve({ pairId: evento.pairId, link: evento.link })
-        } else if (evento.fase === "falhou") {
-          desligar()
-          reject(new Error(evento.razao))
-        }
-      })
-      anfitriao.abrir()
-    })
+  propostaDeSubstituicao(...a: Parameters<AparelhosDaSessao["propostaDeSubstituicao"]>): ReturnType<AparelhosDaSessao["propostaDeSubstituicao"]> {
+    return this.#aparelhosDaSessao.propostaDeSubstituicao(...a)
   }
 
-  /**
-   * The hooks of the side with the account, the same for a QR and a short
-   * code: room in the manifest, publishing, seating, the snapshot.
-   */
-  #hostHooks(identity: AccountIdentity): ConstructorParameters<typeof AnfitriaoDeEmparelhamento>[5] {
-    return {
-        confirmarEspaco: async () => {
-          const leitura = await this.#lerManifesto(identity.address, 10_000)
-          if (!leitura.lido) throw new Error("manifesto")
-          /*
-            The cap refuses, it does not expel.
-
-            With the account full, adding the fifth device meant removing one
-            from the manifest, and what came out was the oldest, the computer
-            itself, added the day the account was born. Worse: if a paired phone
-            came out, it has no account key to put itself back and there is no
-            revocation to bring it back. Refuse it here, before there is a
-            certificate, which is the only time refusing costs nothing.
-          */
-          if ((leitura.manifesto?.devices.length ?? 0) >= APARELHOS_POR_CONTA) throw new Error("manifesto-cheio")
-        },
-        publicarManifestoCom: async (deviceKey) => {
-          // "Did not read" is not "does not exist", here as in `#garantirManifesto`:
-          // without a read nothing gets published, because publishing over what was
-          // not seen would erase the account's other devices.
-          const leitura = await this.#lerManifesto(identity.address, 10_000)
-          if (!leitura.lido) throw new Error("manifesto por ler")
-          /*
-            Since 1.3.16 the phone has the account key, and its own
-            `#garantirManifesto` may have put it in the manifest first, when it
-            connected. Already there: nothing to publish. Both published the same
-            version at once and this one lost: read again, and it is the phone's
-            manifest that counts.
-          */
-          const nova = toBase64(deviceKey)
-          // Paired here: the new-device notice is not for this device (`#notarAparelhosDaConta`).
-          this.#aparelhosAvisados.add(nova)
-          /*
-            Only to a list that exists: a first list made of this key alone would
-            announce the account's other devices. Not awaited: a whole-vault write
-            here delayed the rest of the pairing (the account channel seat), and the
-            in-memory set already keeps this session quiet.
-          */
-          if (this.vault.contents.aparelhosConhecidos !== undefined) void this.#conhecerAparelhos([nova]).catch(() => {})
-          const jaLa = (manifesto: DeviceManifest | null): boolean =>
-            manifesto?.devices.some((device) => toBase64(device.deviceKey) === nova) === true
-          if (!jaLa(leitura.manifesto)) {
-            const version = await this.#publicarManifestoCom(leitura.manifesto, [identity.deviceSigningPublicKey, deviceKey])
-            if (version === null) {
-              const outraVez = await this.#lerManifesto(identity.address, 10_000)
-              if (!outraVez.lido || !jaLa(outraVez.manifesto)) throw new Error("manifesto recusado")
-            }
-          }
-          // The short memory of the guards must see the new manifest now, or else
-          // `#faltam` does not find the missing phone for five minutes.
-          this.#manifestosRecentes.delete(identity.address)
-        },
-        assentar: async (deviceKey) => {
-          await this.#assentarAparelho(deviceKey)
-          // And whatever came in while it seated (a channel created meanwhile), at once.
-          await this.#assentarAparelhosEmFalta(undefined, true).catch(() => {})
-          // And the account channel, if the phone said in `pronto` it knows to be there.
-          await this.#cuidarDoCanalDaConta().catch(() => {})
-        },
-        // The snapshot of the account state, behind the certificate (phase 5).
-        estado: () => this.#estadoParaEmparelhar(),
-        // The account password record, for the new device to ask for the account password (1.3.26).
-        palavraPasse: () => this.vault.palavraPasseDaConta(),
-        capacidades: (deviceKey, capacidades) => {
-          if (capacidades.includes(CAPACIDADE_ESTADO_DA_CONTA)) {
-            this.#notarAparelhoComEstado(deviceKey, capacidades.includes(CAPACIDADE_CHAVE_DE_CONTA))
-          }
-        },
-      }
+  escolherAparelhoQueSai(...a: Parameters<AparelhosDaSessao["escolherAparelhoQueSai"]>): ReturnType<AparelhosDaSessao["escolherAparelhoQueSai"]> {
+    return this.#aparelhosDaSessao.escolherAparelhoQueSai(...a)
   }
 
-  /**
-   * Add a device by the short code it shows (1.3.26): the side with the
-   * account, after the person typed "K7P · 4QM" or read the new device's QR.
-   *
-   * Resolves when the server found the box (`ligado`); CPace, the words and
-   * the rest come through the `pair` event, as with `emparelharComoAnfitriao`.
-   * Throws "that is not a pairing code" before anything goes to the
-   * server, "this pairing code is for another server" for a QR of another
-   * server, and "this server cannot pair with a short code" when this server
-   * does not announce `pairing-pake`.
-   */
-  async pairAsHostByCode(text: string): Promise<void> {
-    const identity = this.identity
-    if (!temChaveDeConta(identity)) throw new Error("this device has no account key")
-    const parsed = parsePairCode(text)
-    if (!parsed) throw new Error("that is not a pairing code")
-    if (parsed.server !== null && !sameHomeserver(parsed.server, homeserverOf(identity))) throw new Error("this pairing code is for another server")
-    if (!this.#serverCapabilities.includes(CAPABILITY_PAIRING_PAKE)) throw new Error("this server cannot pair with a short code")
-    if (this.#connection !== "online") throw new Error("no connection to the server")
-    await this.#aquecerRetratoProprio().catch(() => {})
-    this.#anfitriao?.cancelar()
-    const host = new AnfitriaoDeEmparelhamento(
-      identity,
-      homeserverOf(identity),
-      formatPairLink,
-      (frame) => this.#send(frame),
-      (event) => this.emit("pair", event),
-      this.#hostHooks(identity),
-      { code: parsed.code },
-    )
-    this.#anfitriao = host
-    return new Promise((resolve, reject) => {
-      const unsubscribe = this.on("pair", (event) => {
-        if (event.fase === "ligado") {
-          unsubscribe()
-          resolve()
-        } else if (event.fase === "falhou") {
-          unsubscribe()
-          reject(new Error(event.razao))
-        }
-      })
-      host.abrir()
-    })
+  emparelharComoAnfitriao(...a: Parameters<AparelhosDaSessao["emparelharComoAnfitriao"]>): ReturnType<AparelhosDaSessao["emparelharComoAnfitriao"]> {
+    return this.#aparelhosDaSessao.emparelharComoAnfitriao(...a)
   }
 
-  /**
-   * Join THIS device to an account that lives on another: the phone side.
-   *
-   * The vault must be open and with no account. There is no `Session` connected
-   * (no identity yet): the guest runs on its own socket to the link server.
-   * When the certificate arrives and closes, the vault is written in DEVICE form
-   * (`accountPublicKey`, `deviceCert`, device key) and, since 1.3.16, with the
-   * account `signingPrivateKey` the host passed (Erro 609), and the `certificado`
-   * event comes out. The interface then loads the identity,
-   * connects, and calls `concluirEmparelhamento()`.
-   */
-  emparelharComoConvidado(link: string): void {
-    const lido = parsePairLink(link)
-    if (!lido) {
-      this.emit("pair", { fase: "falhou", razao: "link-invalido" })
-      return
-    }
-    const cofre = this.vault.contents
-    if (cofre.signingPrivateKey || cofre.accountPublicKey) {
-      throw new Error("this vault already holds an account")
-    }
-    this.#convidado?.cancelar()
-    this.#startGuest(lido)
+  pairAsHostByCode(...a: Parameters<AparelhosDaSessao["pairAsHostByCode"]>): ReturnType<AparelhosDaSessao["pairAsHostByCode"]> {
+    return this.#aparelhosDaSessao.pairAsHostByCode(...a)
   }
 
-  /**
-   * Join THIS device to an account by a short code (1.3.26): the new device
-   * side. It draws the code, opens the box on `servidor` and says
-   * `{ fase: "code", code, link }` for the screen to show. The person types
-   * the code on the device with the account; from there it is
-   * `emparelharComoConvidado`: words, certificate, vault.
-   *
-   * `servidor` is the server this new device would use for an account
-   * (`defaultServer` at the gate). A typed code finds its box only on the
-   * account's own server; the QR carries the server.
-   */
-  pairAsGuestByCode(server: string): void {
-    const contents = this.vault.contents
-    if (contents.signingPrivateKey || contents.accountPublicKey) {
-      throw new Error("this vault already holds an account")
-    }
-    this.#convidado?.cancelar()
-    this.#startGuest({ server, byCode: { formatLink: formatPairCodeLink } })
+  emparelharComoConvidado(...a: Parameters<AparelhosDaSessao["emparelharComoConvidado"]>): ReturnType<AparelhosDaSessao["emparelharComoConvidado"]> {
+    return this.#aparelhosDaSessao.emparelharComoConvidado(...a)
   }
 
-  /** The guest side, QR or short code: the vault is written before the interface hears `certificado`. */
-  #startGuest(link: ConstructorParameters<typeof ConvidadoDeEmparelhamento>[0]): void {
-    const convidado = new ConvidadoDeEmparelhamento(link, gatewayUrlDe, sameHomeserver, (evento) => {
-      if (evento.fase === "certificado") {
-        // The vault writes BEFORE the interface hears the event, so whoever hears it
-        // can load the identity right after.
-        void convidado.resultado
-          .then((resultado) =>
-            this.vault.update((contents) => {
-              contents.accountPublicKey = toBase64(resultado.accountKey)
-              contents.deviceCert = toBase64(resultado.deviceCert)
-              contents.deviceSigningPrivateKey = toBase64(resultado.deviceSigningPrivateKey)
-              // 1.3.16: the account private key, already checked against the chain in `emparelhar.ts`.
-              if (resultado.accountPrivateKey) contents.signingPrivateKey = toBase64(resultado.accountPrivateKey)
-              contents.homeserver = resultado.homeserver
-              contents.identityCreatedAtMinute = Math.floor(Date.now() / 60_000)
-              // The account state, if it came (phase 5): in the same `update`, so
-              // the first `connect()` already finds it in the vault.
-              if (resultado.estado) {
-                aplicarEstadoDeConta(contents, resultado.address, resultado.estado)
-                this.#absorverPerfilProprio(contents)
-              }
-            }),
-          )
-          .then(() => {
-            // The account password, asked for after pairing (1.3.26): see `selarAposEmparelhar`.
-            this.#palavraPasseAPedir = convidado.palavraPasseRecebida
-            this.emit("pair", { ...evento, palavraPasse: this.#palavraPasseAPedir ? "conta" : "nova" })
-          })
-          .catch(() => this.emit("pair", { fase: "falhou", razao: "sem-ligacao" }))
-        return
-      }
-      this.emit("pair", evento)
-    })
-    this.#convidado = convidado
-    convidado.ligar(this.#versaoDaApp)
+  pairAsGuestByCode(...a: Parameters<AparelhosDaSessao["pairAsGuestByCode"]>): ReturnType<AparelhosDaSessao["pairAsGuestByCode"]> {
+    return this.#aparelhosDaSessao.pairAsGuestByCode(...a)
   }
 
-  /** The account password record the host sent at pairing, until `selarAposEmparelhar` uses it. Memory only. */
-  #palavraPasseAPedir: PalavraPasseDaConta | null = null
-
-  /**
-   * After pairing (1.3.26): the temporary vault takes the ACCOUNT password.
-   *
-   * With the host's record, the typed password must be the account's (it derives
-   * the record's key with the record's salt), or this throws
-   * `ERRO_NAO_E_A_PALAVRA_PASSE_DA_CONTA` and nothing changes: the person types
-   * again. Without one (a host before 1.3.26, or one with no password), the
-   * typed password becomes this device's, as before.
-   */
-  async selarAposEmparelhar(frase: string): Promise<void> {
-    const registo = this.#palavraPasseAPedir
-    if (registo) await this.vault.selarComPalavraPasseDaConta(frase, registo)
-    else await this.vault.selarComPalavraPasseNova(frase)
-    this.#palavraPasseAPedir = null
+  selarAposEmparelhar(...a: Parameters<AparelhosDaSessao["selarAposEmparelhar"]>): ReturnType<AparelhosDaSessao["selarAposEmparelhar"]> {
+    return this.#aparelhosDaSessao.selarAposEmparelhar(...a)
   }
 
-  /**
-   * "Change password" (1.3.26): this device's vault first, in one write, and then
-   * the new record to the account channel, so every device of the account adopts
-   * it (`#aoPalavraPasseDaConta`), a device that is off when it comes back. The
-   * first change in an account is its migration: its password becomes the
-   * account's. A send that fails stays pending (`estadoPorEnviar`) and goes in the
-   * next full state.
-   */
-  async mudarPalavraPasse(actual: string, nova: string): Promise<void> {
-    // The next version is read inside the vault's key queue, after any record adopted meanwhile.
-    await this.vault.mudarPalavraPasse(actual, nova, { versao: (current) => current + 1 })
-    const registo = this.vault.palavraPasseDaConta()
-    // Without an account channel yet, the device that joins later gets it in the full state (`#enviarEstadoCompleto`).
-    if (registo) this.#enviarEstado({ t: "estado.fichas", fichas: {}, palavraPasse: registo })
+  mudarPalavraPasse(...a: Parameters<AparelhosDaSessao["mudarPalavraPasse"]>): ReturnType<AparelhosDaSessao["mudarPalavraPasse"]> {
+    return this.#aparelhosDaSessao.mudarPalavraPasse(...a)
   }
 
-  /**
-   * "I forgot the current password" (S4): the same as `mudarPalavraPasse`, proven
-   * by the open vault instead of the current password. The bridge asks the
-   * system first where it can. See `Vault.changePasswordWithOpenVault`.
-   */
-  async changePasswordWithOpenVault(nova: string): Promise<void> {
-    await this.vault.changePasswordWithOpenVault(nova, { versao: (current) => current + 1 })
-    const registo = this.vault.palavraPasseDaConta()
-    if (registo) this.#enviarEstado({ t: "estado.fichas", fichas: {}, palavraPasse: registo })
+  changePasswordWithOpenVault(...a: Parameters<AparelhosDaSessao["changePasswordWithOpenVault"]>): ReturnType<AparelhosDaSessao["changePasswordWithOpenVault"]> {
+    return this.#aparelhosDaSessao.changePasswordWithOpenVault(...a)
   }
 
-  /**
-   * A sibling sent the account password record (1.3.26). Adopted when it beats
-   * the one this vault has (`venceAPalavraPasse`): the vault is sealed with its
-   * key, and the next unlock asks for the new password. The person is told once.
-   */
-  async #aoPalavraPasseDaConta(registo: PalavraPasseDaConta): Promise<void> {
-    // A record with version 0 is a device's own password, never a change: it only travels at pairing.
-    if (registo.versao < 1) return
-    // The vault runs this check inside its key queue: `actual` is the record after every change before it.
-    const adoptado = await this.vault.adoptarPalavraPasseDaConta(registo, {
-      onlyIf: (actual) =>
-        !(actual !== null && actual.sal === registo.sal && actual.chave === registo.chave) && venceAPalavraPasse(registo, actual),
-    })
-    if (!adoptado) return
-    this.emit("status", {
-      detail: `account password version ${registo.versao}`,
-      level: "info",
-      code: "account-password-changed",
-      route: "toast",
-    })
+  confirmarSas(...a: Parameters<AparelhosDaSessao["confirmarSas"]>): ReturnType<AparelhosDaSessao["confirmarSas"]> {
+    return this.#aparelhosDaSessao.confirmarSas(...a)
   }
 
-  /** The person confirmed the six words on this screen, whichever side. */
-  async confirmarSas(): Promise<void> {
-    if (this.#anfitriao && !this.#anfitriao.acabou) await this.#anfitriao.confirmarSas()
-    else this.#convidado?.confirmarSas()
+  recusarSas(...a: Parameters<AparelhosDaSessao["recusarSas"]>): ReturnType<AparelhosDaSessao["recusarSas"]> {
+    return this.#aparelhosDaSessao.recusarSas(...a)
   }
 
-  /** The person said the words are not the same. */
-  recusarSas(): void {
-    this.#anfitriao?.recusarSas()
-    this.#convidado?.recusarSas()
+  cancelarEmparelhamento(...a: Parameters<AparelhosDaSessao["cancelarEmparelhamento"]>): ReturnType<AparelhosDaSessao["cancelarEmparelhamento"]> {
+    return this.#aparelhosDaSessao.cancelarEmparelhamento(...a)
   }
 
-  cancelarEmparelhamento(): void {
-    this.#anfitriao?.cancelar()
-    this.#convidado?.cancelar()
-    this.#anfitriao = null
-    this.#convidado = null
+  concluirEmparelhamento(...a: Parameters<AparelhosDaSessao["concluirEmparelhamento"]>): ReturnType<AparelhosDaSessao["concluirEmparelhamento"]> {
+    return this.#aparelhosDaSessao.concluirEmparelhamento(...a)
   }
 
-  /**
-   * The phone is connected with published keys: tell the computer it can seat
-   * this device, and close the box.
-   */
-  concluirEmparelhamento(): void {
-    this.#convidado?.pronto()
-    this.#convidado = null
+  emparelharParaJuntar(...a: Parameters<AparelhosDaSessao["emparelharParaJuntar"]>): ReturnType<AparelhosDaSessao["emparelharParaJuntar"]> {
+    return this.#aparelhosDaSessao.emparelharParaJuntar(...a)
   }
 
-  // ------------------------------------------------- juntar contas (fase 8.2)
-
-  /**
-   * The main account certificate, waiting for steps 2 and 3 of "Join another
-   * account". Memory only: until step 3 the vault is still the secondary one,
-   * entire.
-   */
-  #juntar: { cofre: CofreDeAparelho; secundaria: string; accountPassword: PalavraPasseDaConta | null } | null = null
-
-  /**
-   * "Join another account", step 1: pair THIS device with the main account,
-   * without dropping the secondary (phase 8.2).
-   *
-   * The usual pairing, from the guest side, with one difference: the
-   * certificate is NOT written to the vault. It stays in memory (`#juntar`), and
-   * the session keeps being the secondary one, connected, to notify contacts and
-   * channels with its key (step 2). Only in step 3 does the vault switch
-   * accounts.
-   *
-   * So pairing that fails (link expired, network, "they are not") did not notify
-   * anyone and did not erase anything: the vault was not touched. And the main
-   * computer only publishes the device in the manifest after `pronto`, which
-   * only comes at the end of step 3.
-   *
-   * An account does not join itself: a certificate with this account's address
-   * closes the box (`mesma-conta`).
-   */
-  emparelharParaJuntar(link: string): void {
-    const lido = parsePairLink(link)
-    if (!lido) {
-      this.emit("pair", { fase: "falhou", razao: "link-invalido" })
-      return
-    }
-    const secundaria = this.identity.address
-    this.#convidado?.cancelar()
-    this.#juntar = null
-    /** The box closes by `mesma-conta`: its `cancelado` is not the reason the person needs to read. */
-    let calado = false
-    const convidado = new ConvidadoDeEmparelhamento(lido, gatewayUrlDe, sameHomeserver, (evento) => {
-      if (calado) return
-      if (evento.fase !== "certificado") {
-        /*
-          The box fell after the certificate (the main computer gave up, or ran
-          out of time waiting for `pronto`): there is no one left to publish this
-          device in the manifest. The certificate leaves memory, and step 3
-          refuses, instead of putting on disk a device the account does not know.
-        */
-        if (evento.fase === "falhou") this.#juntar = null
-        this.emit("pair", evento)
-        return
-      }
-      void convidado.resultado
-        .then((resultado) => {
-          if (resultado.address === secundaria) {
-            calado = true
-            this.#convidado = null
-            convidado.cancelar()
-            this.emit("pair", { fase: "falhou", razao: "mesma-conta" })
-            return
-          }
-          // The main account's password record, when it sent one: step 3 checks the password against it.
-          const accountPassword = convidado.palavraPasseRecebida
-          this.#juntar = { cofre: resultado, secundaria, accountPassword }
-          this.emit("pair", { ...evento, palavraPasse: accountPassword ? "conta" : "nova" })
-        })
-        .catch(() => this.emit("pair", { fase: "falhou", razao: "sem-ligacao" }))
-    })
-    this.#convidado = convidado
-    convidado.ligar(this.#versaoDaApp)
+  joinCheckPassword(...a: Parameters<AparelhosDaSessao["joinCheckPassword"]>): ReturnType<AparelhosDaSessao["joinCheckPassword"]> {
+    return this.#aparelhosDaSessao.joinCheckPassword(...a)
   }
 
-  /**
-   * "Join another account" (1.3.26, one password on every device): check the
-   * main account's password BEFORE step 2, which leaves the channels and cannot
-   * be undone. With the main account's record the password must be that one
-   * (Error 140); with none, any password of 8 characters or more becomes the
-   * account's. Returns which of the two it was.
-   */
-  async joinCheckPassword(passphrase: string): Promise<{ accountPassword: boolean }> {
-    const juntar = this.#juntar
-    if (!juntar) throw new Error("there is no account to join")
-    if (juntar.accountPassword) await this.vault.verifyAccountPassword(passphrase, juntar.accountPassword)
-    return { accountPassword: juntar.accountPassword !== null }
+  get contaParaJuntar(): AparelhosDaSessao["contaParaJuntar"] {
+    return this.#aparelhosDaSessao.contaParaJuntar
   }
 
-  /** The main account this device paired with to join, or none. */
-  get contaParaJuntar(): string | null {
-    return this.#juntar?.cofre.address ?? null
+  juntarAvisar(...a: Parameters<AparelhosDaSessao["juntarAvisar"]>): ReturnType<AparelhosDaSessao["juntarAvisar"]> {
+    return this.#aparelhosDaSessao.juntarAvisar(...a)
   }
 
-  /**
-   * "Join another account", step 2: the secondary says goodbye, with its key.
-   *
-   * By the plan order, and each step before the next:
-   *
-   * 1. A live direct chat with each friend (open what is missing): the friend
-   *    gets the notice through it, even if they never talked.
-   * 2. The notice (`sucessora` in a `message`, signed with `autoria`) in each
-   *    direct and in each channel, including the common room. Not the feed: who
-   *    is there are the friends, and they already get it in the direct.
-   * 3. `unfriend` each friendship.
-   * 4. Exit all channels (`leaveAllChannels`), directs and feed included, so
-   *    the account is not left on anyone's member list.
-   *
-   * A notice that fails does not stop the rest: what decides is the exit. If
-   * any channel is left not exited, it throws, and step 3 does not run: the
-   * account stays on this device, as in "Delete account" (`prepareAccountDeletion`).
-   * Repeat tries to notify again (whoever receives stores the succession once)
-   * and tries only what is left.
-   *
-   * The time limit: the main computer waits for `pronto` one minute after the
-   * certificate. An account with many channels can pass that, and then the
-   * pairing falls and starts over from the beginning.
-   */
-  async juntarAvisar(): Promise<void> {
-    const juntar = this.#juntar
-    if (!juntar) throw new Error("there is no account to join")
-    this.#exigirCaixaAberta()
-    const presos = await this.#despedirParaJuntar(juntar.cofre.address)
-    if (presos.length > 0) {
-      throw new Error("could not leave every channel, nothing was deleted", { cause: { canais: presos.length } })
-    }
+  juntarTrocar(...a: Parameters<AparelhosDaSessao["juntarTrocar"]>): ReturnType<AparelhosDaSessao["juntarTrocar"]> {
+    return this.#aparelhosDaSessao.juntarTrocar(...a)
   }
 
-  async #despedirParaJuntar(principal: string): Promise<string[]> {
-    const amigos = friendsOfTies(this.friendTies())
-    for (const amigo of amigos) {
-      if (this.#directaViva(amigo)) continue
-      await this.openDirect(amigo).catch(() => {})
-    }
-    const corpo = corpoDaSucessao(principal)
-    for (const canal of this.channels) {
-      if (this.#eMural(canal)) continue
-      const at = Date.now()
-      await this.send(canal, {
-        t: "message",
-        id: crypto.randomUUID(),
-        sentAt: at,
-        body: corpo,
-        attachments: [],
-        links: [],
-        mentions: [],
-        sucessora: { para: principal, at },
-      }).catch(() => {})
-    }
-    for (const amigo of amigos) await this.unfriend(amigo).catch(() => {})
-    return this.leaveAllChannels()
+  cancelarJuntar(...a: Parameters<AparelhosDaSessao["cancelarJuntar"]>): ReturnType<AparelhosDaSessao["cancelarJuntar"]> {
+    return this.#aparelhosDaSessao.cancelarJuntar(...a)
   }
 
-  /**
-   * "Join another account", step 3: the secondary key goes out, and this
-   * device becomes the main one.
-   *
-   * The new vault is born PROVISIONAL (`Vault.criarProvisorio`, core 1j): the
-   * certificate is written there, the identity loads and the session connects
-   * with it, and only then the provisional goes to disk over the secondary, in
-   * one write. That write erases the secondary key. No archive of the old
-   * account.
-   *
-   * Only after that does `pronto` go out to the main computer, which publishes
-   * the device in the manifest and seats it in its channels. And the main
-   * account stores that it joined the secondary (`conta.juntadas`), so its
-   * devices accept on their own invites "for who succeeded @secondary".
-   *
-   * A failure before the write drops the provisional: the disk keeps the
-   * secondary (already without friends or channels), and the vault stays closed.
-   */
-  async juntarTrocar(passphrase: string | null): Promise<{ address: string }> {
-    const juntar = this.#juntar
-    if (!juntar) throw new Error("there is no account to join")
-    this.#exigirCaixaAberta()
-    const { cofre, secundaria, accountPassword } = juntar
-    /*
-      One password on every device (1.3.26): with the main account's record, the
-      typed password must be the account's. Checked before anything changes, so a
-      wrong one (Error 140) leaves this account as it is, and the person types again.
-    */
-    if (accountPassword && passphrase !== null) await this.vault.verifyAccountPassword(passphrase, accountPassword)
-    this.disconnect()
-    try {
-      /*
-        Order matters, and it is by the interface: between `reset()` and
-        `loadIdentity()` the session has no identity, and the screen that asks
-        for something in that window gets "no identity loaded". So the key
-        derivation (the slow step) runs BEFORE `reset()`, with the old account
-        still in memory, and from there to `loadIdentity()` there is no wait at
-        all for network or disk: the provisional vault writes in memory.
-      */
-      await this.vault.criarProvisorio(passphrase)
-      this.reset()
-      await this.vault.update((contents) => {
-        contents.accountPublicKey = toBase64(cofre.accountKey)
-        contents.deviceCert = toBase64(cofre.deviceCert)
-        contents.deviceSigningPrivateKey = toBase64(cofre.deviceSigningPrivateKey)
-        if (cofre.accountPrivateKey) contents.signingPrivateKey = toBase64(cofre.accountPrivateKey)
-        contents.homeserver = cofre.homeserver
-        contents.identityCreatedAtMinute = Math.floor(Date.now() / 60_000)
-        if (cofre.estado) {
-          aplicarEstadoDeConta(contents, cofre.address, cofre.estado)
-          this.#absorverPerfilProprio(contents)
-        }
-      })
-      // The vault takes the account's own key and salt: the account password opens it, as on its other devices.
-      if (accountPassword) await this.vault.adoptarPalavraPasseDaConta(accountPassword)
-      this.loadIdentity()
-      await this.connect()
-      await this.vault.confirmarProvisorio()
-    } catch (erro) {
-      this.disconnect()
-      this.reset()
-      this.vault.descartarProvisorio()
-      this.cancelarEmparelhamento()
-      this.#juntar = null
-      throw new Error("the account could not be switched", { cause: erro })
-    }
-    this.#juntar = null
-    this.concluirEmparelhamento()
-    const juntadas = comContaJuntada(this.preferencias(), secundaria)
-    if (juntadas !== null) await this.definirPreferencia(PREFERENCIA_CONTAS_JUNTADAS, juntadas).catch(() => {})
-    return { address: cofre.address }
+  sucessoes(...a: Parameters<AparelhosDaSessao["sucessoes"]>): ReturnType<AparelhosDaSessao["sucessoes"]> {
+    return this.#aparelhosDaSessao.sucessoes(...a)
   }
 
-  /**
-   * The main computer still waiting for `pronto`? If it gave up (or ran out of
-   * time), it no longer publishes this device in the manifest: the device would
-   * enter the account without being seated in any channel. Refuse before, and
-   * the account stays here.
-   */
-  #exigirCaixaAberta(): void {
-    if (this.#convidado?.caixaAberta) return
-    this.#juntar = null
-    throw new Error("the other device stopped waiting, nothing was deleted")
+  marcarSucessao(...a: Parameters<AparelhosDaSessao["marcarSucessao"]>): ReturnType<AparelhosDaSessao["marcarSucessao"]> {
+    return this.#aparelhosDaSessao.marcarSucessao(...a)
   }
 
-  /** Drop "Join another account" before step 3. The vault did not change. */
-  cancelarJuntar(): void {
-    this.#juntar = null
-    this.cancelarEmparelhamento()
+  adicionarSucessora(...a: Parameters<AparelhosDaSessao["adicionarSucessora"]>): ReturnType<AparelhosDaSessao["adicionarSucessora"]> {
+    return this.#aparelhosDaSessao.adicionarSucessora(...a)
   }
 
-  // --------------------------------------- successions received (phase 8.2)
-
-  /** The accounts that became others, as this account received them. See `sucessao.ts`. */
-  sucessoes(): Record<string, RegistoDeSucessao> {
-    return sucessoesDoCofre(this.vault.contents, this.#pendingSucessoes)
-  }
-
-  #avisarSucessoes(): void {
-    if (!this.vault.unlocked) return
-    this.emit("sucessoes", { sucessoes: this.sucessoes() })
-  }
-
-  /**
-   * Dismiss an offer without taking action: `friend`, a channel, or `*` for
-   * all. The offer no longer shows on this device.
-   */
-  async marcarSucessao(de: string, feito: string): Promise<void> {
-    let mudou = false
-    await this.vault.update((contents) => {
-      mudou = marcarSucessaoFeita(contents, de, feito)
-    })
-    if (mudou) this.#avisarSucessoes()
-  }
-
-  /** The record of an offer, or the error the screen displays. */
-  #sucessaoDe(de: string): RegistoDeSucessao {
-    const registo = this.sucessoes()[de]
-    if (!registo) throw new Error("this account did not become another", { cause: { address: de } })
-    return registo
-  }
-
-  /**
-   * "Add?": the friend request to the main device, with a tap (phase 8.2).
-   *
-   * It's a request like any other: the main device accepts or not. It never
-   * joins on its own, because a "became" is only the old key's word.
-   */
-  async adicionarSucessora(de: string): Promise<void> {
-    const { para } = this.#sucessaoDe(de)
-    if (para !== this.identity.address) {
-      const dm = await this.openDirect(para)
-      await this.sendFriendRequest(dm)
-    }
-    await this.marcarSucessao(de, "amigo")
-  }
-
-  /**
-   * "Invite?": the admin invites the main device to a channel where the
-   * secondary device was (phase 8.2). The invite says who it succeeds, and a
-   * main device that joined the secondary accepts it on its own.
-   *
-   * The main device being there already is not an error: the offer closes anyway.
-   */
-  async convidarSucessora(de: string, channel: string): Promise<void> {
-    const { para } = this.#sucessaoDe(de)
-    try {
-      await this.invite(channel, para, undefined, { sucessao: de })
-    } catch (erro) {
-      if ((erro as Error).message !== "that person is already in this channel") throw erro
-    }
-    await this.marcarSucessao(de, channel)
-  }
-
-  /**
-   * Seat a new device of this account in each channel where this one is.
-   *
-   * `#seatInvite` of the OWN address, not `invite`: `invite` requires the
-   * responsibility to invite, and this is not inviting anyone, it's the account
-   * taking the seat the manifest already gives it. `#faltam` sees the new device
-   * with no leaf and the claim asks only for its packets. The common room stays
-   * out: the phone joins on its own through the card (`#entrarComCartao`).
-   *
-   * Every channel, the directs and feeds of friends who are offline included: the
-   * owner of the account is a member of those groups, and MLS lets any member add
-   * a leaf. Nobody else has to be online for the new device to get them.
-   *
-   * **It does not give up while the new device has no key packages (1.3.20).** A
-   * channel with no keys for the device (`AparelhoSemChaves`) stops the pass, since
-   * the pool is empty for every channel alike, and the channels left wait for the
-   * device's top-up: 1, 2, 4, 8, 15 and 30 s (`ESPERAS_DE_ASSENTO_MS`, ±20 %
-   * jitter), then every 30 s, until `PRAZO_DO_ASSENTO_MS`. This device hears
-   * nothing of that top-up (the nudge goes to the new device, and the protocol has
-   * no frame to tell its siblings), so the wait is the signal: each top-up is seen
-   * at most 30 s after it lands. It used to try each channel seven times and give
-   * up on it (`reseat-failed`), and the next try was `#assentarAparelhosEmFalta`,
-   * ten minutes on and behind a brake: the friends' channels with the friend
-   * offline, where nobody else seats the device, stayed missing
-   * (e2e-membros-aparelho-novo, 13 and 11 of 14 under load; test
-   * `session.assento-sem-desistir.rede`). Past the deadline, whatever is still
-   * missing goes to `#assentarAparelhosEmFalta`, without its brake.
-   *
-   * A seat that was given but whose Welcome does not open is answered by the new
-   * device itself: it asks for the seat again, and `#repararAparelhosDaConta`
-   * seats it again with a fresh key package.
-   */
-  async #assentarAparelho(deviceKey: Uint8Array): Promise<void> {
-    const chave = toBase64(deviceKey)
-    const vida = this.#vida
-    const comum = this.#commonRoom
-    const jaLa = (canal: string): boolean | null => {
-      const group = this.#guarda.grupoDe(canal)
-      if (!group) return null
-      const tree = group.state.ratchetTree
-      return leavesOf(tree, this.identity.address).some((folha) => {
-        const k = deviceKeyAtLeaf(tree, folha)
-        return k !== undefined && toBase64(k) === chave
-      })
-    }
-    const inicio = Date.now()
-    const esperas = Session.ESPERAS_DE_ASSENTO_MS
-    let porSentar = this.channels.filter((canal) => canal !== comum)
-    for (let volta = 0; porSentar.length > 0; volta++) {
-      let semChaves: string[] = []
-      for (const [i, canal] of porSentar.entries()) {
-        if (jaLa(canal) !== false) continue
-        try {
-          await this.#seatInvite(canal, this.identity.address)
-        } catch (erro) {
-          if (erro instanceof AparelhoSemChaves) {
-            // The pool is the same for every channel: the rest waits with this one.
-            semChaves = porSentar.slice(i)
-            break
-          }
-          if ((erro as Error).message !== "that person is already in this channel") this.#falhaDeLugar(canal, "assentar o aparelho novo", erro)
-        }
-      }
-      porSentar = semChaves
-      if (porSentar.length === 0) return
-      if (vida !== this.#vida) return
-      if (Date.now() - inicio >= Session.PRAZO_DO_ASSENTO_MS) break
-      const espera = (esperas[Math.min(volta, esperas.length - 1)] as number) * (0.8 + Math.random() * 0.4)
-      await new Promise((resolve) => setTimeout(resolve, espera))
-      if (vida !== this.#vida) return
-    }
-    for (const canal of porSentar) {
-      if (jaLa(canal) !== false) continue
-      this.#falhaDeLugar(canal, "assentar o aparelho novo", new AparelhoSemChaves(this.identity.address))
-      await this.#assentarAparelhosEmFalta(canal, true).catch(() => {})
-    }
+  convidarSucessora(...a: Parameters<AparelhosDaSessao["convidarSucessora"]>): ReturnType<AparelhosDaSessao["convidarSucessora"]> {
+    return this.#aparelhosDaSessao.convidarSucessora(...a)
   }
 
   /**
@@ -12919,6 +12208,8 @@ What was left behind:
     this.#send({ t: "manifest.get", address })
     const resposta = await this.#await("manifest.result", prazoMs, address).catch(() => null)
     if (resposta === null || resposta.t !== "manifest.result" || resposta.address !== address) return { lido: false }
+    // The server's last-use days come only for our own account (D3).
+    if (this.#identity !== null && address === this.#identity.address) this.#aparelhos.notarUltimoUso(resposta.lastSeen)
     if (resposta.manifest === null) return { lido: true, manifesto: null }
     const manifesto = await this.#verificarManifesto(address, resposta.manifest)
     return manifesto === null ? { lido: false } : { lido: true, manifesto }
@@ -12949,71 +12240,15 @@ What was left behind:
       })
       return null
     }
-    if (this.#identity !== null && address === this.#identity.address) await this.#notarAparelhosDaConta(verificado.manifest)
+    if (this.#identity !== null && address === this.#identity.address) {
+      this.#aparelhosDaSessao.manifestoProprio = verificado.manifest
+      await this.#aparelhosDaSessao.notarAparelhosDaConta(verificado.manifest)
+    }
     return verificado.manifest
   }
 
-  /** The new-device notices already given in this session, so two reads at once do not give two. */
-  readonly #aparelhosAvisados = new Set<string>()
-
   /** The most keys `aparelhosConhecidos` keeps: revoked keys never come back, and the newest stay. */
   static readonly APARELHOS_CONHECIDOS_MAX = 64
-
-  /**
-   * The new-device notice (1.3.26): a key in our own manifest that this device
-   * did not pair and had not seen is a device someone added, maybe with the
-   * account file, which needs nothing but the file and its password. The
-   * person sees it in the bell, with the date and "Remove" (`revokeDevice`).
-   * This is the detection the threat model counts on (`docs/THREAT-MODEL.md`,
-   * "Importing the account file"): there is no quarantine.
-   *
-   * The first read on a device (an older vault, an imported or paired one) only
-   * learns the list, in silence: it has nothing to compare with.
-   */
-  async #notarAparelhosDaConta(manifesto: DeviceManifest): Promise<void> {
-    const proprio = toBase64(this.identity.deviceSigningPublicKey)
-    const conhecidos = this.vault.contents.aparelhosConhecidos
-    const vistos = new Set(conhecidos ?? [])
-    const novos =
-      conhecidos === undefined
-        ? []
-        : manifesto.devices.filter((device) => {
-            const chave = toBase64(device.deviceKey)
-            return chave !== proprio && !vistos.has(chave) && !this.#aparelhosAvisados.has(chave)
-          })
-    const chaves = manifesto.devices.map((device) => toBase64(device.deviceKey))
-    if (conhecidos !== undefined && chaves.every((chave) => vistos.has(chave))) return
-    for (const device of novos) this.#aparelhosAvisados.add(toBase64(device.deviceKey))
-    await this.#conhecerAparelhos(chaves)
-    for (const device of novos) {
-      this.emit("status", {
-        detail: `${toBase64(device.deviceKey)}|${device.addedAt}`,
-        level: "info",
-        code: "device-new",
-        route: "log",
-      })
-      /*
-        A device that joined by the account file (1.3.26) never announces itself
-        to this device: it has no seat in any channel yet, and the signal travels
-        only inside a channel both share. Without this, an account with no other
-        channel never let it into the account channel, and nothing it wrote in the
-        account state (names, read marks) ever left it. Pairing already notes the
-        device on `pronto`. A device new in our own manifest is a 1.3.26 or later
-        core, which knows the account channel.
-      */
-      // The short memory of the guards must see this manifest, or the seat waits five minutes.
-      this.#manifestosRecentes.delete(this.identity.address)
-      this.#notarAparelhoComEstado(device.deviceKey)
-    }
-  }
-
-  /** Add these keys to the ones this device knows (`aparelhosConhecidos`), newest last, capped. */
-  async #conhecerAparelhos(chaves: readonly string[]): Promise<void> {
-    await this.vault.update((contents) => {
-      const juntos = [...(contents.aparelhosConhecidos ?? []).filter((chave) => !chaves.includes(chave)), ...chaves]
-      contents.aparelhosConhecidos = juntos.slice(-Session.APARELHOS_CONHECIDOS_MAX)
-    })
-  }
 
   /**
    * The handover of an imported account file (1.3.26): one short connection with
@@ -13835,7 +13070,7 @@ What was left behind:
         // The account password record (1.3.26): its own write, after this merge's.
         if (payload.palavraPasse) {
           const registo = payload.palavraPasse
-          void this.#aoPalavraPasseDaConta(registo).catch((erro: Error) =>
+          void this.#aparelhosDaSessao.aoPalavraPasseDaConta(registo).catch((erro: Error) =>
             this.emit("status", { detail: `account password: ${erro.message}`, level: "error", code: "event-failed", route: "log" }),
           )
         }
@@ -13967,17 +13202,21 @@ What was left behind:
     // Where this version is out already (A-122): the new device does not send it there again.
     const profileOutIn = perfil
       ? Object.entries(c.publishedProfileAt)
-          .filter(([canal, versao]) => versao === perfil.updatedAt && canal !== this.canalDaConta)
+          .filter(([canal, versao]) => versao === perfil.updatedAt && canal !== this.canalDaConta && !this.#enderecosDeFilhos().has(canal))
           .map(([canal]) => canal)
           .slice(0, FICHAS_MAX)
       : []
+    // A new device may be an older version: no private room's address goes in the snapshot (1.4.0).
+    // A 1.4.0 device is seated in its rooms by their members, and learns them there.
+    const filhos = this.#enderecosDeFilhos()
+    const semFilhos = <T>(mapa: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(mapa).filter(([canal]) => !filhos.has(canal)))
     return {
       v: 1,
       amizades,
       bloqueio: maisRecentes(marcasDeBloqueio(c), BLOQUEIO_MAX, (marca) => marca.at),
       ...(lista ? { amigosMostrados: { shown: lista.shown, updatedAt: lista.updatedAt } } : {}),
-      arquivo: maisRecentes(c.arquivo ?? {}, ARQUIVO_MAX, (marca) => marca.at),
-      lidas: maisRecentes(c.lidas ?? {}, LIDAS_MAX, (at) => at),
+      arquivo: maisRecentes(semFilhos(c.arquivo ?? {}), ARQUIVO_MAX, (marca) => marca.at),
+      lidas: maisRecentes(semFilhos(c.lidas ?? {}), LIDAS_MAX, (at) => at),
       preferencias: maisRecentes(c.preferencias ?? {}, PREFERENCIAS_MAX, (marca) => marca.at),
       // The profile, so the new device starts with it (phase 1e). No name, no profile.
       ...(perfil ? { perfil } : {}),
@@ -14050,9 +13289,11 @@ What was left behind:
    * and only loses the "is typing" line of an updated client.
    */
   async sinalizarEscrita(channel: string, room?: string, ate: number = Date.now() + TYPING_TTL_MS): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // Ephemeral: one that would wait for the connection is already stale. Before `auth.ok` it is dropped.
     if (this.#connection !== "online") return
+    // No "is typing" line in a voice room (1.4.0): dropped without a word, like any lost signal.
+    if (this.roomRefusal(channel, { t: "typing", ...(room ? { room } : {}), until: ate }) !== null) return
     if (this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO)) {
       // A refused or capped signal is a lost "is typing" line, never a reason to store one.
       await this.#anti.escrever(channel, room ?? "", ate)
@@ -14069,6 +13310,15 @@ What was left behind:
    */
   async sinalizarVoz(channel: string, payload: Payload): Promise<boolean> {
     if (payload.t !== "voice.join" && payload.t !== "voice.offer" && payload.t !== "voice.answer" && payload.t !== "voice.ice") return false
+    // A call in a text room (1.4.0): not by the signal. The stored path then refuses with the error.
+    if (this.roomRefusal(channel, payload) !== null) return false
+    // The public room: the beat goes to the call's voice group, and the presence to the room.
+    if (this.#salaPublica.cobre(channel)) {
+      const voz = this.#vozPublica.actual()
+      if (voz === null) return false
+      if (payload.t === "voice.join") void this.#salaPublica.enviar(payload).catch(() => {})
+      channel = voz
+    }
     if (!this.#guarda.temGrupo(channel) || this.#connection !== "online") return false
     if (!this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO)) return false
     return this.#anti.voz(channel, payload)
@@ -14105,7 +13355,8 @@ What was left behind:
     const eu = this.identity.address as UserAddress
     const meu = toBase64(this.identity.deviceSigningPublicKey)
     for (const canal of new Set([this.feedChannel, ...this.#guarda.canaisDosGrupos()])) {
-      if (canal === this.#commonRoom) continue
+      // A group a phone keeps sealed (1.4.0) is not opened to look for siblings.
+      if (canal === this.#commonRoom || this.#guarda.selado(canal)) continue
       const grupo = this.#guarda.grupoDe(canal)
       if (!grupo || estaRemovido(grupo)) continue
       const arvore = grupo.state.ratchetTree
@@ -14640,6 +13891,8 @@ What was left behind:
    * The honest test is cryptographic: has anything this person sealed to this channel ever come out on this device? A silent reader still answers yes, because joining changes the epoch and every member republishes their profile into the channel when it does. Never having been heard from at all therefore means the seat really is dead, and re-seating costs nothing, there was nothing they could have read anyway.
    */
   async seat(channel: string, address: string): Promise<SeatOutcome> {
+    // A banned account is not admitted (A-015): said here, before any key is spent.
+    if (this.banidoNoCanal(channel, address)) throw new Error("this account is banned from this channel", { cause: { channel, address } })
     // A block applies to personal channels: without this, reconciliation and `repairInvite` would seat again whoever blocked. See `block`.
     if (this.#bloqueadoAqui(channel, address)) throw new Error("that person is blocked")
     const group = this.#guarda.grupoDe(channel)
@@ -14951,7 +14204,7 @@ What was left behind:
   static CATCH_UP_BEFORE_ANSWER_MS = 30_000
 
   #naoPossoResponder(channel: string, grupo: GroupSession): boolean {
-    if (this.#atrasadoEm(channel, grupo)) return true
+    if (this.#salaComumMls.atrasadoEm(channel, grupo)) return true
     const falhas = this.#undecryptable.get(channel)
     return falhas !== undefined && surdezConfirmada(falhas, Date.now())
   }
@@ -15030,9 +14283,9 @@ What was left behind:
       moment (its presence), and it is always still catching up then: the request
       was dropped, and the next one came a minute later, or ten.
     */
-    if (this.#atrasadoEm(channel, group) && !this.#naoPossoResponderSurdo(channel)) {
+    if (this.#salaComumMls.atrasadoEm(channel, group) && !this.#naoPossoResponderSurdo(channel)) {
       const limit = Date.now() + Session.CATCH_UP_BEFORE_ANSWER_MS
-      while (Date.now() < limit && group !== undefined && this.#atrasadoEm(channel, group) && this.#connection === "online") {
+      while (Date.now() < limit && group !== undefined && this.#salaComumMls.atrasadoEm(channel, group) && this.#connection === "online") {
         await new Promise((resolve) => setTimeout(resolve, 250))
         group = this.#guarda.grupoDe(channel)
       }
@@ -15399,7 +14652,7 @@ What was left behind:
   async #voltarPeloCartao(sala: string): Promise<boolean> {
     return this.#umaDeCadaVez("sala-comum-cartao", async () => {
       if (!this.#guarda.temGrupo(sala) || !this.#undecryptable.has(sala)) return false
-      if (!(await this.#entrarComCartao(sala))) return false
+      if (!(await this.#salaComumMls.entrarComCartao(sala))) return false
       this.#ouveDeNovo(sala)
       return true
     })
@@ -15470,6 +14723,228 @@ What was left behind:
 
   /** The accounts linked now, by server presence. Memory only: the connection restarts it. */
   #presentes = new Set<string>()
+
+  // ------------------------------------------- private rooms (1.4.0)
+  //
+  // Bridge only. Rules are in `salasPrivadas.ts` (protocol and core).
+
+  #salasPrivadas: SalasPrivadas | null = null
+  /** While a D6 copy is being stored: its authors' access to the child is not the question. */
+  #aGravarCopia = false
+
+  /** The private-room engine. Created the first time, because it needs the identity. */
+  get salasPrivadas(): SalasPrivadas {
+    if (this.#salasPrivadas) return this.#salasPrivadas
+    const eu = (): string => this.identity.address
+    this.#salasPrivadas = new SalasPrivadas({
+      eu,
+      salaComum: () => this.#commonRoom ?? null,
+      servidor: () => parseServerName(this.identity.address.split(":").slice(1).join(":")),
+      conteudo: () => this.vault.contents,
+      gravarEmBreve: () => void this.vault.updateEmBreve(() => {}).catch(() => {}),
+      // The public common room has no group, and it is the parent of the official community's role rooms (1.4.0).
+      tenhoGrupo: (canal) => this.#guarda.temGrupo(canal) || (this.#salaPublica.cobre(canal) && this.querSalaComum()),
+      estadoProprio: (canal) => this.#estadoProprioDePermissoes(canal),
+      membrosDe: (canal) => {
+        if (!this.#salaPublica.cobre(canal)) return this.membersOf(canal).map(String)
+        /*
+          The public room's member list is a server page read at join, not a tree. For
+          its role rooms (1.4.0) the members are also everyone who holds a role there:
+          a role is given to a member, and a ban takes the account out.
+        */
+        const c = this.vault.contents
+        const comCargo = [...Object.keys(c.channelMemberRoles[canal] ?? {}), ...(c.channelAdmins[canal] ?? [])]
+        return [...new Set([...this.membersOf(canal).map(String), ...comCargo])].filter((conta) => !this.banidoNoCanal(canal, conta))
+      },
+      folhasDe: (canal) => {
+        const grupo = this.#guarda.grupoDe(canal)
+        if (!grupo) return []
+        const arvore = grupo.state.ratchetTree
+        const folhas: { address: string; aparelho: string; declara: boolean }[] = []
+        for (const address of new Set(memberAddresses(arvore).values())) {
+          for (const folha of leavesOf(arvore, address)) {
+            const chave = deviceKeyAtLeaf(arvore, folha)
+            if (chave) folhas.push({ address, aparelho: toBase64(chave), declara: leafDeclares(arvore, folha, EXTENSAO_SALAS_PRIVADAS) })
+          }
+        }
+        return folhas
+      },
+      manifestoDe: async (address) => {
+        const manifesto = await this.#manifestoPara(address)
+        return manifesto ? manifesto.devices.map((device) => toBase64(device.deviceKey)) : null
+      },
+      criarCanal: (filho) => this.createSpaceChannel(filho),
+      criarSala: (filho, sala) => this.upsertRoom(filho, sala),
+      enviar: (canal, payload) => this.send(canal, payload),
+      sentar: async (filho, address) => {
+        await this.seat(filho, address)
+      },
+      tirar: async (filho, address, aparelhos) => {
+        await this.#unseat(filho, address, aparelhos)
+      },
+      online: (canal) => this.membersOf(canal).map(String).filter((conta) => conta === eu() || this.#presentes.has(conta)),
+      aparelhoConfiavel: (canal, autor, aparelho) => this.#aparelhoConfiavel(canal, autor, aparelho, {}),
+      historiaPropria: (filho) =>
+        entradasDoCanal(this.vault.contents, filho)
+          .filter((entrada) => entrada.copiadoDe === undefined && ["message", "edit", "redact", "reaction"].includes(entrada.payload.t))
+          .map((entrada) => ({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })),
+      gravarCopiado: (filho, seq, autor, payload, porQuem, origem) => {
+        const antes = this.#pendingHistory.length
+        this.#aGravarCopia = true
+        try {
+          // No server `seq` of its own: every item of one copy shares the carrier's, and the
+          // vault keys entries by `seq`. Stored as a report with no `seq`, ordered by its time.
+          void seq
+          this.#gravarRelatado(filho, -1, autor, payload, porQuem)
+        } finally {
+          this.#aGravarCopia = false
+        }
+        const pai = this.vault.contents.filhos?.[filho]?.meta.parent
+        for (let i = antes; i < this.#pendingHistory.length; i++) {
+          const entrada = this.#pendingHistory[i]!.entry
+          // Only a D6 copy is marked: the room's own lines sent again are its own history.
+          if (pai && (origem === undefined || origem === pai)) entrada.copiadoDe = pai
+          if (porQuem) entrada.copiadaPor = porQuem
+        }
+      },
+      gravarRetido: (filho, seq, autor, payload) => this.#gravarRelatado(filho, seq, autor, payload),
+      criarSalaNoPai: (pai, sala) => this.upsertRoom(pai, sala),
+      salasDoFilho: (filho) =>
+        this.roomsOf(filho).map((sala) => ({ room: sala.room, name: sala.name, kind: sala.kind, category: sala.category, position: sala.position })),
+      historiaDoFilho: (filho) =>
+        entradasDoCanal(this.vault.contents, filho)
+          // Lines copied in from the community on conversion (D6) are the community's already.
+          .filter((entrada) => entrada.copiadoDe === undefined && ["message", "edit", "redact", "reaction"].includes(entrada.payload.t))
+          .map((entrada) => ({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })),
+      enviarAbertura: async (pai, filho, itens, q) => {
+        for (const relatos of partirRelatos(itens, q)) await this.send(pai, { t: "typing", until: 0, relatos, abertura: filho })
+      },
+      gravarAberto: (pai, autor, payload, filho, porQuem) => {
+        const antes = this.#pendingHistory.length
+        this.#gravarRelatado(pai, -1, autor, payload, porQuem)
+        for (let i = antes; i < this.#pendingHistory.length; i++) {
+          const entrada = this.#pendingHistory[i]!.entry
+          entrada.copiadoDe = filho
+          if (porQuem) entrada.copiadaPor = porQuem
+        }
+      },
+      retirar: (filho) => this.forgetChannel(filho),
+      abertosNoPai: (pai) => {
+        const porFilho = new Map<string, ItemRelatado[]>()
+        for (const entrada of entradasDoCanal(this.vault.contents, pai)) {
+          if (entrada.copiadoDe === undefined) continue
+          const lista = porFilho.get(entrada.copiadoDe) ?? []
+          lista.push({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })
+          porFilho.set(entrada.copiadoDe, lista)
+        }
+        return porFilho
+      },
+      jaTemCopia: (filho, autor, id) =>
+        entradasDoCanal(this.vault.contents, filho).some((entrada) => entrada.sender === autor && (entrada.payload as { id?: unknown }).id === id) ||
+        this.#pendingHistory.some((p) => p.channel === filho && p.entry.sender === autor && (p.entry.payload as { id?: unknown }).id === id),
+      copiasGuardadas: (filho) =>
+        entradasDoCanal(this.vault.contents, filho)
+          .filter((entrada) => entrada.copiadoDe !== undefined)
+          .map((entrada) => ({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })),
+      aviso: (code, detail, channel) => this.emit("status", { detail, level: "info", code, route: "log", ...(channel ? { channel } : {}) }),
+      agendar: (fn, ms) => {
+        const t = setTimeout(fn, ms)
+        return () => clearTimeout(t)
+      },
+    })
+    return this.#salasPrivadas
+  }
+
+  /** Every private room this device knows: held, or reserved for lazy creation (1.4.0). */
+  #enderecosDeFilhos(): Set<string> {
+    const c = this.vault.contents
+    return new Set([...Object.keys(c.filhos ?? {}), ...Object.keys(c.filhosPorNascer ?? {})])
+  }
+
+  /** Whether every leaf of the account channel declares the private-room capability. */
+  #irmaosTodosLeemFilhos(): boolean {
+    const grupo = this.#guarda.grupoDe(this.canalDaConta)
+    if (!grupo) return false
+    const arvore = grupo.state.ratchetTree
+    for (const folha of leavesOf(arvore, this.identity.address as UserAddress)) {
+      if (!leafDeclares(arvore, folha, EXTENSAO_SALAS_PRIVADAS)) return false
+    }
+    return true
+  }
+
+  /**
+   * An account-state payload without the per-channel marks of private rooms (read marks,
+   * archive marks, channels left), unless every sibling can be seated in one (1.4.0). The
+   * account channel holds every device of the account, an older one included, and a mark
+   * keyed by a child's address would tell that device the room exists. A sibling that
+   * cannot hold the room loses nothing by not knowing its read marks.
+   */
+  #estadoSemFilhos(payload: Payload): Payload {
+    const filhos = this.#enderecosDeFilhos()
+    if (filhos.size === 0 || this.#irmaosTodosLeemFilhos()) return payload
+    const sem = <T>(mapa: Record<string, T> | undefined): Record<string, T> | undefined =>
+      mapa === undefined ? undefined : Object.fromEntries(Object.entries(mapa).filter(([canal]) => !filhos.has(canal)))
+    if (payload.t === "estado.lidas") return { ...payload, lidas: sem(payload.lidas)! }
+    if (payload.t === "estado.arquivo") return { ...payload, arquivo: sem(payload.arquivo)! }
+    if (payload.t === "estado.fichas") {
+      const saidos = sem(payload.saidos)
+      return { ...payload, fichas: sem(payload.fichas)!, ...(saidos !== undefined ? { saidos } : {}) }
+    }
+    return payload
+  }
+
+  /** Whether a live event in `canal` from `autor` may reach the call and the screen (1.4.0). See `SalasPrivadas.aceitaAoVivo`. */
+  #aoVivoNaSalaPrivada(canal: string, autor: string): boolean {
+    if (!this.#salasPrivadas && !this.vault.contents.filhos?.[canal]) return true
+    return this.salasPrivadas.aceitaAoVivo(canal, autor)
+  }
+
+  /** Whether the sibling device's leaf in the account channel declares this extension. Unknown: no. */
+  #irmaoDeclara(aparelho: string, extensao: number): boolean {
+    const grupo = this.#guarda.grupoDe(this.canalDaConta)
+    if (!grupo) return false
+    const arvore = grupo.state.ratchetTree
+    for (const folha of leavesOf(arvore, this.identity.address as UserAddress)) {
+      const chave = deviceKeyAtLeaf(arvore, folha)
+      if (chave && toBase64(chave) === aparelho) return leafDeclares(arvore, folha, extensao)
+    }
+    return false
+  }
+
+  /** Create a private room or category under `pai` (1.4.0). Returns the child address. */
+  criarSalaPrivada(pai: string, opcoes: Parameters<SalasPrivadas["criar"]>[1]): Promise<string> {
+    return this.salasPrivadas.criar(pai, opcoes)
+  }
+
+  /**
+   * Make a restricted category private (D6, 1.4.0): a child group for the whole
+   * category with the same room ids and the category's roles as its access list,
+   * the old messages of its rooms copied in with their original authorship, and
+   * the rooms and the category tombstoned in the parent. Returns the child address.
+   *
+   * The old messages stay on the devices that already held them: this protects
+   * what is said from now on. The migration dialog must say so.
+   */
+  async converterCategoriaEmPrivada(pai: string, category: string): Promise<string> {
+    const salas = this.roomsOf(pai).filter((sala) => sala.category === category)
+    const roles = this.categoriesOf(pai).find((categoria) => categoria.category === category)?.roles ?? []
+    const filho = await this.salasPrivadas.criar(pai, {
+      acesso: { roles: [...roles], members: [] },
+      category,
+      salas: salas.map((sala) => ({ room: sala.room, name: sala.name, kind: sala.kind, position: sala.position })),
+    })
+    const rooms = new Set(salas.map((sala) => sala.room))
+    const itens = this.history(pai)
+      .filter((entrada) => {
+        const room = (entrada.payload as { room?: unknown }).room
+        return typeof room === "string" && rooms.has(room) && ["message", "edit", "redact", "reaction"].includes(entrada.payload.t)
+      })
+      .map((entrada) => ({ s: entrada.seq, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> }))
+    await this.salasPrivadas.copiar(filho, [...rooms], itens, `conversao-${filho.slice(1, 17)}`)
+    for (const sala of salas) await this.upsertRoom(pai, { room: sala.room, name: sala.name, category, kind: sala.kind, removed: true })
+    await this.upsertCategory(pai, { category, removed: true })
+    return filho
+  }
 
   // ------------------------------------------- history across devices (1.0 "Arca")
   //
@@ -15547,6 +15022,9 @@ What was left behind:
         this.#gravador.agendarGravacao()
       },
       temGrupo: (canal) => this.#guarda.temGrupo(canal),
+      // A private room goes only to a sibling whose leaf in the account channel declares the capability (1.4.0).
+      podeIrParaOIrmao: (canal, aparelho) =>
+        historiaDoFilhoParaIrmao(this.vault.contents.filhos?.[canal] !== undefined, this.#irmaoDeclara(aparelho, EXTENSAO_SALAS_PRIVADAS)),
       bloqueado: (canal, autor) => autor !== this.identity.address && this.#bloqueadoAqui(canal, autor),
       lugar: (canal) => this.#lugarDaConta(canal),
       emitir: (evento) => {
@@ -15648,7 +15126,7 @@ What was left behind:
       eu: () => this.#quemRelata(),
       conteudo: () => (this.vault.unlocked && this.#identity !== null ? this.vault.contents : null),
       canais: () =>
-        [...this.#guarda.canaisDosGrupos()].filter((canal) => {
+        [...this.#guarda.canaisVivos()].filter((canal) => {
           const g = grupo(canal)
           return canal !== this.canalDaConta && g !== undefined && !estaRemovido(g) && !this.#eDirecta(canal)
         }),
@@ -16201,6 +15679,8 @@ What was left behind:
       conteudo: () => this.vault.contents,
       podeSinalizar: () => this.#connection === "online" && this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO),
       elegivel: (canal) => {
+        // A group a phone keeps sealed (1.4.0) takes part once something opens it.
+        if (this.#guarda.selado(canal)) return false
         const g = grupo(canal)
         return this.antiEntropiaLigada && canal !== this.canalDaConta && g !== undefined && !estaRemovido(g)
       },
@@ -16231,11 +15711,16 @@ What was left behind:
       podeLerSala: (canal, quem, sala) => this.#podeLerSala(canal, quem, sala),
       salasRestritas: (canal) => this.#salasRestritas(canal),
       aoEscrever: (canal, de, sala, ate) => {
-        if (de === this.identity.address || ate <= Date.now()) return
+        if (de === this.identity.address || ate <= Date.now() || !this.#aoVivoNaSalaPrivada(canal, de)) return
+        if (this.#roomKinds.dropsOnArrival(canal, de, { t: "typing", room: sala, until: ate })) return
         this.emit("typing", { channel: canal, from: de as UserAddress, room: sala, until: ate })
       },
       // A voice beat by signal reaches the call like a stored one heard live. See `sinalizarVoz`.
-      aoVoz: (canal, de, payload) => this.emit("voice", { channel: canal, from: de as UserAddress, payload }),
+      aoVoz: (canal, de, payload) => {
+        // A call beat in a text room (1.4.0) never reaches the call. See `RoomKindRule`.
+        if (this.#roomKinds.dropsOnArrival(canal, de, payload)) return
+        if (this.#aoVivoNaSalaPrivada(canal, de)) this.emit("voice", { channel: this.#canalVisivel(canal), from: de as UserAddress, payload })
+      },
       // A cascade claim from an admin device, ours included. See `#arrumarParaQuemEntrou`.
       aoArrumacao: (canal, de, aparelho) => {
         if (canal !== this.#commonRoom || !this.powersOf(canal, de).includes("renomear")) return
@@ -17550,7 +17035,7 @@ What was left behind:
    * author and source `seq`, by the same `#recordPayload` (the checks from the
    * sender run there, against the author).
    */
-  #gravarRelatado(canal: string, seq: number, autor: string, payload: Payload): void {
+  #gravarRelatado(canal: string, seq: number, autor: string, payload: Payload, copiadaPor?: string): void {
     /*
       A source `seq` that another event already holds in this vault: the server
       gave it twice (lost the end of the table, or came back from a backup, and
@@ -17558,7 +17043,9 @@ What was left behind:
       just before it.
     */
     // The read-only rule, as on live arrival. See `#escritaRecusada`.
-    if (this.#permissoes.escritaRecusada(canal, autor, payload)) return
+    if (this.#permissoes.escritaRecusada(canal, autor, payload, seq)) return
+    // The voice/text rule, as on live arrival. No server minute: this device's clock judges.
+    if (this.#roomKinds.dropsOnArrival(canal, autor, payload)) return
     // The same event without `id` already at that `seq`: nothing to store. See `relatoJaGuardado`.
     if (relatoJaGuardado(this.vault.contents, canal, seq, autor, payload as unknown as StoredPayload)) return
     const ocupado = seq >= 0 && entradasDoCanal(this.vault.contents, canal).some((entrada) => entrada.seq === seq)
@@ -17578,6 +17065,7 @@ What was left behind:
     this.#pendingTransmitters.pop()
     const noEcra = this.#paraOEcraDoQueFicouNaFila(payload, antes, diretorioAntes)
     this.emit("message", {
+      ...(copiadaPor ? { copiadaPor } : {}),
       channel: canal,
       seq,
       sender: autor as UserAddress,
@@ -18166,6 +17654,8 @@ What was left behind:
       // The account channel only takes devices that announced themselves: it's
       // `#cuidarDoCanalDaConta` that invites them, and a 0.5.7 leaf stays out.
       if (canal === this.canalDaConta) continue
+      // A group a phone keeps sealed (1.4.0) is not opened for this: a device that uses the room seats the missing ones.
+      if (this.#guarda.selado(canal) && soCanal === undefined) continue
       const grupo = this.#guarda.grupoDe(canal)
       if (!grupo || estaRemovido(grupo)) continue
       /*
@@ -20893,7 +20383,7 @@ What was left behind:
           // A recovery that ends with no gap read everything the server has: what
           // was ahead of our epoch either entered or was garbage. Without this,
           // whoever saw it never published a card again until restart.
-          if (!this.#buracos.has(channel)) this.#epocaFuturaVista.delete(channel)
+          if (!this.#buracos.has(channel)) this.#salaComumMls.epocaFuturaVista.delete(channel)
           /*
             And the gate opens: what arrived live while this ran applies
             now, in `seq` order.
@@ -20922,7 +20412,7 @@ What was left behind:
           void this.#pedirLacunas(channel, geracao).catch(() => {})
           // The card that was left unpublished while this ran. If we are still
           // behind, `#publicarCartao` defers it again.
-          if (this.#cartaoAdiado && channel === this.#commonRoom) this.#agendarCartao(channel)
+          if (this.#salaComumMls.cartaoAdiado && channel === this.#commonRoom) this.#salaComumMls.agendarCartao(channel)
           // Whoever entered while we were away: once, now, in the epoch of now.
           // See the growth in `#applyEvent`. Off the path that `connect()` waits for.
           if (this.#connection === "online") {
@@ -22538,6 +22028,12 @@ What was left behind:
           mural: payload.mural !== undefined,
         })
       }
+    } else if (payload.t === "filho.meta") {
+      // A private room's link and access list (1.4.0), judged with the parent's state.
+      this.salasPrivadas.receberMeta(channel, sender, seq, payload)
+    } else if (payload.t === "filho.copia") {
+      // Old messages copied on conversion (D6). Stored as reports once judged.
+      void this.salasPrivadas.receberCopia(channel, sender, seq, payload).catch(() => {})
     } else if (payload.t === "friends.shown") {
       /*
         Only from the feed of the PROFILE's own author, and it's the whole guard
@@ -22567,7 +22063,10 @@ What was left behind:
       // With the stamp of who granted it and the `seq` (F11): the higher stamp wins,
       // and `seq` breaks ties. See `channelMemberRolesAt`.
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
-      if (this.#autoridadeAceita(channel, sender, payload)) {
+      // A ban (A-015) rides on `role.assign` and is read apart from the roles. See `#aoBanimento`.
+      if (payload.ban !== undefined) {
+        this.#aoBanimento(channel, sender, payload.subject, payload.ban)
+      } else if (this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingAuthority.push({
           channel,
           kind: "roles",
@@ -22861,7 +22360,7 @@ What was left behind:
     let sucessoesMudaram = false
     for (const recebida of this.#pendingSucessoes) if (registarSucessao(contents, recebida)) sucessoesMudaram = true
     this.#pendingSucessoes = []
-    if (sucessoesMudaram) queueMicrotask(() => this.#avisarSucessoes())
+    if (sucessoesMudaram) queueMicrotask(() => this.#aparelhosDaSessao.avisarSucessoes())
     const comNome: string[] = []
     for (const { address, at, payload } of this.#pendingDirectory) {
       const antes = contents.directory[address]?.at
@@ -22969,6 +22468,8 @@ What was left behind:
         const anteriores = fixadasDe(actual?.payload)
         const fixadas = listaVence ? proposta.lista : anteriores
         const proximo = structuredClone(this.#absorver(contents, payload)) as Record<string, unknown>
+        // The kind changes only by someone who may manage rooms (1.4.0): a forged statement cannot flip a room.
+        proximo["kind"] = this.#roomKinds.kindToStore(channel, actual, payload, por)
         if (fixadas) proximo["pinned"] = structuredClone(fixadas)
         else delete proximo["pinned"]
         // The overlays (1.2), by the same rule: absent keeps what is there, from someone who cannot drops it.
@@ -23107,6 +22608,8 @@ What was left behind:
       autoridadeMexida.add(channel)
     }
     for (const channel of autoridadeMexida) this.#reverProvasDasFixadas(contents, channel)
+    // Roles moved in a parent: its private rooms check who is entitled (1.4.0). Deferred by the engine.
+    if (this.#salasPrivadas || contents.filhos !== undefined) for (const channel of autoridadeMexida) this.salasPrivadas.paiMudou(channel)
     for (const [channel, autores] of cargosMexidos) this.#rejulgarVotacoes(contents, channel, autores)
     for (const { channel, address } of this.#pendingTransmitters) noteTransmitter(contents, channel, address)
     this.#pendingTransmitters = []
@@ -23260,6 +22763,8 @@ What was left behind:
    * event gets its own try/catch; failures are expected and silent.
    */
   async backfillBefore(channel: string, beforeSeq?: number, limit = 100): Promise<number> {
+    // The public common room pages back on its own log (1.4.0). Older than its first event is the MLS archive, already here.
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.antes(beforeSeq)
     const group = this.#guarda.grupoDe(channel)
     const bound = beforeSeq ?? this.#oldestKnownSeq(channel)
     if (!group || bound === undefined || bound <= 0) return 0
@@ -23446,7 +22951,7 @@ What was left behind:
         for (const perfil of perfisProprios) if (this.#adoptarPerfilProprio(contents, perfil)) perfilAdoptado = true
         if (perfilAdoptado) this.#depoisDeAdoptarPerfil()
       })
-      if (sucessoesMudaram) this.#avisarSucessoes()
+      if (sucessoesMudaram) this.#aparelhosDaSessao.avisarSucessoes()
     }
     /*
       Returns what STAYED, not what was decrypted.
@@ -23482,41 +22987,420 @@ What was left behind:
   /** The room common to the whole server, if this one has one. Announced in `hello`. */
   #commonRoom: string | null = null
 
+  /**
+   * The public common room (1.4.0, decision D1). Inactive on a server that does
+   * not announce it: then the common room is the MLS group below, as before.
+   */
+  readonly #salaPublica = new SalaPublica({
+    identidade: () => this.identity,
+    enviar: (frame) => this.#send(frame),
+    agora: () => Date.now(),
+    aplicar: async (evento) =>
+      this.#aplicarPayloadAberto(
+        evento.canal,
+        {
+          sender: evento.sender as UserAddress,
+          senderDeviceKey: evento.senderDeviceKey,
+          senderAccountKey: evento.senderAccountKey,
+          payload: evento.payload,
+        },
+        evento.seq,
+        evento.aoVivo,
+        evento.minuto,
+        0,
+      ),
+    gravarAncora: (canal, seq, adiar) => this.#gravador.rememberSeq(canal, seq, adiar === true),
+    ancora: (canal) => this.vault.contents.lastSeq[canal] ?? -1,
+    estadoAte: (canal) => (this.vault.contents.salaPublica?.canal === canal ? this.vault.contents.salaPublica.estadoAte : 0),
+    gravarEstadoAte: (canal, seq) =>
+      this.vault.update((contents) => {
+        contents.salaPublica = { canal, estadoAte: seq }
+      }),
+    revogado: (address, ap) => estaRevogado(this.vault.contents, address, ap),
+    aviso: (code, detail, level) =>
+      this.emit("status", {
+        detail,
+        level,
+        code: code as StatusCode,
+        route: code === AVISO_SALA_PUBLICA_BANIDO ? "toast" : "log",
+        ...(this.#salaPublica.canal !== null ? { channel: this.#salaPublica.canal } : {}),
+      }),
+    membros: (canal) => this.emit("members", { channel: canal }),
+    fundador: (canal, fundador) => {
+      this.#permissoes.donoNoServidor.set(canal, fundador ?? null)
+    },
+    // The server checked `banir` before it took the event: the list only records it.
+    banimento: (canal, alvo, banido, em, por) => this.#guardarBanimento(canal, alvo, { banned: banido, at: em }, por),
+  })
+
+  /**
+   * The voice rooms of the public common room (1.4.0, plan 3.2): one small MLS
+   * group per voice room, made or joined when the call starts and left when it
+   * ends. See `vozPublica.ts`.
+   */
+  readonly #vozPublica = new VozPublica({
+    sala: () => this.#salaPublica.canal,
+    temGrupo: (canal) => this.#guarda.temGrupo(canal),
+    reclamar: async (canal) => {
+      try {
+        this.#send({ t: "channel.claim", channel: canal })
+        const resposta = await this.#await("channel.claim.result", undefined, canal)
+        return resposta.t === "channel.claim.result" ? { mine: resposta.mine, empty: resposta.empty === true } : null
+      } catch {
+        return null
+      }
+    },
+    criar: async (canal) => {
+      await this.createSpaceChannel(canal)
+      await this.#publicarCartaoDaVoz(canal)
+    },
+    entrarPorCartao: (canal) => this.#salaComumMls.entrarComCartao(canal, true),
+    largar: async (canal) => {
+      // Asking to be removed: a remaining member commits it. Alone in the call, nobody does, and the next one in finds the leaf.
+      await this.#sendPayload(canal, { t: "member.left", leftAt: Date.now() }).catch(() => {})
+      await this.#largarGrupo(canal, true)
+    },
+    esperar: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  })
+
+  /** A voice group of the public room is shown, and heard, as the public room itself. */
+  #canalVisivel(canal: string): string {
+    return this.#vozPublica.eVoz(canal) ? (this.#salaPublica.canal ?? canal) : canal
+  }
+
+  /** The card of a voice group, for whoever joins the call next. Put after every commit of ours there. */
+  async #publicarCartaoDaVoz(canal: string): Promise<void> {
+    const grupo = this.#guarda.grupoDe(canal)
+    if (!grupo) return
+    const info = toBase64(await publishableGroupInfo(grupo))
+    if (info.length > Session.CARTAO_MAX_CARACTERES) return
+    this.#send({ t: "channel.groupinfo.put", channel: canal, info })
+  }
+
+  /**
+   * A voice frame for the public room (1.4.0): to the group of its voice room.
+   * Who is in which room is also said in the public room, not stored, so people
+   * outside the call see it; the question "who is there" goes only there.
+   */
+  async #enviarVozPublica(sala: string, payload: Payload): Promise<void> {
+    void sala
+    /*
+      A move (or disconnect) between voice rooms: an order to a person, read by
+      their client, which leaves one room's group and joins the other's by itself.
+      It goes in the public room, stored like any event, so the mover needs no
+      seat in either group; the receipt is the server's `seq`, and a rate refusal
+      is waited out (`salaPublica.ts`).
+    */
+    if (payload.t === "voice.move") {
+      await this.#salaPublica.enviar(payload)
+      return
+    }
+    const room = (payload as { room?: string }).room ?? ""
+    const presenca = payload.t === "voice.join" || payload.t === "voice.leave"
+    if (ePerguntaDePresenca(payload)) {
+      await this.#salaPublica.enviar(payload)
+      return
+    }
+    if (payload.t === "voice.leave" && !this.#guarda.temGrupo(this.#vozPublica.canalDe(room) ?? "")) {
+      await this.#salaPublica.enviar(payload).catch(() => {})
+      return
+    }
+    const canal = await this.#vozPublica.garantir(room)
+    await this.send(canal, payload)
+    if (presenca) await this.#salaPublica.enviar(payload).catch(() => {})
+    if (payload.t === "voice.leave") await this.#vozPublica.sair(room)
+  }
+
+  /** The voice group behind the public room for an SFU request: the call's, or the scope's room. */
+  async #canalDoSfu(channel: string, scope: string): Promise<string> {
+    if (!this.#salaPublica.cobre(channel)) return channel
+    const actual = this.#vozPublica.actual()
+    if (actual !== null) return actual
+    const room = this.#vozPublica.salaDoAmbito(
+      scope,
+      this.roomsOf(channel).map((sala) => sala.room),
+      (sala) => ambitoDaChamada(channel, sala),
+    )
+    return room === undefined ? channel : this.#vozPublica.garantir(room)
+  }
+
+  /**
+   * Join the public common room (1.4.0), the cutover included.
+   *
+   * A device that still holds the OLD MLS group of the common room drops the
+   * group and keeps the history: the messages from before the cutover stay
+   * readable here, as part of the same channel, and the vault no longer carries
+   * a tree of every member. No `member.left` goes out: a commit per leaving
+   * device in a room of hundreds would be a storm, and the old room closes for
+   * everyone at the cutover minute anyway (see the runbook).
+   */
+  async #entrarNaSalaPublica(sala: string): Promise<void> {
+    if (this.#guarda.temGrupo(sala)) {
+      // Already inside means it said yes, as for the MLS room (12/11/2026).
+      if (this.preferencias()[PREFERENCIA_SALA_COMUM] === undefined) {
+        await this.definirPreferencia(PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR).catch(() => {})
+      }
+      /*
+        The door back, for the runbook's undo: when the server holds no card of
+        the old room, this device puts one before it lets the group go. Turned
+        off again, the room is joined by that card (with a resync of our old
+        leaf); without it, a room where every device moved has nobody to seat
+        anyone. One card, by the first device that finds none: never one per
+        member.
+      */
+      if (!this.#salaComumMls.salaComumTemCartao) {
+        this.#salaComumMls.cartaoPublicadoNaEpoca = null
+        await this.#salaComumMls.publicarCartao(sala).catch(() => {})
+      }
+      await this.#largarGrupo(sala, false)
+      // Not an archive: the channel goes on, public.
+      await this.vault.update((contents) => {
+        if (contents.canaisArquivados) delete contents.canaisArquivados[sala]
+      })
+    }
+    if (!this.querSalaComum()) return
+    /*
+      The room's owner is the first to claim it, as for the MLS room. On a
+      server that ran the MLS room the claim exists already and this changes
+      nothing; on a new server the first account to join founds the room.
+    */
+    if (this.#salaPublica.fundador === undefined) {
+      try {
+        this.#send({ t: "channel.claim", channel: sala })
+        await this.#await("channel.claim.result", undefined, sala)
+      } catch {
+        // Offline or an older server: the join below says who owns the room, or nobody, and the rules fail closed.
+      }
+    }
+    await this.#salaPublica.entrar()
+    this.emit("channels", { channels: this.channels })
+    // A voice group left over from a call this device never hung up (a closed app): not in a call now, so out.
+    for (const sala of this.roomsOf(this.#salaPublica.canal ?? "")) {
+      const voz = this.#vozPublica.canalDe(sala.room)
+      if (voz !== null && voz !== this.#vozPublica.actual() && this.#guarda.temGrupo(voz)) await this.#largarGrupo(voz, true).catch(() => {})
+    }
+    /*
+      The migration (runbook step): the first time the founder's device joins a
+      public room with no state, it republishes the rooms, categories, roles
+      and assignments it held from the MLS room, now as signed events. Any later
+      join finds the state there and does nothing.
+    */
+    if (this.#salaPublica.estadoNoServidor === 0 && this.#salaPublica.fundador === this.identity.address) {
+      await this.republishAuthority(sala).catch(() => {})
+      await this.republishRooms(sala).catch(() => {})
+    }
+  }
+
+  /**
+   * Ban someone from the public common room, or lift the ban (1.4.0, A-015).
+   * The server holds it on every device of that account. Needs `banir` over them.
+   */
+  async banFromCommonRoom(address: string, banned = true): Promise<void> {
+    if (this.#salaPublica.canal === null) throw new Error("this server has no public room")
+    await this.#salaPublica.banir(address, banned)
+  }
+
+  // --------------------------------------------- the ban in MLS channels (A-015)
+
+  /**
+   * A ban, or the lifting of one, heard in an MLS channel. It counts when its
+   * author may ban the subject now (`podeBanirEm`, the rule of the public room
+   * too) and it is newer than the one held. The author's own client removes the
+   * subject's leaves (`banMember`); every client refuses to admit a banned
+   * account from now on (`#juntarComRetrato`) and removes it again when someone
+   * admits it anyway (`#tirarBanidos`).
+   */
+  #aoBanimento(channel: string, por: string, subject: string, ban: { banned: boolean; at: number }): void {
+    if (!this.vault.unlocked) return
+    if (!podeBanirEm(this.#permissoes.estadoDePermissoes(channel), por, subject)) return
+    this.#guardarBanimento(channel, subject, ban, por)
+  }
+
+  /** Newest stamp wins. The record the ban list reads, in MLS channels and the public room alike. */
+  #guardarBanimento(channel: string, subject: string, ban: { banned: boolean; at: number }, por: string): void {
+    if (!this.vault.unlocked) return
+    const canal = (this.vault.contents.banimentos ??= {})[channel] ?? {}
+    const antes = canal[subject]
+    if (antes !== undefined && antes.at >= ban.at) return
+    canal[subject] = { banned: ban.banned, at: ban.at, por }
+    this.vault.contents.banimentos[channel] = canal
+    this.#memoriaPorGravar = true
+    this.#gravador.agendarGravacao()
+    this.emit("members", { channel })
+  }
+
+  /**
+   * The bans of this channel, newest first: who, when, and by whom (Discord's
+   * "Bans"). Lifted bans are not listed. For the public room this is what the
+   * server took; for an MLS channel, what this device holds.
+   */
+  bansOf(channel: string): { address: string; at: number; by: string }[] {
+    if (!this.vault.unlocked) return []
+    return Object.entries(this.vault.contents.banimentos?.[channel] ?? {})
+      .filter(([, estado]) => estado.banned)
+      .map(([address, estado]) => ({ address, at: estado.at, by: estado.por }))
+      .sort((a, b) => b.at - a.at)
+  }
+
+  /** Whether this account may see and lift the bans here: `banir`, with a known founder. */
+  mayManageBans(channel: string): boolean {
+    if (!this.vault.unlocked) return false
+    if (!this.#salaPublica.cobre(channel) && !this.#guarda.temGrupo(channel)) return false
+    if (this.#eDirecta(channel) || channel === this.canalDaConta) return false
+    if (this.#permissoes.estadoDePermissoes(channel).fundador === null) return false
+    return this.powersOf(channel, this.identity.address).includes("banir")
+  }
+
+  /** Whether this account is banned from this MLS channel, as this device knows it. */
+  banidoNoCanal(channel: string, address: string): boolean {
+    return this.vault.unlocked && this.vault.contents.banimentos?.[channel]?.[address]?.banned === true
+  }
+
+  /**
+   * Remove the leaves of banned accounts that are in the group, when this device
+   * may ban them. Runs when the group grows: an altered client, or one that never
+   * heard the ban, admitted someone who is banned (A-015).
+   */
+  async #tirarBanidos(channel: string): Promise<void> {
+    const grupo = this.#guarda.grupoDe(channel)
+    if (!grupo || !this.vault.unlocked) return
+    const banidos = Object.entries(this.vault.contents.banimentos?.[channel] ?? {})
+      .filter(([, estado]) => estado.banned)
+      .map(([address]) => address)
+    if (banidos.length === 0) return
+    const estado = this.#permissoes.estadoDePermissoes(channel)
+    const eu = this.identity.address
+    const alvos = banidos.filter((address) => podeBanirEm(estado, eu, address) && leavesOf(grupo.state.ratchetTree, address as UserAddress).length > 0)
+    if (alvos.length === 0) return
+    const commitou = await this.#commitar(channel, async (atual) => {
+      const folhas = alvos.flatMap((address) => leavesOf(atual.state.ratchetTree, address as UserAddress))
+      if (folhas.length === 0) return null
+      const removal = await removeMembers(atual, folhas)
+      return { commit: umSoCommit(removal.commits), session: removal.session }
+    })
+    if (commitou) this.#announceLocalEpoch(channel)
+  }
+
+  /** Whether this account may ban `address` here: the public room, or an MLS channel (A-015). */
+  mayBan(channel: string, address: string): boolean {
+    if (this.#salaPublica.cobre(channel)) return this.mayBanFromCommonRoom(channel, address)
+    if (!this.#guarda.temGrupo(channel) || !this.vault.unlocked || this.#eDirecta(channel) || channel === this.canalDaConta) return false
+    return podeBanirEm(this.#permissoes.estadoDePermissoes(channel), this.identity.address, address)
+  }
+
+  /**
+   * Ban someone from this channel, or lift the ban. The public room: the server
+   * holds it (`salaPublica.ts`). An MLS channel (A-015): the ban travels on
+   * `role.assign` with the subject's roles unchanged and `assignedAt: 0`, so no
+   * client reads a role change; then this device removes the subject's leaves.
+   */
+  async banMember(channel: string, address: string, banned = true): Promise<void> {
+    if (this.#salaPublica.cobre(channel)) {
+      await this.#salaPublica.banir(address, banned)
+      return
+    }
+    if (!this.mayBan(channel, address)) throw new Error("you may not ban this person here", { cause: { channel } })
+    const ban = { banned, at: Date.now() }
+    // Held here first: our own copy may not come back through the record path before the removal reads it.
+    this.#aoBanimento(channel, this.identity.address, address, ban)
+    await this.send(channel, {
+      t: "role.assign",
+      subject: address,
+      roles: this.rolesFor(channel, address),
+      assignedAt: 0,
+      ban,
+    })
+    if (banned) await this.#tirarBanidos(channel)
+    this.emit("members", { channel })
+  }
+
+  /**
+   * Whether this account may ban `address` from the public common room: `banir`
+   * here, the target below us (never the founder, never ourselves), and a known
+   * founder (fail closed). The same rule the server holds (`podeBanir`).
+   */
+  mayBanFromCommonRoom(channel: string, address: string): boolean {
+    if (!this.#salaPublica.cobre(channel) || !this.vault.unlocked) return false
+    const eu = this.identity.address
+    const estado = this.#permissoes.estadoDePermissoes(channel)
+    if (estado.fundador === null || address === eu || address === estado.fundador) return false
+    if (!this.powersOf(channel, eu).includes("banir")) return false
+    return alturaDe(estado, address) < alturaDe(estado, eu)
+  }
+
+  /** The public common room, for the interface and tests: members counted by the server, events dropped. */
+  get salaPublica(): { canal: string | null; juntos: boolean; total: number; invalidos: number; fundador: string | undefined } {
+    const sala = this.#salaPublica
+    return { canal: sala.canal, juntos: sala.juntos, total: sala.total, invalidos: sala.invalidos, fundador: sala.fundador }
+  }
+
   /** The name of the common room on this server, so the interface can tell it apart. */
   get commonRoom(): string | null {
     return this.#commonRoom
   }
 
-  /**
-   * The common room that the server announces, accepted only if it really is a room.
-   *
-   * This is not type hygiene, it is the only defense that exists here. `#answerRejoin`
-   * refuses entry to anyone who was never in a channel, and makes an exception for the
-   * common room: whoever arrives is not yet a member and that is exactly why
-   * they ask. But the identifier for that exception comes in `hello`, meaning it is
-   * CHOSEN BY THE SERVER, which is the only piece of this system
-   * that nobody grants authority over who belongs in a group.
-   *
-   * Concrete scenario: whoever takes the gateway announces `commonRoom` equal to the
-   * private conversation between two people, or someone's feed. Both identifiers
-   * come from public addresses (`feedChannelOf`, `openDirect`), so there is no
-   * need to guess anything. Then a throwaway account just sends a
-   * `channel.rejoin.request` to the first honest member online sitting
-   * there, permanently, with the invite leaving their client, not the server.
-   *
-   * Refusing feeds and DMs closes the case where the target is derivable from the address, which is
-   * what turns the attack from general to directed. What is left unclosed is said
-   * in the report: a hostile server can point the exception to a
-   * private room whose identifier it knows, and it knows all the ones it routes.
-   */
-  #acceptCommonRoom(announced: string | undefined): string | null {
-    if (!announced) return null
-    const sufixo = `:${homeserverOf(this.identity)}`
-    if (!announced.startsWith("!") || !announced.endsWith(sufixo)) return null
-    const nome = announced.slice(1, announced.length - sufixo.length)
-    // Only one room: not direct, not board, not account channel, by the record.
-    if (nome.length === 0 || this.tipoDoCanal(announced) !== "sala") return null
-    return announced
+  /** The port of the common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`). */
+  #pSalaComum(): PortaDaSalaComumMls {
+    return {
+      announceLocalEpoch: (...a) => this.#announceLocalEpoch(...a),
+      await: (...a) => this.#await(...a),
+      buracos: () => this.#buracos,
+      CARD_AGAIN_JITTER_MS: () => Session.CARD_AGAIN_JITTER_MS,
+      CARD_AGAIN_MS: () => Session.CARD_AGAIN_MS,
+      CARTAO_ATRASO_MS: () => Session.CARTAO_ATRASO_MS,
+      CARTAO_MAX_CARACTERES: () => Session.CARTAO_MAX_CARACTERES,
+      catchUp: (...a) => this.#catchUp(...a),
+      channels: () => this.channels,
+      commonRoom: () => this.#commonRoom,
+      comRecuperacaoPorFazer: (...a) => this.#comRecuperacaoPorFazer(...a),
+      createSpace: (...a) => this.createSpace(...a),
+      definirFilaDaSalaComum: (valor) => {
+        this.#filaDaSalaComum = valor
+      },
+      definirPreferencia: (...a) => this.definirPreferencia(...a),
+      emit: (...a) => this.emit(...a),
+      entrarNaSalaPublica: (...a) => this.#entrarNaSalaPublica(...a),
+      epocaAoLigar: () => this.#epocaAoLigar,
+      FANTASMA_LIMITE: () => Session.FANTASMA_LIMITE,
+      filaDaSalaComum: () => this.#filaDaSalaComum,
+      flush: (...a) => this.flush(...a),
+      forgetChannel: (...a) => this.forgetChannel(...a),
+      guarda: () => this.#guarda,
+      guardarLugar: (...a) => this.#guardarLugar(...a),
+      identity: () => this.identity,
+      keyPackages: () => this.#keyPackages,
+      lugarPeloCommit: () => this.#lugarPeloCommit,
+      pedirPerfisNaSalaComum: (...a) => this.#pedirPerfisNaSalaComum(...a),
+      persistGroup: (...a) => this.#persistGroup(...a),
+      podeAgora: (...a) => this.#podeAgora(...a),
+      preferencias: (...a) => this.preferencias(...a),
+      publicarCartaoDaVoz: (...a) => this.#publicarCartaoDaVoz(...a),
+      publicarCommit: (...a) => this.#publicarCommit(...a),
+      publishProfile: (...a) => this.publishProfile(...a),
+      querSalaComum: (...a) => this.querSalaComum(...a),
+      recuperacoes: () => this.#recuperacoes,
+      REJOIN_RETRY_CEILING_MS: () => Session.REJOIN_RETRY_CEILING_MS,
+      REJOIN_RETRY_MS: () => Session.REJOIN_RETRY_MS,
+      salaPublica: () => this.#salaPublica,
+      SALAS_DO_CANAL_COMUM: () => Session.SALAS_DO_CANAL_COMUM,
+      send: (...a) => this.#send(...a),
+      serverCapabilities: () => this.#serverCapabilities,
+      tipoDoCanal: (...a) => this.tipoDoCanal(...a),
+      umaDeCadaVez: (...a) => this.#umaDeCadaVez(...a),
+      umDeCadaVezNoGrupo: (...a) => this.#umDeCadaVezNoGrupo(...a),
+      vault: () => this.vault,
+      vozPublica: () => this.#vozPublica,
+    }
+  }
+  /** The common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`). */
+  readonly #salaComumMls = new SalaComumMls(this.#pSalaComum())
+
+  escolherSalaComum(...a: Parameters<SalaComumMls["escolherSalaComum"]>): ReturnType<SalaComumMls["escolherSalaComum"]> {
+    return this.#salaComumMls.escolherSalaComum(...a)
+  }
+
+  ensureCommonRoom(...a: Parameters<SalaComumMls["ensureCommonRoom"]>): ReturnType<SalaComumMls["ensureCommonRoom"]> {
+    return this.#salaComumMls.ensureCommonRoom(...a)
   }
 
   /** Does the account want to be in the common room? Without a choice made, yes. See `salaComum.ts`. */
@@ -23524,485 +23408,18 @@ What was left behind:
     return querSalaComum(this.preferencias())
   }
 
-  /**
-   * Choose whether the account joins the common room, and join if the answer is yes.
-   *
-   * At signup, before the first connection: with `false`, the handshake end no longer joins. Later, via the "Join Orwell channel" button: with `true`, join immediately (or request a seat and keep trying, as always). This choice syncs to other devices on the account like any preference.
-   *
-   * `false` does not remove anyone from the room: use `leaveChannel` for that, which also writes the choice.
-   */
-  async escolherSalaComum(entrar: boolean): Promise<void> {
-    await this.definirPreferencia(PREFERENCIA_SALA_COMUM, entrar ? SALA_COMUM_ENTRAR : SALA_COMUM_FORA)
-    if (entrar) await this.ensureCommonRoom()
-  }
-
-  /**
-   * Join the room where everyone on this server is.
-   *
-   * The server announces the name and decides who creates it, but does not create it: it has no group keys, and that is the product's premise. Hence the two paths: whoever wins the arbitration creates the group, whoever loses requests entry from the winner and waits for an online member to admit them.
-   *
-   * Idempotent: anyone already there exits on the first line.
-   */
-  async ensureCommonRoom(): Promise<void> {
-    /**
-     * One attempt at a time, and this is the missing piece.
-     *
-     * Two run on their own without anyone requesting them: the handshake end calls this, and the app calls it again after reconnecting. Without queuing, both would draw a blank at the same time, one would enter, the other would get nothing and request a seat from members. Someone there would then admit someone who had already entered, with a remove followed by an add, and the Welcome of that admission would replace beneath them the group they were already in. Measured: two `channel.groupinfo.take` calls, two entries, one re-adoption, and the profile of whoever was already there published in an epoch they never saw.
-     *
-     * The queue combines calls instead of chaining them (see `#umaDeCadaVez`), which is what we want here: the second has no work to do if the first already entered.
-     */
-    return this.#umaDeCadaVez("sala-comum", () => this.#ensureCommonRoomAgora())
-  }
-
-  async #ensureCommonRoomAgora(): Promise<void> {
-    const sala = this.#commonRoom
-    if (!sala) return
-    if (this.#guarda.temGrupo(sala)) {
-      /**
-       * Now inside: check whether the gate is set for whoever comes next.
-       *
-       * A blank drawn is only repaid by whoever drew it, and whoever drew it may have closed the app in the middle. In a silent room, where the epoch does not advance for weeks, that gap does not repair itself and the room again depends on someone being awake, which is exactly what this came to solve.
-       *
-       * Here, not on arrival: at this point catch-up has run, so the blank we publish describes the current epoch and not one that already passed. An old blank placed over the good one sends everyone who arrives into the void.
-       */
-      if (!this.#salaComumTemCartao) {
-        this.#salaComumTemCartao = true
-        this.#agendarCartao(sala)
-      }
-      this.#pararDeInsistir()
-      /*
-        An account from before the choice was opt-in (12/11/2026) has no mark.
-        Already inside means it said yes, in practice: written now, so it keeps
-        returning to the room if it loses it. See `salaComum.ts`.
-      */
-      if (this.preferencias()[PREFERENCIA_SALA_COMUM] === undefined) {
-        await this.definirPreferencia(PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR).catch(() => {})
-      }
-      return
-    }
-
-    /*
-      The account said no (at signup, or leaving the channel): we do not join, and we do not retry. Here, not in the caller, because four call this (the handshake end, the retry, the denial, and the choice) and all must obey the same answer. Anyone already inside left on the line above: the choice does not remove anyone from the room. See `salaComum.ts`.
-      */
-    if (!this.querSalaComum()) {
-      this.#pararDeInsistir()
-      return
-    }
-
-    /**
-     * While we are not inside, there is always a next attempt.
-     *
-     * The retry arm used to live at the end of the request-a-seat branch, so any early exit killed the retry for the rest of the connection: `#send` throwing with the socket reconnecting, the timeout waiting for the response, or `#failPending` resolving the wait with an error frame during a drop. The person stayed out with nothing scheduled and nothing on screen, until restarting the app.
-     *
-     * In a `finally`, then, not on the happy path. Exiting from inside the group is the only end, and `#pararDeInsistir` is what marks it.
-     */
-    try {
-      await this.#tentarEntrarNaSalaComum(sala)
-    } finally {
-      if (!this.#guarda.temGrupo(sala)) this.#insistirNaSalaComum()
-    }
-  }
-
-  async #tentarEntrarNaSalaComum(sala: string): Promise<void> {
-
-    this.#send({ t: "channel.claim", channel: sala })
-    let resposta
-    try {
-      resposta = await this.#await("channel.claim.result", undefined, sala)
-    } catch {
-      // Older server, or connection dropping. The next connection tries.
-      return
-    }
-    if (resposta.t !== "channel.claim.result") return
-
-    /**
-     * Creating requires both things: that the creation is ours AND that nothing has been created.
-     *
-     * `mine` alone is not enough, because the claim is stored on the server and whoever made it still has it after losing the group state, reinstalled the browser, imported the account, hit "start over rooms", or the server declared a restart and the client dropped everything on its own. Creating then makes a SECOND MLS group with the same ID, and everyone who was there goes deaf with no error anywhere: exactly the silent collision this room came to solve, repeated on the other side.
-     *
-     * `empty` absent is a server before this. It also does not create: the doubt is resolved in favor of not breaking everyone's room.
-     */
-    if (resposta.mine && resposta.empty === true) {
-      /**
-       * `createSpace` not `createSpaceChannel`: the common channel is a people channel, and such a channel is born with the rooms that explain it.
-       *
-       * This does not touch the arbitration, whoever creates is still decided by the two conditions above, and this branch stays the same branch. What changes is only what happens AFTER the group exists, and each room fails on its own in there: a publication that does not go out does not undo the channel for everyone.
-       */
-      await this.createSpace(sala, Session.SALAS_DO_CANAL_COMUM)
-      // The gate is set in the same gesture that creates the room, and it is set right away: whoever arrives next enters without needing to find anyone awake.
-      await this.#publicarCartao(sala).catch(() => {})
-      this.#pararDeInsistir()
-      this.emit("status", {
-        detail: "Criaste a sala comum deste servidor. Quem entrar a seguir vai pedir-te para o admitir.",
-        level: "info",
-        code: "channel-joined",
-        route: "log",
-        channel: sala,
-      })
-      return
-    }
-
-    /**
-     * The gate that opens on its own, and the one we try first.
-     *
-     * The path below depends on there being an awake member the exact instant the request passes. Two accounts registered in the middle of the night on a server where nobody was connected ended up locked out for four days because of that, and nobody on the other side could know. See `#entrarComCartao`.
-     */
-    if (await this.#entrarComCartao(sala)) return
-
-    // No blank: the room may not even exist yet, or the blank may have been drawn by someone else at the same instant. Request a seat, and request again, see `#insistirNaSalaComum`. Do not subscribe: the server no longer allows it for anyone without a seat, and it is not needed, the Welcome that admits someone is directed by name and arrives anyway.
-    this.#send({ t: "channel.rejoin.request", channel: sala })
-
-    /**
-     * Say what happened, not what was expected to happen.
-     *
-     * The message from here was optimistic and only one: "request sent", and that was it, forever. The server now tells how many members the request reached, and zero is the information that was missing, no one is online who can admit, which is different from being ignored by someone who is.
-     */
-    let ouviram: number | null = null
-    try {
-      const recibo = await this.#await("channel.rejoin.sent")
-      if (recibo.t === "channel.rejoin.sent") ouviram = recibo.ouviram
-      /*
-        The room is at its ceiling of joins per hour (1.3.26): this account waits
-        in the queue, and asks again when the server says, not on the usual
-        back-off. The person reads "Joining the common room".
-      */
-      if (recibo.t === "channel.rejoin.sent" && recibo.fila) {
-        const primeira = this.#filaDaSalaComum === null
-        this.#filaDaSalaComum = recibo.fila
-        this.#esperaDaFila = recibo.fila.esperaMs
-        if (primeira) {
-          this.emit("status", { detail: String(recibo.fila.posicao), level: "info", code: "common-room-queued", route: "toast", channel: sala })
-        }
-        return
-      }
-    } catch {
-      // Older server, or connection dropping. Without a receipt, the old text stays, and the retry remains scheduled anyway.
-    }
-
-    this.emit("status", {
-      detail:
-        ouviram === 0
-          ? "Request to join the common room sent, but nobody is online to accept it. It keeps trying."
-          : "Request to join the common room sent. Someone who is already there must accept it.",
-      level: "info",
-      code: "channel-joined",
-      route: "log",
-      channel: sala,
-    })
-  }
-
-  /**
-   * Join the common room without asking permission.
-   *
-   * Draw the blank that is there (`GroupInfo` with external setup), build a commit that adds to the tree, and get inside. No Welcome, no admission, no waiting for an awake member. What replaces someone's authorization is the policy of the room itself, which is open to any account on this server by policy taken, and it is the server that enforces it, by only storing and only delivering a blank for the channel it announces as common.
-   *
-   * **The blank is single-use, and that is the piece that stops bifurcation.** Two arriving at the same instant would produce two commits for the same epoch, of which the room accepts only one: the other would have a group with the right name and nobody inside, writing to the void with no symptom. Because the server delivers the blank once and deletes it, the second does not get it and falls to the path below, which retries until there is a blank again.
-   *
-   * @returns whether we joined. `false` means try the old path.
-   */
-  async #entrarComCartao(sala: string): Promise<boolean> {
-    // A server that does not store blanks does not answer this request, and waiting ten seconds for the timeout of a response that will not come delays entry for everyone against any server before this.
-    if (!this.#serverCapabilities.includes("common-room-groupinfo")) return false
-
-    /**
-     * The key we use to enter, ready BEFORE we request the gate.
-     *
-     * This used to be read AFTER the `take`, and the `take` is irreversible: the server delivers the blank once and deletes it. A device that could not use it returned `false` and left the room without any blank, and the retry repeated (15 s, 30 s, 60 s, then every two minutes), each time burning the blank another member had just reposted.
-     *
-     * **A fresh key package, never published, never in the ring (1.3.19).** This used to be the first package of the ring, one this device had just published. Burning its private half here left the public half on the server, unclaimed and the oldest of the pool, so it was served last: to the main device seating this one in a channel, or to a friend seating it in a direct. Their Welcome opened with no key, died here (`welcome-dead`, or nothing at all with the ring empty), and the inviter saw the seat as done. The new device never got that channel. An external commit needs a leaf, not a package anyone can claim, so the leaf comes from a package only this call ever sees, as `redeemInvite` does. Test: `session.cartao-chave-nao-publicada.rede`.
-     */
-    /*
-      Still nothing with an empty ring, though the ring is no longer spent here: an
-      empty ring is a handshake whose key work failed (recovery swallows that on
-      purpose), and a device in that state leaves the door for whoever can use it
-      (`session.sala-comum`, "não é levantado por quem não tem chaves").
-    */
-    if (this.#keyPackages.size === 0) return false
-    let par: GeneratedKeyPackage | undefined
-    try {
-      ;[par] = await generateKeyPackages(this.identity, 1)
-    } catch {
-      return false
-    }
-    if (!par) return false
-
-    this.#send({ t: "channel.groupinfo.take", channel: sala })
-
-    let cartao
-    try {
-      const resposta = await this.#await("channel.groupinfo")
-      if (resposta.t !== "channel.groupinfo" || !resposta.info) return false
-      cartao = fromBase64(resposta.info)
-    } catch {
-      // Older server, or connection dropping. The path below works.
-      return false
-    }
-
-    let entrada
-    try {
-      entrada = await joinChannelExternally(sala, cartao, par.publicPackage, par.privatePackage)
-    } catch {
-      // A blank that does not open is a spent blank, from another epoch, or junk. None of this fixes here: the path below requests a seat and retries.
-      return false
-    }
-    if (entrada.resync) {
-      this.emit("status", {
-        detail: `${sala}: este aparelho já estava na árvore; a entrada tira a folha antiga (resync)`,
-        level: "info",
-        code: "rejoin-resync",
-        route: "log",
-        channel: sala,
-      })
-    }
-
-    /*
-      The commit goes out, and only with the verdict do we enter. See `#commitar`.
-      
-      It used to be applied, stored, and followed by the next blank before the server said anything. Someone arriving at the same time and admitted by a member would produce another commit for the same epoch, and each would be on their branch; the next blank, published over a commit that might not enter, would send anyone coming next to that branch.
-      
-      Without the "pending" record that member commits have: there is no group to return to if the echo is lost. If the commit entered and the echo did not arrive, the leaf stays in the tree and the next entry gets it via `resync`.
-      */
-    let lugar: number
-    try {
-      lugar = await this.#umDeCadaVezNoGrupo(sala, async () => {
-        const nosso: CommitNosso = { commit: entrada.commit, base: epochOf(entrada.session) - 1n, session: entrada.session }
-        const seq = await this.#publicarCommit(sala, nosso, false)
-        await this.#persistGroup(sala, entrada.session)
-        const jaTinhaLugar = this.vault.contents.seatSince?.[sala] !== undefined
-        this.vault.contents.seatSince = { ...this.vault.contents.seatSince, [sala]: seq }
-        this.#lugarPeloCommit.add(sala)
-        /*
-          The place too (21/11/2026), as a Welcome writes it: the "You joined here" marker
-          and the place the members' history counts from (`lugarEm`). Entering by the card
-          wrote only `seatSince`, and the place stayed empty. Only on a first entry, like the
-          Welcome path: an old member back by the card did not join here. The echo has no
-          server time, so now.
-        */
-        if (!jaTinhaLugar) this.#guardarLugar(sala, seq, Date.now())
-        /*
-          And the epoch of the seat, which here is the line that stops a false positive we measured: a frame another member encrypted in the epoch BEFORE this commit and the server numbered after it has `seq` above our seat and epoch below ours. It was never ours. See `#epocaAoLigar`.
-          */
-        this.#epocaAoLigar.set(sala, epochOf(entrada.session))
-        await this.flush()
-        return seq
-      })
-    } catch {
-      await this.flush().catch(() => {})
-      return false
-    }
-
-    await this.#comRecuperacaoPorFazer([sala], async () => {
-      this.#send({ t: "channel.subscribe", channels: [sala] })
-      // Right away, not after a second and a half: the gate we just used is now spent, and someone who closes the app right after entering left the room without any. The delay is to collapse bursts of commits, and this is not a burst, it is the only moment when the room is guaranteed to have no gate. And only now, with the commit accepted: before this the blank described an epoch that might never exist.
-      await this.#publicarCartao(sala).catch(() => {})
-      /*
-        The check for denials only against a server without the rule of one commit per epoch. With it, the echo is proof that this commit IS the epoch's commit: there is no phantom branch to deny, and frames that arrive encrypted in the epoch before are just from those who have not yet applied our entry, which were exactly what made a newcomer forget the room and join again.
-        */
-      if (!this.#serverCapabilities.includes(CAPACIDADE_UM_COMMIT_POR_EPOCA)) this.#entradaExternaPorConfirmar.set(sala, 0)
-      this.#pararDeInsistir()
-      this.#announceLocalEpoch(sala, undefined, true)
-      this.emit("channels", { channels: this.channels })
-      this.emit("status", {
-        detail: `entrou em ${sala} (evento ${lugar})`,
-        level: "info",
-        code: "channel-joined",
-        route: "log",
-        channel: sala,
-      })
-      await this.#catchUp([sala]).catch(() => {})
-    })
-    await this.publishProfile([sala], false, "joined").catch(() => {})
-    this.#pedirPerfisNaSalaComum()
-    return true
-  }
-
-  /**
-   * Repost the common room's blank, once per burst.
-   *
-   * Published whenever the epoch advances, because a blank is only good for the epoch it describes. During a catch-up that is several commits in a row, and a blank per commit is the entire tree going to the server as many times as it changed, all but the last one waste. The delay collapses the burst and publishes the state it ended in.
-   *
-   * Only for the common room, and it is the server that checks it again: the blank of a private channel would be its key left at the door.
-   */
-  #cartaoTimer: ReturnType<typeof setTimeout> | null = null
-  #agendarCartao(canal: string): void {
-    if (canal !== this.#commonRoom) return
-    if (this.#cartaoTimer) return
-    this.#cartaoTimer = setTimeout(() => {
-      this.#cartaoTimer = null
-      void this.#publicarCartao(canal).catch(() => {})
-    }, Session.CARTAO_ATRASO_MS)
-  }
-
   static readonly CARTAO_ATRASO_MS = 1_500
 
   /** The schema cap of a card (`CARTAO_MAX_CARACTERES`), as a static for tests. See `#publicarCartao`. */
   static CARTAO_MAX_CARACTERES = CARTAO_MAX_CARACTERES
 
-  async #publicarCartao(canal: string): Promise<void> {
-    if (canal !== this.#commonRoom) return
-    const grupo = this.#guarda.grupoDe(canal)
-    if (!grupo) return
-    /*
-      Someone who knows they are behind does not post a blank.
-      
-      A blank describes the epoch of who publishes it. Published by a member stuck in an epoch the room already left, it sends everyone who arrives into a dead branch, the common room had on 12/9/2026 a blank in epoch 16 with members in 17. Someone posting that way was someone connecting and reading in `hello.ok` that a blank was missing, confident recovery was up to date; it was not. What we know here: an epoch gap to close, a recovery running, or frames seen from an epoch ahead of ours. When recovery ends, try again.
-      */
-    if (this.#atrasadoEm(canal, grupo)) {
-      this.#cartaoAdiado = true
-      return
-    }
-    this.#cartaoAdiado = false
-    // Once per epoch: the newcomer publishes right after its commit, and the epoch announcement would publish the same card again.
-    const epoca = epochOf(grupo)
-    if (this.#cartaoPublicadoNaEpoca === epoca) return
-    this.#cartaoPublicadoNaEpoca = epoca
-    const info = toBase64(await publishableGroupInfo(grupo))
-    /*
-      A-085: the card carries the whole ratchet tree and grows with the room. Over
-      the schema cap the server refuses it as a bad frame; sending it costs the
-      upload for nothing and says nothing. Not sent, and named in the log, with
-      the size, so the ceiling is seen before joins by card stop.
-    */
-    if (info.length > Session.CARTAO_MAX_CARACTERES) {
-      this.emit("status", {
-        detail: `${canal}: the common room card has ${info.length} characters, over the cap of ${Session.CARTAO_MAX_CARACTERES}; not sent`,
-        level: "error",
-        code: "cartao-grande",
-        route: "log",
-        channel: canal,
-      })
-      return
-    }
-    this.#send({ t: "channel.groupinfo.put", channel: canal, info })
-    /*
-      The room has a card now: this device just put one. What `hello.ok` said at
-      connection time is old news from here on (20/11/2026). A member that came in
-      by a Welcome still had "no card" from its `hello.ok`, and its old join
-      retry, firing 15 s later inside the room (`#ensureCommonRoomAgora`),
-      published another card for whatever epoch the room had reached: one per
-      member who came in that way, the whole tree each time. Whoever joins next
-      by the card publishes the next one (`#entrarComCartao`).
-    */
-    this.#salaComumTemCartao = true
-  }
-
-  /**
-   * The server says the common room has no card (hotfix of 22/11/2026): a card was
-   * taken and its external commit never came. Post one for the epoch we are in,
-   * even if this device already posted one for it (that one was the card taken).
-   * At most once per `CARD_AGAIN_MS`, after a short random wait so the members told
-   * at once do not all send the whole tree: the first card in makes the others
-   * harmless, and the server keeps one.
-   */
-  #cardMissing(channel: string): void {
-    if (channel !== this.#commonRoom || !this.#guarda.temGrupo(channel)) return
-    if (!this.#podeAgora(this.#cardsAgain, channel, Session.CARD_AGAIN_MS)) return
-    this.#salaComumTemCartao = false
-    this.#cartaoPublicadoNaEpoca = null
-    soltar(
-      setTimeout(() => {
-        void this.#publicarCartao(channel).catch(() => {})
-      }, Math.floor(Math.random() * Session.CARD_AGAIN_JITTER_MS)),
-    )
-  }
-
   static CARD_AGAIN_MS = 60_000
   static CARD_AGAIN_JITTER_MS = 3_000
-  readonly #cardsAgain = new Map<string, number>()
-
-  /** A blank was not posted because we are behind. See `#publicarCartao`. */
-  #cartaoAdiado = false
-  /** The epoch of the last card this device published for the common room. Memory only. */
-  #cartaoPublicadoNaEpoca: bigint | null = null
-  /** The highest epoch seen in a frame ahead of the group, per channel. See `BuracoDeEpoca`. */
-  #epocaFuturaVista = new Map<string, bigint>()
-
-  #atrasadoEm(canal: string, grupo: GroupSession): boolean {
-    return this.#buracos.has(canal) || this.#recuperacoes.has(canal) || (this.#epocaFuturaVista.get(canal) ?? -1n) > epochOf(grupo)
-  }
-
-  /**
-   * Entries via blank that have not yet proved themselves, and the frames that deny them.
-   *
-   * An external commit built on a blank that no longer described the room is rejected by those inside, silently, and whoever built it stays convinced they entered. The symptom is the opposite of deafness: instead of the channel being ahead of us, it is behind, with everything arriving live encrypted in an epoch BEFORE ours. No one in the world has that combination for real.
-   *
-   * Single-use blanks make this rare; rare is not never, and a silent phantom is precisely what this product cannot have. Three live frames are enough to conclude, and the exit is to drop the imaginary seat and go back through the gate.
-   */
-  /** The server said in `hello.ok` that the common room has a gate posted. */
-  #salaComumTemCartao = false
-  #entradaExternaPorConfirmar = new Map<string, number>()
   static readonly FANTASMA_LIMITE = 3
-
-  /**
-   * A live frame encrypted before our seat, in a room we just joined via blank: the room is behind us, and a room does not go backwards. At the third one, drop the imaginary seat and go back to the gate.
-   *
-   * Only count what arrives LIVE. The catch-up of someone entering is done, almost all, from history before their seat, it is what any healthy entry has behind it, and counting it would undo all good entries.
-   */
-  #contarDesmentido(canal: string, aoVivo: boolean): void {
-    if (!aoVivo) return
-    const vistos = this.#entradaExternaPorConfirmar.get(canal)
-    if (vistos === undefined) return
-
-    const total = vistos + 1
-    this.#entradaExternaPorConfirmar.set(canal, total)
-    if (total < Session.FANTASMA_LIMITE) return
-
-    this.#entradaExternaPorConfirmar.delete(canal)
-    void (async () => {
-      await this.forgetChannel(canal)
-      this.#pararDeInsistir()
-      await this.ensureCommonRoom()
-    })().catch(() => {})
-  }
 
   /** Base wait between retries for entry. Doubles up to the limit. */
   static readonly REJOIN_RETRY_MS = 15_000
   static readonly REJOIN_RETRY_CEILING_MS = 120_000
-  #salaComumTimer: ReturnType<typeof setTimeout> | null = null
-  #salaComumTentativas = 0
-
-  /**
-   * Request entry to the common room again, until someone admits.
-   *
-   * The request is a frame and that is it: the server does not store it and it only reaches those subscribed the exact instant it passes. Two consequences, both observed:
-   *
-   * - whoever arrives at the same time as the creator requests before there is anyone to respond. The frame passes in a room where nobody listens yet and dies there.
-   * - whoever arrives when no one is online requests to an empty room. When a member shows up, half an hour later, there is nothing to tell them.
-   *
-   * In both cases the request was made once per connection, and the person stayed out until restarting the app, with nothing on screen to explain it. Retrying costs a small frame, first every fifteen seconds and then fewer times each go, up to a limit of two minutes.
-   */
-  #insistirNaSalaComum(): void {
-    if (this.#salaComumTimer) return
-    // In the queue (1.3.26), the server says when: that keeps the place.
-    const daFila = this.#esperaDaFila
-    this.#esperaDaFila = null
-    const espera =
-      daFila ??
-      Math.min(
-        Session.REJOIN_RETRY_MS * 2 ** this.#salaComumTentativas,
-        Session.REJOIN_RETRY_CEILING_MS,
-      )
-    this.#salaComumTentativas += 1
-    this.#salaComumTimer = setTimeout(() => {
-      this.#salaComumTimer = null
-      // Through the front gate: request again also recovers the room that was left requested by someone who never got to create it (see `Store.claimChannel`).
-      void this.ensureCommonRoom().catch(() => {})
-    }, espera)
-  }
-
-  /** The wait the common room's queue asked for, used once by the next `#insistirNaSalaComum`. */
-  #esperaDaFila: number | null = null
-
-  #pararDeInsistir(): void {
-    // Inside (or giving up): no longer in the queue.
-    this.#filaDaSalaComum = null
-    this.#esperaDaFila = null
-    this.#salaComumTentativas = 0
-    if (this.#salaComumTimer) {
-      clearTimeout(this.#salaComumTimer)
-      this.#salaComumTimer = null
-    }
-  }
 
   /**
    * Apply one event, live or replayed.
@@ -24139,7 +23556,7 @@ What was left behind:
         decrypt is not proof of any disease, and it is not proof that we hear
         either.
         */
-      this.#contarDesmentido(channel, aoVivo)
+      this.#salaComumMls.contarDesmentido(channel, aoVivo)
       /*
         **TWO THINGS THAT WERE COLLAPSED INTO ONE ARE SEPARATED HERE.**
 
@@ -24271,15 +23688,15 @@ None of this touches the deafness counter: whoever reads it is the next
         and recovery from the anchor will bring it. See `BuracoDeEpoca`.
       */
       if (futuro && result.epochDoFrame !== undefined) {
-        const vista = this.#epocaFuturaVista.get(channel)
-        if (vista === undefined || vista < result.epochDoFrame) this.#epocaFuturaVista.set(channel, result.epochDoFrame)
+        const vista = this.#salaComumMls.epocaFuturaVista.get(channel)
+        if (vista === undefined || vista < result.epochDoFrame) this.#salaComumMls.epocaFuturaVista.set(channel, result.epochDoFrame)
         throw new BuracoDeEpoca(result.epochDoFrame, epochOf(result.session))
       }
     } else if (!geracaoGasta) {
       this.#ouveDeNovo(channel)
       // A frame that decrypts is proof our place is the same as everyone else's. It
       // closes the observation opened by a card join.
-      this.#entradaExternaPorConfirmar.delete(channel)
+      this.#salaComumMls.entradaExternaPorConfirmar.delete(channel)
     }
 
     /*
@@ -24308,369 +23725,7 @@ None of this touches the deafness counter: whoever reads it is the next
     if (result.kind === "payload") {
       // Which device, and at which epoch: proof of life for the F16. See `#folhasMortas`.
       this.#notarVivo(channel, result.senderDeviceKey, declaredEpoch(ciphertext))
-      // A device that speaks now is not a dead pool to brake (24/11/2026). See `#emptyClaims`.
-      if (aoVivo && this.#emptyClaims.size > 0) this.#forgetEmptyClaims(result.sender, [toBase64(result.senderDeviceKey)])
-      // And for anti-entropy election (S4), live only: live is "gave a signal recently".
-      /*
-        Not a cofre key (P-10): the device that makes one sends it as it finishes a
-        commit or its first cofre write, and may leave at once. Counted as live, it
-        held back F10 for a newcomer whose sessions never overlap with the others'
-        (\`session.profile-no-overlap.rede.test.ts\`): it does not prove the device
-        answers profile requests now.
-      */
-      if (aoVivo && result.payload.t !== "canal.chave") this.#anti.notarVivo(toBase64(result.senderDeviceKey))
-      // The device signal of a sibling: he knows he is in the account channel.
-      if (
-        result.sender === this.identity.address &&
-        result.payload.t === "typing" &&
-        result.payload.capacidades?.includes(CAPACIDADE_ESTADO_DA_CONTA)
-      ) {
-        this.#notarAparelhoComEstado(result.senderDeviceKey, result.payload.capacidades.includes(CAPACIDADE_CHAVE_DE_CONTA))
-      }
-      /*
-        The device signal of any member, in any channel (S1, §4.6): it
-        deduplicates resend, or requests profiles (F10). Live and in recovery:
-        whoever announced themselves while we were away counts the same.
-      */
-      if (result.payload.t === "typing" && result.payload.capacidades && channel !== this.canalDaConta) {
-        const capacidades = result.payload.capacidades
-        this.#anti.notarCapacidades(channel, toBase64(result.senderDeviceKey), capacidades)
-        if (
-          capacidades.includes(CAPACIDADE_REENVIO) &&
-          toBase64(result.senderDeviceKey) !== toBase64(this.identity.deviceSigningPublicKey)
-        ) {
-          this.#notarReenvio(channel, result.senderDeviceKey)
-        }
-        if (capacidades.includes(CAPACIDADE_PEDE_PERFIS)) this.#responderAPedidoDePerfis(channel, result.sender, seq, aoVivo)
-        if (capacidades.includes(CAPACIDADE_PERMISSOES)) this.#notarPermissoes(channel, result.senderDeviceKey)
-        if (capacidades.includes(CAPACIDADE_COFRE_DO_CANAL)) this.#cofre.notarCapaz(channel, toBase64(result.senderDeviceKey))
-      }
-      /*
-        The account channel is not a conversation: what comes there is state
-        merging into the vault, and nothing else. No history, no `message`, no
-        ledger, live or in recovery.
-      */
-      if (channel === this.canalDaConta) {
-        this.#aoEstado(result.sender, result.senderDeviceKey, result.payload)
-        return
-      }
-      /*
-        The block filter, AFTER decrypting (phase 3). It could not be before:
-        the event has to pass through the group for the ratchet to advance, or
-        the next one would not decrypt and the channel would go deaf from a
-        block.
-        
-        In a direct with someone we blocked, in her feed or in ours, what she
-        says does not record, does not broadcast and does not reach
-        `#onFriendPayload`: no message, no friend request, no buzz, no call. In
-        shared rooms it passes (see `#bloqueadoAqui`). The exit also passes
-        (`member.left`, which only removes her) and the channel tomb (which only
-        closes it): refusing them would leave her in there.
-        */
-      if (
-        result.payload.t !== "member.left" &&
-        result.payload.t !== "space.removed" &&
-        result.sender !== this.identity.address &&
-        this.#bloqueadoAqui(channel, result.sender)
-      ) {
-        return
-      }
-      if (result.payload.t === "canal.chave") {
-        // The channel cofre key (P-10): kept, never shown, never stored as a message.
-        if (channel !== this.canalDaConta) this.#cofre.chaveRecebida(channel, result.payload)
-        return
-      }
-      if (result.payload.t.startsWith("voice.")) {
-        /**
-         * Call signaling only works live.
-         *
-         * This was already said in a comment: replaying old signaling was
-         * worse than useless because it would try to negotiate with someone who
-         * hung up hours ago, and then it only checked `seq >= 0`, which
-         * excludes our own echoes and nothing else. The whole channel history
-         * went through.
-         *
-         * The effect was visible: joining an empty call immediately created a
-         * connection to someone who had announced themselves in the morning, sat
-         * in "calling" for 25 seconds and disappeared with a network error. It
-         * was reported as a bug many times before we understood what it was.
-         */
-        /*
-          A move (or disconnect) sent while this device catches up the channel
-          is fetched by the recovery pages, not live, and its held live copy is
-          then skipped because the anchor passed it. It was dropped, and the
-          mover saw "You moved X to Y" (A-014). A move a few seconds old is
-          still an order for now, so it counts as live. An old one does not.
-        */
-        const moverRecente =
-          result.payload.t === "voice.move" && Math.abs(Date.now() - result.payload.at) <= MOVER_RECENTE_MS
-        /*
-          A move held at the closed gate while the channel caught up was obeyed
-          when the gate opened, however long it had waited, and every repeated
-          order ran in turn (A-120). Held past `VOZ_RETIDA_ATE_MS`, it is read as
-          catch-up reads it: obeyed only while its own `at` is recent. The wait
-          is measured on this device, so a sender clock that is off does not
-          drop a move that arrived live.
-        */
-        const vivo = aoVivo && !(result.payload.t === "voice.move" && retidaMs > VOZ_RETIDA_ATE_MS)
-        if (seq >= 0 && (vivo || moverRecente)) {
-          /*
-            Move and disconnect only obey the sender (2/11/2026, "like in
-            Discord"). The request runs without asking the moved person anything,
-            and so whoever can do it has to be checked here, where the sender
-            comes authenticated by MLS. Without this, any member with a modified
-            client could remove someone from a call. Our own messages do not go
-            through here (their `seq` is negative).
-          */
-          if (result.payload.t === "voice.move" && !this.#podeMoverDe(channel, result.sender, result.payload)) return
-          this.emit("voice", { channel, from: result.sender, payload: result.payload })
-        }
-        return
-      }
-      if (result.payload.t === "typing") {
-        // Anti-entropy reports (S4), live AND in recovery: they are content.
-        if (result.payload.relatos) {
-          void this.#anti.aoRelatos(channel, seq, result.payload.relatos, toBase64(result.senderDeviceKey))
-        }
-        // One chunk of video from a post, live and in recovery. See `videos.ts`.
-        if (result.payload.video) void this.#videos.aoParte(channel, result.payload.video, toBase64(result.senderDeviceKey))
-        /**
-         * Writing only works live, and for the same reason as signaling above.
-         *
-         * Replaying this from a backfill would light someone's typing indicator
-         * who typed this morning, for the duration of the timeout, and every
-         * time the app opened. The `return` is what keeps this out of
-         * `#recordPayload` and the `message` event: it never goes to disk and
-         * never enters the conversation.
-         */
-        if (seq >= 0 && aoVivo) {
-          this.emit("typing", {
-            channel,
-            from: result.sender,
-            room: result.payload.room ?? "",
-            until: result.payload.until,
-          })
-        }
-        /*
-          A device signal is a seat that seals to this channel, like any payload
-          (`#recordPayload`), 1.3.26. Every member sends one when the channel grows
-          (`#dizerAQuemEntrou`), and it is now the newcomer's proof that a silent
-          member is alive: the whole profile no longer goes to a newcomer that asks
-          for it (`#perfilPorReenviar`), and without proof `seat` would re-seat them.
-        */
-        if (result.payload.capacidades && !hasTransmitted(this.vault.contents, channel, result.sender)) {
-          this.#pendingTransmitters.push({ channel, address: result.sender })
-          this.#memoriaPorGravar = true
-          this.#gravador.agendarGravacao()
-        }
-        return
-      }
-      if (result.payload.t === "buzz") {
-        /**
-         * A buzz is only felt in the moment.
-         *
-         * Without this cut, a backfill would shake the screen once for each
-         * stored buzz, yesterday's whole conversation, in one go, when the app
-         * opened. It is the same trap as the typing signal taken to the worst
-         * case, because this one has motion and sound stuck to it.
-         *
-         * And only in a direct conversation (12/11/2026). The button
-         * only exists there, but an altered client can send one anywhere, and a
-         * nudge on a thirty-person channel is an alarm. Refused here, on the
-         * receiving side, where the rule cannot be skipped.
-         */
-        if (seq >= 0 && aoVivo && this.#eDirecta(channel)) this.emit("buzz", { channel, from: result.sender, at: result.payload.at })
-        return
-      }
-      if (result.payload.t === "member.left") {
-        /**
-         * Someone left: remove their leaf, which is the only way the exit exists.
-         *
-         * **MLS does not let anyone remove themselves** (RFC 9420 §12.2: a
-         * commit that removes the leaf of whoever signs it is invalid), so
-         * whoever is leaving can only REQUEST. This is where the exit happens,
-         * and it is this side's commit that advances the epoch and closes the
-         * future to whoever left. Without this, leaving was a local gesture by
-         * the departing person: they vanished from their own screen and stayed
-         * in everyone else's list, with the keys still working. This was how
-         * account deletion left the person visible in the channel.
-         *
-         * To the sender only. MLS authenticates who sent it, and what gets
-         * removed is their leaf: no matter how much a modified client sends this,
-         * there is nothing here that removes anyone else.
-         *
-         * Backward compatible too, like the tomb. If everyone was offline when
-         * the exit was published, it runs in the catch-up of whoever comes back
-         *, or the leaf would stay forever for a calendar reason. `#honrarSaida`
-         * does nothing if the leaf is already gone, so replaying it a thousand
-         * times costs one tree read.
-         */
-        const quemSaiu = result.sender
-        void this.#honrarSaida(channel, quemSaiu).catch((erro: unknown) => {
-          // The next connection re-reads the event and tries again: it stays in the channel.
-          // But it is reported, and removal is the same `removeMembers` as a rejoin.
-          this.#falhaDeLugar(channel, "saída", erro)
-        })
-        return
-      }
-      if (result.payload.t === "space.removed") {
-        /**
-         * The channel tomb: whoever receives it drops the channel.
-         *
-         * This is where "delete" happens for everyone who did not delete it,          * and what happens is exactly the same as what happens to someone who
-         * leaves by choice. No server takes part in this: the tomb traveled
-         * encrypted inside the group like any message.
-         *
-         * Backward compatible, and not just live. Someone who was offline when
-         * the channel ended receives it in catch-up, and has to honor it the
-         * same, or the channel would stay alive forever for whoever was away.
-         *
-         * We do not ask the publisher if they could: `#mandaEm` and roles are
-         * group state each client reads for themselves, but the sender comes
-         * authenticated by MLS and the choice to leave a channel is always ours.
-         * Refusing here would be staying in a channel that no longer exists for
-         * the others.
-         *
-         * Deferred until after recording, like the friendship path below and for
-         * the same reason: dropping the group mid-batch would decrypt the rest
-         * of the batch against keys that no longer exist.
-         */
-        const nome = this.spaceMeta(channel)?.name ?? channel
-        void this.flush()
-          .then(() => this.forgetChannel(channel))
-          // The channel ended for everyone: a sibling still waiting for its seat stops waiting.
-          .then(() => this.#marcarSaidaDaConta(channel).catch(() => {}))
-          .then(() => {
-            // A channel that disappeared silently would be indistinguishable from a crash.
-            // Say what happened. Messages do NOT stay: `forgetChannel` just erased this
-            // channel's history (`#largarGrupo(canal, true)`). The message lives in the
-            // interface catalog (`avisosDoNucleo.channelDeleted`), chosen by `code`; the
-            // name goes in `detail`, after the key, because the channel has been forgotten
-            // and the interface can no longer read it.
-            this.emit("status", {
-              detail: `channel-deleted: ${nome}`,
-              level: "info",
-              code: "channel-deleted",
-              route: "toast",
-              channel,
-            })
-          })
-          .catch(() => {
-            // The next connection brings the tomb again: it stays in the channel.
-          })
-        return
-      }
-      if (result.payload.t === "device.revoke") {
-        /**
-         * An account removed one of its devices. It counts if the account's KEY
-         * (read from the leaf's credential it came from) signed it: a lone
-         * device cannot revoke its siblings. It stays in the vault, and the
-         * admit gates (`#pacotesAdmissiveis`, `#admit`) start refusing that
-         * leaf. We do not remove the leaf from here: whoever revokes already
-         * does it, and each member committing the same removal was a fork per
-         * channel.
-         *
-         * Backward compatible: a catch-up that brings it counts the same.
-         */
-        const lida = lerRevogacao(
-          result.payload,
-          result.sender,
-          // From the tree of the message's epoch, like the sender (see `receive` in the crypto package).
-          result.senderAccountKey,
-        )
-        if (!lida.ok) {
-          this.emit("status", {
-            detail: `${channel}: revogação de aparelho recusada (${lida.razao})`,
-            level: "error",
-            code: "device-revoke-invalid",
-            route: "log",
-            channel,
-          })
-        } else if (notarRevogado(this.vault.contents, result.sender, lida.aparelho)) {
-          this.#memoriaPorGravar = true
-          this.#gravador.agendarGravacao()
-          this.#manifestosRecentes.delete(result.sender)
-          if (result.sender === this.identity.address && lida.aparelho === toBase64(this.identity.deviceSigningPublicKey)) {
-            this.emit("status", {
-              detail: "this device was removed from the account on another device",
-              level: "error",
-              code: "device-revoked",
-              route: "toast",
-            })
-          }
-        }
-      }
-      // A message in a read-only room from someone who may not write there: not
-      // stored, not shown. Decided NOW, in server order, so what was written
-      // before the room became read-only stays. See `#escritaRecusada`.
-      if (this.#permissoes.escritaRecusada(channel, result.sender, result.payload)) return
-      // Our own profile from another device of the account, in any channel (hotfix 1.3.26-2).
-      const perfilProprio = this.#perfilProprioQueChega(result.sender, result.senderDeviceKey, result.payload)
-      if (perfilProprio) {
-        this.#pendingPerfisProprios.push(perfilProprio)
-        this.#siblingPublishedProfile(channel, perfilProprio.updatedAt)
-      }
-      // A poll from someone without `votacoes`: kept, and read as a plain message. See `#votacaoSemPoder`.
-      const semVotacao = this.#votacaoSemPoder(channel, result.sender, result.payload, minuto)
-      // Before recording: what we had is what the vault still says. See `#cargosNovosParaMim`.
-      const cargosNovos = aoVivo ? this.#cargosNovosParaMim(channel, result.sender, result.payload, seq) : []
-      // Queue the chat-visible payloads for the vault write that `#rememberSeq`
-      // is about to do anyway. Ephemeral kinds (typing, signalling) never land
-      // on disk, and voice.* already returned above.
-      // A repeat of state we already hold stops here: no queue, no `message`, no render (hotfix 1.3.12).
-      // The turns of the join cascade hear our own account's other devices too, and watch for its tail.
-      if (seq >= 0 && result.sender === this.identity.address) this.#cascata.ouviuIrmaoArrumar(channel, seq, result.payload)
-      if (seq >= 0) this.#cascata.ouviuCaudaDaArrumacao(channel, result.sender, result.payload)
-      const gravarDesde = aoVivo ? 0 : costNow()
-      const historiaDesde = this.#pendingHistory.length
-      const diretorioDesde = this.#pendingDirectory.length
-      const gravou = this.#recordPayload(channel, seq, result.sender, result.payload, undefined, semVotacao, minuto)
-      if (!aoVivo) addCatchUpCost("record", costNow() - gravarDesde)
-      if (!gravou) return
-      // A friendship that arrives live closes live. See `#onFriendPayload` for why
-      // it is live only, and `syncFriendships` for what came before.
-      if (aoVivo && seq >= 0 && result.sender !== this.identity.address && isFriendPayload(result.payload)) {
-        const payload = result.payload
-        const sender = result.sender
-        // After recording: the vault fold reads from the vault, and reacting before it
-        // would decide over a state missing exactly this event.
-        void this.flush()
-          .then(() => this.#onFriendPayload(channel, sender, payload))
-          .catch(() => {
-            // The next connection reconciles. An error here must not take the channel down with it.
-          })
-      }
-      // And a live accepted invite becomes a live room through the same path and for the same reasons. See `#onInvitePayload` and `syncChannelInvites`.
-      if (aoVivo && seq >= 0 && result.sender !== this.identity.address && isInvitePayload(result.payload)) {
-        const payload = result.payload
-        const sender = result.sender
-        void this.flush()
-          .then(() => this.#onInvitePayload(channel, sender, payload))
-          .catch(() => {
-            // The next connection reconciles, and the invite only expires after two weeks: plenty of chances to retry.
-          })
-      }
-      /*
-        The invite for someone who took over a joined account (phase 8.2) also during recovery, not just live. This happens every day: the inviter opens the direct message and sends the invite right after, and this device enters the direct through Welcome and reads the invite during recovery. Replying here does not decide on old state: `#aceitarConviteDaSucessao` rereads the fold and only accepts an invite still pending.
-        */
-      if (!aoVivo && seq >= 0 && result.sender !== this.identity.address && result.payload.t === "message" && result.payload.invite?.sucessao) {
-        const payload = result.payload
-        const sender = result.sender
-        void this.flush()
-          .then(() => this.#onInvitePayload(channel, sender, payload))
-          .catch(() => {})
-      }
-      const emitirDesde = aoVivo ? 0 : costNow()
-      const noEcra = this.#paraOEcraDoQueFicouNaFila(result.payload, historiaDesde, diretorioDesde)
-      this.emit("message", {
-        channel,
-        seq,
-        sender: result.sender,
-        payload: this.#comMencoesConferidas(channel, result.sender, semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra)),
-        ...(aoVivo ? { aoVivo: true as const } : {}),
-        ...(cargosNovos.length > 0 ? { cargosNovos } : {}),
-      })
-      if (!aoVivo) addCatchUpCost("emit.message", costNow() - emitirDesde)
+      await this.#aplicarPayloadAberto(channel, result, seq, aoVivo, minuto, retidaMs)
     } else if (result.kind === "epoch") {
       this.emit("epoch", { channel, epoch: result.epoch.toString() })
       // An epoch change is a membership change: whoever just joined has never
@@ -24683,6 +23738,8 @@ None of this touches the deafness counter: whoever reads it is the next
       // of those is what turned a 124 KB profile into the bulk of the server's
       // storage: every commit made every member republish to every channel.
       const grew = this.#noteMembership(channel)
+      // A banned account let in by someone else goes out again (A-015).
+      if (grew && aoVivo) void this.#tirarBanidos(channel).catch(() => {})
       // The newcomer does not read telemetry from conversation before this commit (S4). See `piso`.
       if (grew && seq >= 0) this.#anti.aoCrescer(channel, seq)
       if (grew && seq > (this.#cascata.ultimoCrescimentoSeq.get(channel) ?? -1)) this.#cascata.ultimoCrescimentoSeq.set(channel, seq)
@@ -24708,6 +23765,402 @@ None of this touches the deafness counter: whoever reads it is the next
         if (!this.#cofre.serve(channel)) this.#cascata.revezarSalas(channel)
       }
     }
+  }
+
+  /**
+   * An application payload that is already open, and who sent it: everything
+   * after decryption, in one place (1.4.0). The MLS path reaches it from
+   * `#applyEvent`; the public common room (`salaPublica.ts`) reaches it with an
+   * event whose signature it checked. Same rules, same history, same `message`.
+   */
+  async #aplicarPayloadAberto(
+    channel: string,
+    result: { sender: UserAddress; senderDeviceKey: Uint8Array; senderAccountKey?: Uint8Array | undefined; payload: Payload },
+    seq: number,
+    aoVivo: boolean,
+    minuto: number | undefined,
+    retidaMs: number,
+  ): Promise<void> {
+    // A device that speaks now is not a dead pool to brake (24/11/2026). See `#emptyClaims`.
+    if (aoVivo && this.#emptyClaims.size > 0) this.#forgetEmptyClaims(result.sender, [toBase64(result.senderDeviceKey)])
+    // And for anti-entropy election (S4), live only: live is "gave a signal recently".
+    /*
+      Not a cofre key (P-10): the device that makes one sends it as it finishes a
+      commit or its first cofre write, and may leave at once. Counted as live, it
+      held back F10 for a newcomer whose sessions never overlap with the others'
+      (\`session.profile-no-overlap.rede.test.ts\`): it does not prove the device
+      answers profile requests now.
+    */
+    if (aoVivo && result.payload.t !== "canal.chave") this.#anti.notarVivo(toBase64(result.senderDeviceKey))
+    // The device signal of a sibling: he knows he is in the account channel.
+    if (
+      result.sender === this.identity.address &&
+      result.payload.t === "typing" &&
+      result.payload.capacidades?.includes(CAPACIDADE_ESTADO_DA_CONTA)
+    ) {
+      this.#notarAparelhoComEstado(result.senderDeviceKey, result.payload.capacidades.includes(CAPACIDADE_CHAVE_DE_CONTA))
+    }
+    /*
+      The device signal of any member, in any channel (S1, §4.6): it
+      deduplicates resend, or requests profiles (F10). Live and in recovery:
+      whoever announced themselves while we were away counts the same.
+    */
+    if (result.payload.t === "typing" && result.payload.capacidades && channel !== this.canalDaConta) {
+      const capacidades = result.payload.capacidades
+      this.#anti.notarCapacidades(channel, toBase64(result.senderDeviceKey), capacidades)
+      if (
+        capacidades.includes(CAPACIDADE_REENVIO) &&
+        toBase64(result.senderDeviceKey) !== toBase64(this.identity.deviceSigningPublicKey)
+      ) {
+        this.#notarReenvio(channel, result.senderDeviceKey)
+      }
+      if (capacidades.includes(CAPACIDADE_PEDE_PERFIS)) this.#responderAPedidoDePerfis(channel, result.sender, seq, aoVivo)
+      if (capacidades.includes(CAPACIDADE_PERMISSOES)) this.#notarPermissoes(channel, result.senderDeviceKey)
+      if (capacidades.includes(CAPACIDADE_COFRE_DO_CANAL)) this.#cofre.notarCapaz(channel, toBase64(result.senderDeviceKey))
+    }
+    /*
+      The account channel is not a conversation: what comes there is state
+      merging into the vault, and nothing else. No history, no `message`, no
+      ledger, live or in recovery.
+    */
+    if (channel === this.canalDaConta) {
+      this.#aoEstado(result.sender, result.senderDeviceKey, result.payload)
+      return
+    }
+    /*
+      The block filter, AFTER decrypting (phase 3). It could not be before:
+      the event has to pass through the group for the ratchet to advance, or
+      the next one would not decrypt and the channel would go deaf from a
+      block.
+      
+      In a direct with someone we blocked, in her feed or in ours, what she
+      says does not record, does not broadcast and does not reach
+      `#onFriendPayload`: no message, no friend request, no buzz, no call. In
+      shared rooms it passes (see `#bloqueadoAqui`). The exit also passes
+      (`member.left`, which only removes her) and the channel tomb (which only
+      closes it): refusing them would leave her in there.
+      */
+    if (
+      result.payload.t !== "member.left" &&
+      result.payload.t !== "space.removed" &&
+      result.sender !== this.identity.address &&
+      this.#bloqueadoAqui(channel, result.sender)
+    ) {
+      return
+    }
+    if (result.payload.t === "canal.chave") {
+      // The channel cofre key (P-10): kept, never shown, never stored as a message.
+      if (channel !== this.canalDaConta) this.#cofre.chaveRecebida(channel, result.payload)
+      return
+    }
+    if (result.payload.t.startsWith("voice.")) {
+      // A private room's call only hears entitled members (1.4.0): no presence, offer or key from anyone else.
+      if (!this.#aoVivoNaSalaPrivada(channel, result.sender)) return
+      /**
+       * Call signaling only works live.
+       *
+       * This was already said in a comment: replaying old signaling was
+       * worse than useless because it would try to negotiate with someone who
+       * hung up hours ago, and then it only checked `seq >= 0`, which
+       * excludes our own echoes and nothing else. The whole channel history
+       * went through.
+       *
+       * The effect was visible: joining an empty call immediately created a
+       * connection to someone who had announced themselves in the morning, sat
+       * in "calling" for 25 seconds and disappeared with a network error. It
+       * was reported as a bug many times before we understood what it was.
+       */
+      /*
+        A move (or disconnect) sent while this device catches up the channel
+        is fetched by the recovery pages, not live, and its held live copy is
+        then skipped because the anchor passed it. It was dropped, and the
+        mover saw "You moved X to Y" (A-014). A move a few seconds old is
+        still an order for now, so it counts as live. An old one does not.
+      */
+      const moverRecente =
+        result.payload.t === "voice.move" && Math.abs(Date.now() - result.payload.at) <= MOVER_RECENTE_MS
+      /*
+        A move held at the closed gate while the channel caught up was obeyed
+        when the gate opened, however long it had waited, and every repeated
+        order ran in turn (A-120). Held past `VOZ_RETIDA_ATE_MS`, it is read as
+        catch-up reads it: obeyed only while its own `at` is recent. The wait
+        is measured on this device, so a sender clock that is off does not
+        drop a move that arrived live.
+      */
+      const vivo = aoVivo && !(result.payload.t === "voice.move" && retidaMs > VOZ_RETIDA_ATE_MS)
+      if (seq >= 0 && (vivo || moverRecente)) {
+        /*
+          Move and disconnect only obey the sender (2/11/2026, "like in
+          Discord"). The request runs without asking the moved person anything,
+          and so whoever can do it has to be checked here, where the sender
+          comes authenticated by MLS. Without this, any member with a modified
+          client could remove someone from a call. Our own messages do not go
+          through here (their `seq` is negative).
+        */
+        if (result.payload.t === "voice.move" && !this.#podeMoverDe(channel, result.sender, result.payload)) return
+        // Call signalling in a text room, from the cut on (1.4.0): never reaches the call. See `RoomKindRule`.
+        if (this.#roomKinds.dropsOnArrival(channel, result.sender, result.payload, minuto)) return
+        // Another device of this account (1.4.0): the call learns which one.
+        const irmao =
+          this.#identity !== null &&
+          result.sender === this.#identity.address &&
+          toBase64(result.senderDeviceKey) !== toBase64(this.#identity.deviceSigningPublicKey)
+            ? this.#aparelhos.descricaoDe(toBase64(result.senderDeviceKey))
+            : undefined
+        this.emit("voice", { channel: this.#canalVisivel(channel), from: result.sender, payload: result.payload, ...(irmao ? { aparelho: irmao } : {}) })
+      }
+      return
+    }
+    if (result.payload.t === "typing") {
+      // Anti-entropy reports (S4), live AND in recovery: they are content.
+      // An opened private room's history (1.4.0): verified against the room's own address. See `abrirSala`.
+      if (result.payload.relatos && result.payload.abertura) {
+        void this.salasPrivadas.receberAbertura(channel, result.payload.abertura, result.sender, result.payload.relatos.itens).catch(() => {})
+      } else if (result.payload.relatos) {
+        void this.#anti.aoRelatos(channel, seq, result.payload.relatos, toBase64(result.senderDeviceKey))
+      }
+      // One chunk of video from a post, live and in recovery. See `videos.ts`.
+      if (result.payload.video) void this.#videos.aoParte(channel, result.payload.video, toBase64(result.senderDeviceKey))
+      /**
+       * Writing only works live, and for the same reason as signaling above.
+       *
+       * Replaying this from a backfill would light someone's typing indicator
+       * who typed this morning, for the duration of the timeout, and every
+       * time the app opened. The `return` is what keeps this out of
+       * `#recordPayload` and the `message` event: it never goes to disk and
+       * never enters the conversation.
+       */
+      // A typing line in a voice room (1.4.0) lights nothing; the device signal above still counts.
+      if (seq >= 0 && aoVivo && !this.#roomKinds.dropsOnArrival(channel, result.sender, result.payload, minuto)) {
+        this.emit("typing", {
+          channel,
+          from: result.sender,
+          room: result.payload.room ?? "",
+          until: result.payload.until,
+        })
+      }
+      /*
+        A device signal is a seat that seals to this channel, like any payload
+        (`#recordPayload`), 1.3.26. Every member sends one when the channel grows
+        (`#dizerAQuemEntrou`), and it is now the newcomer's proof that a silent
+        member is alive: the whole profile no longer goes to a newcomer that asks
+        for it (`#perfilPorReenviar`), and without proof `seat` would re-seat them.
+      */
+      if (result.payload.capacidades && !hasTransmitted(this.vault.contents, channel, result.sender)) {
+        this.#pendingTransmitters.push({ channel, address: result.sender })
+        this.#memoriaPorGravar = true
+        this.#gravador.agendarGravacao()
+      }
+      return
+    }
+    if (result.payload.t === "buzz") {
+      /**
+       * A buzz is only felt in the moment.
+       *
+       * Without this cut, a backfill would shake the screen once for each
+       * stored buzz, yesterday's whole conversation, in one go, when the app
+       * opened. It is the same trap as the typing signal taken to the worst
+       * case, because this one has motion and sound stuck to it.
+       *
+       * And only in a direct conversation (12/11/2026). The button
+       * only exists there, but an altered client can send one anywhere, and a
+       * nudge on a thirty-person channel is an alarm. Refused here, on the
+       * receiving side, where the rule cannot be skipped.
+       */
+      if (seq >= 0 && aoVivo && this.#eDirecta(channel)) this.emit("buzz", { channel, from: result.sender, at: result.payload.at })
+      return
+    }
+    if (result.payload.t === "member.left") {
+      /**
+       * Someone left: remove their leaf, which is the only way the exit exists.
+       *
+       * **MLS does not let anyone remove themselves** (RFC 9420 §12.2: a
+       * commit that removes the leaf of whoever signs it is invalid), so
+       * whoever is leaving can only REQUEST. This is where the exit happens,
+       * and it is this side's commit that advances the epoch and closes the
+       * future to whoever left. Without this, leaving was a local gesture by
+       * the departing person: they vanished from their own screen and stayed
+       * in everyone else's list, with the keys still working. This was how
+       * account deletion left the person visible in the channel.
+       *
+       * To the sender only. MLS authenticates who sent it, and what gets
+       * removed is their leaf: no matter how much a modified client sends this,
+       * there is nothing here that removes anyone else.
+       *
+       * Backward compatible too, like the tomb. If everyone was offline when
+       * the exit was published, it runs in the catch-up of whoever comes back
+       *, or the leaf would stay forever for a calendar reason. `#honrarSaida`
+       * does nothing if the leaf is already gone, so replaying it a thousand
+       * times costs one tree read.
+       */
+      const quemSaiu = result.sender
+      void this.#honrarSaida(channel, quemSaiu).catch((erro: unknown) => {
+        // The next connection re-reads the event and tries again: it stays in the channel.
+        // But it is reported, and removal is the same `removeMembers` as a rejoin.
+        this.#falhaDeLugar(channel, "saída", erro)
+      })
+      return
+    }
+    if (result.payload.t === "space.removed") {
+      /**
+       * The channel tomb: whoever receives it drops the channel.
+       *
+       * This is where "delete" happens for everyone who did not delete it,          * and what happens is exactly the same as what happens to someone who
+       * leaves by choice. No server takes part in this: the tomb traveled
+       * encrypted inside the group like any message.
+       *
+       * Backward compatible, and not just live. Someone who was offline when
+       * the channel ended receives it in catch-up, and has to honor it the
+       * same, or the channel would stay alive forever for whoever was away.
+       *
+       * We do not ask the publisher if they could: `#mandaEm` and roles are
+       * group state each client reads for themselves, but the sender comes
+       * authenticated by MLS and the choice to leave a channel is always ours.
+       * Refusing here would be staying in a channel that no longer exists for
+       * the others.
+       *
+       * Deferred until after recording, like the friendship path below and for
+       * the same reason: dropping the group mid-batch would decrypt the rest
+       * of the batch against keys that no longer exist.
+       */
+      const nome = this.spaceMeta(channel)?.name ?? channel
+      void this.flush()
+        .then(() => this.forgetChannel(channel))
+        // The channel ended for everyone: a sibling still waiting for its seat stops waiting.
+        .then(() => this.#marcarSaidaDaConta(channel).catch(() => {}))
+        .then(() => {
+          // A channel that disappeared silently would be indistinguishable from a crash.
+          // Say what happened. Messages do NOT stay: `forgetChannel` just erased this
+          // channel's history (`#largarGrupo(canal, true)`). The message lives in the
+          // interface catalog (`avisosDoNucleo.channelDeleted`), chosen by `code`; the
+          // name goes in `detail`, after the key, because the channel has been forgotten
+          // and the interface can no longer read it.
+          this.emit("status", {
+            detail: `channel-deleted: ${nome}`,
+            level: "info",
+            code: "channel-deleted",
+            route: "toast",
+            channel,
+          })
+        })
+        .catch(() => {
+          // The next connection brings the tomb again: it stays in the channel.
+        })
+      return
+    }
+    if (result.payload.t === "device.revoke") {
+      /**
+       * An account removed one of its devices. It counts if the account's KEY
+       * (read from the leaf's credential it came from) signed it: a lone
+       * device cannot revoke its siblings. It stays in the vault, and the
+       * admit gates (`#pacotesAdmissiveis`, `#admit`) start refusing that
+       * leaf. We do not remove the leaf from here: whoever revokes already
+       * does it, and each member committing the same removal was a fork per
+       * channel.
+       *
+       * Backward compatible: a catch-up that brings it counts the same.
+       */
+      const lida = lerRevogacao(
+        result.payload,
+        result.sender,
+        // From the tree of the message's epoch, like the sender (see `receive` in the crypto package).
+        result.senderAccountKey,
+      )
+      if (!lida.ok) {
+        this.emit("status", {
+          detail: `${channel}: revogação de aparelho recusada (${lida.razao})`,
+          level: "error",
+          code: "device-revoke-invalid",
+          route: "log",
+          channel,
+        })
+      } else if (notarRevogado(this.vault.contents, result.sender, lida.aparelho)) {
+        this.#memoriaPorGravar = true
+        this.#gravador.agendarGravacao()
+        this.#manifestosRecentes.delete(result.sender)
+        if (result.sender === this.identity.address && lida.aparelho === toBase64(this.identity.deviceSigningPublicKey)) {
+          this.emit("status", {
+            detail: "this device was removed from the account on another device",
+            level: "error",
+            code: "device-revoked",
+            route: "toast",
+          })
+        }
+      }
+    }
+    // A message in a read-only room from someone who may not write there: not
+    // stored, not shown. Decided NOW, in server order, so what was written
+    // before the room became read-only stays. See `#escritaRecusada`.
+    if (this.#permissoes.escritaRecusada(channel, result.sender, result.payload, seq)) return
+    // Text in a voice room, from the cut on (1.4.0): not stored, not shown. See `RoomKindRule`.
+    if (this.#roomKinds.dropsOnArrival(channel, result.sender, result.payload, minuto)) return
+    // Our own profile from another device of the account, in any channel (hotfix 1.3.26-2).
+    const perfilProprio = this.#perfilProprioQueChega(result.sender, result.senderDeviceKey, result.payload)
+    if (perfilProprio) {
+      this.#pendingPerfisProprios.push(perfilProprio)
+      this.#siblingPublishedProfile(channel, perfilProprio.updatedAt)
+    }
+    // A poll from someone without `votacoes`: kept, and read as a plain message. See `#votacaoSemPoder`.
+    const semVotacao = this.#votacaoSemPoder(channel, result.sender, result.payload, minuto)
+    // Before recording: what we had is what the vault still says. See `#cargosNovosParaMim`.
+    const cargosNovos = aoVivo ? this.#cargosNovosParaMim(channel, result.sender, result.payload, seq) : []
+    // Queue the chat-visible payloads for the vault write that `#rememberSeq`
+    // is about to do anyway. Ephemeral kinds (typing, signalling) never land
+    // on disk, and voice.* already returned above.
+    // A repeat of state we already hold stops here: no queue, no `message`, no render (hotfix 1.3.12).
+    // The turns of the join cascade hear our own account's other devices too, and watch for its tail.
+    if (seq >= 0 && result.sender === this.identity.address) this.#cascata.ouviuIrmaoArrumar(channel, seq, result.payload)
+    if (seq >= 0) this.#cascata.ouviuCaudaDaArrumacao(channel, result.sender, result.payload)
+    const gravarDesde = aoVivo ? 0 : costNow()
+    const historiaDesde = this.#pendingHistory.length
+    const diretorioDesde = this.#pendingDirectory.length
+    const gravou = this.#recordPayload(channel, seq, result.sender, result.payload, undefined, semVotacao, minuto)
+    if (!aoVivo) addCatchUpCost("record", costNow() - gravarDesde)
+    if (!gravou) return
+    // A friendship that arrives live closes live. See `#onFriendPayload` for why
+    // it is live only, and `syncFriendships` for what came before.
+    if (aoVivo && seq >= 0 && result.sender !== this.identity.address && isFriendPayload(result.payload)) {
+      const payload = result.payload
+      const sender = result.sender
+      // After recording: the vault fold reads from the vault, and reacting before it
+      // would decide over a state missing exactly this event.
+      void this.flush()
+        .then(() => this.#onFriendPayload(channel, sender, payload))
+        .catch(() => {
+          // The next connection reconciles. An error here must not take the channel down with it.
+        })
+    }
+    // And a live accepted invite becomes a live room through the same path and for the same reasons. See `#onInvitePayload` and `syncChannelInvites`.
+    if (aoVivo && seq >= 0 && result.sender !== this.identity.address && isInvitePayload(result.payload)) {
+      const payload = result.payload
+      const sender = result.sender
+      void this.flush()
+        .then(() => this.#onInvitePayload(channel, sender, payload))
+        .catch(() => {
+          // The next connection reconciles, and the invite only expires after two weeks: plenty of chances to retry.
+        })
+    }
+    /*
+      The invite for someone who took over a joined account (phase 8.2) also during recovery, not just live. This happens every day: the inviter opens the direct message and sends the invite right after, and this device enters the direct through Welcome and reads the invite during recovery. Replying here does not decide on old state: `#aceitarConviteDaSucessao` rereads the fold and only accepts an invite still pending.
+      */
+    if (!aoVivo && seq >= 0 && result.sender !== this.identity.address && result.payload.t === "message" && result.payload.invite?.sucessao) {
+      const payload = result.payload
+      const sender = result.sender
+      void this.flush()
+        .then(() => this.#onInvitePayload(channel, sender, payload))
+        .catch(() => {})
+    }
+    const emitirDesde = aoVivo ? 0 : costNow()
+    const noEcra = this.#paraOEcraDoQueFicouNaFila(result.payload, historiaDesde, diretorioDesde)
+    this.emit("message", {
+      channel,
+      seq,
+      sender: result.sender,
+      payload: this.#comMencoesConferidas(channel, result.sender, semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra)),
+      ...(aoVivo ? { aoVivo: true as const } : {}),
+      ...(cargosNovos.length > 0 ? { cargosNovos } : {}),
+    })
+    if (!aoVivo) addCatchUpCost("emit.message", costNow() - emitirDesde)
   }
 
   /**
@@ -24824,7 +24277,7 @@ None of this touches the deafness counter: whoever reads it is the next
     this.emit("channels", { channels: this.channels })
 
     // Our commits never come back to us on the events path, so the common room card must be restored here: without it, an admission or expulsion made by this device left on the server a card that no longer described the room, and whoever arrived next entered into a void.
-    this.#agendarCartao(channel)
+    this.#salaComumMls.agendarCartao(channel)
 
     /**
      * And republishing, which here is what counts, because this is the INVITER path.
@@ -24919,11 +24372,13 @@ None of this touches the deafness counter: whoever reads it is the next
   // --------------------------------------------------------------- inbound
 
   async #onFrame(frame: ServerFrame): Promise<void> {
+    // The public common room's frames (1.4.0) match by their own `ref`. See `salaPublica.ts`.
+    if (this.#salaPublica.aoFrame(frame)) return
     // First the media frames, and the order is deliberate: they match by TAG, and the queue below matches by type. Letting the queue see an `sfu.*` first gave it a chance to deliver another's reply to one request, the defect the tag came to prevent. See `#onSfu`.
     if (this.#onSfu(frame)) return
     // And the pairing ones, matched by `pairId` by the host's state machine, which knows what step we are on. See `emparelhar.ts`.
-    if (this.#anfitriao !== null && this.#anfitriao.receber(frame)) {
-      if (this.#anfitriao.acabou) this.#anfitriao = null
+    if (this.#aparelhosDaSessao.anfitriao !== null && this.#aparelhosDaSessao.anfitriao.receber(frame)) {
+      if (this.#aparelhosDaSessao.anfitriao.acabou) this.#aparelhosDaSessao.anfitriao = null
       return
     }
 
@@ -25023,7 +24478,7 @@ None of this touches the deafness counter: whoever reads it is the next
       const conhecidos = this.vault.unlocked ? this.vault.contents.aparelhosConhecidos : undefined
       const trazNovo =
         conhecidos !== undefined &&
-        frame.manifest?.devices.some((device) => !conhecidos.includes(device.deviceKey) && !this.#aparelhosAvisados.has(device.deviceKey)) === true
+        frame.manifest?.devices.some((device) => !conhecidos.includes(device.deviceKey) && !this.#aparelhosDaSessao.aparelhosAvisados.has(device.deviceKey)) === true
       if (eu !== undefined && frame.address === eu && frame.manifest !== null && comigo && trazNovo && this.vault.unlocked) {
         const manifesto = await this.#verificarManifesto(eu, frame.manifest)
         // The guards' short memory sees the new list now, not in five minutes.
@@ -25101,12 +24556,15 @@ None of this touches the deafness counter: whoever reads it is the next
           deviceManifestSeen(this.vault.contents, identity.address),
         )
       const porAcabar = !removido && frame.pairingUnfinished === true
+      // A new device took this one's place (1.4.0): the proof lists a key this vault never knew.
+      const substituicao = removido ? substituidoEm(frame.manifest, this.vault.contents.aparelhosConhecidos ?? []) : null
       this.emit("status", {
         detail: porAcabar ? "the pairing of this device did not finish" : "this device was removed from the account on another device",
         level: "error",
         code: "device-revoked",
         route: "toast",
         ...(removido ? { removido: true as const } : {}),
+        ...(substituicao !== null ? { substituidoEm: substituicao } : {}),
         ...(porAcabar ? { emparelhamentoPorAcabar: true as const } : {}),
       })
       this.disconnect()
@@ -25131,7 +24589,7 @@ None of this touches the deafness counter: whoever reads it is the next
     }
 
     if (frame.t === "channel.groupinfo.missing") {
-      this.#cardMissing(frame.channel)
+      this.#salaComumMls.cardMissing(frame.channel)
       return
     }
 
@@ -25502,6 +24960,26 @@ None of this touches the deafness counter: whoever reads it is the next
         recusas[razao] = (recusas[razao] ?? 0) + 1
       }
       for (const item of retrato.itens) {
+        /*
+          A private room's link to its parent (1.4.0). Not a digest item (`itemDoPayload`
+          has no type for it, and adding one would change the digest every old client
+          compares): checked here by its own signature and device, then judged by the
+          engine with the parent's state.
+        */
+        if (item.p["t"] === "filho.meta") {
+          const lido = FilhoMeta.safeParse(item.p)
+          const assinatura = lido.success ? verificarAutoria(channel, item.a, lido.data) : null
+          const confiavel =
+            assinatura?.ok === true &&
+            (await this.#aparelhoConfiavel(channel, item.a, assinatura.aparelho, { ...(item.k ? { k: item.k } : {}), ...(item.x ? { x: item.x } : {}) }))
+          if (lido.success && confiavel) this.salasPrivadas.receberMeta(channel, item.a, seq, lido.data)
+          else {
+            // A private room whose link does not verify yet: hold its traffic until a valid one arrives.
+            this.salasPrivadas.marcarPorConfirmar(channel)
+            recusar("filho")
+          }
+          continue
+        }
         // The profile only from who has a leaf; we know ours.
         if (item.p["t"] === "profile" && (item.a === eu || !membros.has(item.a))) {
           recusar("membro")
@@ -26244,6 +25722,25 @@ None of this touches the deafness counter: whoever reads it is the next
   #memoriaPorGravar = false
 
   /**
+   * On a phone, the groups of private rooms stay sealed (stored bytes, not
+   * decoded) until the device uses them: a message, a catch-up or a send (1.4.0,
+   * decision D2: phones load only the rooms they open). Desktops decode
+   * everything, as before. See `GuardaDosGrupos.restaurar`.
+   */
+  #selarAoAbrir(): ((canal: string) => boolean) | undefined {
+    const tipo = this.#descricaoDoAparelho?.tipo
+    if (tipo !== "iphone" && tipo !== "ipad" && tipo !== "android") return undefined
+    const filhos = this.vault.contents.filhos ?? {}
+    return (canal) => filhos[canal] !== undefined
+  }
+
+  /** How many MLS groups this device holds decoded and how many sealed (1.4.0). For diagnostics. */
+  get gruposEmMemoria(): { vivos: number; selados: number } {
+    const selados = this.#guarda.quantosSelados()
+    return { vivos: this.#guarda.quantosGrupos() - selados, selados }
+  }
+
+  /**
    * Rebuild every group from the vault.
    *
    * A blob that fails to decode is dropped rather than fatal: one corrupt
@@ -26254,7 +25751,7 @@ None of this touches the deafness counter: whoever reads it is the next
     await this.vault.armazemPronto()
     this.#cuidarDoArmazem()
     // The groups, from the vault or the group store, decoded once (1.3.41). See `GuardaDosGrupos.restaurar`.
-    const { restored, failed } = await this.#guarda.restaurar()
+    const { restored, failed } = await this.#guarda.restaurar(this.#selarAoAbrir())
     const contents = this.vault.contents
 
     for (const [channel, lista] of Object.entries(contents.pendingCommits ?? {})) {
@@ -26308,6 +25805,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * server wanting to slip an extra reader in, nor trimmed to hide one.
    */
   membersOf(channel: string): UserAddress[] {
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.membros() as UserAddress[]
     const group = this.#guarda.grupoDe(channel)
     if (!group) return []
     // PEOPLE, not leaves. `memberAddresses` is per leaf and repeats the address
@@ -26510,6 +26008,8 @@ None of this touches the deafness counter: whoever reads it is the next
    * somebody removed from the channel mid-call cannot decode what follows.
    */
   async mediaKey(channel: string, address: UserAddress, folha?: number): Promise<MediaKeyMaterial | null> {
+    // The public room: the key of the call's voice group, never of the room (it has no group).
+    if (this.#salaPublica.cobre(channel)) channel = this.#vozPublica.actual() ?? channel
     const group = this.#guarda.grupoDe(channel)
     if (!group) return null
 
@@ -26564,6 +26064,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * for two hundred eighty million blocks per key.
    */
   async reservarContadorSframe(channel: string, keyId: number): Promise<number> {
+    if (this.#salaPublica.cobre(channel)) channel = this.#vozPublica.actual() ?? channel
     const chave = `${channel}|${keyId}`
     const reservas = (this.vault.contents.sframeReservas ??= {})
     const inicio = reservas[chave] ?? 0
@@ -26630,6 +26131,7 @@ None of this touches the deafness counter: whoever reads it is the next
    * frame pairing of the next one.
    */
   #failPending(reason: string): void {
+    this.#salaPublica.aoDesligar()
     const queues = [...this.#pending.values()]
     this.#pending.clear()
     for (const queue of queues) {
@@ -26679,10 +26181,6 @@ None of this touches the deafness counter: whoever reads it is the next
   }
 }
 
-function homeserverOf(identity: Identity): string {
-  return identity.address.slice(identity.address.indexOf(":") + 1)
-}
-
 function gatewayUrl(identity: Identity): string {
   return gatewayUrlDe(homeserverOf(identity))
 }
@@ -26707,16 +26205,4 @@ function fraseDaRecusaDoRegisto(codigo: string | null): string | null {
     default:
       return null
   }
-}
-
-/** The gateway of a server by name. Plain ws only for loopback development; everything else must be TLS. */
-function gatewayUrlDe(host: string): string {
-  const scheme = isLoopbackHost(host) ? "ws" : "wss"
-  return `${scheme}://${host}/_enclave/gateway`
-}
-
-/** The `sha` of a stored banner's icon (`space.meta` with `icon: { ref }`), or null. */
-function refDoIcone(payload: unknown): string | null {
-  const ref = (payload as { icon?: { ref?: unknown } } | undefined)?.icon?.ref
-  return typeof ref === "string" ? ref : null
 }

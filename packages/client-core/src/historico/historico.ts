@@ -250,6 +250,12 @@ export interface PortaDoHistorico {
   /** A change to the vault, in the session's write batch. */
   gravar(mudar: (contents: VaultContents) => void): void
   temGrupo(canal: string): boolean
+  /**
+   * Whether this channel's history may go to the sibling device `aparelho` (1.4.0): false for a
+   * private room's child group when that sibling's leaf does not declare the capability
+   * (`historiaDoFilhoParaIrmao`). Absent: every channel may.
+   */
+  podeIrParaOIrmao?(canal: string, aparelho: string): boolean
   bloqueado(canal: string, autor: string): boolean
   lugar(canal: string): { seq: number; em: number } | null | undefined
   emitir(evento: EventoDoHistorico): void
@@ -1947,7 +1953,7 @@ export class HistoricoEntreAparelhos {
       return
     }
     const agora = this.#porta.agora()
-    const inventario = inventarioDe(contents, this.#contexto())
+    const inventario = inventarioDe(contents, this.#contexto(cabecalho.ap))
     // A freshly paired device: count what goes, for "Keep this device on" here.
     // The same device opening another session (it resumes from its cursor) keeps the counts.
     const total = inventario.canais.reduce((soma, canal) => soma + canal.n, 0)
@@ -1962,7 +1968,7 @@ export class HistoricoEntreAparelhos {
     const x = toBase64(par.publica)
     // An inventory too large for the wire goes again without the conversation bitsets (`q`): the count is then not exact, but the history comes.
     if (!(await this.#responder(cabecalho.s, "hn", cabecalho.ap, "inv", inventario, x))) {
-      await this.#responder(cabecalho.s, "hn", cabecalho.ap, "inv", inventarioDe(contents, this.#contexto(), { semConversa: true }), x)
+      await this.#responder(cabecalho.s, "hn", cabecalho.ap, "inv", inventarioDe(contents, this.#contexto(cabecalho.ap), { semConversa: true }), x)
     }
   }
 
@@ -2014,6 +2020,8 @@ export class HistoricoEntreAparelhos {
     const eu = this.#porta.eu().address
     if (pedido.t === "pagina" && typeof pedido.c === "string") {
       if (pedido.c === this.#porta.canalDaConta()) return recusar("bad-request")
+      // A private room never goes to a sibling that cannot be seated in it (1.4.0).
+      if (this.#porta.podeIrParaOIrmao?.(pedido.c, cabecalho.ap) === false) return recusar("bad-request")
       const desde = typeof pedido.desde === "number" ? pedido.desde : null
       try {
         resposta = await paginaDe(contents, pedido.c, desde, this.#porta.armazem.inflar)
@@ -2181,11 +2189,14 @@ export class HistoricoEntreAparelhos {
     return false
   }
 
-  #contexto(): ContextoDoIrmao {
+  /** `para`: the sibling device the inventory goes to, when there is one. */
+  #contexto(para?: string): ContextoDoIrmao {
+    const porta = this.#porta
     return {
-      canalDaConta: this.#porta.canalDaConta(),
-      temGrupo: (canal) => this.#porta.temGrupo(canal),
-      lugar: (canal) => this.#porta.lugar(canal),
+      canalDaConta: porta.canalDaConta(),
+      temGrupo: (canal) => porta.temGrupo(canal),
+      lugar: (canal) => porta.lugar(canal),
+      ...(para !== undefined && porta.podeIrParaOIrmao ? { foraDoIrmao: (canal: string) => porta.podeIrParaOIrmao?.(canal, para) === false } : {}),
     }
   }
 

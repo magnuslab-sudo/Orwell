@@ -442,4 +442,15 @@ describe("denunciar (denúncias, Tarefa 7)", () => {
     const bloqueada = pessoa({ ehBloqueado: true, accoes: comDenuncia })
     expect(bloqueada.indexOf(REPORT)).toBe(bloqueada.indexOf(strings.people.unblock) - 1)
   })
+
+  it("ban from the Orwell channel: only with mayBan, never on oneself or the founder, after expel", () => {
+    const comBan = { ...nada, banir: (): void => {} }
+    expect(pessoa({ accoes: comBan, podeBanir: true })).toContain(strings.userMenu.ban)
+    expect(pessoa({ accoes: comBan, podeBanir: false })).not.toContain(strings.userMenu.ban)
+    expect(pessoa({ accoes: comBan, podeBanir: true, ehFundador: true })).not.toContain(strings.userMenu.ban)
+    expect(pessoa({ accoes: comBan, podeBanir: true, ehEuProprio: true })).not.toContain(strings.userMenu.ban)
+    expect(pessoa({ accoes: nada, podeBanir: true })).not.toContain(strings.userMenu.ban)
+    const itens = pessoa({ accoes: comBan, podeBanir: true, podeExpulsar: true })
+    expect(itens.indexOf(strings.userMenu.ban)).toBeGreaterThan(itens.indexOf(strings.userMenu.expel))
+  })
 })

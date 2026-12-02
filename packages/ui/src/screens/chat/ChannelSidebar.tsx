@@ -1,4 +1,5 @@
 import { nomeDaSalaNoEcra } from "../../lib/nomesDeOrigem.js"
+import { CadeadoDaSala } from "../salasPrivadas/AcessoDaSala.js"
 import { BlockedButton } from "../../components/BlockedButton.js"
 import { FaixaDoFicheiro } from "../../components/FaixaDoFicheiro.js"
 import { nomeVisivel } from "@enclave/client-core"
@@ -268,6 +269,7 @@ function RoomRow({
             <RoomGlyph kind={sala.kind} layout={sala.layout} size={14} />
           </span>
           <span className="room-name">{nomeDaSalaNoEcra(sala.room, sala.name)}</span>
+          {sala.privada && <CadeadoDaSala />}
           {sala.afk && (
             <span className="marca-afk" title={strings.salaAfk.marcaTitulo}>
               {strings.salaAfk.marca}

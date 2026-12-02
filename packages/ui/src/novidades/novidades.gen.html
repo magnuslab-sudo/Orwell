@@ -44,7 +44,20 @@ body { margin: 0; background: var(--fundo); }
 </style>
 <article class="novidades" lang="en">
   <h1>Release notes</h1>
-  <p class="subtitulo">Orwell version Carmelo 1.3</p>
+  <p class="subtitulo">Orwell version Verbum 1.4</p>
+  <section class="versao">
+    <h2><span class="numero">1.4.0</span> <time class="data" datetime="2026-12-02">December 2, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Private rooms. A room can now be made private: only the founder, the admins and the roles or people on its access list see it. Each private room is its own end-to-end encrypted group, so a member without access holds nothing of it, not even its name. Rooms stay open by default, and a restricted category can be made private, with its earlier messages copied in.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">The common room of a server is now a public room. Its text rooms are stored by the server, every event signed by the device that wrote it, so the room can hold thousands of members. Its voice rooms and its role rooms stay end-to-end encrypted, and so do profiles, direct conversations, communities and calls.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Bans that hold. A ban in the common room is kept by the server on every device of the account. In a community, members refuse to let a banned account back in. Channel settings have a Bans tab to review and lift them.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">A fifth device no longer fails. Pairing it, or opening the account file on it, proposes the device used least recently to leave, and you can choose another. Devices can now have names, shown in Settings &gt; Devices with the day each one was last used.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Updates are now required. Two days after this release, apps older than 1.4.0 can no longer connect. The desktop app then shows one button to the downloads page; the web app reloads itself. Nothing is removed from the device: the new version opens the same account and messages.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">One call per account. Joining a call on another device ends the call on this one, on every kind of call, and the notice names the device.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Voice rooms are for calls and text rooms are for messages. The app no longer sends text into a voice room or starts a call in a text room, and it ignores what an older app sends across the rule.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Phones keep the groups of private rooms closed until they are used, which lowers memory use.</span></li>
+    </ul>
+  </section>
   <section class="versao">
     <h2><span class="numero">1.3.44</span> <time class="data" datetime="2026-12-02">December 2, 2026</time></h2>
     <ul>

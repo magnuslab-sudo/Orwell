@@ -43,7 +43,14 @@ export function exportarCompacto(session: GroupSession): Uint8Array {
 
 /** The group from either form: compact, or a full ts-mls export. Throws on bytes that do not read whole. */
 export async function importarCompacto(channel: string, bytes: Uint8Array): Promise<GroupSession> {
-  const suite = await loadSuite()
+  return importarCompactoCom(await loadSuite(), channel, bytes)
+}
+
+/**
+ * `importarCompacto` with the suite already loaded, so it runs synchronously
+ * (1.4.0: a phone decodes a sealed group the first time the session asks for it).
+ */
+export function importarCompactoCom(suite: GroupSession["suite"], channel: string, bytes: Uint8Array): GroupSession {
   // Views into `bytes`, on purpose: tight copies of every key cost more than the one
   // buffer they share (measured: 4.02 against 3.22 MB per 400-member room). The caller
   // hands a buffer of exactly this record (the store decrypts each into its own).

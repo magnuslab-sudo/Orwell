@@ -100,6 +100,23 @@ const VERSAO_DAS_IMPRESSOES = 1
   read. Option (c) of §2.5 of the feed plan. Proven against the 1.3.38 schema in
   `payload.feed.autoria.test.ts`.
 */
+/*
+  `role.assign` changed 1/12/2026 without bumping the version (A-015 step 2, 1.4.0):
+  it gained `ban { banned, at }`. Optional, no default value: an assignment without
+  it (every one an older client writes, and every one that only moves roles) has
+  the same signed form here and before. An assignment WITH it is written by a 1.4.0
+  banner with the subject's roles unchanged and `assignedAt: 0`; relayed (not live)
+  to an older client it does not verify there and is dropped, which loses nothing
+  that client could use: it does not know the ban, and the roles in it are not newer.
+  Live, MLS authenticates the sender. Proven in `session.banir.rede.test.ts` and the
+  mixed-version round `--sala-publica`.
+*/
+/*
+  `filho.meta` entered 1/12/2026 (private rooms, 1.4.0): the 15th form. It entered with
+  `Autoria.v` at 1 for the reason `profile` did: the form is per type and nothing of this
+  type was ever signed before. It travels only inside child groups, whose leaves all
+  declare `EXTENSAO_SALAS_PRIVADAS`, so no older client ever verifies one.
+*/
 const IMPRESSOES: Record<string, string> = {
   message: "c7fa31b65b1aeb29",
   edit: "1940427184df0101",
@@ -109,12 +126,13 @@ const IMPRESSOES: Record<string, string> = {
   "channel.meta": "93ec854e7d93e4a3",
   "channel.category": "723d670c93969e71",
   "role.define": "802a74f1a7f15f2b",
-  "role.assign": "349bc31e5a3e17b6",
+  "role.assign": "664ffe413572dc84",
   post: "f5069e900a75d3eb",
   "post.comment": "cc3bb9c4293c6d4e",
   "post.reaction": "c93ac8dd89e70899",
   "room.created": "0072be3f8a6078ca",
   profile: "4d894679ccc4fce5",
+  "filho.meta": "1937617a8a605355",
 }
 
 interface DefDoZod {
@@ -176,7 +194,7 @@ describe("a forma assinada está presa à versão da autoria", () => {
     expect((Autoria.shape.v as unknown as { value: number }).value).toBe(VERSAO_DAS_IMPRESSOES)
   })
 
-  it("nenhum dos catorze esquemas mudou sem subir Autoria.v", () => {
+  it("nenhum dos quinze esquemas mudou sem subir Autoria.v", () => {
     expect(Object.keys(IMPRESSOES).sort()).toEqual([...TIPOS_COM_AUTORIA].sort())
     const agora = Object.fromEntries(TIPOS_COM_AUTORIA.map((tipo) => [tipo, impressao(esquemaDe(tipo), tipo)]))
     expect(agora, "um esquema com autoria mudou: sobe Autoria.v (e decide a convivência) antes de actualizar IMPRESSOES").toEqual(IMPRESSOES)

@@ -213,7 +213,7 @@ const SO_NA_SECRETARIA: Record<string, string> = {
   "actualizacao.verificar": "idem",
   "actualizacao.dispensar": "idem",
   "actualizacao.abrir": "idem",
-  "actualizacao.abrirNaLingua": "idem: the update screen of an app below the server's minimum (from 1.3.44); the browser reloads instead",
+  "actualizacao.abrirNaLingua": "idem: the update screen of an app below the server's minimum (1.4.0); the browser reloads instead",
   "actualizacao.diagnostico": "idem: a actualização automática só existe na aplicação instalada",
   "actualizacao.modo": "idem: perguntar antes ou instalar sozinha é escolha da aplicação do Windows (1.3.20)",
   "actualizacao.definirModo": "idem",

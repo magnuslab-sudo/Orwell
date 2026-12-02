@@ -101,6 +101,9 @@ export const LEITURAS_DE_CANAL = {
   podeMover: "channel:may-move",
   podeConvidar: "channel:may-invite",
   podeExpulsar: "channel:may-expel",
+  podeBanir: "channel:may-ban",
+  banimentos: "channel:bans",
+  podeGerirBans: "channel:may-manage-bans",
   podeEliminar: "channel:may-delete",
   podeModerar: "channel:may-moderate",
   podeMencionarTodos: "channel:may-mention-all",
@@ -189,6 +192,11 @@ export interface SessaoDeCanais {
   mayTransmit(channel: string, room: string, address?: string): boolean
   /** Polls as a role power (1.3.21). See `Session.mayCreatePoll`. */
   mayCreatePoll(channel: string, address?: string): boolean
+  /** The ban, in the Orwell channel and in communities (1.4.0, A-015). See `Session.mayBan`. */
+  mayBan(channel: string, address: string): boolean
+  /** The ban list and who may manage it (1.4.0). See `Session.bansOf`, `Session.mayManageBans`. */
+  bansOf(channel: string): { address: string; at: number; by: string }[]
+  mayManageBans(channel: string): boolean
   founderOf(channel: string): string | null
   adminsOf(channel: string): string[]
   rolesOf(channel: string): { role: string; name: string; powers: Power[]; colour?: RoleColour; position: number }[]
@@ -538,6 +546,10 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasD
     they could not.
   */
   leitura(LEITURAS_DE_CANAL.podeExpulsar, (channel: string) => sessao.may(channel, "expulsar"))
+  // The Orwell channel (public common room, 1.4.0): a read, for the reason above.
+  leitura(LEITURAS_DE_CANAL.podeBanir, (channel: string, address: string) => sessao.mayBan(channel, address))
+  leitura(LEITURAS_DE_CANAL.banimentos, (channel: string) => sessao.bansOf(channel))
+  leitura(LEITURAS_DE_CANAL.podeGerirBans, (channel: string) => sessao.mayManageBans(channel))
 
   /*
     `de`, the room the person is in, travels since 1.3.25. Before, this side

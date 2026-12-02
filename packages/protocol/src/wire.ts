@@ -5,6 +5,7 @@ import { APARELHOS_POR_CONTA } from "./identity.js"
 import { CodigoCurto } from "./ligacao-curta.js"
 import { AtestacaoDeIdade } from "./idade-da-conta.js"
 import { DeviceManifestWire, RevogadosNoManifesto } from "./manifest.js"
+import { UltimoUsoNoServidor } from "./aparelhos.js"
 import { PAIR_ID_PATTERN, PAIR_PAYLOAD_MAX_CHARS } from "./pair.js"
 import { PAIR_CODE_NAMEPLATE_PATTERN } from "./pairCode.js"
 import { ConviteDeRegisto, ModoDeRegisto } from "./registo.js"
@@ -20,6 +21,7 @@ import {
   RECUSA_DE_LIMITE_DE_CANAIS,
 } from "./anti-abuso.js"
 import { SELO_DO_CONVITE_MAX_CARACTERES } from "./selo-do-convite.js"
+import { EventoPublico, EventoPublicoAssinado } from "./sala-publica-fio.js"
 
 /**
  * The client <-> homeserver gateway.
@@ -2153,7 +2155,18 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
    * revocation, to someone who never saw the new one. It cannot serve one the
    * account did not sign.
    */
-  z.object({ t: z.literal("manifest.result"), address: Address, manifest: DeviceManifestWire.nullable() }),
+  z.object({
+    t: z.literal("manifest.result"),
+    address: Address,
+    manifest: DeviceManifestWire.nullable(),
+    /**
+     * The last login day of each device the server has for this account
+     * (1.4.0, D3, `CAPACIDADE_ULTIMO_USO`). Only in an answer to a connection of
+     * the SAME account: other accounts never learn when a device was used.
+     * Absent from an older server, and from an answer about another account.
+     */
+    lastSeen: UltimoUsoNoServidor.optional(),
+  }),
 
   /**
    * The attested age of an account (17/11/2026). `atestacao` is `null` for an
@@ -2684,15 +2697,144 @@ const TramasDoBlobDoServidor = [
   }),
 ] as const
 
+// ------------------------------------------------------- the public common room
+//
+// One block, at the end, like the vault's and the push's (1.4.0, decision D1).
+// The schemas of the events themselves are in `sala-publica.ts`.
+
+/**
+ * Why the server refused a `pub.*` frame. Keys are stable: a code never changes
+ * meaning and is never reused.
+ *
+ * - `pub-nao-anunciado`: the connection did not announce `CAPACIDADE_SALA_PUBLICA`.
+ * - `pub-sem-sala`: this server has no public room, or this is not it.
+ * - `pub-nao-membro`: a send or a read before `pub.join` on this connection.
+ * - `pub-banido`: this account is banned from the room.
+ * - `pub-assinatura`: the signature, the device chain or the shape did not verify,
+ *   or the device is not in the account's manifest, or the author is not this connection.
+ * - `pub-grande`: the body is over the event cap.
+ * - `pub-tipo`: a payload type the public room does not carry.
+ * - `pub-repetido`: the counter is not above the last one from this device. `ultimo` says it.
+ * - `pub-relogio`: the body's time is too far from the server's.
+ * - `pub-ritmo`: too many frames of this kind this minute. `retryAfterMs` says when.
+ * - `pub-sem-poder`: a state change or a ban the author may not make, or an old stamp.
+ */
+export const CODIGOS_DE_RECUSA_DA_SALA_PUBLICA = [
+  "pub-nao-anunciado",
+  "pub-sem-sala",
+  "pub-nao-membro",
+  "pub-banido",
+  "pub-assinatura",
+  "pub-grande",
+  "pub-tipo",
+  "pub-repetido",
+  "pub-relogio",
+  "pub-ritmo",
+  "pub-sem-poder",
+] as const
+export type CodigoDeRecusaDaSalaPublica = (typeof CODIGOS_DE_RECUSA_DA_SALA_PUBLICA)[number]
+
+const RefPublica = z.string().max(64).optional()
+const SeqPublico = z.number().int().nonnegative()
+const CanalPublico = z.string().min(1).max(255)
+
+const TramasDaSalaPublicaDoCliente = [
+  /**
+   * Join the public room on this connection: become a member (kept on the
+   * server) and receive its live events. Idempotent: the client sends it on
+   * every connect. Reply: `pub.joined`, or `pub.rejected` (`pub-banido`).
+   */
+  z.object({ t: z.literal("pub.join"), canal: CanalPublico, ref: RefPublica }),
+  /** Leave the room: no longer a member, no more live events. Reply: `pub.left`. */
+  z.object({ t: z.literal("pub.leave"), canal: CanalPublico, ref: RefPublica }),
+  /** Send one signed event. Reply: `pub.sent` with its `seq`, or `pub.rejected`. */
+  z.object({ t: z.literal("pub.send"), canal: CanalPublico, evento: EventoPublicoAssinado, ref: RefPublica }),
+  /**
+   * A page of the log, cut by bytes and by count, always in ascending order.
+   * `antes`: the newest events with `seq` below it (scrolling back). `depois`:
+   * the oldest events with `seq` above it (catching up). Neither: the newest page. `maxBytes` can only lower the server's page budget.
+   * Reply: `pub.events`.
+   */
+  z.object({
+    t: z.literal("pub.page"),
+    canal: CanalPublico,
+    antes: SeqPublico.optional(),
+    depois: SeqPublico.optional(),
+    maxBytes: z.number().int().positive().optional(),
+    ref: RefPublica,
+  }),
+  /** The state events with `seq` above `desde` (0: all of them). Reply: `pub.state.result`, in pages. */
+  z.object({ t: z.literal("pub.state"), canal: CanalPublico, desde: SeqPublico, ref: RefPublica }),
+  /** A page of the member list, by address after `depois`. Reply: `pub.members.result`. */
+  z.object({ t: z.literal("pub.members"), canal: CanalPublico, depois: z.string().max(255).optional(), ref: RefPublica }),
+] as const
+
+const TramasDaSalaPublicaDoServidor = [
+  /**
+   * Joined. `cabeca`: the highest `seq` of the room's log (0 when empty).
+   * `estado`: the highest `seq` of its state. `membros`: how many members.
+   * `fundador`: the owner of the room, as the server knows it (absent when
+   * unknown: then every client fails closed, as the server does).
+   */
+  z.object({
+    t: z.literal("pub.joined"),
+    canal: z.string(),
+    cabeca: SeqPublico,
+    estado: SeqPublico,
+    membros: z.number().int().nonnegative(),
+    fundador: z.string().optional(),
+    ref: RefPublica,
+  }),
+  z.object({ t: z.literal("pub.left"), canal: z.string(), ref: RefPublica }),
+  /** The send was stored as `seq`. The live copy does not come back to this connection. */
+  z.object({ t: z.literal("pub.sent"), canal: z.string(), seq: SeqPublico.optional(), minuto: SeqPublico.optional(), ref: RefPublica }),
+  /** A live event, to every connection that joined, except the one that sent it. */
+  z.object({ t: z.literal("pub.event"), canal: z.string(), evento: EventoPublico }),
+  /** A page of the log, ascending. `mais`: there is more in the direction asked. */
+  z.object({ t: z.literal("pub.events"), canal: z.string(), eventos: z.array(EventoPublico), mais: z.boolean(), ref: RefPublica }),
+  /** A page of state, ascending. `ate`: the last `seq` this page covers; with `mais`, ask again from it. */
+  z.object({
+    t: z.literal("pub.state.result"),
+    canal: z.string(),
+    eventos: z.array(EventoPublico),
+    ate: SeqPublico,
+    mais: z.boolean(),
+    ref: RefPublica,
+  }),
+  z.object({
+    t: z.literal("pub.members.result"),
+    canal: z.string(),
+    membros: z.array(z.string()),
+    total: z.number().int().nonnegative(),
+    mais: z.boolean(),
+    ref: RefPublica,
+  }),
+  /** This account was banned: no more events, no more sends, until the ban is lifted. */
+  z.object({ t: z.literal("pub.banned"), canal: z.string() }),
+  /** A `pub.*` frame refused. Never fatal. See `CODIGOS_DE_RECUSA_DA_SALA_PUBLICA`. */
+  z.object({
+    t: z.literal("pub.rejected"),
+    canal: z.string(),
+    code: z.enum(CODIGOS_DE_RECUSA_DA_SALA_PUBLICA),
+    message: z.string().max(500),
+    ref: RefPublica,
+    retryAfterMs: z.number().int().nonnegative().optional(),
+    /** With `pub-repetido`: the last counter the server took from this device. */
+    ultimo: z.number().int().nonnegative().optional(),
+  }),
+] as const
+
 export const ClientFrame = z.discriminatedUnion("t", [
   ...TramasDoClienteSemCofre.options,
   ...TramasDoCofreDoCliente,
   ...TramasDoPushDoCliente,
   ...TramasDoBlobDoCliente,
+  ...TramasDaSalaPublicaDoCliente,
 ])
 export const ServerFrame = z.discriminatedUnion("t", [
   ...TramasDoServidorSemCofre.options,
   ...TramasDoCofreDoServidor,
   ...TramasDoPushDoServidor,
   ...TramasDoBlobDoServidor,
+  ...TramasDaSalaPublicaDoServidor,
 ])

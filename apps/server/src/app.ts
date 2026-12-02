@@ -19,6 +19,7 @@ import { NoncesVistos } from "./pedido-assinado.js"
 import { registarRelatos } from "./relato.js"
 import { registarContagemDoRegisto } from "./registo.js"
 import { registarContagemDosLugares } from "./lugares.js"
+import { SalaPublicaDoServidor, chaveDaSalaPublica, type VistaDaSalaPublica } from "./sala-publica.js"
 import { Store } from "./store.js"
 
 export interface Enclave {
@@ -32,6 +33,8 @@ export interface Enclave {
   push: PushDoGateway | undefined
   /** The blob store, unless the operator turned it off (`ENCLAVE_BLOBS=off`). */
   blobs: ArmazemDeBlobs | undefined
+  /** The public common room, when on (1.4.0). */
+  salaPublica?: VistaDaSalaPublica | undefined
   /** Nonces of the signed report requests (tests read the size). */
   nonces: NoncesVistos
   close: () => Promise<void>
@@ -73,6 +76,19 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
   gateway.attachChaveDoServidor(key)
   const federation = new Federation(store, config, key, gateway, opcoes.federacao)
   gateway.attachFederation(federation)
+
+  /*
+    The public common room (1.4.0, decision D1), when the operator turned it
+    on. Its log ages out with the same retention as the MLS events, hourly;
+    its state does not. See `sala-publica.ts`.
+  */
+  const configDaSala = config.salaPublica
+  const salaPublica =
+    configDaSala
+      ? gateway.attachSalaPublica((porta) => new SalaPublicaDoServidor(db, porta, configDaSala, chaveDaSalaPublica(configDaSala, config.dataDir)))
+      : undefined
+  const salaPublicaSweep = salaPublica ? setInterval(() => salaPublica.expirar(config.retentionDays), 3_600_000) : undefined
+  salaPublicaSweep?.unref()
 
   /*
     Web Push. The VAPID key is made on the first start with push on, next to
@@ -366,6 +382,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     media,
     push,
     blobs,
+    ...(salaPublica ? { salaPublica } : {}),
     nonces,
     close: async () => {
       if (blobSweep) clearInterval(blobSweep)
@@ -377,6 +394,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
       pararQuota?.()
       pararCampanha?.()
       clearInterval(sweepTimer)
+      if (salaPublicaSweep) clearInterval(salaPublicaSweep)
       if (cofreSweep) clearInterval(cofreSweep)
       pararRelatos()
       pararDenuncias()

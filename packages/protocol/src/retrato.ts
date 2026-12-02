@@ -73,6 +73,8 @@ export type Retrato = z.infer<typeof Retrato>
  * depends on it, and profiles come last. A type not listed here goes after everything.
  */
 const PRIORIDADE: Record<string, number> = {
+  // A child group's link to its parent (1.4.0): without it nothing else in the child can be judged.
+  "filho.meta": 0,
   "room.created": 0,
   "role.define": 1,
   "role.assign": 2,

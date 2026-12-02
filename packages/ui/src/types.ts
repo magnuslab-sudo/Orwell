@@ -47,6 +47,8 @@ export interface ChatMessage {
   apos?: number
   /** Just arrived, live, not in recovery or in a report. See `ReceivedMessage.aoVivo`. */
   aoVivo?: boolean
+  /** A copied line its author never signed (private rooms, 1.4.0): who copied it. See `ReceivedMessage.copiadaPor`. */
+  copiadaPor?: string
   /** Roles this account just got (a live, accepted assignment). See `ReceivedMessage.cargosNovos`. */
   cargosNovos?: { role: string; nome?: string; cor?: string }[]
   payload: {

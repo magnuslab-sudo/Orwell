@@ -51,4 +51,17 @@ describe("RichText: cargos e salas", () => {
     const { container } = render(<RichText>{"vejam <#forum-alfa-beta>"}</RichText>)
     expect(container.textContent).toBe("vejam <#forum-alfa-beta>")
   })
+
+  /**
+   * Private rooms (1.4.0): a member outside a private room must not learn that it
+   * exists. Its pill is byte for byte the pill of a deleted room or of an id that
+   * never existed: same text, same class, same element.
+   */
+  it("a pílula de uma sala privada que não vejo é igual, byte a byte, à de uma sala apagada", () => {
+    const privada = render(<RichText etiquetas={etiquetas({ onSala: vi.fn() })}>{"<#forum-privada-kappa>"}</RichText>).container.innerHTML
+    cleanup()
+    const apagada = render(<RichText etiquetas={etiquetas({ onSala: vi.fn() })}>{"<#forum-apagada-lambda>"}</RichText>).container.innerHTML
+    expect(privada).toBe(apagada)
+    expect(privada).not.toContain("kappa")
+  })
 })

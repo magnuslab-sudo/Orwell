@@ -211,21 +211,9 @@ export class ProjeccaoDasPermissoes {
    * the vault, with founding still to save (`fundadorConhecido`).
    */
   estadoDePermissoes(channel: string): EstadoDePermissoes {
-    const cargos = new Map<string, CargoDefinido>(this.#p.rolesOf(channel).map((papel) => [papel.role, { powers: papel.powers, rank: papel.rank }]))
-    const salas = this.#p.vault().contents.channelRooms[channel] ?? {}
-    const categorias = this.#p.vault().contents.channelCategories?.[channel] ?? {}
-    return {
-      fundador: this.fundadorConhecido(channel),
-      cargosDe: (address) => this.#p.rolesFor(channel, address),
-      cargo: (role) => cargos.get(role),
-      todos: this.#p.todosOf(channel).powers,
-      categoriaDaSala: (room) => {
-        const entrada = salas[room]
-        return entrada ? this.#p.categoriaDaSala(channel, (entrada.payload as { category?: unknown }).category, entrada.at) : ""
-      },
-      sobreposicoesDaSala: (room) => sobreposicoesDe(salas[room]?.payload),
-      sobreposicoesDaCategoria: (category) => sobreposicoesDe(categorias[category]?.payload),
-    }
+    // A private room's authority is its parent's (1.4.0). See `SalasPrivadas.estadoDoFilho`.
+    const proprio = this.#p.estadoProprio(channel)
+    return this.#p.vault().contents.filhos?.[channel] ? this.#p.estadoDoFilho(channel, proprio) : proprio
   }
 
   /**
@@ -330,7 +318,10 @@ export class ProjeccaoDasPermissoes {
    * `history` does not filter. Nickname and succession acts are not writing
    * (`mensagemPrecisaDeEscrita`).
    */
-  escritaRecusada(channel: string, sender: string, payload: Payload): boolean {
+  escritaRecusada(channel: string, sender: string, payload: Payload, seq = -1): boolean {
+    // A private room: an author who is not entitled is dropped at once (1.4.0), before any Remove commit;
+    // with the community's state unknown, held (fail-closed) and judged when it arrives.
+    if (!this.#p.aGravarCopia() && (this.#p.temSalasPrivadas() || this.#p.vault().contents.filhos?.[channel]) && this.#p.escritaRecusadaNoFilho(channel, sender, payload, seq)) return true
     if (!mensagemPrecisaDeEscrita(payload) || this.#p.eDirecta(channel)) return false
     const room = (payload as { room?: unknown }).room
     const sala = typeof room === "string" ? room : DEFAULT_ROOM.room

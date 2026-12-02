@@ -1,6 +1,7 @@
 import { useRef, useState } from "react"
 import { useBridge } from "../../App.js"
-import type { FicheiroDeContaEscolhido } from "../../bridge.js"
+import type { EscolhaDoImportar, FicheiroDeContaEscolhido } from "../../bridge.js"
+import { QuemSai } from "../../components/QuemSai.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { useToast } from "../../components/Toast.js"
 import { Button } from "../../components/Button.js"
@@ -16,9 +17,11 @@ import { fraseDoCampo } from "./fraseDoCampo.js"
  * "Entrar com o ficheiro da conta" (mock-ups `Ficheiro` and `Desktop`, 21/11/2026).
  *
  * The file and the password, and the person is in. Since 1.3.26 the core makes
- * THIS device a new device of the account (`passagem.ts`): no other device
- * leaves, and the others see "Novo aparelho na tua conta". So there is nothing
- * to warn about and nothing to delete here. The gate only opens this screen on
+ * THIS device a new device of the account (`passagem.ts`), and the others see
+ * "Novo aparelho na tua conta". Since 1.4.0 a full account does not refuse:
+ * the import stops before writing anything, this screen shows the four devices
+ * with the least recently used one marked, and the person picks the device
+ * that signs out (`QuemSai`). Nothing is deleted here. The gate only opens this screen on
  * a device with no vault: "Usar outra conta" and "Esqueci-me" add an empty
  * account first (`outraEntrada.ts`).
  *
@@ -53,6 +56,12 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
   const [porCima, setPorCima] = useState(false)
   const [comRato] = useState(arrastaveis)
   const escolha = useRef<HTMLInputElement | null>(null)
+  /**
+   * A full account (1.4.0, decision 1): the import stopped before writing
+   * anything, and the person picks the device that signs out. The password that
+   * opened the file is kept in memory only for the second try.
+   */
+  const [cheia, setCheia] = useState<{ escolha: EscolhaDoImportar; sai: string | null; frase: string } | null>(null)
 
   const aceitar = (forma: "conta" | "beta" | "outro", ficheiro: Blob | FicheiroDeContaEscolhido, nomeDoFicheiro: string): void => {
     if (forma !== "conta") {
@@ -95,13 +104,19 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
     The password comes from the FIELD, not from React state: a password manager
     can fill it without an event. See `fraseDoCampo`.
   */
-  const entrar = (formulario: HTMLFormElement | null): void => {
-    const escrita = fraseDoCampo(formulario, CAMPO_DA_FRASE, frase)
+  const entrar = (formulario: HTMLFormElement | null, substituir?: string): void => {
+    const escrita = substituir !== undefined && cheia ? cheia.frase : fraseDoCampo(formulario, CAMPO_DA_FRASE, frase)
     if (!data || escrita.length === 0 || aEntrar) return
     setAEntrar(true)
     setErro(null)
     void (async () => {
-      const resultado = await bridge.vault.import(data, escrita)
+      const resultado = await bridge.vault.import(data, escrita, substituir !== undefined ? { substituir } : undefined)
+      if (resultado.contaCheia) {
+        setCheia({ escolha: resultado.contaCheia, sai: resultado.contaCheia.proposto, frase: escrita })
+        setAEntrar(false)
+        return
+      }
+      setCheia(null)
       // The account got in; the images that did not stay are said, and come back from another device.
       const emFalta = resultado.emFalta ?? 0
       if (emFalta > 0) toast(strings.gate.importImagensEmFalta(emFalta))
@@ -118,6 +133,36 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
   }
 
   const pronto = data !== null && frase.length > 0
+
+  if (cheia !== null) {
+    return (
+      <div className="gate">
+        <CartaoDoPortao titulo={strings.aparelhosDaConta.cheioTitulo} onVoltar={() => setCheia(null)} voltarDesligado={aEntrar}>
+          <p className="field-note">{strings.aparelhosDaConta.cheioLead}</p>
+          <QuemSai
+            aparelhos={cheia.escolha.aparelhos}
+            sai={cheia.sai}
+            onEscolher={(deviceKey) => setCheia({ ...cheia, sai: deviceKey })}
+            desactivado={aEntrar}
+          />
+          {erro && (
+            <p className="error" role="alert">
+              <TextoDeErro texto={erro} />
+            </p>
+          )}
+          <Button
+            variant="primary"
+            type="button"
+            className="entrada-botao"
+            disabled={cheia.sai === null || aEntrar}
+            onClick={() => cheia.sai !== null && entrar(null, cheia.sai)}
+          >
+            {aEntrar ? strings.entrada.aEntrar : strings.aparelhosDaConta.cheioConfirmar}
+          </Button>
+        </CartaoDoPortao>
+      </div>
+    )
+  }
 
   return (
     <div className="gate">

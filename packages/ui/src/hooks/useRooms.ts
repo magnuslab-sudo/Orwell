@@ -169,7 +169,11 @@ export function useRooms(
   ponte.current = bridge
 
   const refresh = useCallback(() => {
-    const abertas = channel ? (ponte.current.channels.rooms?.(channel) ?? []) : []
+    // Private rooms (1.4.0) are drawn with their community, marked with their own group.
+    const privadas = channel
+      ? (ponte.current.channels.privadas?.salas(channel) ?? []).map(({ filho, ...sala }) => ({ ...sala, privada: filho }))
+      : []
+    const abertas = channel ? [...(ponte.current.channels.rooms?.(channel) ?? []), ...privadas] : []
     const fechadas = channel ? (ponte.current.channels.closedRooms?.(channel) ?? []) : []
     // Missing `roles` means an older host, and reads as empty list, that is, a
     // category for everyone. None hides because the host cannot speak about this,
@@ -240,6 +244,9 @@ export function useRooms(
       const at = typeof bruto.updatedAt === "number" ? bruto.updatedAt : 0
       const conhecida = porId.get(bruto.room)
       if (conhecida && conhecida.at > at) continue
+      // A private room (1.4.0) is described by its own group, never by the community: a room
+      // made private keeps its id, and the community's tombstone of the old room must not hide it.
+      if (conhecida?.sala.privada) continue
       porId.set(bruto.room, {
         at,
         closed: bruto.closed === true,

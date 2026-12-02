@@ -1,0 +1,9 @@
+{
+  "estagio": "E13b (1.4.0): three small pure helpers, room for the minimum-version hook under the ceiling",
+  "topo": ["ceder", "comSeq", "refDoIcone"],
+  "exportar": ["ceder", "comSeq", "refDoIcone"],
+  "destino": "packages/client-core/src/sessao/pecasPequenas.ts",
+  "cabecalho": "/*\n  Small pure helpers of the session (D9 split, 1.4.0). Moved from `session.ts`\n  as they were.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { ceder, comSeq, refDoIcone } from \"./sessao/pecasPequenas.js\"\n"
+}

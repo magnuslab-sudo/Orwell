@@ -2,6 +2,7 @@ import { xchacha20poly1305 } from "@noble/ciphers/chacha.js"
 import { hkdf } from "@noble/hashes/hkdf.js"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { z } from "zod"
+import { TIPOS_DE_APARELHO } from "./aparelhos.js"
 import { fromBase64, toBase64 } from "./canonical.js"
 import { PalavraPasseDaConta } from "./estado.js"
 import { CapacidadesDeAparelho, EstadoDeConta } from "./estado.js"
@@ -279,6 +280,26 @@ export const PairPayload = z.discriminatedUnion("t", [
      * new device then chooses one.
      */
     palavraPasse: PalavraPasseDaConta.optional().catch(undefined),
+    /**
+     * The device that leaves the account so this one fits (1.4.0, decision 1):
+     * its name as the host shows it, and its last-use day. The new device shows
+     * the same sentence as the host. Absent: the account had room. A host before
+     * 1.4.0 never sends it; a guest before 1.4.0 drops it.
+     */
+    substitui: z
+      .object({
+        /** The name the person gave it, if any. */
+        nome: z.string().min(1).max(40).optional(),
+        /** What it is ("ipad", "Safari"), for "iPad · Safari" in the guest's own language. */
+        tipo: z.enum(TIPOS_DE_APARELHO).catch("outro").optional(),
+        cliente: z.string().max(32).optional(),
+        /** Its last-use day (days since 1970-01-01 UTC). */
+        dia: z.number().int().nonnegative().max(1_000_000).optional(),
+        /** When the account added it, in Unix seconds: the fallback "Device added on <date>". */
+        addedAt: z.number().int().nonnegative().optional(),
+      })
+      .optional()
+      .catch(undefined),
   }),
   z.object({ t: z.literal("confirmado") }),
   z.object({ t: z.literal("pronto"), capacidades: CapacidadesDeAparelho.optional() }),

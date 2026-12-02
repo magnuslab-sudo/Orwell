@@ -12,6 +12,7 @@ import { CampoDeIdentidade } from "./CampoDeIdentidade.js"
 import { CartaoDoPortao } from "./Entrada.js"
 import { fraseDoCampo } from "./fraseDoCampo.js"
 import { NewDeviceCode } from "./NewDeviceCode.js"
+import { fraseDeQuemSai } from "../../lib/nomeDoAparelho.js"
 import { defaultServer, MINIMO_DA_PALAVRA_PASSE } from "./Setup.js"
 
 /**
@@ -54,7 +55,7 @@ type Fase =
   | { que: "code"; code: string; link: string }
   | { que: "sas"; palavras: string; confirmado: boolean }
   | { que: "a-receber" }
-  | { que: "dentro"; tipo: "conta" | "nova"; semEstado: boolean }
+  | { que: "dentro"; tipo: "conta" | "nova"; semEstado: boolean; substitui?: string }
   | { que: "falhou"; razao: string }
 
 export function Emparelhar({
@@ -101,7 +102,15 @@ export function Emparelhar({
           return
         case "certificado":
           setErroDaFrase(null)
-          setFase({ que: "dentro", tipo: evento.palavraPasse ?? "nova", semEstado: evento.estado === "em-falta" })
+          setFase({
+            que: "dentro",
+            tipo: evento.palavraPasse ?? "nova",
+            semEstado: evento.estado === "em-falta",
+            // A full account (1.4.0): the same sentence the other device showed.
+            ...(evento.substitui
+              ? { substitui: fraseDeQuemSai({ ...evento.substitui, ultimoDia: evento.substitui.dia }) }
+              : {}),
+          })
           return
         case "falhou":
           setFase({ que: "falhou", razao: translatePairingError(evento.razao) })
@@ -352,6 +361,11 @@ export function Emparelhar({
     return (
       <div className="gate">
         <CartaoDoPortao titulo={strings.juntarAparelho.estasDentro} className="emparelhar">
+          {fase.substitui && (
+            <p className="field-note quem-sai-frase" role="status">
+              {fase.substitui}
+            </p>
+          )}
           <form
             className="entrada-formulario"
             onSubmit={(event) => {

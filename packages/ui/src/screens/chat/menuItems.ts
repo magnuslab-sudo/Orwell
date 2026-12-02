@@ -195,6 +195,10 @@ export function itensDaSala(ctx: {
      * cannot change this room's overrides: the entry does not appear.
      */
     quemEscreve?: (() => void) | undefined
+    /** A private room's Access sheet (1.4.0). Absent: not private, or not a manager. */
+    acesso?: (() => void) | undefined
+    /** Open a private room to everyone (1.4.0, founder and admins). Absent: the entry does not appear. */
+    abrirATodos?: (() => void) | undefined
   }
 }): MenuItem[] {
   // In a voice room, open means join the call: that is what clicking it does, and
@@ -214,6 +218,8 @@ export function itensDaSala(ctx: {
   itens.push({ label: strings.menu.renameRoom, separatorBefore: true, onSelect: ctx.accoes.renomear })
   if (ctx.mover) itens.push(ctx.mover)
   if (ctx.accoes.quemEscreve) itens.push({ label: strings.soLeitura.menu, onSelect: ctx.accoes.quemEscreve })
+  if (ctx.accoes.acesso) itens.push({ label: strings.salaPrivada.acesso, onSelect: ctx.accoes.acesso })
+  if (ctx.accoes.abrirATodos) itens.push({ label: strings.salaPrivada.abrirATodos, onSelect: ctx.accoes.abrirATodos })
   itens.push({ label: strings.menu.closeRoom, separatorBefore: true, destructive: true, onSelect: ctx.accoes.fechar })
   return itens
 }
@@ -259,11 +265,14 @@ export function itensDaCategoria(ctx: {
      * that leads nowhere is worse than none.
      */
     visibilidade?: (() => void) | undefined
+    /** Make this category private (1.4.0, D6). Absent: the entry does not appear. */
+    tornarPrivada?: (() => void) | undefined
     apagar: () => void
   }
 }): MenuItem[] {
   if (!ctx.podeOrganizar) return []
   const visibilidade = ctx.accoes.visibilidade
+  const tornarPrivada = ctx.accoes.tornarPrivada
   const criarSala = ctx.accoes.criarSala
   return [
     // What goes INTO the category first, apart from what changes the category itself.
@@ -275,6 +284,7 @@ export function itensDaCategoria(ctx: {
       that is exactly why the sheet this opens must say it also protects nothing,       see `categoryProperties.note`.
       */
     ...(visibilidade ? [{ label: strings.menu.categoryVisibility, onSelect: visibilidade }] : []),
+    ...(tornarPrivada ? [{ label: strings.salaPrivada.tornarPrivada, onSelect: tornarPrivada }] : []),
     /*
       Without `destructive`, unlike "close room".
 

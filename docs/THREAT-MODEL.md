@@ -56,6 +56,19 @@ the code, mostly in Portuguese.
     recovery, so nothing on the server can unlock it.
 11. **Retention is the operator's dial:** 30 days by default, 0 supported.
 
+## What is end-to-end encrypted (from 1.4.0)
+
+Everything is end-to-end encrypted, in every community, new or old, with one
+exception: the **text rooms of the official public Orwell community** (the
+server's common room, when the operator turns on the public room). Their text
+is in clear to the running server. In that same community, the voice rooms
+(small MLS groups), the rooms given to roles (private rooms, their own MLS
+groups), and everything people say elsewhere (direct conversations, other
+communities, the account channel, profiles, calls) stay end-to-end encrypted.
+A profile never goes to the public room. Visibility is a separate question:
+in a community, every room is seen by its members unless it is made private,
+and an open room is still encrypted, in the community's group.
+
 ## What the server sees
 
 Meant to be exhaustive against `apps/server/src/db.ts`. A change that adds to it
@@ -64,7 +77,7 @@ adds a line here.
 | The server learns | Why | Mitigation |
 |---|---|---|
 | An opaque account id and its Ed25519 public key | Logins must be verified | A hash of a key, linked to no person and to nothing on other servers |
-| A key per device, its first-login minute, and so the device count (max four, `APARELHOS_POR_CONTA`) | Key packages belong to devices | No last-seen column. Which device is online when is visible live |
+| A key per device, its first-login minute, and so the device count (max four, `APARELHOS_POR_CONTA`) | Key packages belong to devices | From 1.4.0 also the day each device last logged in (`devices.last_seen_day`, day only), so a fifth device can replace the least recently used. Which device is online when is visible live |
 | Each account's signed device manifest | Inviters must know which devices to admit | The server cannot forge it, but can serve an old one. See "Accounts and devices" |
 | Which device each waiting key package belongs to | Inviters ask for one per device | Inviters check bundles against the signed manifest. Leaving a device out is delay, not exclusion |
 | Which opaque addresses each account subscribes to, and who first claimed each (`channel_claims`) | Offline delivery needs a queue | Addresses cannot be inverted. Co-membership stays visible, and a two-subscriber channel is very likely a direct conversation |
@@ -85,10 +98,14 @@ adds a line here.
 | **A bug report, when the person sends one** ("Report a bug"; `POST /_enclave/bug`, `apps/server/src/bugs.ts`): the description, the technical details the form shows (app version, platform, system and browser names, language, up to 20 error codes, connection and sync state) and the time it arrived, in `<data>/bugs/<number>.json`, outside `enclave.sqlite`. The account address only when the person ticks "Let us contact you" | The operator reads it to fix the bug, and writes back only when asked to | Sent on a click, or as the automatic crash signal in the next row. The schema is strict (`packages/protocol/src/bugs.ts`): short capped fields and no free list, so message content, channel names, other addresses and keys have nowhere to ride. With technical details on, the description ends with the session log as the form shows it, built from a closed list (`packages/ui/src/lib/reportLog.ts`): times, event kinds and codes, the number of channels, and the name, frames and components of errors, never the free text of a log line. A signed request, like the diagnostic log; without "Let us contact you" the address is used to count and then forgotten. Caps: 16 kB per report, 5 per day per account, 20 per day per IP (counted in memory, never written), 2 000 files in the folder. Each report is **deleted after 90 days** (`BUGS_DIAS`) |
 | The automatic crash signal (from 1.3.30; the same route and folder as a bug report, "Let us contact you" off): the app version, which kind of failure (crash card, page ended without a clean exit, or automatic reload with its reason from a fixed list), the device class (`phone`, `desktop` or `app`), the step the app was in, whether the page was on screen, the error name and boundary, up to six minified frames and four component names, counts (channels, entries in memory, profile sends, failed storage reads), `vaultMB` and the last startup step (`step`, from 1.3.33), the React error code (`reactCode`, from 1.3.35), and the time it arrived. No address | A crash on a phone leaves no card and no report, so without a signal the operator does not know it happened | A closed list (`packages/ui/src/lib/crashSignal.ts`): every field is rebuilt from fixed values, strict patterns and whole numbers; the error message goes only as a phrase from a fixed list (`ENGINE_PHRASES`). The user agent never leaves the device. Only with the vault open and the session online; at most three a day per device and one a day per crash. On by default; Help shows the last signal word for word and has the switch. Deleted after 90 days. It tells that some device of some account crashed, its channel and entry counts, and the rough size of its vault. See "The automatic crash signal" |
 | Empty key-package claims, in memory only (from 1.3.31): per empty answer, the claiming account, the target, the bundle flag, the devices named and when; per account, its last key-package publish; per connection, its last top-up nudge. Two counts on loopback (`/_interno/canais`): connected devices at 0 packages for over two minutes, and nudges not answered within 60 seconds | The same empty claims came back on every pass, each a store read and a nudge | Who asks for whom, which the server sees at every claim anyway, kept for 10 minutes (at most 10 000 entries) instead of none. A restart forgets it. The loopback counts are numbers only. See "Empty key-package claims" |
+| **The public common room, when the operator turns it on** (from 1.4.0, `ENCLAVE_SALA_PUBLICA=on`; `public_*` tables): every event of its text rooms in clear to the running server (text, author, device key, time, reactions, edits, rooms, roles, assignments), its members and bans | It keeps that one room | Each event signed by the author's device; sealed at rest with a server key kept out of the backups. Profiles never go there. See "The public common room" |
 
-**It never has:** message text, the author of a stored message, display names,
+**Outside the text rooms of the public common room, it never has:** message text, the author of a stored message, display names,
 avatars, topics, reactions, mentions, read receipts, typing, attachment names or
-bytes, voice or video, or a password hash.
+bytes, voice or video, or a password hash. **In those text rooms (from 1.4.0, when the operator turns the room on) it has
+the text, the author of each event, reactions, replies, mentions, edits and
+typing**: they are not end-to-end encrypted. Still no display names or avatars,
+no voice or video media, nothing of the rooms given to roles, no password.
 
 **One exception, handed over, not taken: abuse reports.** A reporter's device
 decrypts the reported messages and sends them in the clear to
@@ -816,7 +833,9 @@ same bytes (`group.sem-ed25519-nativo.test.ts`). Keys and suite do not change.
 ## Importing the account file (from 1.3.26)
 
 The account file (`.enclave`) with its password is the account. Importing it on
-any device makes a new device of the account and never removes one. Up to
+any device makes a new device of the account. From 1.4.0, into a full account,
+it replaces the device the person chooses (see "Device replacement and device
+names"). Up to
 1.3.25 the import was a copy of the exporting device, and closed it.
 
 - **How it gets in.** The importing device draws a new device key, certifies it
@@ -1079,6 +1098,332 @@ right before it runs, and UAC for an install to Program Files. What the default
 removes is the question before an update that passed all of this: whoever holds
 the signing key could ship a version that installs without a question after the
 wait. The next start says "Updated to <version>.", so an update is never silent.
+
+## The public common room (from 1.4.0)
+
+**What changed.** Until 1.3.x the common room of a server (the room every
+account may join, the official Orwell community) was one MLS group of every
+member. From the 1.4.0 server on, with `ENCLAVE_SALA_PUBLICA=on`, its text
+rooms are a room the server keeps: events travel and are stored in clear to
+the running server. Its voice rooms and its role rooms do not: see below.
+Direct conversations, other communities, profiles, the account channel and
+calls are unchanged: they stay end-to-end encrypted.
+
+**Why this is not a loss of a protection that existed.** The common room is
+open to any account on the server, and the operator can make an account like
+anyone else and join. MLS never hid that room's text from the operator; it
+only made the room expensive (one tree of every member, a 12 MiB frame at
+about 3,500 leaves, every phone applying every commit).
+
+**What the server can do with it.**
+- Read every event of the room and its state (rooms, categories, roles,
+  assignments, the room's name and topic, pinned messages), and keep them. The log ages out after the retention
+  days; the state does not.
+- Know who is a member, who is banned, by whom, and when.
+- Withhold events, delay them, or serve them in another order (it gives the
+  numbers).
+- Refuse a send (rate caps, size cap, ban).
+
+**What it cannot do.**
+- Forge an event, change one, or attribute it to another account or device.
+  Each event is signed by the author's device key over the room, the author,
+  the device, the payload, the time and a per-device counter, under the domain
+  `orwell:sala-publica:v1`. The device key is certified by the account key (the
+  same chain as login), and every client checks both before it shows an event
+  (`packages/client-core/src/salaPublica.ts`). A client never takes authorship
+  from the server.
+- Move an event to another room, or replay it as new: the room is in the
+  signature, and the server takes each device counter once (`public_counters`).
+- Accept an event from a device the account removed from its manifest.
+
+**At rest.** Each stored event is sealed with AES-256-GCM under a key of the
+server (`ENCLAVE_SALA_PUBLICA_CHAVE`, or `sala-publica.key` in the data
+directory), bound to its row. A copy of the database or a backup that does not
+carry the key holds no readable text. This protects against a lost backup, not
+against the running server or anyone who holds both files: the operator must
+keep the key out of the database backups for this to hold.
+
+**Calls in its voice rooms.** Each voice room of the public room has its own
+small MLS group, at an address derived from the room. The first person in the
+call makes it; the next ones join by its card, which the server gives only to a
+member of the room who is not banned. The call's signalling and its media key
+(SFrame, from that group's exporter) stay in the group: the server routes media
+it cannot read, as in any channel. What the server learns: who is in which
+voice room and when (the SFU knew it already, and the clients also say it in
+the public room so people outside the call see it), and the size of the group.
+A move between voice rooms (`voice.move`) is an order in the public room,
+stored like its other events: the server sees who moved whom, from which room
+to which. The moved person's client checks `mover` before it obeys.
+Hanging up sends `member.left`, and a remaining member removes the leaf; the
+last person to leave leaves their leaf in the tree until the next person joins
+and the group moves on, and that device has already dropped its keys.
+
+**Profiles.** A profile never goes to the public room (encryption rule,
+2026-12-01): the client does not send one there, and the server refuses the
+type (`pub-tipo`). Names and portraits of other members come, as before, from
+the groups people share; an author this device shares no group with shows by
+address.
+
+**Rooms given to roles.** In the official community, a room assigned to roles
+is born private: it is its own MLS group, a child of the public room, with the
+rules of "Private rooms" below. Its name, messages and members are not in the
+public room. Entitlement is read from the public room's roles and
+assignments, which the server holds in clear: the server therefore knows who
+holds which role, and so who may be in a role room, but not what is said there
+or what the room is called. Old clients (before 1.4.0) are never seated.
+
+**Old clients during the transition.** A client before 1.4.0 does not know
+the public room and stays in the old MLS common room until the operator closes
+it (`ENCLAVE_SALA_COMUM_MLS_ATE`, set with the minimum version, D5); the two
+rooms do not see each other's messages in that window.
+
+**The ban.** A member with `banir` (and the founder and admins), over someone
+below them, can ban an account. The server holds the ban on every device of
+that account and at every later connection, and keeps the account out of the
+old MLS common room too (no card, no subscription, no send), and out of every
+voice room's group. With no known founder nobody can ban (the rule fails
+closed, as since 1.3.38).
+
+## The ban in communities (A-015, from 1.4.0)
+
+In a community (an MLS group) the ban is a fact the members hold, not the
+server. It travels on `role.assign` (`ban`, with its own stamp, newest wins),
+and counts only from someone with `banir` over the subject (never the founder,
+never oneself, fail closed without a founder). The banner's device removes the
+subject's leaves at once. Every honest member then refuses to admit that
+account (`this account is banned from this channel`), and a member with
+`banir` who sees it admitted anyway removes it again.
+
+What it does not do: a member with an altered client can still admit the
+banned account, which then reads what is said until an honest member with
+`banir` commits the removal. The banned person keeps what they read before. The
+server does not know the ban in a community: it never reads the group's state.
+
+
+## Voice rooms are voice only, text rooms text only (from 1.4.0)
+
+A voice room carries calls and no text. A text room, and the default room of a
+community, carries text and no call. A direct conversation carries both.
+
+- **Enforced by the clients.** The room is a label inside the ciphertext, so
+  the server cannot judge it. The sending app refuses (`Session.send`), and
+  each receiving app drops text in a voice room and call signalling in a text
+  room when it arrives, in server order (`RoomKindRule`). The call engine
+  refuses to join a text room before the microphone opens.
+- **The cut minute.** Only events the server received from
+  `ROOM_KINDS_SPLIT_SINCE_MINUTE` on are dropped. Text written in a voice room
+  before that minute stays in the vault and is not drawn. An event with no
+  server minute (a report from another member) is judged by the device clock.
+- **The kind of a room is signed state.** `channel.meta` is accepted from any
+  member, but only a statement from someone who may manage rooms (`gerirsalas`)
+  changes the kind of a room. A member without that power cannot turn a voice
+  room into a text room, or the reverse, by republishing it.
+- **What it cannot stop.** An altered client can still send across the rule;
+  honest members drop it, and only the sender sees its own line. An app older
+  than 1.4.0 has no gate: it still sends, and still stores what others send.
+  An app older than 1.4.0 that manages rooms also accepts a forged kind change,
+  and if it republishes the room, the kind travels with its authority.
+
+## Private rooms (from 1.4.0)
+
+A private room is its own MLS group, a "child" of its community. Until 1.4.0 a
+room was only a label inside the community's group: every member held the keys
+to every room, and a "restricted category" only hid rooms on screen. A private
+room is different: a member who is not entitled has no key to it.
+
+**Who is entitled.** Decided by each member's client from the community's own
+permission state, with one rule (`direitoAoFilho`,
+`packages/protocol/src/salasPrivadas.ts`):
+
+- the community's founder, always;
+- holders of the built-in `admin` role, always;
+- holders of a role that the room's access list names;
+- people the room's access list names.
+
+No other role and no power sees every private room. A moderator role sees a
+private room only when that room grants the role, as a Discord channel
+override does. A person who leaves or is expelled from the community loses
+every private room of it.
+
+**What a member who is not entitled holds about the room: nothing.** The
+community's group carries no record of the room: no name, no topic, no
+category, no position, no pointer to the child group, no member list, no
+unread count, no voice presence. All of it lives only in the child group. A
+`<#room>` pill to a room the reader cannot see reads the same as a pill to a
+deleted room. The real-server test
+(`packages/client-core/src/session.salas-privadas.rede.test.ts`) searches the
+device of a member who is not entitled (vault, channel list and every event
+the session emitted) for the child's address, the room's name and its
+messages, and finds none.
+
+**What the server sees.** The content, the name and the topic are encrypted
+as in any channel. The server sees one more channel with an opaque random
+address (`moradaDeSala`), whose subscribers are a subset of a community's,
+with its size and the times of its traffic. From timing and membership it can
+infer that the two channels are linked. It cannot read either.
+
+**No claim for a child.** A child group is debuted with no `channel.claim`, so it
+does not count against the cap of communities per account, and private rooms have
+no cap of their own (decision D2). Any account could, in principle, debut an
+address before its creator does. It cannot guess one: the address is random, from
+`moradaDeSala`, with the same number of random bytes as every opaque channel
+address, so taking a child's address in advance is not practical. The creator
+debuts the address before anyone else learns it.
+
+**Changing the access list.** Only the founder, an `admin`, or a member who
+holds `gerirsalas` in the community and is entitled to the room as it stands
+may change who sees it. Such a manager may add or remove only roles and people
+below their own place in the hierarchy (`podeDefinirAcesso`). Every receiver
+applies the same rule to every `filho.meta` it receives, with the community's
+state. A child stays linked to one community for life: a `filho.meta` that
+names another community is refused.
+
+**Fail-closed.** When this device does not know the community's founder (the
+1.3.38 rule), no one is entitled and no one is removed. Nothing from the child
+is accepted until the community's state is known: stored payloads are held in
+a bounded queue (256 per room, oldest out first) and judged again when the
+state arrives; live call signals and typing are dropped, never held. The same
+holds for a room whose Welcome snapshot named a link that did not verify: its
+traffic waits for a valid one. The queue lives in memory: a reload before the
+community's state arrives loses what it held.
+
+**Losing access: the removal bound.** Two things happen, at two speeds.
+
+- **Writing stops at once.** From the moment a member's device holds the
+  community change (a role taken away, a name removed from the list, a
+  departure), it drops every message from the account that lost access
+  (`private-room-dropped`). This needs no commit.
+- **Reading stops at the Remove commit.** MLS lets any member commit a
+  removal, and honest members do it in turn: the online member with the
+  lowest address at once, the next one 3 seconds later only if the removal is
+  still due, up to ten members. With at least one honest member of the room
+  online and holding the community change, the commit is made within
+  `LIMITE_DE_REMOCAO_MS` (27 seconds) plus delivery. With nobody of the room
+  online, it waits for the first one to come back. Until that commit, the
+  removed account can still decrypt what is sent in the room. What it already
+  read, it keeps. This bound is stated here because it is not better.
+
+**Joining.** When an account becomes entitled, a member of the room adds its
+devices, in the same turn order, and then sends the room's whole history again,
+each line still signed by its author over the room's address, so the newcomer
+reads what was said before (as on Discord). Granting access to a room grants
+its past: the Access sheet is where that choice is made. The founder and admins are in every room, so
+they do most of the seating. The newcomer gets the room's link and state in
+the Welcome snapshot, each item with its original signature.
+
+**An altered client inside the room** can add any account to it, because MLS
+lets any member commit an Add. Honest members detect an added account that is
+not entitled, or a device that does not declare the capability, and remove the
+leaf, on the next epoch, in the usual turn order (`planoDeMembros`). An honest
+client also refuses to seat such an account in the first place, before any
+key package is spent. The window is one commit plus the turn order: the same
+class as "any member can commit" in every channel today. The real-server test
+has an altered member seat an outsider and the honest founder remove her.
+
+**Old clients.** A device that does not declare `EXTENSAO_SALAS_PRIVADAS`
+(every version before 1.4.0) is never added to a child group, so it never sees
+a private room and never receives a payload kind it does not know. An account
+with one 1.4.0 device and one older device: only the 1.4.0 device is seated,
+and the history between the account's devices never sends a private room's
+content to the older one (`historiaDoFilhoParaIrmao`). The account's own state
+between its devices (read marks, archive marks, channels left, the pairing
+snapshot) names a private room only when every device of the account can be
+seated in one, so an older sibling never learns a private room's address. The
+room's managers see how many entitled people need to update. Checked against
+real 1.3.36 and 1.3.39 cores (`scripts/e2e-mixed-versions.mjs --salas-privadas`).
+
+**Converting a restricted category (D6).** A restricted category from before
+1.4.0 was readable by every member. When a manager makes it private, the
+client copies its old messages into the new group (`filho.copia`). Each
+message keeps its author's own signature, made over the community's address,
+and every receiver checks it against the community's tree or the author's
+device manifest. A message with no signature (written by a client older than
+signed authorship) is kept only on the word of the manager who copied it, and
+is shown as copied by them, never as the author's own signed words. A copy
+with a broken signature is dropped. A member seated after the conversion gets
+the same copies again from whoever seats them: signed copies may be relayed by
+any member (the signature is the proof), unsigned ones only by a manager. The old messages stay on the devices that
+already held them: making a room private protects what is said from then on,
+not what every member could already read. The dialog says so.
+
+**Voice in a private room.** The room's calls use the child group's SFU scope
+and SFrame keys from the child group's exporter, so a member who is not
+entitled cannot join or decrypt the call. Call signalling and typing in a
+private room are taken only from entitled members, on both the stored and the
+ephemeral paths: a member who just lost access is not heard, before any Remove
+commit. Covered by a real-server test.
+
+**Visibility and the default (D2, Discord parity).** Every room of a community
+is seen by all its members unless someone makes it private: a new room is open,
+and "Private" is a switch its creator turns on (or a later "Make private").
+Visibility and encryption are separate questions. Every room is end-to-end
+encrypted: an open room in the community's group, a private room in its own
+group. In the official Orwell community, rooms given to roles are private.
+
+**Lazy groups.** A private room's group is made only at the first message or
+when its access list names someone. Until then the room exists only on the
+creator's devices; the server sees nothing. Rooms of one private category share
+one group.
+
+**Opening a private room (D2, "can be opened later").** The founder or an
+`admin` may open a private room. Its rooms move to the community, and its whole
+history is copied into the community: from that moment everything said in the
+room is readable by every member, and the dialog must say so. Each copied line
+keeps its author's signature, made over the room's own address, and every
+member checks it against that address and against the author's device in the
+community's tree or manifest; a line with no signature is shown as copied by
+the person who opened the room. Only the founder or an `admin` may open a room,
+because that is the one rule a member who never saw the room can check. The
+room's group is then retired: a tombstone, and every device leaves it. A client
+older than 1.4.0 gains the room and reads it from then on; it cannot verify the
+old lines (signed over an address it never knew), so it does not show them, and
+nothing else changes for it. A member who joins the community later gets the opened
+lines too: a founder or admin device that sees the new account sends them again,
+and the newcomer checks them the same way. This tells the community, again, the
+opened room's address, which every member already received with the lines.
+
+**Phones keep closed rooms sealed.** On a phone (iPhone, iPad, Android) the
+group of a private room stays as stored bytes in the group store until the
+device needs it: a message arrives, the room is caught up, or something is
+sent there. Only then is it decoded. Until then the phone does no
+housekeeping in that room (profile resends, seating its own missing devices,
+anti-entropy): another device of the room does it, or this one when it opens
+the room. This changes no rule above; it is memory, not access.
+
+## Device replacement and device names (from 1.4.0)
+
+**The fifth device replaces one.** An account has at most four devices. From
+1.4.0 a fifth device does not fail: the device that pairs it (or the account
+file screen) proposes the least recently used device to leave, and the person
+confirms or picks another. The proposal reads the last login day the server
+keeps per device (D3). Three guards hold in every path: never the acting
+device, never the last device that holds the account key, never a device
+outside the manifest. The device that leaves is named in the pairing
+certificate and revoked in the SAME manifest version that adds the new one, so
+there is no moment with five. It then follows the revocation path ("A revoked
+device"): it is told who replaced it and when, and cannot log in again or add
+itself back.
+
+**With the account file.** The file plus its password can now evict a device:
+that was already enough to add one, and the evicted device and every other
+device of the account show "A device was replaced". A stolen file and password
+remain the whole account, as before ("Importing the account file").
+
+**Names.** A person can name each device. The name lives in the account's
+encrypted state (preference `aparelho.<digest of the key>`), shared only with
+the account's other devices; the server never sees it. A device older than
+1.4.0 keeps the unknown preference and shows the device by the date it was
+added.
+
+**One call per account on every path.** When the account joins a call on
+another device, this device leaves its call (the SFU did this since 1.3.25;
+from 1.4.0 the mesh path does too) and names the other device. The signal
+travels inside the encrypted channel.
+
+**What it cannot stop.** An older host (before 1.4.0) still refuses a fifth
+device (Erro 717). The least recently used choice is only as good as the day
+the server reports: a server that lies about days can make the proposal wrong,
+but the person confirms, and the guards above do not read the server.
 
 ## Other known limits
 

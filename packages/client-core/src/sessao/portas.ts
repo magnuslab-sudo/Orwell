@@ -5,6 +5,19 @@ import type { ProfileSendReason, StoredChatMessage, Vault, VaultContents } from 
 import type { OpcoesDaCascata } from "./tipos.js"
 import type { ArmazemDeMedia } from "../armazem/armazem.js"
 import type { SessionEvents } from "./eventos.js"
+import type { StoredKeyPackage } from "@enclave/crypto"
+import type { Identity } from "@enclave/protocol"
+import type { TipoDoCanal } from "../tipoDoCanal.js"
+import type { SalaPublica } from "../salaPublica.js"
+import type { VozPublica } from "../vozPublica.js"
+import type { GuardaDosGrupos } from "../grupos/guardaDosGrupos.js"
+import type { CommitNosso, EstadoDaRecuperacao } from "./pecas.js"
+import type { FriendTie, DeviceManifest, EstadoDeConta } from "@enclave/protocol"
+import type { SucessaoRecebida } from "../sucessao.js"
+import type { AparelhosDaConta } from "../conta/aparelhos.js"
+import type { ConnectionState } from "./eventos.js"
+import type { PacotesReclamados } from "./pecasDosAparelhos.js"
+import type { Listener } from "../emitter.js"
 
 /**
  * The ports of the `session.ts` split (D9, stage E0), published as types before
@@ -129,6 +142,110 @@ export interface PortaDaGuarda {
   sujos(): Iterable<string>
 }
 
+/** The port of the common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`). */
+export interface PortaDaSalaComumMls {
+  announceLocalEpoch: (channel: string, retrato?: "entregue" | "recebido", entramos?: boolean) => void
+  await: (kind: ServerFrame["t"], timeoutMs?: number, etiqueta?: string, ref?: string) => Promise<ServerFrame>
+  buracos: () => Map<string, { seq: number; tentativas: number; geracao: number; }>
+  CARD_AGAIN_JITTER_MS: () => number
+  CARD_AGAIN_MS: () => number
+  CARTAO_ATRASO_MS: () => number
+  CARTAO_MAX_CARACTERES: () => number
+  catchUp: (channels: string[]) => Promise<void>
+  channels: () => string[]
+  commonRoom: () => string | null
+  comRecuperacaoPorFazer: (canais: string[], fn: () => Promise<void>) => Promise<void>
+  createSpace: (channel: string, salas?: readonly { kind: "text" | "voice"; name: string; }[], nome?: string) => Promise<void>
+  definirFilaDaSalaComum: (valor: { posicao: number; esperaMs: number; } | null) => void
+  definirPreferencia: (chave: string, valor: string, at?: number) => Promise<void>
+  emit: <K extends keyof SessionEvents>(event: K, payload: SessionEvents[K]) => void
+  entrarNaSalaPublica: (sala: string) => Promise<void>
+  epocaAoLigar: () => Map<string, bigint>
+  FANTASMA_LIMITE: () => number
+  filaDaSalaComum: () => { posicao: number; esperaMs: number; } | null
+  flush: () => Promise<void>
+  forgetChannel: (channel: string) => Promise<void>
+  guarda: () => GuardaDosGrupos
+  guardarLugar: (channel: string, seq: number, em: number) => void
+  identity: () => Identity
+  keyPackages: () => Map<string, StoredKeyPackage>
+  lugarPeloCommit: () => Set<string>
+  pedirPerfisNaSalaComum: (esperaMs?: number) => void
+  persistGroup: (channel: string, session: GroupSession) => Promise<void>
+  podeAgora: (marcas: Map<string, number>, chave: string, intervaloMs: number) => boolean
+  preferencias: () => Readonly<Record<string, string>>
+  publicarCartaoDaVoz: (canal: string) => Promise<void>
+  publicarCommit: (channel: string, nosso: CommitNosso, guardar?: boolean) => Promise<number>
+  publishProfile: (channels?: string[], force?: boolean, reason?: ProfileSendReason, edit?: boolean) => Promise<string[]>
+  querSalaComum: () => boolean
+  recuperacoes: () => Map<string, EstadoDaRecuperacao>
+  REJOIN_RETRY_CEILING_MS: () => number
+  REJOIN_RETRY_MS: () => number
+  salaPublica: () => SalaPublica
+  SALAS_DO_CANAL_COMUM: () => readonly { kind: "text" | "voice"; name: string; }[]
+  send: (frame: ClientFrame) => void
+  serverCapabilities: () => string[]
+  tipoDoCanal: (channel: string) => TipoDoCanal
+  umaDeCadaVez: <T = void>(chave: string, fn: () => Promise<T>) => Promise<T>
+  umDeCadaVezNoGrupo: <T>(channel: string, fn: () => Promise<T>) => Promise<T>
+  vault: () => Vault
+  vozPublica: () => VozPublica
+}
+
+/** The port of the account's devices: manifest, revocation, pairing, joined accounts and successions (D9 split, stage E11, `conta/aparelhosDaSessao.ts`). */
+export interface PortaDosAparelhosDaSessao {
+  absorverPerfilProprio: (contents: VaultContents) => void
+  announceLocalEpoch: (channel: string, retrato?: "entregue" | "recebido", entramos?: boolean) => void
+  aparelhos: () => AparelhosDaConta
+  APARELHOS_CONHECIDOS_MAX: () => number
+  aquecerRetratoProprio: () => Promise<void>
+  assentarAparelhosEmFalta: (soCanal?: string, semTravao?: boolean) => Promise<void>
+  await: (kind: ServerFrame["t"], timeoutMs?: number, etiqueta?: string, ref?: string) => Promise<ServerFrame>
+  channels: () => string[]
+  commitar: (channel: string, montar: (grupo: GroupSession, tentativa: number) => Promise<{ commit: Uint8Array; session: GroupSession; welcome?: CommitNosso["welcome"]; } | null>) => Promise<boolean>
+  commonRoomInterno: () => string | null
+  connect: () => Promise<void>
+  connectionInterno: () => ConnectionState
+  cuidarDoCanalDaConta: () => Promise<void>
+  definirPreferencia: (chave: string, valor: string, at?: number) => Promise<void>
+  deviceManifestOf: (address: string) => Promise<DeviceManifest | null>
+  directaViva: (address: string) => string | null
+  disconnect: () => void
+  emit: <K extends keyof SessionEvents>(event: K, payload: SessionEvents[K]) => void
+  eMural: (channel: string) => boolean
+  enviarEstado: (payload: Payload) => void
+  ESPERAS_DE_ASSENTO_MS: () => readonly number[]
+  estadoParaEmparelhar: () => EstadoDeConta | null
+  falhaDeLugar: (channel: string, qual: string, erro: unknown) => void
+  friendTies: () => Map<string, FriendTie>
+  guarda: () => GuardaDosGrupos
+  identity: () => Identity
+  invite: (channel: string, address: string, note?: string, extra?: { sucessao?: string; }) => Promise<void>
+  leaveAllChannels: () => Promise<string[]>
+  lembrarManifesto: (address: string, version: number) => Promise<boolean>
+  lerManifesto: (address: string, prazoMs: number) => Promise<{ lido: true; manifesto: DeviceManifest | null; } | { lido: false; }>
+  loadIdentity: () => Identity
+  manifestosRecentes: () => Map<string, { manifesto: DeviceManifest | null; em: number; }>
+  notarAparelhoComEstado: (deviceKey: Uint8Array, comChave?: boolean) => void
+  on: <K extends keyof SessionEvents>(event: K, listener: Listener<SessionEvents[K]>) => () => void
+  openDirect: (address: string) => Promise<string>
+  pendingSucessoes: () => SucessaoRecebida[]
+  PRAZO_DO_ASSENTO_MS: () => number
+  preferencias: () => Readonly<Record<string, string>>
+  reset: () => void
+  seatInvite: (channel: string, address: string, jaReclamados?: PacotesReclamados) => Promise<void>
+  send: (channel: string, payload: Payload, opcoes?: { daPessoa?: boolean; withSend?: (contents: VaultContents, bytes: number) => void; }) => Promise<void>
+  sendFriendRequest: (channel: string, note?: string) => Promise<void>
+  sendInterno: (frame: ClientFrame) => void
+  serverCapabilitiesInterno: () => string[]
+  suportaAparelhos: () => boolean
+  suportaEmparelhamento: () => boolean
+  unfriend: (address: string) => Promise<void>
+  vault: () => Vault
+  versaoDaApp: () => string | undefined
+  vida: () => number
+}
+
 /**
  * What the read side of the event log (`sessao/registo.ts`, stage E10) reaches
  * outside itself: the vault and the media store it reads, and the rules that
@@ -169,6 +286,8 @@ export interface RegrasDaCascata {
  * stay in the session until their stages.
  */
 export interface PortaDaCascata {
+  /** Whether this channel is a voice group of the public room (1.4.0): it carries a call, nothing else. */
+  eVoz(canal: string): boolean
   vault(): Vault
   eu(): string
   chaveDoAparelho(): Uint8Array
@@ -216,6 +335,14 @@ export type PendenteDeAutoridade =
  * the claimant), the roles read side, and the server owner question.
  */
 export interface PortaDasPermissoesDaSessao {
+  /** 1.4.0, private rooms: the channel's own state, and a child's state composed with its parent's. */
+  estadoProprio(canal: string): EstadoDePermissoes
+  estadoDoFilho(canal: string, proprio: EstadoDePermissoes): EstadoDePermissoes
+  /** The private-room engine's write check, first for a child (1.4.0). */
+  escritaRecusadaNoFilho(canal: string, autor: string, payload: Payload, seq?: number): boolean
+  temSalasPrivadas(): boolean
+  /** A D6 copy is being stored: the engine already judged it. */
+  aGravarCopia(): boolean
   vault(): Vault
   emitir<K extends keyof SessionEvents>(evento: K, dados: SessionEvents[K]): void
   /** Something changed only in memory: the next write carries it. */

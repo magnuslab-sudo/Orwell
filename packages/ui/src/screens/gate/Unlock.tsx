@@ -6,6 +6,7 @@ import { Field } from "../../components/Field.js"
 import { OrwellWordmark } from "../../components/Logo.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { ToastContext } from "../../components/Toast.js"
+import { formatShortDate } from "../../lib/format.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { CampoDeIdentidade } from "./CampoDeIdentidade.js"
 import { CartaoDoPortao, IconeAparelhos, IconeFicheiro } from "./Entrada.js"
@@ -232,13 +233,21 @@ export function Unlock({
 export function AparelhoRemovido({
   onFicheiro,
   onOutroAparelho,
+  substituidoEm,
 }: {
   onFicheiro: () => void
   onOutroAparelho?: (() => void) | undefined
+  /** A new device took this one's place (1.4.0), at this time in Unix seconds. */
+  substituidoEm?: number | null | undefined
 }): React.JSX.Element {
   return (
     <div className="gate">
       <CartaoDoPortao titulo={strings.entrada.removido}>
+        {substituidoEm ? (
+          <p className="field-note" role="status">
+            {strings.aparelhosDaConta.substituido(formatShortDate(substituidoEm * 1000))}
+          </p>
+        ) : null}
         <div className="entrada-caminhos entrada-fundo">
           <Button variant="ghost" type="button" className="entrada-botao entrada-caminho" onClick={onFicheiro}>
             <IconeFicheiro />

@@ -36,6 +36,8 @@ import {
   CAPACIDADE_MORADAS_OPACAS,
   CAPACIDADE_RESGATE_POR_PROVA,
   CAPACIDADE_REVOGACAO,
+  CAPACIDADE_ULTIMO_USO,
+  CAPACIDADE_SALA_PUBLICA,
   CAPACIDADE_SELO_DO_CONVITE,
   CAPACIDADE_SFU,
   CAPACIDADE_SFU_FOTOGRAMA_CHAVE,
@@ -56,6 +58,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto"
 import type { WebSocket } from "ws"
 import { ehCommit, ehCommitExterno, lerCabecalhoMls } from "./cabecalho-mls.js"
 import { ehSalaComum, eVersaoAntiga, tectosDoCofre, tectosDoSinal, type ServerConfig } from "./config.js"
+import type { PortaDaSalaPublica, SalaPublicaDoServidor } from "./sala-publica.js"
 import { currentMinute, type StoredEvent } from "./db.js"
 import { endpointPermitido, type CarteiroDoPush } from "./push.js"
 import { validarP256dh } from "./push-cifra.js"
@@ -245,8 +248,17 @@ interface Connection {
    * connection of the same account publishes one.
    */
   manifestoAoVivo: boolean
+  /**
+   * The hello announced at least one capability (1.4.0). A login from such a
+   * connection counts as a use of the device (`devices.last_seen_day`). The
+   * account-file handover (`passagem.ts`) says hello with none: it logs in with the
+   * key of the device that exported the file, and that is not a use of it.
+   */
+  contaComoUso: boolean
   /** Posts the common room card again when told it is missing (`CAPABILITY_CARD_MISSING`). */
   cardMissing: boolean
+  /** Announced `CAPACIDADE_SALA_PUBLICA` in `hello`: only these use `pub.*` (1.4.0). See `sala-publica.ts`. */
+  salaPublica: boolean
   /**
    * The abuse brake (1.3.26). The connection's network as the per-network limit
    * sees it: HMAC keys, never the address. `null` when that limit is off.
@@ -467,6 +479,55 @@ export class Gateway {
     this.#push = push
   }
 
+  #salaPublica: SalaPublicaDoServidor<Connection> | undefined
+
+  /**
+   * Attach the public common room (1.4.0). Only then does `hello.ok` announce
+   * `CAPACIDADE_SALA_PUBLICA`, and only then are `pub.*` frames served.
+   */
+  attachSalaPublica(criar: (porta: PortaDaSalaPublica<Connection>) => SalaPublicaDoServidor<Connection>): SalaPublicaDoServidor<Connection> {
+    const config = this.config
+    const sala = criar({
+      // Read live: a test server names its common room after it starts listening.
+      get canal() {
+        return config.commonRoom
+      },
+      enviar: (ligacao, frame) => this.#send(ligacao, frame),
+      enviarTexto: (ligacao, texto) => this.#enviarTexto(ligacao, texto),
+      fundador: () => this.store.claimantOf(this.config.commonRoom),
+      manifesto: (address) => this.store.deviceManifestOf(address),
+      revogado: (address, deviceKey) => this.store.isDeviceRevoked(address, deviceKey),
+      registar: (linha) => Gateway.registar(linha),
+      largarCanais: (address, canais) => {
+        for (const canal of canais) {
+          this.store.unsubscribe(canal, address)
+          for (const outra of this.#connections) {
+            if (outra.address !== address) continue
+            outra.channels.delete(canal)
+            outra.lugaresTemporarios.delete(canal)
+          }
+        }
+      },
+    })
+    this.#salaPublica = sala
+    return sala
+  }
+
+  /**
+   * A banned account keeps out of the OLD MLS common room too (A-015, step 3):
+   * no card, no subscription, no send. The ban list is the public room's.
+   */
+  #banidoDaSalaComum(connection: Connection, channel: string): boolean {
+    if (this.#salaPublica === undefined || connection.address === null) return false
+    if (!this.#ehSalaComum(channel) && !this.#salaPublica.ehVoz(channel)) return false
+    return this.#salaPublica.estaBanido(connection.address)
+  }
+
+  /** The MLS group of a voice room of the public room (plan 3.2): it has a card, like the old common room. */
+  #ehVozPublica(channel: string): boolean {
+    return this.#salaPublica?.ehVoz(channel) === true
+  }
+
   /** The federation key, which also signs account ages (`account.age.get`). Absent: no attestation. */
   #chaveDoServidor: ServerKeypair | null = null
   attachChaveDoServidor(chave: ServerKeypair): void {
@@ -480,6 +541,8 @@ export class Gateway {
    */
   #capacidades(): string[] {
     return [
+      // The common room is a public room this server keeps (1.4.0). See `attachSalaPublica`.
+      ...(this.#salaPublica ? [CAPACIDADE_SALA_PUBLICA] : []),
       "mls",
       "federation",
       "voice-sframe",
@@ -518,6 +581,10 @@ export class Gateway {
       // leaf from the channels), but should say the device can still connect.
       // See `CAPACIDADE_REVOGACAO`.
       CAPACIDADE_REVOGACAO,
+      // Keeps the last login DAY of each device and returns it in `manifest.result`
+      // to the same account only (1.4.0, D3). The client uses it to propose which
+      // device leaves when a fifth one joins. See `CAPACIDADE_ULTIMO_USO`.
+      CAPACIDADE_ULTIMO_USO,
       // Takes bug reports at `ROTA_DOS_BUGS` (`bugs.ts`). A client that does not
       // see this hides the "Report a bug" button.
       CAPACIDADE_BUGS,
@@ -732,7 +799,9 @@ export class Gateway {
       resync: null,
       cofreCifrado: false,
       manifestoAoVivo: false,
+      contaComoUso: false,
       cardMissing: false,
+      salaPublica: false,
       rede: null,
       deLoopback: ip !== undefined && ehLoopback(ip) && this.config.travaoEmLoopback !== true,
       sabeProvaDeTrabalho: false,
@@ -838,6 +907,7 @@ export class Gateway {
     if (connection.avisoPorResponderEm !== 0) this.lugares.notar("avisosSemPublicacao")
     this.#connections.delete(connection)
     this.#porId.delete(connection.id)
+    this.#salaPublica?.aoFechar(connection)
     this.#baldesDoSinal.delete(`ligacao|${connection.id}`)
     this.#pairCodeAttempts.delete(`connection|${connection.id}`)
     // A pairing box with one side missing is useless, and leaving it open
@@ -1314,7 +1384,9 @@ export class Gateway {
         connection.envioAtrasado = frame.capabilities?.includes(CAPACIDADE_ENVIO_ATRASADO) ?? false
         connection.cofreCifrado = frame.capabilities?.includes(CAPACIDADE_COFRE_CIFRADO) ?? false
         connection.manifestoAoVivo = frame.capabilities?.includes(CAPACIDADE_MANIFESTO_AO_VIVO) ?? false
+        connection.contaComoUso = (frame.capabilities?.length ?? 0) > 0
         connection.cardMissing = frame.capabilities?.includes(CAPABILITY_CARD_MISSING) ?? false
+        connection.salaPublica = frame.capabilities?.includes(CAPACIDADE_SALA_PUBLICA) ?? false
         connection.sabeProvaDeTrabalho = frame.capabilities?.includes(CAPACIDADE_PROVA_DE_TRABALHO) ?? false
         connection.sabeContaNova = frame.capabilities?.includes(CAPACIDADE_LIMITES_DE_CONTA_NOVA) ?? false
         connection.sabeLimiteDeCanais = frame.capabilities?.includes(CAPACIDADE_LIMITE_DE_CANAIS) ?? false
@@ -1410,6 +1482,7 @@ export class Gateway {
           // name and reaches them regardless, and it is that Welcome which then
           // makes this check pass honestly.
           if (!this.#mayReach(connection, channel)) continue
+          if (this.#banidoDaSalaComum(connection, channel)) continue
           sentados.push(channel)
           connection.channels.add(channel)
           this.store.subscribe(channel, connection.address as string)
@@ -1452,6 +1525,25 @@ export class Gateway {
         return
 
       case "channel.send": {
+        /*
+          The old MLS common room, after the cutover minute (1.4.0): no more
+          application messages or commits. `update-required` goes to the log of
+          an old client; the pinned notice in the room is what people read. And
+          a banned account sends nothing there (A-015).
+        */
+        if (this.#salaPublica && (this.#ehSalaComum(frame.channel) || this.#ehVozPublica(frame.channel)) && frame.kind !== "welcome") {
+          if (this.#banidoDaSalaComum(connection, frame.channel)) return
+          // The cut minute closes the old common room only, never a voice group.
+          if (this.#ehSalaComum(frame.channel) && !this.#salaPublica.salaAntigaAberta()) {
+            this.#send(connection, {
+              t: "channel.rejected",
+              channel: frame.channel,
+              reason: "update-required",
+              ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+            })
+            return
+          }
+        }
         // The common room's new-account limits (1.3.26), before the account's cap: a refusal here spends nothing.
         if (frame.kind === "application" && this.#recusarPelaContaNova(connection, frame)) return
         /*
@@ -1973,7 +2065,7 @@ export class Gateway {
         // exists for the channel THIS server announces as common. Storing it for
         // any other channel would leave that channel's key under the mat: whoever
         // picks it up gets in without anyone inviting them.
-        if (!this.#ehSalaComum(frame.channel)) return
+        if (!this.#ehSalaComum(frame.channel) && !this.#ehVozPublica(frame.channel)) return
         // And only a member seated there can put it. A forged card does not survive
         // validation by whoever uses it (the signature is checked against the
         // signer's leaf), but an OLD card, put back by a stranger over the good
@@ -2003,14 +2095,21 @@ export class Gateway {
         return
 
       case "channel.groupinfo.take": {
-        if (!this.#ehSalaComum(frame.channel)) {
+        // A voice room of the public room (plan 3.2): only a member of the room who is not banned.
+        const daVoz = this.#ehVozPublica(frame.channel)
+        if (daVoz && !(this.#salaPublica as SalaPublicaDoServidor<Connection>).podeEntrarNaVoz(connection.address as string)) {
+          this.#send(connection, { t: "channel.groupinfo", channel: frame.channel })
+          return
+        }
+        if (!this.#ehSalaComum(frame.channel) && !daVoz) {
           this.#send(connection, { t: "channel.groupinfo", channel: frame.channel })
           return
         }
         // An old client does not take the card: it would come in with a commit that
         // is not accepted, and use up the door for whoever came next. It gets the
         // usual "no card" answer, and `eabfd6c` then asks members for a seat.
-        if (!this.#confiavelParaCommits(connection)) {
+        // A banned account gets the same answer (A-015).
+        if (!this.#confiavelParaCommits(connection) || this.#banidoDaSalaComum(connection, frame.channel)) {
           this.#send(connection, { t: "channel.groupinfo", channel: frame.channel })
           return
         }
@@ -2225,10 +2324,14 @@ export class Gateway {
 
       case "manifest.get": {
         if (!this.#dentroDoTecto("manifestos", connection.address as string, Gateway.MANIFESTOS_POR_MINUTO)) return
+        // The last-use days go only to the account itself (D3): another account
+        // that reads this manifest to invite it learns keys and dates, never use.
+        const propria = frame.address === connection.address
         this.#send(connection, {
           t: "manifest.result",
           address: frame.address,
           manifest: this.store.deviceManifestOf(frame.address),
+          ...(propria ? { lastSeen: this.store.lastSeenOf(frame.address) } : {}),
         })
         return
       }
@@ -2421,6 +2524,19 @@ export class Gateway {
       case "cofre.get":
       case "cofre.del":
         this.#cofre(connection, frame)
+        return
+
+      case "pub.join":
+      case "pub.leave":
+      case "pub.send":
+      case "pub.page":
+      case "pub.state":
+      case "pub.members":
+        if (!this.#salaPublica) {
+          this.#send(connection, { t: "pub.rejected", canal: frame.canal, code: "pub-sem-sala", message: "this server has no public room", ...(frame.ref !== undefined ? { ref: frame.ref } : {}) })
+          return
+        }
+        await this.#salaPublica.trama(connection, frame)
         return
 
       case "push.key.get":
@@ -3652,7 +3768,7 @@ export class Gateway {
       this.#fecharCopiaSubstituida(connection)
       return
     }
-    this.store.registerDevice(pending.address, pending.signingKey)
+    this.store.registerDevice(pending.address, pending.signingKey, connection.contaComoUso)
 
     connection.address = pending.address
     if (connection.prazoDoLogin) {
@@ -5224,7 +5340,7 @@ export class Gateway {
 
   /** May this account claim this channel as a NEW community? A claim it already holds, the common room, and a used channel never count. */
   #podeCriarComunidade(connection: Connection, channel: string): boolean {
-    if (this.#ehSalaComum(channel)) return true
+    if (this.#ehSalaComum(channel) || this.#ehVozPublica(channel)) return true
     if (!this.store.channelNeverUsed(channel)) return true
     const quem = connection.address as string
     if (this.store.claimantOf(channel) === quem && this.store.claimComunidade(channel) === true) return true
@@ -5240,7 +5356,7 @@ export class Gateway {
    * alone. The founder's cap is read with the founder's age, not the inviter's.
    */
   #contarComoComunidade(connection: Connection, channel: string): boolean {
-    if (connection.deLoopback || this.#ehSalaComum(channel)) return true
+    if (connection.deLoopback || this.#ehSalaComum(channel) || this.#ehVozPublica(channel)) return true
     if (this.store.claimComunidade(channel) !== false) return true
     const fundador = this.store.claimantOf(channel)
     if (fundador === undefined) return true
@@ -5256,7 +5372,7 @@ export class Gateway {
   #podeEstrear(connection: Connection, channel: string): boolean {
     const fase = this.#faseDe(connection)
     if (fase === null || !this.#vigia) return true
-    if (this.#ehSalaComum(channel)) return true
+    if (this.#ehSalaComum(channel) || this.#ehVozPublica(channel)) return true
     if (!this.store.channelNeverUsed(channel) || this.store.claimantOf(channel) === connection.address) return true
     if (this.#vigia.estrear(connection.address as string, fase)) return true
     connection.estreiaRecusada = channel

@@ -226,6 +226,10 @@ export function montarRetrato(fonte: FonteDoRetrato, geradoEm: number, tecto?: n
     )
   }
 
+  // A private room's link to its parent (1.4.0): only as its author signed it.
+  const filho = conteudo.filhos?.[canal]
+  if (filho) juntar(filho.autor, filho.seq, filho.meta as unknown as StoredPayload, filho.autor === eu.address)
+
   // The defined roles and the assignments.
   for (const guardado of Object.values(conteudo.channelRoles[canal] ?? {})) {
     if (guardado.payload["role"] === PAPEL_EMBUTIDO) continue

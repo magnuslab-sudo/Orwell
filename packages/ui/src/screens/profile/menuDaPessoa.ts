@@ -77,6 +77,11 @@ export function itensDaPessoa(ctx: {
    */
   podeExpulsar?: boolean | undefined
   /**
+   * Comes from `mayBan(canal, pessoa)`, from the core: only in the Orwell channel
+   * (the public common room, 1.4.0), with `banir` over this person.
+   */
+  podeBanir?: boolean | undefined
+  /**
    * The voice rooms this person can move to, already filtered.
    *
    * Only the menu of who is in a voice room brings them (`itensDaPessoaEmVoz`).
@@ -121,6 +126,8 @@ export function itensDaPessoa(ctx: {
     alternarAdministrador: () => void
     /** Opens the confirmation dialog; the caller draws it. See the comment below. */
     expulsar: () => void
+    /** Opens the ban confirmation. Absent: the entry does not appear. */
+    banir?: (() => void) | undefined
     /** Withdraw our friend request. Missing in a host that cannot do it. */
     cancelarPedido?: (() => void) | undefined
     /** Block first asks; unblock does not. When missing, entries do not show. */
@@ -310,6 +317,16 @@ export function itensDaPessoa(ctx: {
       destructive: true,
       onSelect: ctx.accoes.expulsar,
     })
+  }
+
+  /**
+   * Ban from the Orwell channel (1.4.0). Next to expel, in the same block: the
+   * server keeps the person out of the room on every device. Reversible, but a
+   * confirmation with the name typed lives in the caller, as for expel.
+   */
+  const banir = ctx.accoes.banir
+  if (ctx.canal !== null && ctx.podeBanir && !ctx.ehEuProprio && !ctx.ehFundador && banir) {
+    itens.push({ label: strings.userMenu.ban, destructive: true, onSelect: banir })
   }
 
   /**

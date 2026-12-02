@@ -1,0 +1,9 @@
+{
+  "estagio": "E13a (1.4.0): top-level pieces the common room path and the rest of the session share",
+  "topo": ["EstadoDaRecuperacao", "homeserverOf", "CAPACIDADE_UM_COMMIT_POR_EPOCA", "CommitNosso", "soltar"],
+  "exportar": ["EstadoDaRecuperacao", "homeserverOf", "CAPACIDADE_UM_COMMIT_POR_EPOCA", "CommitNosso", "soltar"],
+  "destino": "packages/client-core/src/sessao/pecas.ts",
+  "cabecalho": "import type { GroupSession } from \"@enclave/crypto\"\nimport type { Identity } from \"@enclave/protocol\"\n\n/*\n  Small top-level pieces of the session that more than one module uses (D9\n  split, 1.4.0, before stage E13). Moved from `session.ts` as they were.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { homeserverOf, CAPACIDADE_UM_COMMIT_POR_EPOCA, soltar, type CommitNosso, type EstadoDaRecuperacao } from \"./sessao/pecas.js\"\n"
+}

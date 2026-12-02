@@ -17,7 +17,7 @@ import { strings } from "../../strings.js"
  * A function, not a constant: labels read the current language. See the header
  * of `settings/seccoes.ts`.
  */
-export const IDS_DAS_SECCOES_DO_CANAL = ["geral", "salas", "cargos", "membros", "convites", "moderacao", "eventos"] as const
+export const IDS_DAS_SECCOES_DO_CANAL = ["geral", "salas", "cargos", "membros", "convites", "moderacao", "banimentos", "eventos"] as const
 
 export type SeccaoDoCanal = (typeof IDS_DAS_SECCOES_DO_CANAL)[number]
 
@@ -31,6 +31,8 @@ export interface QuemVeAsSeccoes {
   temSalas: boolean
   /** Is the channel founder: Moderation has their reports (`SeccaoDenuncias`). */
   ehFundador: boolean
+  /** May see and lift bans (`mayManageBans`, 1.4.0): the "Bans" tab, as on Discord. */
+  geremBans?: boolean | undefined
 }
 
 /** The sections this person can see, in order as requested. General is always there. */
@@ -45,6 +47,8 @@ export function seccoesVisiveis(quem: QuemVeAsSeccoes): readonly SeccaoDoCanal[]
         return quem.gereCargos
       case "moderacao":
         return quem.mayEdit || quem.ehFundador
+      case "banimentos":
+        return quem.geremBans === true
       default:
         return quem.mayEdit
     }

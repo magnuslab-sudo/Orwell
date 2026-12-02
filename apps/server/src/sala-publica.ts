@@ -1,0 +1,671 @@
+import {
+  CAPACIDADE_SALA_PUBLICA,
+  EVENTO_PUBLICO_MAX_BYTES,
+  MEMBROS_PUBLICOS_POR_PAGINA,
+  PAGINA_PUBLICA_MAX_BYTES,
+  PAGINA_PUBLICA_MAX_EVENTOS,
+  PermissoesDaSalaPublica,
+  TIPOS_EFEMEROS_DA_SALA_PUBLICA,
+  carimboDoEstado,
+  chaveDeEstado,
+  moradaDaVozPublica,
+  fromBase64,
+  toBase64,
+  verificarEventoPublico,
+  type ClientFrame,
+  type CodigoDeRecusaDaSalaPublica,
+  type DeviceManifestWire,
+  type EventoPublico,
+  type EventoPublicoAssinado,
+  type ServerFrame,
+} from "@enclave/protocol"
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+
+/**
+ * The public common room, server side (1.4.0, decision D1).
+ *
+ * The room is a log the server keeps: each event is signed by its author's
+ * device (`sala-publica.ts` in the protocol), checked here, numbered and stored.
+ * What this file does, in order of a `pub.send`:
+ *
+ * 1. the connection announced the capability, joined, and is not banned;
+ * 2. the event verifies (shape, size, device chain, signature), its author is
+ *    this connection's account and device, and that device is in the account's
+ *    manifest and not revoked;
+ * 3. the counter is above the last one from that device, and the clock is near;
+ * 4. a state event passes the permissions fold (`PermissoesDaSalaPublica`, the
+ *    same rules as MLS, fail closed without a known founder), and a ban needs
+ *    `banir` over a target below its author;
+ * 5. one transaction: the `seq` (shared with the MLS events of the same
+ *    channel, so a client's history never sees two events with one number), the
+ *    log row, the state row, the counter;
+ * 6. one serialization, sent to every connection that joined.
+ *
+ * **At rest.** Each stored event is sealed with AES-256-GCM under a key of this
+ * server (`ENCLAVE_SALA_PUBLICA_CHAVE`, or `sala-publica.key` in the data
+ * directory), bound to its row (`canal|seq`). A copy of the database or of a
+ * backup that does not carry the key holds no readable text. The running server
+ * reads it, and `docs/THREAT-MODEL.md` says so.
+ *
+ * **What it keeps in clear.** The member list (it was already clear, through
+ * `subscriptions`), the bans, the state keys (`perfil:<address>`, `sala:<id>`),
+ * sizes and minutes. Nothing else.
+ */
+
+/** The operator's settings for the public room. Absent: the common room stays MLS. */
+export interface ConfigDaSalaPublica {
+  /** The 32-byte key that seals stored events, base64url. Empty: read or make `sala-publica.key`. */
+  chave: string
+  /**
+   * The minute (epoch ms) from which the OLD MLS common room takes no more
+   * application messages or commits: `channel.rejected` `update-required`. 0:
+   * never (old clients keep it until the minimum version moves). See the
+   * cutover runbook.
+   */
+  corteDaSalaAntigaEm: number
+  /** Sends per account per minute. */
+  enviosPorMinuto: number
+  /** Page and state reads per account per minute. */
+  leiturasPorMinuto: number
+  /** Ephemeral events (typing) per account per minute. */
+  efemerosPorMinuto: number
+  /** Bytes per page, at most `PAGINA_PUBLICA_MAX_BYTES`. */
+  paginaBytes: number
+  /** Bytes per event body, at most `EVENTO_PUBLICO_MAX_BYTES`. */
+  eventoBytes: number
+  /** How far a body's `em` may be from the server's clock, in ms. */
+  relogioMs: number
+}
+
+export const CONFIG_DA_SALA_PUBLICA_POR_OMISSAO: ConfigDaSalaPublica = {
+  chave: "",
+  corteDaSalaAntigaEm: 0,
+  enviosPorMinuto: 30,
+  leiturasPorMinuto: 120,
+  efemerosPorMinuto: 10,
+  paginaBytes: PAGINA_PUBLICA_MAX_BYTES,
+  eventoBytes: EVENTO_PUBLICO_MAX_BYTES,
+  relogioMs: 60 * 60_000,
+}
+
+/** What the module reads of a gateway connection. The gateway's `Connection` has all of it. */
+export interface LigacaoDaSalaPublica {
+  readonly id: string
+  address: string | null
+  deviceKey: Uint8Array | null
+  /** The connection announced `CAPACIDADE_SALA_PUBLICA` in `hello`. */
+  salaPublica: boolean
+}
+
+/** What the module needs from the gateway and the store. */
+export interface PortaDaSalaPublica<L extends LigacaoDaSalaPublica> {
+  /** The room: the server's common room. */
+  readonly canal: string
+  enviar(ligacao: L, frame: ServerFrame): void
+  /** One serialization for many connections. */
+  enviarTexto(ligacao: L, texto: string): void
+  /** The owner of the room's claim: its founder. */
+  fundador(): string | undefined
+  manifesto(address: string): DeviceManifestWire | null
+  revogado(address: string, deviceKey: Uint8Array): boolean
+  registar(linha: string): void
+  /** A banned account leaves these channels (the voice groups) on every connection, and its subscriptions go. */
+  largarCanais(address: string, canais: readonly string[]): void
+}
+
+type TramaPublica = Extract<ClientFrame, { t: `pub.${string}` }>
+
+/** How the module refuses; the `ref` comes from the frame. */
+type Recusa = { code: CodigoDeRecusaDaSalaPublica; message: string; retryAfterMs?: number; ultimo?: number }
+
+/** The tables. Created by `db.ts` with the rest of the schema, always: the MLS `seq` reads them (`Store.appendEvent`). */
+export const ESQUEMA_DA_SALA_PUBLICA = `
+  -- The public common room (1.4.0). The log: one row per stored event, sealed
+  -- under the server's room key (AES-256-GCM, bound to canal|seq).
+  CREATE TABLE IF NOT EXISTS public_events (
+    canal  TEXT NOT NULL,
+    seq    INTEGER NOT NULL,
+    minuto INTEGER NOT NULL,
+    bytes  INTEGER NOT NULL,
+    corpo  BLOB NOT NULL,
+    PRIMARY KEY (canal, seq)
+  );
+  CREATE INDEX IF NOT EXISTS public_events_by_age ON public_events (minuto);
+  -- The latest accepted state event per key (rooms, roles, profiles, bans).
+  -- Out of retention: this is what the room is.
+  CREATE TABLE IF NOT EXISTS public_state (
+    canal    TEXT NOT NULL,
+    chave    TEXT NOT NULL,
+    seq      INTEGER NOT NULL,
+    carimbo  INTEGER NOT NULL,
+    corpo    BLOB NOT NULL,
+    PRIMARY KEY (canal, chave)
+  );
+  CREATE INDEX IF NOT EXISTS public_state_by_seq ON public_state (canal, seq);
+  -- Who is in the room. The same fact \`subscriptions\` held for the MLS room.
+  CREATE TABLE IF NOT EXISTS public_members (
+    canal   TEXT NOT NULL,
+    address TEXT NOT NULL,
+    minuto  INTEGER NOT NULL,
+    PRIMARY KEY (canal, address)
+  );
+  -- Who is banned, by whom, and the event that said it (its seq in public_state).
+  CREATE TABLE IF NOT EXISTS public_bans (
+    canal   TEXT NOT NULL,
+    address TEXT NOT NULL,
+    por     TEXT NOT NULL,
+    em      INTEGER NOT NULL,
+    seq     INTEGER NOT NULL,
+    PRIMARY KEY (canal, address)
+  );
+  -- The last counter taken from each device: a signed body is stored once.
+  CREATE TABLE IF NOT EXISTS public_counters (
+    canal      TEXT NOT NULL,
+    device_key TEXT NOT NULL,
+    ultimo     INTEGER NOT NULL,
+    PRIMARY KEY (canal, device_key)
+  );
+`
+
+/** Read the room key from the operator, or from the data directory, or make one. */
+export function chaveDaSalaPublica(config: ConfigDaSalaPublica, dataDir: string): Uint8Array {
+  if (config.chave !== "") {
+    const chave = fromBase64(config.chave)
+    if (chave.length !== 32) throw new Error("ENCLAVE_SALA_PUBLICA_CHAVE must be 32 bytes in base64url")
+    return chave
+  }
+  const caminho = join(dataDir, "sala-publica.key")
+  mkdirSync(dirname(caminho), { recursive: true })
+  if (existsSync(caminho)) {
+    const chave = fromBase64(readFileSync(caminho, "utf8").trim())
+    if (chave.length !== 32) throw new Error(`${caminho} does not hold a 32-byte key`)
+    return chave
+  }
+  const chave = new Uint8Array(randomBytes(32))
+  writeFileSync(caminho, toBase64(chave), { mode: 0o600 })
+  return chave
+}
+
+/** A fixed-window counter per minute, per kind and account. */
+class Ritmo {
+  readonly #janelas = new Map<string, { minuto: number; n: number }>()
+  /** `0` when there is room (and counts it), else the ms until the next minute. */
+  gastar(chave: string, tecto: number, agora: number): number {
+    const minuto = Math.floor(agora / 60_000)
+    if (this.#janelas.size > 8192) for (const [k, v] of this.#janelas) if (v.minuto < minuto) this.#janelas.delete(k)
+    const janela = this.#janelas.get(chave)
+    if (!janela || janela.minuto !== minuto) {
+      this.#janelas.set(chave, { minuto, n: 1 })
+      return 0
+    }
+    if (janela.n >= tecto) return (minuto + 1) * 60_000 - agora
+    janela.n += 1
+    return 0
+  }
+}
+
+/** The counts the operator reads (`metricas()`): numbers only, no accounts, no text. */
+export interface MetricasDaSalaPublica {
+  enviados: number
+  recusados: Partial<Record<CodigoDeRecusaDaSalaPublica, number>>
+  paginas: number
+  bytesServidos: number
+  maiorTramaBytes: number
+}
+
+/** What the rest of the server (and a test) reads of the room. */
+export interface VistaDaSalaPublica {
+  readonly canal: string
+  readonly juntas: number
+  metricas(): MetricasDaSalaPublica
+  estaBanido(address: string): boolean
+  expirar(retentionDays: number, agoraMinuto?: number): number
+  ehVoz(canal: string): boolean
+}
+
+export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements VistaDaSalaPublica {
+  readonly #db: DatabaseSync
+  readonly #porta: PortaDaSalaPublica<L>
+  readonly #config: ConfigDaSalaPublica
+  readonly #chave: Uint8Array
+  readonly #juntas = new Set<L>()
+  readonly #ritmo = new Ritmo()
+  #permissoes: PermissoesDaSalaPublica | null = null
+  /** The voice rooms of the room's state, by the address of their MLS group. `null`: not read yet. */
+  #vozes: Map<string, string> | null = null
+  readonly #metricas: MetricasDaSalaPublica = { enviados: 0, recusados: {}, paginas: 0, bytesServidos: 0, maiorTramaBytes: 0 }
+
+  constructor(db: DatabaseSync, porta: PortaDaSalaPublica<L>, config: ConfigDaSalaPublica, chave: Uint8Array) {
+    this.#db = db
+    this.#porta = porta
+    this.#config = config
+    this.#chave = chave
+  }
+
+  get canal(): string {
+    return this.#porta.canal
+  }
+
+  /** The capability `hello.ok` announces. */
+  get capacidade(): string {
+    return CAPACIDADE_SALA_PUBLICA
+  }
+
+  metricas(): MetricasDaSalaPublica {
+    return { ...this.#metricas, recusados: { ...this.#metricas.recusados } }
+  }
+
+  /** Connections joined now. */
+  get juntas(): number {
+    return this.#juntas.size
+  }
+
+  // ---------------------------------------------------------------- hooks
+
+  /** Whether `address` is banned from the room. The MLS common room asks it too (A-015, step 3). */
+  estaBanido(address: string): boolean {
+    return this.#db.prepare("SELECT 1 FROM public_bans WHERE canal = ? AND address = ?").get(this.canal, address) !== undefined
+  }
+
+  /**
+   * Whether `canal` is the MLS group of a voice room of this room (plan 3.2).
+   * The gateway gives a card for it, and keeps a banned account out of it.
+   */
+  ehVoz(canal: string): boolean {
+    return this.#lerVozes().has(canal)
+  }
+
+  /** May this account take the card of a voice room: a member of the room, not banned. */
+  podeEntrarNaVoz(address: string): boolean {
+    if (this.estaBanido(address)) return false
+    return this.#db.prepare("SELECT 1 FROM public_members WHERE canal = ? AND address = ?").get(this.canal, address) !== undefined
+  }
+
+  #lerVozes(): Map<string, string> {
+    if (this.#vozes) return this.#vozes
+    const vozes = new Map<string, string>()
+    const linhas = this.#db.prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND chave LIKE 'sala:%'").all(this.canal) as {
+      seq: number
+      corpo: Uint8Array
+    }[]
+    for (const linha of linhas) this.#notarSala(vozes, JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico)
+    this.#vozes = vozes
+    return vozes
+  }
+
+  #notarSala(vozes: Map<string, string>, evento: Pick<EventoPublico, "p">): void {
+    const p = evento.p
+    if (!p || p.t !== "channel.meta" || typeof p.room !== "string") return
+    const morada = moradaDaVozPublica(this.canal, p.room)
+    if (p.kind === "voice" && p.removed !== true) vozes.set(morada, p.room)
+    else vozes.delete(morada)
+  }
+
+  /** Whether the old MLS common room still takes sends at `agora`. */
+  salaAntigaAberta(agora = Date.now()): boolean {
+    return this.#config.corteDaSalaAntigaEm === 0 || agora < this.#config.corteDaSalaAntigaEm
+  }
+
+  /** The connection closed: no more live events to it. */
+  aoFechar(ligacao: L): void {
+    this.#juntas.delete(ligacao)
+  }
+
+  /** Retention: the log ages out, the state does not. Returns the rows removed. */
+  expirar(retentionDays: number, agoraMinuto = Math.floor(Date.now() / 60_000)): number {
+    if (retentionDays <= 0) return 0
+    const corte = agoraMinuto - retentionDays * 24 * 60
+    // The numbering never goes back once the oldest rows leave: the floor keeps it.
+    this.#db
+      .prepare(
+        `INSERT INTO channel_activity (channel, seq_floor)
+           SELECT ?, MAX(seq) + 1 FROM public_events WHERE canal = ? AND minuto < ? HAVING MAX(seq) IS NOT NULL
+         ON CONFLICT (channel) DO UPDATE SET seq_floor = MAX(COALESCE(seq_floor, 0), excluded.seq_floor)`,
+      )
+      .run(this.canal, this.canal, corte)
+    return Number(this.#db.prepare("DELETE FROM public_events WHERE canal = ? AND minuto < ?").run(this.canal, corte).changes)
+  }
+
+  /**
+   * The next `seq` of a channel, over BOTH logs: the MLS events and this one.
+   * Never below the floor retention left. Inside the caller's transaction.
+   */
+  #proximoSeq(): number {
+    const linha = this.#db
+      .prepare(
+        `SELECT MAX(
+           (SELECT COALESCE(MAX(seq), -1) + 1 FROM events WHERE channel = ?),
+           (SELECT COALESCE(MAX(seq), -1) + 1 FROM public_events WHERE canal = ?),
+           (SELECT COALESCE(MAX(seq), -1) + 1 FROM public_state WHERE canal = ?),
+           COALESCE((SELECT seq_floor FROM channel_activity WHERE channel = ?), 0),
+           1
+         ) AS n`,
+      )
+      .get(this.canal, this.canal, this.canal, this.canal) as { n: number }
+    return linha.n
+  }
+
+  // ---------------------------------------------------------------- sealing
+
+  #selar(seq: number, texto: string): Uint8Array {
+    const nonce = randomBytes(12)
+    const cifra = createCipheriv("aes-256-gcm", this.#chave, nonce)
+    cifra.setAAD(Buffer.from(`${this.canal}|${seq}`))
+    const corpo = Buffer.concat([cifra.update(texto, "utf8"), cifra.final()])
+    return new Uint8Array(Buffer.concat([nonce, cifra.getAuthTag(), corpo]))
+  }
+
+  #abrir(seq: number, selado: Uint8Array): string {
+    const bytes = Buffer.from(selado)
+    const decifra = createDecipheriv("aes-256-gcm", this.#chave, bytes.subarray(0, 12))
+    decifra.setAAD(Buffer.from(`${this.canal}|${seq}`))
+    decifra.setAuthTag(bytes.subarray(12, 28))
+    return Buffer.concat([decifra.update(bytes.subarray(28)), decifra.final()]).toString("utf8")
+  }
+
+  // ---------------------------------------------------------------- permissions
+
+  /**
+   * The fold of the room's state, rebuilt when the founder changes (the first
+   * claim of the room). Profiles stay out: their rule is one per author, newest
+   * stamp, checked against the stored stamp.
+   */
+  #lerPermissoes(): PermissoesDaSalaPublica {
+    const fundador = this.#porta.fundador() ?? null
+    if (this.#permissoes && this.#permissoes.fundador === fundador) return this.#permissoes
+    const permissoes = new PermissoesDaSalaPublica(fundador)
+    const linhas = this.#db
+      .prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND chave NOT LIKE 'perfil:%' AND chave NOT LIKE 'ban:%' ORDER BY seq")
+      .all(this.canal) as { seq: number; corpo: Uint8Array }[]
+    for (const linha of linhas) permissoes.aplicar(JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico)
+    this.#permissoes = permissoes
+    return permissoes
+  }
+
+  // ---------------------------------------------------------------- frames
+
+  /** Every `pub.*` frame. Never throws into the gateway: a fault is a refusal. */
+  async trama(ligacao: L, frame: TramaPublica): Promise<void> {
+    const recusar = (recusa: Recusa): void => {
+      this.#metricas.recusados[recusa.code] = (this.#metricas.recusados[recusa.code] ?? 0) + 1
+      this.#porta.enviar(ligacao, {
+        t: "pub.rejected",
+        canal: frame.canal,
+        code: recusa.code,
+        message: recusa.message,
+        ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
+        ...(recusa.retryAfterMs !== undefined ? { retryAfterMs: recusa.retryAfterMs } : {}),
+        ...(recusa.ultimo !== undefined ? { ultimo: recusa.ultimo } : {}),
+      })
+    }
+    if (!ligacao.salaPublica) return recusar({ code: "pub-nao-anunciado", message: `announce ${CAPACIDADE_SALA_PUBLICA} in hello` })
+    if (frame.canal !== this.canal) return recusar({ code: "pub-sem-sala", message: "this is not the public room of this server" })
+    const quem = ligacao.address
+    if (quem === null) return
+    const agora = Date.now()
+    const ref = frame.ref !== undefined ? { ref: frame.ref } : {}
+
+    switch (frame.t) {
+      case "pub.join": {
+        const espera = this.#ritmo.gastar(`entrar|${quem}`, 20, agora)
+        if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many joins this minute", retryAfterMs: espera })
+        if (this.estaBanido(quem)) return recusar({ code: "pub-banido", message: "this account is banned from this room" })
+        this.#db
+          .prepare("INSERT OR IGNORE INTO public_members (canal, address, minuto) VALUES (?, ?, ?)")
+          .run(this.canal, quem, Math.floor(agora / 60_000))
+        this.#juntas.add(ligacao)
+        const fundador = this.#porta.fundador()
+        this.#porta.enviar(ligacao, {
+          t: "pub.joined",
+          canal: this.canal,
+          cabeca: this.#cabeca(),
+          estado: (this.#db.prepare("SELECT COALESCE(MAX(seq), 0) AS n FROM public_state WHERE canal = ?").get(this.canal) as { n: number }).n,
+          membros: this.#totalDeMembros(),
+          ...(fundador !== undefined ? { fundador } : {}),
+          ...ref,
+        })
+        return
+      }
+      case "pub.leave": {
+        this.#juntas.delete(ligacao)
+        this.#db.prepare("DELETE FROM public_members WHERE canal = ? AND address = ?").run(this.canal, quem)
+        this.#porta.enviar(ligacao, { t: "pub.left", canal: this.canal, ...ref })
+        return
+      }
+      case "pub.send":
+        return this.#enviarEvento(ligacao, quem, frame.evento, agora, ref, recusar)
+      case "pub.page": {
+        if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
+        const espera = this.#ritmo.gastar(`ler|${quem}`, this.#config.leiturasPorMinuto, agora)
+        if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many reads this minute", retryAfterMs: espera })
+        const { eventos, mais } = this.#pagina(frame.antes, frame.depois, Math.min(frame.maxBytes ?? Infinity, this.#orcamentoDaPagina()))
+        this.#servir(ligacao, { t: "pub.events", canal: this.canal, eventos, mais, ...ref })
+        return
+      }
+      case "pub.state": {
+        if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
+        const espera = this.#ritmo.gastar(`ler|${quem}`, this.#config.leiturasPorMinuto, agora)
+        if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many reads this minute", retryAfterMs: espera })
+        const { eventos, ate, mais } = this.#estado(frame.desde)
+        this.#servir(ligacao, { t: "pub.state.result", canal: this.canal, eventos, ate, mais, ...ref })
+        return
+      }
+      case "pub.members": {
+        if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
+        const espera = this.#ritmo.gastar(`ler|${quem}`, this.#config.leiturasPorMinuto, agora)
+        if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many reads this minute", retryAfterMs: espera })
+        const linhas = this.#db
+          .prepare("SELECT address FROM public_members WHERE canal = ? AND address > ? ORDER BY address LIMIT ?")
+          .all(this.canal, frame.depois ?? "", MEMBROS_PUBLICOS_POR_PAGINA + 1) as { address: string }[]
+        const mais = linhas.length > MEMBROS_PUBLICOS_POR_PAGINA
+        this.#servir(ligacao, {
+          t: "pub.members.result",
+          canal: this.canal,
+          membros: linhas.slice(0, MEMBROS_PUBLICOS_POR_PAGINA).map((linha) => linha.address),
+          total: this.#totalDeMembros(),
+          mais,
+          ...ref,
+        })
+        return
+      }
+    }
+  }
+
+  #orcamentoDaPagina(): number {
+    return Math.min(this.#config.paginaBytes, PAGINA_PUBLICA_MAX_BYTES)
+  }
+
+  #totalDeMembros(): number {
+    return (this.#db.prepare("SELECT COUNT(*) AS n FROM public_members WHERE canal = ?").get(this.canal) as { n: number }).n
+  }
+
+  #cabeca(): number {
+    return (this.#db.prepare("SELECT COALESCE(MAX(seq), 0) AS n FROM public_events WHERE canal = ?").get(this.canal) as { n: number }).n
+  }
+
+  /** Serve a read, and keep the largest frame served: the scale test reads it. */
+  #servir(ligacao: L, frame: ServerFrame): void {
+    const texto = JSON.stringify(frame)
+    this.#metricas.paginas += 1
+    this.#metricas.bytesServidos += texto.length
+    this.#metricas.maiorTramaBytes = Math.max(this.#metricas.maiorTramaBytes, texto.length)
+    this.#porta.enviarTexto(ligacao, texto)
+  }
+
+  async #enviarEvento(
+    ligacao: L,
+    quem: string,
+    bruto: EventoPublicoAssinado,
+    agora: number,
+    ref: { ref?: string },
+    recusar: (recusa: Recusa) => void,
+  ): Promise<void> {
+    // The ban first, so a banned device hears why, whatever it did before. Checked on every send.
+    if (this.estaBanido(quem)) {
+      this.#juntas.delete(ligacao)
+      return recusar({ code: "pub-banido", message: "this account is banned from this room" })
+    }
+    if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
+    const efemero = bruto.k === "payload" && TIPOS_EFEMEROS_DA_SALA_PUBLICA.has(String(bruto.p?.t))
+    const espera = efemero
+      ? this.#ritmo.gastar(`efemero|${quem}`, this.#config.efemerosPorMinuto, agora)
+      : this.#ritmo.gastar(`enviar|${quem}`, this.#config.enviosPorMinuto, agora)
+    if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many sends this minute", retryAfterMs: espera })
+
+    const lido = await verificarEventoPublico(bruto, { canal: this.canal, maxBytes: Math.min(this.#config.eventoBytes, EVENTO_PUBLICO_MAX_BYTES) })
+    if (!lido.ok) {
+      if (lido.razao === "grande") return recusar({ code: "pub-grande", message: "the event is over the size cap" })
+      if (lido.razao === "tipo") return recusar({ code: "pub-tipo", message: "the public room does not carry this payload type" })
+      return recusar({ code: "pub-assinatura", message: `the event did not verify (${lido.razao})` })
+    }
+    const evento = lido.evento
+    // The author is the one logged in on this connection, with the device that logged in.
+    const aparelho = ligacao.deviceKey
+    if (evento.autor !== quem || aparelho === null || evento.ap !== toBase64(aparelho)) {
+      return recusar({ code: "pub-assinatura", message: "the author is not this connection's account and device" })
+    }
+    const manifesto = this.#porta.manifesto(quem)
+    if (this.#porta.revogado(quem, aparelho) || (manifesto !== null && !manifesto.devices.some((d) => d.deviceKey === evento.ap))) {
+      return recusar({ code: "pub-assinatura", message: "this device is not in the account's manifest" })
+    }
+    if (Math.abs(evento.em - agora) > this.#config.relogioMs) {
+      return recusar({ code: "pub-relogio", message: "the event's time is too far from the server's clock" })
+    }
+
+    if (efemero) {
+      this.#difundir(ligacao, { ...evento })
+      this.#porta.enviar(ligacao, { t: "pub.sent", canal: this.canal, ...ref })
+      return
+    }
+
+    const chave = chaveDeEstado(evento)
+    const permissoes = chave !== null ? this.#lerPermissoes() : null
+    if (permissoes && !permissoes.aceita(evento)) {
+      return recusar({ code: "pub-sem-poder", message: "the author may not make this change here, or it is older than the current one" })
+    }
+    const carimbo = chave !== null ? carimboDoEstado(evento) : 0
+    const minuto = Math.floor(agora / 60_000)
+
+    let seq: number
+    try {
+      this.#db.exec("BEGIN IMMEDIATE")
+      try {
+        const ultimo = this.#db
+          .prepare("SELECT ultimo FROM public_counters WHERE canal = ? AND device_key = ?")
+          .get(this.canal, evento.ap) as { ultimo: number } | undefined
+        if (ultimo !== undefined && evento.n <= ultimo.ultimo) {
+          this.#db.exec("ROLLBACK")
+          return recusar({ code: "pub-repetido", message: "this counter was already used by this device", ultimo: ultimo.ultimo })
+        }
+        seq = this.#proximoSeq()
+        const guardado: EventoPublico = { ...evento, seq, minuto }
+        const texto = JSON.stringify(guardado)
+        this.#db
+          .prepare("INSERT INTO public_events (canal, seq, minuto, bytes, corpo) VALUES (?, ?, ?, ?, ?)")
+          .run(this.canal, seq, minuto, texto.length, this.#selar(seq, texto))
+        if (chave !== null) {
+          this.#db
+            .prepare(
+              `INSERT INTO public_state (canal, chave, seq, carimbo, corpo) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (canal, chave) DO UPDATE SET seq = excluded.seq, carimbo = excluded.carimbo, corpo = excluded.corpo`,
+            )
+            .run(this.canal, chave, seq, carimbo, this.#selar(seq, texto))
+        }
+        if (evento.k === "ban" && evento.alvo !== undefined) {
+          if (evento.banido === true) {
+            this.#db
+              .prepare(
+                `INSERT INTO public_bans (canal, address, por, em, seq) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (canal, address) DO UPDATE SET por = excluded.por, em = excluded.em, seq = excluded.seq`,
+              )
+              .run(this.canal, evento.alvo, quem, evento.em, seq)
+            this.#db.prepare("DELETE FROM public_members WHERE canal = ? AND address = ?").run(this.canal, evento.alvo)
+          } else {
+            this.#db.prepare("DELETE FROM public_bans WHERE canal = ? AND address = ?").run(this.canal, evento.alvo)
+          }
+        }
+        this.#db
+          .prepare(
+            `INSERT INTO public_counters (canal, device_key, ultimo) VALUES (?, ?, ?)
+             ON CONFLICT (canal, device_key) DO UPDATE SET ultimo = excluded.ultimo`,
+          )
+          .run(this.canal, evento.ap, evento.n)
+        this.#db.prepare("INSERT OR IGNORE INTO channel_activity (channel) VALUES (?)").run(this.canal)
+        this.#db.exec("COMMIT")
+      } catch (erro) {
+        if (this.#db.isTransaction) this.#db.exec("ROLLBACK")
+        throw erro
+      }
+    } catch (erro) {
+      this.#porta.registar(`enclave: public room: store failed (${String(erro)})`)
+      return recusar({ code: "pub-assinatura", message: "the event could not be stored" })
+    }
+    if (permissoes) permissoes.aplicar(evento)
+    if (this.#vozes && evento.k === "payload" && evento.p?.t === "channel.meta") this.#notarSala(this.#vozes, evento)
+    this.#metricas.enviados += 1
+    this.#porta.enviar(ligacao, { t: "pub.sent", canal: this.canal, seq, minuto, ...ref })
+    this.#difundir(ligacao, { ...evento, seq, minuto })
+    if (evento.k === "ban" && evento.banido === true && evento.alvo !== undefined) this.#expulsarBanido(evento.alvo)
+  }
+
+  /** One serialization, every joined connection but the sender's. */
+  #difundir(origem: L, evento: EventoPublico): void {
+    const texto = JSON.stringify({ t: "pub.event", canal: this.canal, evento } satisfies ServerFrame)
+    for (const ligacao of this.#juntas) if (ligacao !== origem) this.#porta.enviarTexto(ligacao, texto)
+  }
+
+  /** The banned account's connections leave the room now, on every device, and its voice groups too. */
+  #expulsarBanido(address: string): void {
+    this.#porta.largarCanais(address, [...this.#lerVozes().keys()])
+    for (const ligacao of [...this.#juntas]) {
+      if (ligacao.address !== address) continue
+      this.#juntas.delete(ligacao)
+      this.#porta.enviar(ligacao, { t: "pub.banned", canal: this.canal })
+    }
+  }
+
+  /** A page of the log, ascending, cut by bytes and count. Always at least one event when there is one. */
+  #pagina(antes: number | undefined, depois: number | undefined, orcamento: number): { eventos: EventoPublico[]; mais: boolean } {
+    const limite = PAGINA_PUBLICA_MAX_EVENTOS + 1
+    const linhas = (
+      depois !== undefined
+        ? this.#db.prepare("SELECT seq, bytes, corpo FROM public_events WHERE canal = ? AND seq > ? ORDER BY seq ASC LIMIT ?").all(this.canal, depois, limite)
+        : this.#db
+            .prepare("SELECT seq, bytes, corpo FROM public_events WHERE canal = ? AND seq < ? ORDER BY seq DESC LIMIT ?")
+            .all(this.canal, antes ?? Number.MAX_SAFE_INTEGER, limite)
+    ) as { seq: number; bytes: number; corpo: Uint8Array }[]
+    const escolhidas: typeof linhas = []
+    let bytes = 0
+    for (const linha of linhas) {
+      if (escolhidas.length >= PAGINA_PUBLICA_MAX_EVENTOS) break
+      if (escolhidas.length > 0 && bytes + linha.bytes > orcamento) break
+      escolhidas.push(linha)
+      bytes += linha.bytes
+    }
+    const mais = escolhidas.length < linhas.length
+    if (depois === undefined) escolhidas.reverse()
+    return { eventos: escolhidas.map((linha) => JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico), mais }
+  }
+
+  /** The state events above `desde`, ascending, cut by bytes. */
+  #estado(desde: number): { eventos: EventoPublico[]; ate: number; mais: boolean } {
+    const linhas = this.#db
+      .prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
+      .all(this.canal, desde, PAGINA_PUBLICA_MAX_EVENTOS + 1) as { seq: number; corpo: Uint8Array }[]
+    const eventos: EventoPublico[] = []
+    let bytes = 0
+    let ate = desde
+    for (const linha of linhas) {
+      if (eventos.length >= PAGINA_PUBLICA_MAX_EVENTOS) break
+      const texto = this.#abrir(linha.seq, linha.corpo)
+      if (eventos.length > 0 && bytes + texto.length > this.#orcamentoDaPagina()) break
+      eventos.push(JSON.parse(texto) as EventoPublico)
+      bytes += texto.length
+      ate = linha.seq
+    }
+    return { eventos, ate, mais: eventos.length < linhas.length }
+  }
+}

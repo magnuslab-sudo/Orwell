@@ -35,6 +35,12 @@ export const MEMBROS = [
 ]
 
 const TROCAS = [
+  // 1.4.0, private rooms: a child's authority is its parent's, and the engine judges writes in a child first.
+  ["this.#estadoProprioDePermissoes(", "this.#pp().estadoProprio("],
+  ["this.salasPrivadas.estadoDoFilho(", "this.#pp().estadoDoFilho("],
+  ["this.salasPrivadas.escritaRecusada(", "this.#pp().escritaRecusadaNoFilho("],
+  ["(this.#salasPrivadas ||", "(this.#pp().temSalasPrivadas() ||"],
+  ["this.#aGravarCopia", "this.#pp().aGravarCopia()"],
   ["this.#await(", "this.#pp().esperar("],
   ["this.#categoriaDaSala(", "this.#pp().categoriaDaSala("],
   ["this.#eDirecta(", "this.#pp().eDirecta("],
@@ -76,6 +82,11 @@ s = s.replace(
     return {
       vault: () => this.vault,
       emitir: (evento, dados) => this.emit(evento, dados),
+      estadoProprio: (canal) => this.#estadoProprioDePermissoes(canal),
+      estadoDoFilho: (canal, proprio) => this.salasPrivadas.estadoDoFilho(canal, proprio),
+      escritaRecusadaNoFilho: (canal, autor, payload, seq) => this.salasPrivadas.escritaRecusada(canal, autor, payload, seq),
+      temSalasPrivadas: () => this.#salasPrivadas !== null && this.#salasPrivadas !== undefined,
+      aGravarCopia: () => this.#aGravarCopia,
       sujar: () => {
         this.#memoriaPorGravar = true
       },

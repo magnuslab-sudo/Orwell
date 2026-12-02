@@ -158,9 +158,22 @@ export type PairEvento =
    * not, so the interface asks for a new one. Absent from the core's own event,
    * filled by the session.
    */
-  | { fase: "certificado"; address: string; estado?: "inteiro" | "em-falta"; palavraPasse?: "conta" | "nova" }
+  | {
+      fase: "certificado"
+      address: string
+      estado?: "inteiro" | "em-falta"
+      palavraPasse?: "conta" | "nova"
+      /**
+       * The device that leaves the account so this one fits (1.4.0, decision 1),
+       * as the host described it. The guest shows the same sentence as the host.
+       */
+      substitui?: DispositivoQueSai
+    }
   | { fase: "concluido" }
   | { fase: "falhou"; razao: PairFalha }
+
+/** The device that leaves when a fifth one joins, as `certificado.substitui` carries it. */
+export type DispositivoQueSai = NonNullable<Extract<PairPayload, { t: "certificado" }>["substitui"]>
 
 /** What the guest learns at the end: what goes in the vault, and nothing more. */
 export interface CofreDeAparelho {
@@ -256,10 +269,12 @@ export class AnfitriaoDeEmparelhamento {
     private readonly ganchos: {
       /**
        * Is there space in the manifest for one more device? Called BEFORE signing
-       * anything. Throws `manifesto-cheio` if the account hit the cap, and
-       * `manifesto` if the manifest was not read.
+       * anything. Throws `manifesto-cheio` if the account hit the cap and no
+       * device may leave, and `manifesto` if the manifest was not read. Since
+       * 1.4.0 a full account makes room: the hook returns the device that leaves,
+       * and the certificate tells the guest.
        */
-      confirmarEspaco: () => Promise<void>
+      confirmarEspaco: () => Promise<void | { substitui: DispositivoQueSai }>
       /** Publish the manifest with this device added. Throws if it fails. */
       publicarManifestoCom: (deviceKey: Uint8Array) => Promise<void>
       /** Seat the new device in each channel of this account. Best-effort, never throws. */
@@ -500,8 +515,9 @@ export class AnfitriaoDeEmparelhamento {
     const deviceKey = this.#pubConvidado
     if (this.#fase !== "a-espera-do-sim" || deviceKey === null) return
     this.#fase = "a-certificar"
+    let espaco: void | { substitui: DispositivoQueSai }
     try {
-      await this.ganchos.confirmarEspaco()
+      espaco = await this.ganchos.confirmarEspaco()
     } catch (erro) {
       this.#terminar((erro as Error).message === "manifesto-cheio" ? "manifesto-cheio" : "manifesto")
       return
@@ -516,6 +532,7 @@ export class AnfitriaoDeEmparelhamento {
       deviceCert: toBase64(deviceCert),
       accountPrivateKey: toBase64(this.identity.signingPrivateKey),
       ...(partes.length > 0 ? { estado: partes.length } : {}),
+      ...(espaco ? { substitui: espaco.substitui } : {}),
       ...((): { palavraPasse?: PalavraPasseDaConta } => {
         try {
           const registo = this.ganchos.palavraPasse?.() ?? null
@@ -679,6 +696,8 @@ export class ConvidadoDeEmparelhamento {
   #caixaFechada = false
   #pubAnfitriao: Uint8Array | null = null
   #certificado: CofreDeAparelho | null = null
+  /** The device that leaves, when the host said so in the certificate (1.4.0). */
+  #substitui: DispositivoQueSai | null = null
   /** The snapshot parts, by position, as they arrive. See `#aplicarCertificado`. */
   #partesDoEstado: (string | undefined)[] = []
   #fase:
@@ -1019,6 +1038,7 @@ export class ConvidadoDeEmparelhamento {
       ...(accountPrivateKey ? { accountPrivateKey } : {}),
       ...(payload.palavraPasse ? { palavraPasse: payload.palavraPasse } : {}),
     }
+    this.#substitui = payload.substitui ?? null
     /*
       The snapshot comes after, in pieces, if the host sends it (phase 5). A
       0.5.7 host does not say `state` and it enters already, as always. With
@@ -1048,7 +1068,12 @@ export class ConvidadoDeEmparelhamento {
       this.#partesDoEstado = []
     }
     this.#fase = "certificado"
-    this.emitir({ fase: "certificado", address: certificado.address, ...(chegou ? { estado: chegou } : {}) })
+    this.emitir({
+      fase: "certificado",
+      address: certificado.address,
+      ...(chegou ? { estado: chegou } : {}),
+      ...(this.#substitui ? { substitui: this.#substitui } : {}),
+    })
     this.#resolver(certificado)
   }
 

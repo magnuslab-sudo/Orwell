@@ -350,6 +350,46 @@ export const en: Traducao = {
     fromChat: "This link adds one of your devices. Open it only on the new device, never from a chat.",
   },
 
+  /**
+   * The devices of the account (1.4.0, decision 1, D3, D7): names, last
+   * use, and the device that signs out when a fifth one joins.
+   */
+  aparelhosDaConta: {
+    tipos: {
+      iphone: "iPhone",
+      ipad: "iPad",
+      android: "Android",
+      mac: "Mac",
+      windows: "Windows",
+      linux: "Linux",
+      outro: "Device",
+    },
+    nomePadrao: (tipo: string, cliente: string): string => (cliente ? `${tipo} · ${cliente}` : tipo),
+    semNome: (data: string): string => `Device added on ${data}`,
+    ultimoUso: (data: string): string => `Last used ${data}`,
+    usadoHoje: "Used today",
+    sai: (nome: string, quando: string): string => `This account has 4 devices. ${nome}, ${String(quando).toLowerCase()}, will be signed out.`,
+    saiCurto: (nome: string): string => `${nome} will be signed out.`,
+    nenhumPodeSair: "This account has 4 devices, and no device can sign out for the new device. Remove a device first.",
+    escolherOutro: "Choose another device",
+    escolherTitulo: "Which device signs out?",
+    escolherLead: "The new device takes the place of the device you choose. The device you choose signs out and leaves every channel.",
+    escolherConfirmar: "Choose this device",
+    protegidoEste: "This device. It adds the new device, so it stays.",
+    protegidoChave: "The last main device of the account. It stays.",
+    renomear: "Rename",
+    renomearTitulo: "Rename the device",
+    renomearCampo: "Name",
+    renomearPadrao: "Use the default name",
+    renomearGuardar: "Save",
+    renomeado: "The device has a new name.",
+    remover: "Remove",
+    substituido: (data: string): string => `A new device took the place of this device on ${data}.`,
+    cheioTitulo: "This account has 4 devices",
+    cheioLead: "To add this device, one device must sign out. The device that signs out leaves every channel.",
+    cheioConfirmar: "Sign out the device and continue",
+  },
+
   /* The names of the destinations. The boundary and its reason are written in
      the Portuguese, in `linguas/pt.ts`; the same holds here, with the same care
      the English terminology in `catalogo.test.ts` already has: the section is
@@ -902,6 +942,10 @@ export const en: Traducao = {
   },
 
   call: {
+    noutroAparelhoTitulo: "Join the call here?",
+    noutroAparelhoPergunta: (aparelho: string | null): string =>
+      aparelho ? `You are in a call on ${aparelho}. Join here and leave there?` : "You are in a call on another device. Join here and leave there?",
+    noutroAparelhoEntrar: "Join here",
     semTransmitir: "Screen sharing is limited to some roles here. Ask a channel admin to give you this permission.",
     waiting: "waiting for somebody to join",
     people: (n: number): string => `${n} ${n === 1 ? "person" : "people"}`,
@@ -1453,6 +1497,13 @@ export const en: Traducao = {
     expelConfirmLabel: (name: string): string => `Type "${name}" to confirm`,
     expelConfirm: "Expel",
     expelDone: (name: string): string => `${name} was expelled from the channel`,
+    ban: "Ban from the channel",
+    banTitle: (name: string): string => `Ban ${name} from the channel`,
+    banBody:
+      "This person leaves this channel on all devices and cannot join it again. Other channels do not change. A moderator can lift the ban.",
+    banConfirmLabel: (name: string): string => `Type "${name}" to confirm`,
+    banConfirm: "Ban",
+    banDone: (name: string): string => `${name} was banned from the channel`,
     adminChanged: "Roles updated.",
     invited: (room: string): string => `invitation sent for #${room}`,
     noRooms: "You have no channels. Create one first.",
@@ -2002,6 +2053,38 @@ export const en: Traducao = {
     created: "Room created.",
     afkLabel: "AFK room",
     afkNote: "People who stay muted in a voice room come here by themselves. A channel has one AFK room only.",
+    privateLabel: "Private room",
+    privateOn: "Only the founder, the admins and the people you give access see this room. You choose who in Access.",
+    privateOff: "All members of the channel see this room.",
+  },
+
+  salaPrivada: {
+    copiadaPor: (nome: string): string => `Copied by ${nome}. The author did not sign it.`,
+    cadeado: "Private room",
+    acesso: "Access",
+    acessoTitulo: (sala: string): string => `Who sees ${sala}`,
+    acessoLead: "The founder and the admins always see this room. Give access to roles or to people.",
+    sempre: "Always has access",
+    fundador: "Founder",
+    admins: "Admins",
+    cargos: "Roles",
+    pessoas: "People",
+    semCargos: "This channel has no roles yet.",
+    guardar: "Save",
+    aGuardar: "Saving…",
+    guardado: "Access saved.",
+    porActualizar: (n: number): string =>
+      n === 1 ? "1 person must update Orwell to see this room." : `${n} people must update Orwell to see this room.`,
+    tornarPrivada: "Make private",
+    abrirATodos: "Open to everyone",
+    confirmarPrivadaTitulo: (categoria: string): string => `Make ${categoria} private`,
+    confirmarPrivadaTexto:
+      "Only the founder, the admins and the roles of this category will see its rooms. The old messages move with the rooms. Members who could read them before keep the copies on their devices.",
+    confirmarAbrirTitulo: (sala: string): string => `Open ${sala} to everyone`,
+    confirmarAbrirTexto:
+      "All members of the channel will see this room. All its old messages become visible to all members. You cannot make them private again.",
+    confirmar: "Confirm",
+    cancelar: "Cancel",
   },
 
   soLeitura: {
@@ -2138,12 +2221,20 @@ export const en: Traducao = {
       membros: "Members",
       convites: "Invites",
       moderacao: "Moderation",
+      banimentos: "Bans",
       eventos: "Events",
     },
     salasNota: "To create a room, use \"New room\" in the channel menu. To rename a room or to close it, open the menu of that room.",
     membrosBreve: "The list of the channel members, with the roles of each one, will be here. To give a role now, open the profile of the person.",
     convitesBreve: "The list of the channel invites, with the time limit and the uses of each one, will be here. To invite now, use \"Invite\" in the channel menu.",
-    moderacaoBreve: "The banned and muted people, and the automatic rules of the channel, will be here.",
+    moderacaoBreve: "The muted people and the automatic rules of the channel will be here. The banned people are in Bans.",
+    banimentos: {
+      titulo: "Bans",
+      vazia: "Nobody is banned from this channel.",
+      desde: (data: string, por: string): string => `Banned on ${data} by ${por}`,
+      levantar: "Lift the ban",
+      aLevantar: "Lifting…",
+    },
     eventosBreve: "The events room will be here: the message for people who join and the notice when someone leaves.",
     denuncias: {
       titulo: "Reports",
@@ -3134,9 +3225,14 @@ export const errosEn: Record<string, FraseDeErro> = {
   "the everyone role is built in": 'The "Everyone" role comes with the channel. You cannot delete it or give it to a person.',
   "you may not change the permissions of this room": "You cannot change the permissions of this place.",
   "you may not write in this room": "You cannot write in this room. Only some roles write here.",
+  "text does not go in a voice room": "This is a voice room. You cannot write here. Write in a text room.",
+  "a call does not go in a text room": "This is a text room. You cannot start a call here. Join a voice room.",
   "you may not share your screen in this room": "Screen sharing is limited to some roles here. Ask a channel admin to give you this permission.",
   "you may not move people in this channel": "Your role does not let you move people in this channel.",
   "the server was too busy to take the voice order": "The server is busy. The person did not move. Try again in a minute.",
+  "you may not manage this private room": "Your role does not let you manage this private room.",
+  "not a private room": "This room is not a private room.",
+  "a private room cannot hold private rooms": "You cannot make a private room inside a private room.",
   "you already administer this channel": "You already administer this channel.",
   "this channel already has an administrator": "This channel already has an administrator.",
   "only an administrator may edit this channel":
@@ -3194,7 +3290,8 @@ export const errosEn: Record<string, FraseDeErro> = {
     "The call could not start on this server. Try again. If it happens again, copy the diagnostic in Settings.",
   "the call has no send path": "The call has no path to send. Join the call again.",
   "the call dropped and did not come back": "The call dropped and did not come back. Join again.",
-  "you joined the call on another device": "You joined the call on another device.",
+  "you joined the call on another device": (detalhe) =>
+    typeof detalhe["aparelho"] === "string" ? `You joined the call on ${detalhe["aparelho"]}.` : "You joined the call on another device.",
 
   /* Notices from the core that are not errors, told by the same table (I9). */
   "you are no longer a member of this channel": "You are not a member of this channel now.",
@@ -3462,6 +3559,12 @@ export const errosEn: Record<string, FraseDeErro> = {
   "device-revoke-unsupported": "This server cannot revoke devices. Nothing changed.",
   "device-key-invalid": "The key of this device is not valid. Nothing changed.",
   "device-revoke-self": "You cannot revoke this device from itself. Revoke it from another device.",
+  /* The fifth device and device names (1.4.0). */
+  "device-replace-self": "This device adds the new device, so it cannot sign out. Choose another device.",
+  "device-replace-last-key": "This is the last main device of the account, so it cannot sign out. Choose another device.",
+  "device-replace-not-in-manifest": "This device is not on the account's list now. Choose again.",
+  "this account is full, so choose the device that leaves": "This account has 4 devices. Choose the device that signs out.",
+  "device-rename-invalid": "Write a name of 1 to 40 characters.",
   "device-revoke-manifest-unread": "Could not read the device list of the account. Nothing changed. Try again.",
   "device-not-in-manifest": "This device is not on the account's list. Nothing changed.",
   "device-revoke-manifest-refused": (detalhe) =>
@@ -3474,6 +3577,22 @@ export const errosEn: Record<string, FraseDeErro> = {
       : "The device left the account, but it is still in some channels. Revoke again to finish.",
   "device-revoked": "This device left the account.",
   "pairing-unfinished": "This device did not finish joining the account. Sign in again.",
+  "public-room-banned": "A moderator removed this account from the Orwell channel. You cannot read or write there.",
+  "the public room refused this send": (detalhe) =>
+    detalhe["code"] === "pub-banido"
+      ? "A moderator removed this account from the Orwell channel. You cannot write there."
+      : detalhe["code"] === "pub-ritmo"
+        ? "You sent too many messages. Wait one minute and try again."
+        : detalhe["code"] === "pub-grande"
+          ? "This message is too large for the Orwell channel. Send a smaller file."
+          : detalhe["code"] === "pub-tipo"
+            ? "The Orwell channel does not take this kind of message."
+            : "The Orwell channel did not accept this message. Try again.",
+  "public-event-too-large": "This message is too large for the Orwell channel. Send a smaller file.",
+  "this server has no public room": "This server has no Orwell channel.",
+  "could not join the voice room": "You could not join this voice room. Try again.",
+  "you may not ban this person here": "You cannot ban this person in this channel.",
+  "this account is banned from this channel": "This person is banned from this channel. A moderator must lift the ban first.",
   "this account file is from a device that left the account":
     "This file no longer opens the account. Use a newer one.",
   "this account is full, so the file cannot add a device":

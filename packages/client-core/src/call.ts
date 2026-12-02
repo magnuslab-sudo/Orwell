@@ -24,10 +24,12 @@ import {
 import { ControloDeVoz, type EstadoDoAudio } from "./audio/controlo.js"
 import { sistemaSuspendeCaptura, VigiaDoMicrofone, type MorteDoMicrofone, type SaudeDoMicrofone } from "./audio/vigia-do-microfone.js"
 import { Emitter } from "./emitter.js"
+import type { IrmaoNaChamada } from "./conta/aparelhos.js"
 import { chaveDoErroDoBrowser } from "./erros-do-browser.js"
 import { RecusaDoSistema, type DispositivoRecusado } from "./recusa-do-sistema.js"
 import { CifraDeMedia, cifraDeMediaEmFalta, type MaterialDeChave } from "./media-sframe.js"
 import { somDaCapturaLevaAChamada } from "./somSemChamada.js"
+import { ERRO_CHAMADA_NA_SALA_DE_TEXTO } from "./roomKindRule.js"
 
 /**
  * A refusal or failure mid-call, stated as an `error` event.
@@ -352,6 +354,13 @@ export interface CallBridge {
    * Absent means "yes", which is what an old host does.
    */
   podeTransmitir?(channel: string, room: string, address: UserAddress): boolean | Promise<boolean>
+  /**
+   * Whether a call may live in this room (1.4.0, decision 3): a text room takes
+   * no call. The room kinds belong to the session, like `salaAfk`. Absent means
+   * "yes", which is what an old host does; the session still refuses to send
+   * the signalling and honest members drop it.
+   */
+  roomTakesCalls?(channel: string, room: string): boolean
   /**
    * STUN and TURN servers for this call, from our own homeserver.
    *
@@ -1453,6 +1462,10 @@ export class Call extends Emitter<CallEvents> {
   #queue: Promise<unknown> = Promise.resolve()
 
   async join(channel: string, options: { video?: boolean; room?: string } = {}): Promise<void> {
+    // A text room takes no call (1.4.0). Refused before anything leaves or the microphone opens.
+    if (this.bridge.roomTakesCalls?.(channel, options.room ?? "") === false) {
+      throw new Error(ERRO_CHAMADA_NA_SALA_DE_TEXTO, { cause: { channel } })
+    }
     const run = this.#queue.catch(() => {}).then(() => this.#join(channel, options))
     this.#queue = run.catch(() => {})
     return run
@@ -2851,7 +2864,42 @@ export class Call extends Emitter<CallEvents> {
     // A notice, through the error table like the other notices of the core: the
     // panel closes with `ended`, and this says why. Written out, not the constant
     // (`CHAMADA_NOUTRO_APARELHO`): the error-code coverage reads the literal.
-    this.emit("error", { detail: "you joined the call on another device" })
+    // Since 1.4.0 the notice names the device, when this device heard its join.
+    const irmao = this.#ultimoIrmao !== null && Date.now() - this.#ultimoIrmao.em < Call.IRMAO_RECENTE_MS ? this.#ultimoIrmao.aparelho : null
+    this.emit("error", { detail: "you joined the call on another device", ...(irmao ? { cause: { ...irmao } } : {}) })
+  }
+
+  /** How long a sibling's join counts as the reason a call ended here. */
+  static IRMAO_RECENTE_MS = 15_000
+  /** The `joinId`s of the account's other devices already heard: a repeated announcement is not a new call. */
+  readonly #joinsDosIrmaos = new Set<string>()
+  /** The last device of this account that joined a call, for the notice. */
+  #ultimoIrmao: { aparelho: IrmaoNaChamada; em: number } | null = null
+
+  /**
+   * Another device of this account joined a call (1.4.0, decision 2).
+   *
+   * One call per account on every path. Over SFU the server already ends the
+   * other device's call (`sfu.scope.closed`, `noutro-aparelho`); the mesh path
+   * (direct calls, engines without insertable streams) has no server in the
+   * middle, so this device ends its own call when it hears the account join
+   * elsewhere, as Discord does.
+   *
+   * Only a NEW call counts: a `joinId` this device never heard. The other
+   * device repeats its announcement every few seconds with the same `joinId`,
+   * and those repeats must not end a call this device took back on purpose
+   * afterwards. That is what keeps two devices from passing the call back and
+   * forth: the last gesture wins.
+   */
+  async #irmaoEntrou(channel: string, payload: Extract<Payload, { t: "voice.join" }>, aparelho: IrmaoNaChamada): Promise<void> {
+    this.#ultimoIrmao = { aparelho, em: Date.now() }
+    const joinId = payload.joinId ?? `${aparelho.deviceKey}:${payload.at}`
+    if (this.#joinsDosIrmaos.has(joinId)) return
+    this.#joinsDosIrmaos.add(joinId)
+    if (this.#joinsDosIrmaos.size > 64) this.#joinsDosIrmaos.delete(this.#joinsDosIrmaos.values().next().value!)
+    if (!this.#channel || this.#motor) return
+    const mesmaChamada = channel === this.#channel && (payload.room ?? "") === this.#room
+    await this.#chamadaNoutroAparelho(!mesmaChamada)
   }
 
   /** How many SFU joins a rebuild attempts before saying the call dropped (403). */
@@ -4152,8 +4200,17 @@ export class Call extends Emitter<CallEvents> {
    * peer's whole candidate list arrives in that window, which is exactly what
    * happens on the restrictive networks that most need every candidate.
    */
-  async handleSignal(channel: string, from: UserAddress, payload: Payload): Promise<void> {
-    if (from === this.bridge.selfAddress) return
+  async handleSignal(
+    channel: string,
+    from: UserAddress,
+    payload: Payload,
+    /** The signal came from another device of this account (1.4.0): which one. See `#irmaoEntrou`. */
+    aparelho?: IrmaoNaChamada,
+  ): Promise<void> {
+    if (from === this.bridge.selfAddress) {
+      if (aparelho !== undefined && payload.t === "voice.join") await this.#irmaoEntrou(channel, payload, aparelho)
+      return
+    }
 
     /**
      * Be moved to another voice room.

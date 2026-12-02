@@ -395,15 +395,29 @@ describe("aparelhos", () => {
     expect(chaves()).toEqual([chave(2), chave(3), chave(4), chave(5)])
   })
 
-  it("voltar a entrar não rejuvenesce um aparelho: a antiguidade é de quando entrou", () => {
+  it("1.4.0 (D3): a row that logs in again counts by its last-use day, so the least recently used row goes", () => {
     vi.useFakeTimers()
     for (let n = 1; n <= 4; n++) {
       vi.setSystemTime(new Date(`2026-09-22T10:0${n}:00Z`))
       store.registerDevice(ANA, chave(n))
     }
-    // The first logs back in much later: it's still the oldest.
+    // The first logs back in a day later: now the second is the least recently used.
     vi.setSystemTime(new Date("2026-09-23T10:00:00Z"))
     store.registerDevice(ANA, chave(1))
+    vi.setSystemTime(new Date("2026-09-24T10:00:00Z"))
+    store.registerDevice(ANA, chave(5))
+
+    expect(chaves()).toEqual([chave(1), chave(3), chave(4), chave(5)])
+  })
+
+  it("a login that is not a use (the account-file handover) does not refresh the day", () => {
+    vi.useFakeTimers()
+    for (let n = 1; n <= 4; n++) {
+      vi.setSystemTime(new Date(`2026-09-22T10:0${n}:00Z`))
+      store.registerDevice(ANA, chave(n))
+    }
+    vi.setSystemTime(new Date("2026-09-23T10:00:00Z"))
+    store.registerDevice(ANA, chave(1), false)
     vi.setSystemTime(new Date("2026-09-24T10:00:00Z"))
     store.registerDevice(ANA, chave(5))
 

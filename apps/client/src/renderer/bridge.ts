@@ -4,6 +4,7 @@ import {
   erroDaChamada,
   transmissaoDoAnuncio,
   type DispositivoRecusado,
+  type IrmaoNaChamada,
   type MediaKeyMaterial,
   type PairEvento,
   type Transmissao,
@@ -34,6 +35,7 @@ type Resposta<T> = { ok: true; valor: T } | { ok: false; erro: string }
 
 /** The channel operations of the UI bridge, so the signatures come from there. */
 type CanaisDaInterface = EnclaveBridge["channels"]
+type PrivadasDaInterface = NonNullable<CanaisDaInterface["privadas"]>
 
 /**
  * What each read returns, taken from the UI bridge and not written again.
@@ -86,6 +88,7 @@ interface CanaisDoAnfitriao {
   create?: CanaisDaInterface["create"]
   invite?: CanaisDaInterface["invite"]
   expel?: NonNullable<CanaisDaInterface["expel"]>
+  ban?: NonNullable<CanaisDaInterface["ban"]>
   channelInvites?: CanaisDaInterface["channelInvites"]
   acceptChannelInvite?: CanaisDaInterface["acceptChannelInvite"]
   declineChannelInvite?: CanaisDaInterface["declineChannelInvite"]
@@ -154,6 +157,21 @@ interface CanaisDoAnfitriao {
   mayCreatePoll?: (channel: string, address?: string) => Resposta<boolean>
   mayInvite?: (channel: string) => Resposta<boolean>
   mayExpel?: (channel: string) => Resposta<boolean>
+  mayBan?: (channel: string, address: string) => Resposta<boolean>
+  bans?: (channel: string) => Resposta<{ address: string; at: number; by: string }[]>
+  mayManageBans?: (channel: string) => Resposta<boolean>
+  /** Private rooms (1.4.0), as the web bridge's `channels.privadas`. Reads synchronous, changes requests. */
+  privadas?: {
+    nascePrivada: (channel: string) => Resposta<boolean>
+    salas: (channel: string) => Resposta<ReturnType<PrivadasDaInterface["salas"]>>
+    paiDe: (canal: string) => Resposta<string | null>
+    acesso: (filho: string) => Resposta<{ roles: string[]; members: string[] } | null>
+    porActualizar: (filho: string) => Resposta<number>
+    criarSala: PrivadasDaInterface["criarSala"]
+    definirAcesso: PrivadasDaInterface["definirAcesso"]
+    tornarPrivada: PrivadasDaInterface["tornarPrivada"]
+    abrir: PrivadasDaInterface["abrir"]
+  }
   pins?: (channel: string, room: string) => Resposta<Fixadas>
   mayPin?: (channel: string) => Resposta<boolean>
   tickets?: (channel: string, room: string) => Resposta<Tickets>
@@ -641,6 +659,29 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
       ? { mayExpel: (channel: string) => ler("mayExpel", [channel], () => canais.mayExpel!(channel), false) }
       : {}),
     ...(canais.expel ? { expel: pedido("expel", canais.expel) } : {}),
+    ...(canais.mayBan
+      ? { mayBan: (channel: string, address: string) => ler("mayBan", [channel, address], () => canais.mayBan!(channel, address), false) }
+      : {}),
+    ...(canais.ban ? { ban: pedido("ban", canais.ban) } : {}),
+    ...(canais.bans ? { bans: (channel: string) => ler("bans", [channel], () => canais.bans!(channel), []) } : {}),
+    ...(canais.mayManageBans
+      ? { mayManageBans: (channel: string) => ler("mayManageBans", [channel], () => canais.mayManageBans!(channel), false) }
+      : {}),
+    ...(canais.privadas
+      ? {
+          privadas: ((privadas) => ({
+            nascePrivada: (channel: string) => ler("privadas.nascePrivada", [channel], () => privadas.nascePrivada(channel), false),
+            salas: (channel: string) => ler("privadas.salas", [channel], () => privadas.salas(channel), []),
+            paiDe: (canal: string) => ler("privadas.paiDe", [canal], () => privadas.paiDe(canal), null),
+            acesso: (filho: string) => ler("privadas.acesso", [filho], () => privadas.acesso(filho), null),
+            porActualizar: (filho: string) => ler("privadas.porActualizar", [filho], () => privadas.porActualizar(filho), 0),
+            criarSala: pedido("privadas.criarSala", privadas.criarSala),
+            definirAcesso: pedido("privadas.definirAcesso", privadas.definirAcesso),
+            tornarPrivada: pedido("privadas.tornarPrivada", privadas.tornarPrivada),
+            abrir: pedido("privadas.abrir", privadas.abrir),
+          }))(canais.privadas),
+        }
+      : {}),
 
     ...(canais.mayDelete
       ? { mayDelete: (channel: string) => ler("mayDelete", [channel], () => canais.mayDelete!(channel), false) }
@@ -909,6 +950,17 @@ export function createDesktopBridge(): EnclaveBridge {
     // Screen sharing as a role power, by the same synchronous read. See `podeTransmitir` in `CallBridge`.
     podeTransmitir: (channel, room, address) => canais.mayTransmit?.(channel, room, address) !== false,
     /*
+      A text room takes no call (1.4.0), by the same synchronous read as `salaAfk`.
+      A direct has no rooms, so it always takes one; the default room of a
+      channel with rooms is its text room. See `roomTakesCalls` in `CallBridge`.
+    */
+    roomTakesCalls: (channel, room) => {
+      const salas = canais.rooms(channel)
+      if (salas.length === 0) return true
+      const sala = salas.find((s) => s.room === room)
+      return sala ? sala.kind === "voice" : room !== ""
+    },
+    /*
       The screen audio: here the selector is ours and has no checkbox, so
       the absence of audio means the SYSTEM doesn't provide it. We ask the
       main process (`ecra:som`); an old `preload` without the query
@@ -1088,13 +1140,14 @@ export function createDesktopBridge(): EnclaveBridge {
   })
 
   const activityHandlers = new Set<
-    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao }) => void
+    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao; aparelho?: IrmaoNaChamada }) => void
   >()
 
   host.on.voice((raw) => {
-    const event = raw as { channel: string; from: UserAddress; payload: Payload }
+    const event = raw as { channel: string; from: UserAddress; payload: Payload; aparelho?: IrmaoNaChamada }
     // Never swallow a signalling failure — see the same note in apps/web.
-    void call.handleSignal(event.channel, event.from, event.payload).catch((error: unknown) => {
+    // `aparelho`: the signal came from another device of this account (1.4.0, one call per account).
+    void call.handleSignal(event.channel, event.from, event.payload, event.aparelho).catch((error: unknown) => {
       call.emit("error", erroDaChamada(error, "call signalling failed"))
     })
     // A question is not anyone's departure, the full note is in `apps/web`.
@@ -1108,7 +1161,7 @@ export function createDesktopBridge(): EnclaveBridge {
       // in rooms where we are not (phase 1i).
       const transmite = transmissaoDoAnuncio(event.payload)
       for (const handler of activityHandlers) {
-        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}) })
+        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}), ...(event.aparelho ? { aparelho: event.aparelho } : {}) })
       }
     }
   })

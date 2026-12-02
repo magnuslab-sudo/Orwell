@@ -12,7 +12,9 @@ import type {
   EstadoDoVideo,
   EventoDeMedia,
   EventoDoVideo,
+  EscolhaDoImportar,
   PairEvento,
+  PropostaDeSubstituicao,
   RegistoDeSucessao,
   RepairOutcome,
   SincroniaDoCanal,
@@ -23,7 +25,7 @@ import type {
   Ticket,
   TicketLine,
 } from "@enclave/client-core"
-import type { AvisoDeSuspensao, CorpoDoBug, FriendTie, InviteTie, PinnedMessage, Power } from "@enclave/protocol"
+import type { AvisoDeSuspensao, CorpoDoBug, FriendTie, InviteTie, PinnedMessage, Power, TipoDeAparelho } from "@enclave/protocol"
 import type { MessageExtras } from "./types.js"
 
 /** How this device takes a new version (Windows): ask first, or by itself. */
@@ -32,6 +34,8 @@ export type ModoDeActualizacao = "perguntar" | "automaticamente"
 export type {
   DesfechoDoAnexo,
   DesfechoDoTrazer,
+  EscolhaDoImportar,
+  PropostaDeSubstituicao,
   EstadoDoArmazem,
   EstadoDoVideo,
   EventoDeMedia,
@@ -70,6 +74,11 @@ export interface ResultadoDeImportar {
   ok: boolean
   imagens?: number
   emFalta?: number
+  /**
+   * The account is full (1.4.0): nothing was written, and the person picks the
+   * device that leaves. The import runs again with `{ substituir }`.
+   */
+  contaCheia?: EscolhaDoImportar
 }
 
 /**
@@ -98,12 +107,21 @@ export interface IdDoAnexo {
 
 /** A device on the account, as the manifest lists it. See `pairing.devices`. */
 export interface AparelhoDaConta {
-  /** The device public key, base64url. There are no names in the manifest: this is what shows, shortened. */
+  /** The device public key, base64url. The manifest has no names: the name comes from the account state. */
   deviceKey: string
   /** Seconds since the epoch when the account added it. */
   addedAt: number
   /** It's the device where the interface is running. */
   esteAparelho: boolean
+  /** What it is, when the device said so (1.4.0). Absent: an older device that never wrote its name. */
+  tipo?: TipoDeAparelho
+  cliente?: string
+  /** The name the person gave it (D7). */
+  nome?: string
+  /** The last day it was used, in days since 1970-01-01 UTC. */
+  ultimoDia?: number
+  /** A fifth device may not take it, and why. */
+  protegido?: "device-replace-self" | "device-replace-last-key"
 }
 
 /**
@@ -147,6 +165,11 @@ export type { PinnedMessage }
 
 /** A room inside a channel. The `room` identifies it and is never shown. */
 export interface ChannelRoom {
+  /**
+   * The private room's own group, when this room lives in one (1.4.0). The sidebar
+   * draws it under its community with a lock; opening it opens that group.
+   */
+  privada?: string
   room: string
   name: string
   category: string
@@ -531,7 +554,12 @@ export interface EnclaveBridge {
      *
      * Once the vault is in, it never throws because of the images: it says how
      * many did not stay (`emFalta`), and the interface warns. */
-    import: (ficheiro: Blob | string | FicheiroDeContaEscolhido, passphrase: string) => Promise<ResultadoDeImportar>
+    import: (
+      ficheiro: Blob | string | FicheiroDeContaEscolhido,
+      passphrase: string,
+      /** `substituir` (1.4.0): the device that leaves a full account, as the person picked it. */
+      opcoes?: { substituir?: string },
+    ) => Promise<ResultadoDeImportar>
     /**
      * Desktop only: the system dialog to choose the account file. The main
      * process keeps the path and reads the file itself (the renderer never gives
@@ -667,6 +695,16 @@ export interface EnclaveBridge {
      * revoke".
      */
     revoke?: (deviceKey: string) => Promise<{ ok: boolean }>
+    /**
+     * Rename a device of this account (1.4.0, D7). `null` goes back to
+     * "<type> · <client>". Throws `device-rename-invalid`. Optional by the rule
+     * of `preload`: absent, the list shows no rename button.
+     */
+    rename?: (deviceKey: string, nome: string | null) => Promise<{ ok: boolean }>
+    /** Who leaves if a device joins now (1.4.0): `null` when the account has room. */
+    replacement?: () => Promise<PropostaDeSubstituicao | null>
+    /** Pick the device that leaves in the running pairing; `null` goes back to the default. Throws the guard's key. */
+    chooseLeaving?: (deviceKey: string | null) => Promise<{ ok: boolean }>
     /**
      * "Join another account" (phase 8.2), on the device with the extra account.
      * Three steps, in this order, each only after the previous:
@@ -1146,6 +1184,32 @@ export interface EnclaveBridge {
       next: ChannelRoom & { closed?: boolean; removed?: boolean; perms?: SobreposicaoDaSala[] },
     ) => Promise<{ ok: boolean }>
     /**
+     * Private rooms (1.4.0). Optional: a host without them hides every private-room
+     * control, and the interface behaves as before. Errors carry the core's messages
+     * (codes 397 to 399 in `codigosDeErro.ts`).
+     */
+    privadas?: {
+      /** Whether the "Private room" switch starts on in this channel (D2: off everywhere, Discord parity). */
+      nascePrivada: (channel: string) => boolean
+      /** Create a room the D2 way; `privada` is the switch. Returns where the room lives. */
+      criarSala: (
+        channel: string,
+        sala: ChannelRoom & { perms?: SobreposicaoDaSala[] },
+        privada: boolean,
+      ) => Promise<{ canal: string; privada: boolean }>
+      /** The private rooms of a parent this device sees, made or reserved, for the sidebar. */
+      salas: (channel: string) => { filho: string; room: string; name: string; category: string; kind: "text" | "voice"; position: number }[]
+      /** The parent of a private room's group, or `null`. */
+      paiDe: (canal: string) => string | null
+      acesso: (filho: string) => { roles: string[]; members: string[] } | null
+      definirAcesso: (filho: string, acesso: { roles: string[]; members: string[] }) => Promise<void>
+      porActualizar: (filho: string) => number
+      /** Make a category private (D6). Returns the private group's address. */
+      tornarPrivada: (channel: string, categoria: string) => Promise<string>
+      /** Open a private room to everyone (D2). */
+      abrir: (filho: string) => Promise<void>
+    }
+    /**
      * Pinned messages in a room, oldest to newest.
      *
      * Optional, like the other extensions: a host that does not bring it makes
@@ -1278,6 +1342,20 @@ export interface EnclaveBridge {
      * absence as "cannot".
      */
     expel?: (channel: string, address: string) => Promise<{ ok: boolean }>
+    /**
+     * Whether this account may ban this person from this channel: the Orwell
+     * channel (the public common room) or a community (A-015, 1.4.0). Absent means "cannot".
+     */
+    mayBan?: (channel: string, address: string) => boolean
+    /**
+     * Ban this person from this channel, or lift the ban. In the Orwell channel the
+     * server holds it on every device; in a community the members do. Reversible.
+     */
+    ban?: (channel: string, address: string, banned: boolean) => Promise<{ ok: boolean }>
+    /** The bans of this channel, newest first (1.4.0). A read, like `mayExpel`. */
+    bans?: (channel: string) => readonly { address: string; at: number; by: string }[]
+    /** Whether this account may see and lift the bans here (`banir`). Absent means "cannot". */
+    mayManageBans?: (channel: string) => boolean
     /**
      * Ask someone's client to move to a different voice room.
      *
@@ -1846,6 +1924,8 @@ export interface EnclaveBridge {
         joined: boolean
         room: string
         transmite?: "ecra" | "musica" | "ecra+musica"
+        /** The signal came from another device of this account (1.4.0): which one, named. */
+        aparelho?: { deviceKey: string; tipo?: string; cliente?: string; nome?: string }
       }) => void,
     ) => () => void
     /** The pairing, step by step. See `pairing`. Optional like it. */

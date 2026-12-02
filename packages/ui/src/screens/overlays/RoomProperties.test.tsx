@@ -33,8 +33,13 @@ function montar(extra: Partial<React.ComponentProps<typeof RoomProperties>> = {}
 }
 
 describe("as secções que se vêem", () => {
-  it("quem administra vê as sete, pela ordem do pedido", () => {
-    expect(seccoesVisiveis({ mayEdit: true, gereCargos: true, temSalas: true, ehFundador: false })).toEqual(IDS_DAS_SECCOES_DO_CANAL)
+  it("quem administra e gere banimentos vê as oito, pela ordem do pedido", () => {
+    expect(seccoesVisiveis({ mayEdit: true, gereCargos: true, temSalas: true, ehFundador: false, geremBans: true })).toEqual(IDS_DAS_SECCOES_DO_CANAL)
+  })
+
+  it("Banimentos só com geremBans (1.4.0), mesmo para quem edita o canal", () => {
+    expect(seccoesVisiveis({ mayEdit: true, gereCargos: true, temSalas: true, ehFundador: false })).not.toContain("banimentos")
+    expect(seccoesVisiveis({ mayEdit: false, gereCargos: false, temSalas: false, ehFundador: false, geremBans: true })).toEqual(["geral", "banimentos"])
   })
 
   it("quem só lê vê só Geral, e a folha fica sem coluna", () => {

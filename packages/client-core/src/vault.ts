@@ -9,6 +9,7 @@ import {
   signDeviceCert,
   toBase64,
   type CorpoDaDenuncia,
+  type FilhoMeta,
   type Motivo,
 } from "@enclave/protocol"
 import {
@@ -18,6 +19,7 @@ import {
   type PedidoDePassagem,
 } from "./passagem.js"
 import { importDeviceKey, newImportSeed, type PendingImportKeys } from "./pendingImportKeys.js"
+import { notarRevogado } from "./revogacao.js"
 import { ERRO_APARELHO_ATRASADO, ERRO_COFRE_POR_SELAR, ERRO_NAO_E_A_PALAVRA_PASSE_DA_CONTA } from "./palavraPasseDaConta.js"
 import type { PalavraPasseDaConta } from "@enclave/protocol"
 import { chavesDeOrdem, chaveDoEvento, venceCarimbo } from "./dobras.js"
@@ -127,6 +129,19 @@ export interface StoredChatMessage {
    * event.
    */
   relatada?: true
+  /**
+   * A message copied into a private room on conversion (D6, 1.4.0) that its
+   * author's client never signed: kept on the word of this manager, who copied
+   * it, and shown as copied by them, never as the author's own signed words.
+   */
+  copiadaPor?: string
+  /**
+   * A message copied into a private room from its parent community on conversion (D6,
+   * 1.4.0): the parent's address, which its `autoria` was signed over. A member seated
+   * later gets these again in a `filho.copia` (`SalasPrivadas.reenviarCopias`), because
+   * a report of this channel could not verify them.
+   */
+  copiadoDe?: string
   /**
    * A message with a poll its author could not create (`votacoes`, 1.3.21): the
    * verdict at arrival, in server order (`#votacaoSemPoder` in the session). The
@@ -441,6 +456,44 @@ export interface VaultContents {
    */
   lugaresPorPedir?: Record<string, number | { desde: number; tentativas: number; proxima: number }>
   /**
+   * Private rooms (1.4.0): for each child group this device holds, its link to the
+   * parent community and its access list, as the last accepted `filho.meta` said
+   * (`acessoAGuardar` in the protocol). Only children this device is a member of are
+   * here: a device outside a private room has no entry and no address of it.
+   * Absent in an old vault.
+   */
+  filhos?: Record<string, { meta: FilhoMeta; autor: string; seq: number }>
+  /**
+   * Private rooms created on this account and not yet given a group (lazy creation, D2):
+   * the reserved child address, its parent, access list and rooms. The group is made at
+   * the first message, or when the access list names anyone. Only on the creator's devices;
+   * nothing of it is on the server. Absent in an old vault.
+   */
+  /**
+   * For each community where a private room was opened (D2, 1.4.0): the accounts that were
+   * members the last time this device looked. A founder or admin device that sees a new
+   * account in that community sends the opened rooms' lines again, so the newcomer gets
+   * them verified against the room's own address. Absent in an old vault.
+   */
+  membrosNasAberturas?: Record<string, string[]>
+  filhosPorNascer?: Record<
+    string,
+    {
+      pai: string
+      acesso: { roles: string[]; members: string[] }
+      category?: string
+      salas: {
+        room: string
+        name: string
+        kind?: "text" | "voice"
+        category?: string
+        position?: number
+        perms?: { role: string; allow: string[]; deny: string[] }[]
+      }[]
+      em: number
+    }
+  >
+  /**
    * Channels we were removed from by someone else's commit, with the timestamp (C1 from
    * the 20/10/2026 revision).
    *
@@ -449,6 +502,18 @@ export interface VaultContents {
    * the history continues where it was.
    */
   canaisArquivados?: Record<string, number>
+  /**
+   * The public common room (1.4.0): the last state `seq` read with `pub.state`,
+   * so the next connection reads only what changed. The log anchor is `lastSeq`,
+   * as for any channel. See `salaPublica.ts`.
+   */
+  salaPublica?: { canal: string; estadoAte: number }
+  /**
+   * Bans in MLS channels (A-015, 1.4.0), by channel and account: the newest
+   * `role.assign.ban` from someone with `banir` over the subject. A banned
+   * account is not admitted here, and is removed again if someone admits it.
+   */
+  banimentos?: Record<string, Record<string, { banned: boolean; at: number; por: string }>>
   /**
    * Channels the ACCOUNT left or deleted on purpose, here or on a sibling device,
    * with the time (fix of 30/11/2026). See `canaisSaidos.ts`.
@@ -975,6 +1040,13 @@ export interface VaultContents {
    * one with the lowest device key. See `CAPACIDADE_CHAVE_DE_CONTA`.
    */
   aparelhosComChave?: Record<string, number>
+  /**
+   * Devices of this account that left by replacement (1.4.0) and whose leaves
+   * may still be in channels. The manifest half is done; the session removes the
+   * leaves with `revokeDevice` on each connection until a pass is clean. See
+   * `Session.#retirarSubstituidos`.
+   */
+  aparelhosPorRetirar?: string[]
   /** Some flags changed without reaching the account channel: the next connection sends the whole state. */
   estadoPorEnviar?: boolean
   /**
@@ -3339,6 +3411,9 @@ export function devolverComoAparelhoNovo(
     posse: conteudo.posseDoAparelho,
     chaveNova: novo.publicKey,
     versaoVista: conteudo.deviceManifests?.[identidade.address],
+    // For the replacement choice of a full account (1.4.0): the names and key holders the file knew.
+    preferencias: Object.fromEntries(Object.entries(conteudo.preferencias ?? {}).map(([chave, marca]) => [chave, marca.valor])),
+    comChave: Object.keys(conteudo.aparelhosComChave ?? {}),
   }
   chaveDaConta.fill(0)
 
@@ -4783,7 +4858,13 @@ export class Vault {
   async importVault(
     data: Uint8Array | FonteDeBytes,
     passphrase: string,
-    opcoes: { armazem?: ArmazemDeMedia; passagem?: PassagemDoImportar; pendingImportKeys?: PendingImportKeys } = {},
+    opcoes: {
+      armazem?: ArmazemDeMedia
+      passagem?: PassagemDoImportar
+      pendingImportKeys?: PendingImportKeys
+      /** The device that leaves a full account, as the person picked it (1.4.0). See `ErroDeContaCheia`. */
+      substituir?: string
+    } = {},
   ): Promise<ResultadoDoImportar> {
     const fonte = data instanceof Uint8Array ? fonteDeBytes(data) : data
     let json: string | null = null
@@ -4917,7 +4998,17 @@ export class Vault {
         }
         if (passagem === null) break
         try {
-          if (opcoes.passagem) await opcoes.passagem(passagem.pedido)
+          if (opcoes.substituir !== undefined) passagem.pedido.substituir = opcoes.substituir
+          const resultado = opcoes.passagem ? await opcoes.passagem(passagem.pedido) : null
+          /*
+            The device that left so this one fits (1.4.0): revoked in this vault
+            too, and still to retire from the channels. The session removes its
+            leaves once this device has its seats (`#retirarSubstituidos`).
+          */
+          if (resultado?.revogado !== undefined) {
+            notarRevogado(conteudo, passagem.pedido.address, resultado.revogado)
+            conteudo.aparelhosPorRetirar = [...new Set([...(conteudo.aparelhosPorRetirar ?? []), resultado.revogado])]
+          }
           break
         } catch (erro) {
           /*

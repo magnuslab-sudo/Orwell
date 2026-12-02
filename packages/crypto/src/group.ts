@@ -2,6 +2,7 @@ import {
   decodeDeviceCredential,
   decodePayload,
   EXTENSAO_PERMISSOES,
+  EXTENSAO_SALAS_PRIVADAS,
   EXTENSAO_RETRATO,
   encodeDeviceCredential,
   encodePayload,
@@ -334,6 +335,15 @@ export function declaraRetrato(keyPackage: KeyPackage): boolean {
 /** Whether the leaf of this key package reads the 1.2 permission model (declares `EXTENSAO_PERMISSOES`). */
 export function declaraPermissoes(keyPackage: KeyPackage): boolean {
   return keyPackage.leafNode.capabilities.extensions.includes(EXTENSAO_PERMISSOES)
+}
+
+/**
+ * Whether the leaf of this key package may be seated in a private room's child
+ * group (1.4.0, declares `EXTENSAO_SALAS_PRIVADAS`). A leaf that does not is
+ * never added to a child: it would meet payload kinds it does not know.
+ */
+export function declaraSalasPrivadas(keyPackage: KeyPackage): boolean {
+  return keyPackage.leafNode.capabilities.extensions.includes(EXTENSAO_SALAS_PRIVADAS)
 }
 
 /**
