@@ -711,6 +711,8 @@ export const en: Traducao = {
     empty: "Nobody here yet.",
     inviteSomeone: "Invite…",
     openChannel: "Common channel. Any account on this server can join without an invitation and read.",
+    /** The quiet note in the header of the Orwell common room (1.4.1): its text rooms are not end-to-end encrypted. */
+    publicCommunity: "This community is public.",
     verifyHint: (name: string): string => `Verify security with ${name}`,
     /* The column while a channel's history syncs (21/11/2026). Approved text. */
     syncingTitle: "Now syncing",
@@ -3578,6 +3580,7 @@ export const errosEn: Record<string, FraseDeErro> = {
   "device-revoked": "This device left the account.",
   "pairing-unfinished": "This device did not finish joining the account. Sign in again.",
   "public-room-banned": "A moderator removed this account from the Orwell channel. You cannot read or write there.",
+  "public-room-migration-failed": "Some rooms of the Orwell channel did not move yet. The app tries again soon.",
   "the public room refused this send": (detalhe) =>
     detalhe["code"] === "pub-banido"
       ? "A moderator removed this account from the Orwell channel. You cannot write there."

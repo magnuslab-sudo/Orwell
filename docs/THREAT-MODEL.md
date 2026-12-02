@@ -1177,6 +1177,21 @@ the public room and stays in the old MLS common room until the operator closes
 it (`ENCLAVE_SALA_COMUM_MLS_ATE`, set with the minimum version, D5); the two
 rooms do not see each other's messages in that window.
 
+**The member list (from 1.4.1).** Until that same cut, the list the server
+gives (`pub.members`) is the public room's members plus the accounts still
+subscribed to the old MLS common room (banned accounts left out); the server
+held both sets already. A client that announces `sala-publica-membros` also
+gets `pub.member` when an account joins or leaves (or is banned), so the list
+moves live: the server says nothing there it did not already know, and every
+member could already read the list.
+
+**The founder's migration (from 1.4.1).** The founder's device moves the
+community's rooms, categories, roles and assignments into the public room as
+signed events. If the send rate cuts it, the device waits and goes on, and it
+runs again at a later join while the server holds fewer rooms, categories or
+roles than the device (counts from `pub.joined`). Nothing here is unsigned;
+the server still cannot write state in anyone's name.
+
 **The ban.** A member with `banir` (and the founder and admins), over someone
 below them, can ban an account. The server holds the ban on every device of
 that account and at every later connection, and keeps the account out of the

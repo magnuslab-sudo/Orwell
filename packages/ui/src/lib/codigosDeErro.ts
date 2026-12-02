@@ -475,6 +475,8 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // The ban in communities (A-015).
   "you may not ban this person here": 835,
   "this account is banned from this channel": 836,
+  // The founder's device could not move the rooms into the public room (1.4.1). It tries again by itself.
+  "public-room-migration-failed": 837,
   // "Report a bug" (12/11/2026). 760 and up, so a code taken in another branch since 748 does not collide.
   "the bug report is not valid": 760,
   "too many bug reports sent": 761,

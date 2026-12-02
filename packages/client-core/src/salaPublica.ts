@@ -4,6 +4,7 @@ import {
   Payload,
   TIPOS_EFEMEROS_DA_SALA_PUBLICA,
   assinarEventoPublico,
+  chaveDeEstado,
   fromBase64,
   toBase64,
   verificarEventoPublico,
@@ -94,6 +95,17 @@ const PRAZO_MS = 15_000
 /** How many rate refusals a voice move waits out before it gives up. */
 const ESPERAS_DO_MOVER = 3
 
+/**
+ * How many times a state change (a room, a category, a role, an assignment, the
+ * banner) waits out a rate refusal and goes again (1.4.1). The founder's
+ * migration sends one event per room, role and assignment: at 30 sends a minute
+ * the first minute ran out after the roles and assignments, and every room and
+ * category after them was refused and lost (production, 02/12/2026). A state
+ * change is rare and costly to lose, so it waits its turn. Bounded, so a server
+ * that keeps refusing ends in an error the caller sees.
+ */
+const ESPERAS_DO_ESTADO = 30
+
 /** Seqs remembered as applied, so a live event and a catch-up page never apply the same event twice. */
 const APLICADOS_MAX = 4096
 
@@ -154,6 +166,12 @@ export class SalaPublica {
   }
 
   /** The highest state `seq` the server had at the last join; `0` for a room with no state yet, `-1` before a join. */
+  /** How many rooms, categories and roles the server's state holds, from the last join (1.4.1). `null`: a 1.4.0 server. */
+  get chavesNoServidor(): { salas: number; categorias: number; cargos: number } | null {
+    return this.#chaves
+  }
+  #chaves: { salas: number; categorias: number; cargos: number } | null = null
+
   get estadoNoServidor(): number {
     return this.#estadoNoServidor
   }
@@ -211,6 +229,7 @@ export class SalaPublica {
     this.#banidoAvisado = false
     this.#fundador = resposta.fundador
     this.#estadoNoServidor = resposta.estado
+    this.#chaves = resposta.chaves ?? null
     this.#total = resposta.membros
     try {
       // Before the state: the permission rules read the founder, and fail closed without one.
@@ -333,6 +352,8 @@ export class SalaPublica {
     const identidade = this.#porta.identidade()
     let corpoPayload = payload as unknown as Record<string, unknown>
     let esperasDoMover = 0
+    let esperasDoEstado = 0
+    const deEstado = chaveDeEstado({ k: "payload", p: payload as unknown as Record<string, unknown>, autor: "" }) !== null
     for (let tentativa = 0; tentativa < 2; tentativa++) {
       let evento
       try {
@@ -368,6 +389,12 @@ export class SalaPublica {
         */
         if (resposta.code === "pub-ritmo" && payload.t === "voice.move" && esperasDoMover < ESPERAS_DO_MOVER) {
           esperasDoMover += 1
+          tentativa -= 1
+          await new Promise((resolve) => setTimeout(resolve, Math.min(resposta.retryAfterMs ?? 1_000, 60_000)))
+          continue
+        }
+        if (resposta.code === "pub-ritmo" && deEstado && esperasDoEstado < ESPERAS_DO_ESTADO) {
+          esperasDoEstado += 1
           tentativa -= 1
           await new Promise((resolve) => setTimeout(resolve, Math.min(resposta.retryAfterMs ?? 1_000, 60_000)))
           continue
@@ -434,6 +461,12 @@ export class SalaPublica {
     if (frame.t === "pub.event" && this.cobre(frame.canal)) {
       if (this.#retidos !== null) this.#retidos.push(frame.evento)
       else void this.#receberAoVivo(frame.evento)
+    } else if (frame.t === "pub.member" && this.cobre(frame.canal)) {
+      // A member came or went (1.4.1): the list moves now, not at the next reload.
+      if (frame.entrou) this.#membros.add(frame.address)
+      else this.#membros.delete(frame.address)
+      this.#total = frame.total
+      this.#porta.membros(frame.canal)
     } else if (frame.t === "pub.banned" && this.cobre(frame.canal)) {
       this.#banido(frame.canal)
     }

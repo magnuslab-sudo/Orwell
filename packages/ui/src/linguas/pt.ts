@@ -1298,6 +1298,7 @@ export const pt = {
       knowing where you are depends on nothing.
     */
     openChannel: "Canal comum. Qualquer conta deste servidor entra sem convite e lê.",
+    publicCommunity: "Esta comunidade é pública.",
     verifyHint: (name: string): string => `Verificar a segurança com ${name}`,
     /* The column while a channel's history syncs (21/11/2026). Approved text. */
     syncingTitle: "A sincronizar",
@@ -5585,6 +5586,7 @@ export const errosPt: Record<string, FraseDeErro> = {
   "device-revoked": "Este aparelho saiu da conta.",
   "pairing-unfinished": "Este aparelho não acabou de se juntar à conta. Entra outra vez.",
   "public-room-banned": "Um moderador tirou esta conta do canal do Orwell. Não podes ler nem escrever lá.",
+  "public-room-migration-failed": "Algumas salas do canal do Orwell ainda não passaram. A app tenta outra vez daqui a pouco.",
   "the public room refused this send": (detalhe) =>
     detalhe["code"] === "pub-banido"
       ? "Um moderador tirou esta conta do canal do Orwell. Não podes escrever lá."

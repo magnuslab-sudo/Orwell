@@ -75,6 +75,7 @@ import {
   lerRetrato,
   verifyDeviceChain,
   CAPACIDADE_SALA_PUBLICA,
+  CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
   ambitoDaChamada,
   podeBanirEm,
 } from "@enclave/protocol"
@@ -315,7 +316,7 @@ import {
 } from "./fixadas.js"
 import { AnfitriaoDeEmparelhamento, ConvidadoDeEmparelhamento, type CofreDeAparelho, type PairEvento } from "./emparelhar.js"
 import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, SALA_COMUM_FORA, querSalaComum } from "./salaComum.js"
-import { AVISO_SALA_PUBLICA_BANIDO, SalaPublica } from "./salaPublica.js"
+import { AVISO_SALA_PUBLICA_BANIDO, ERRO_SALA_PUBLICA_RECUSOU, SalaPublica } from "./salaPublica.js"
 import { ePerguntaDePresenca, VozPublica } from "./vozPublica.js"
 import {
   comContaJuntada,
@@ -563,6 +564,8 @@ const GARANTIAS_DO_CLIENTE = [
   CAPABILITY_CARD_MISSING,
   // 1.4.0: this client joins the public common room. See `salaPublica.ts`.
   CAPACIDADE_SALA_PUBLICA,
+  // 1.4.1: this client hears members come and go in the public room (`pub.member`).
+  CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
 ]
 
 /** Finds a nonce for a proof-of-work challenge. The hosts give one that runs in a worker. See `prova-worker.ts`. */
@@ -2926,6 +2929,8 @@ export class Session extends Emitter<SessionEvents> {
     this.#pausa.acabar()
     this.#deliberateClose = true
     this.#cofre.desligar()
+    clearTimeout(this.#migracaoDeNovo)
+    this.#migracaoDeNovo = undefined
     if (this.#reconnectTimer) {
       clearTimeout(this.#reconnectTimer)
       this.#reconnectTimer = undefined
@@ -5718,7 +5723,21 @@ What was left behind:
    */
   async sendBatch(channel: string, payloads: readonly Payload[]): Promise<void> {
     if (this.#salaPublica.cobre(channel)) {
-      for (const payload of payloads) await this.send(channel, payload)
+      for (const payload of payloads) {
+        try {
+          await this.send(channel, payload)
+        } catch (erro) {
+          /*
+            A state change the server already holds newer (a room or role
+            republished with its original stamp) is refused `pub-sem-poder`.
+            That one is done, not failed: the rest of the batch goes on (1.4.1,
+            a migration run again after a partial one). Any other refusal stops.
+          */
+          const causa = (erro as { cause?: { code?: unknown } }).cause
+          if ((erro as Error).message === ERRO_SALA_PUBLICA_RECUSOU && causa?.code === "pub-sem-poder") continue
+          throw erro
+        }
+      }
       return
     }
     await this.#enviarEmLote(channel, payloads)
@@ -9414,6 +9433,11 @@ What was left behind:
    * Idempotent for everyone who already knows: the foundation record is not
    * replaced, and the rest saves by timestamp and rewrites the same as before.
    */
+  /** A state change of a republish. In the public room, one the server already holds newer is done, not failed (`sendBatch`). */
+  #enviarDeEstado(channel: string, payload: Payload): Promise<void> {
+    return this.#salaPublica.cobre(channel) ? this.sendBatch(channel, [payload]) : this.send(channel, payload)
+  }
+
   async republishAuthority(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
     // The public common room has no group (1.4.0): its founder republishes there too, signed.
     if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) return
@@ -9460,7 +9484,7 @@ What was left behind:
         await vez()
         // The `rank` only if the role had it: a role from before 1.2 comes out equal to what it was.
         const comRank = typeof (this.vault.contents.channelRoles[channel]?.[papel.role]?.payload as { rank?: unknown } | undefined)?.rank === "number"
-        await this.send(channel, {
+        await this.#enviarDeEstado(channel, {
           t: "role.define",
           role: papel.role,
           name: papel.name,
@@ -9476,7 +9500,7 @@ What was left behind:
       // The `@todos`, if someone defined it (1.2). Same rule as the timestamp.
       const todos = this.todosOf(channel)
       if (todos.definido) {
-        await this.send(channel, {
+        await this.#enviarDeEstado(channel, {
           t: "role.define",
           role: CARGO_TODOS,
           name: "todos",
@@ -9490,7 +9514,7 @@ What was left behind:
       // The built-in role name, if someone changed it. Same rule as the timestamp.
       const embutido = this.adminRole(channel)
       if (embutido) {
-        await this.send(channel, {
+        await this.#enviarDeEstado(channel, {
           t: "role.define",
           role: ADMIN_ROLE,
           name: embutido.name,
@@ -9556,7 +9580,7 @@ What was left behind:
       const iconeGuardado = meta?.iconRef && guardado?.ref === meta.iconRef ? (guardado as unknown as Attachment) : null
       if (meta) {
         await vez()
-        await this.send(channel, {
+        await this.#enviarDeEstado(channel, {
           t: "space.meta",
           name: meta.name,
           ...(meta.topic ? { topic: meta.topic } : {}),
@@ -23185,11 +23209,72 @@ What was left behind:
       and assignments it held from the MLS room, now as signed events. Any later
       join finds the state there and does nothing.
     */
-    if (this.#salaPublica.estadoNoServidor === 0 && this.#salaPublica.fundador === this.identity.address) {
-      await this.republishAuthority(sala).catch(() => {})
-      await this.republishRooms(sala).catch(() => {})
+    if (this.#salaPublica.fundador === this.identity.address && this.#faltaMigrar(sala)) void this.#migrarSalaPublica(sala)
+  }
+
+  /**
+   * Whether the founder's migration has to run (again) on this join (1.4.1).
+   *
+   * The first join with an empty state, as in 1.4.0; and also when the server
+   * holds fewer rooms, categories or roles than this device does. In 1.4.0 the
+   * migration ran only on an empty state: on production the rate limit cut it
+   * after the roles and assignments, the state was no longer empty, and the
+   * rooms and categories never came. Any state event that lands before the
+   * founder's first join would have blocked it the same way.
+   */
+  #faltaMigrar(sala: string): boolean {
+    if (this.#salaPublica.estadoNoServidor === 0) return true
+    const chaves = this.#salaPublica.chavesNoServidor
+    if (chaves === null) return false
+    const salas = Object.values(this.vault.contents.channelRooms[sala] ?? {}).filter((entrada) => {
+      const bruto = entrada.payload as { t?: unknown; name?: unknown }
+      return bruto.t === "channel.meta" && typeof bruto.name === "string"
+    }).length
+    return chaves.salas < salas || chaves.categorias < this.categoriesOf(sala).length || chaves.cargos < this.rolesOf(sala).length
+  }
+
+  /**
+   * The founder's migration (runbook step): the rooms, categories, roles and
+   * assignments this device held from the MLS room, republished as signed
+   * events. In the background: a state change waits out the rate limit
+   * (`ESPERAS_DO_ESTADO`), and a large room takes minutes. Whatever the server
+   * already holds is refused as older and skipped (`sendBatch`).
+   *
+   * A failure is said (`public-room-migration-failed`, never silent again) and
+   * tried again after one, then two minutes; the next join tries again too.
+   */
+  async #migrarSalaPublica(sala: string, tentativa = 1): Promise<void> {
+    if (this.#migracaoEmCurso) return
+    this.#migracaoEmCurso = true
+    try {
+      await this.republishAuthority(sala)
+      await this.republishRooms(sala)
+    } catch (erro) {
+      const codigo = (erro as { cause?: { code?: unknown } }).cause?.code
+      this.emit("status", {
+        detail: `${(erro as Error).message}${typeof codigo === "string" ? ` (${codigo})` : ""}`,
+        level: "error",
+        code: "public-room-migration-failed",
+        route: "toast",
+        channel: sala,
+      })
+      if (tentativa < Session.TENTATIVAS_DA_MIGRACAO) {
+        clearTimeout(this.#migracaoDeNovo)
+        this.#migracaoDeNovo = setTimeout(() => {
+          this.#migracaoDeNovo = undefined
+          if (this.#salaPublica.juntos && this.#salaPublica.cobre(sala)) void this.#migrarSalaPublica(sala, tentativa + 1)
+        }, Session.MIGRACAO_DE_NOVO_MS * tentativa)
+      }
+    } finally {
+      this.#migracaoEmCurso = false
     }
   }
+  #migracaoEmCurso = false
+  #migracaoDeNovo: ReturnType<typeof setTimeout> | undefined
+  /** Runs of the migration per join, the first included. Static for tests. */
+  static TENTATIVAS_DA_MIGRACAO = 3
+  /** The wait before the next run, times the run number. Static for tests. */
+  static MIGRACAO_DE_NOVO_MS = 60_000
 
   /**
    * Ban someone from the public common room, or lift the ban (1.4.0, A-015).

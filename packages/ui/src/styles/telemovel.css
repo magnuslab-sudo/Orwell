@@ -229,6 +229,18 @@
   animation: telemovel-entra var(--dur) var(--ease);
 }
 
+/* A person's page (1.4.1) is pushed over the list like any pushed screen, and
+   it is opaque the same way. Aurora's `.main` is glass: the page let the list
+   of communities and the room under it show through while it scrolled. Its own
+   background, over the list (z-index), the whole cell; its body keeps the
+   scroll, so an overscroll bounce never reveals what is under it. */
+:root .app.telemovel > .pagina-da-pessoa {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  background: var(--bg-main);
+}
+
 /* Without a bar, the screen is the whole cell. */
 :root .app.telemovel .ecra-empurrado > :last-child {
   grid-row: 1 / -1;
@@ -595,6 +607,22 @@
 */
 :root .app.telemovel .topbar-empurrada .topbar-topico {
   display: inline;
+}
+
+/* The Orwell common room (1.4.1): the second line says "This community is
+   public." in place of the community name. The verified badge beside the room
+   name already says which community this is, and the line is too narrow at
+   390 px for both: the sentence was cut. */
+:root .app.telemovel .topbar-empurrada .topbar-contexto:has(> .topbar-publica) > .topbar-comunidade {
+  display: none;
+}
+
+:root .app.telemovel .topbar-empurrada .topbar-publica {
+  flex: none;
+}
+
+:root .app.telemovel .topbar-empurrada .topbar-publica::before {
+  display: none;
 }
 
 /* "Subir" on each track of "Partilhar áudio": the phone's way to reorder the

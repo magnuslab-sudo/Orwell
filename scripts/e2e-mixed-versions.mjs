@@ -539,6 +539,10 @@ async function salaPublica() {
     return avisos
   }
   for (const [version] of OLD) {
+    if (Number(version.split(".")[1]) >= 4) {
+      await salaPublicaEntrePublicas(version, dist, avisosDe)
+      continue
+    }
     const old = cores[version]
     const tag = `public room / ${version}`
     console.log(`\n=== ${tag}: the old account on ${old.label}, the new ones on ${cores.current.label} ===`)
@@ -611,6 +615,60 @@ async function salaPublica() {
   }
 }
 
+
+/**
+ * The public room between two cores that both join it (1.4.1 against 1.4.0).
+ *
+ * A 1.4.0 founder and 1.4.1 members on one public room. 1.4.1 adds `pub.member`
+ * (a member came or went, sent only to a connection that announced
+ * `sala-publica-membros`), and `chaves` on `pub.joined` and `antigos` on
+ * `pub.members.result`: a 1.4.0 core must read on unharmed, and see nothing it
+ * cannot parse. Both directions of messages, the live member list on 1.4.1,
+ * the full list on 1.4.0, and no error on either side.
+ */
+async function salaPublicaEntrePublicas(version, dist, avisosDe) {
+  const old = cores[version]
+  const tag = `public room / ${version}`
+  console.log(`\n=== ${tag}: the founder on ${old.label}, the members on ${cores.current.label} ===`)
+  srv = await levantarServidor({
+    ...PORTS,
+    dist,
+    etiqueta: "sala-publica",
+    env: { ENCLAVE_SALA_PUBLICA: "on", ENCLAVE_SALA_COMUM_MLS_ATE: String(Date.now() + 3_600_000), ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO: "1000" },
+  })
+  const COMMON = `!orwell:${srv.NOME}`
+  const velho = await account(old, "Velho", srv)
+  const avisosDoVelho = avisosDe(velho)
+  check(`${tag}: the ${version} account founds the public room`, await until(() => velho.session.salaPublica.juntos && velho.session.salaPublica.fundador === velho.address, 60_000))
+  const nova = await account(cores.current, "Nova", srv)
+  const avisosDaNova = avisosDe(nova)
+  check(`${tag}: the ${THIS_VERSION} account joins it`, await until(() => nova.session.salaPublica.juntos, 60_000))
+  check(`${tag}: ${THIS_VERSION} lists the ${version} founder`, await until(() => nova.session.membersOf(COMMON).includes(velho.address), 30_000))
+  await velho.session.send(COMMON, line(`do fundador ${tag}`))
+  check(`${tag}: ${THIS_VERSION} reads the ${version} founder`, await until(() => hears(nova, COMMON, `do fundador ${tag}`)))
+  await nova.session.send(COMMON, line(`da Nova ${tag}`))
+  check(`${tag}: ${version} reads ${THIS_VERSION}`, await until(() => hears(velho, COMMON, `da Nova ${tag}`)))
+
+  // A third account joins: 1.4.1 hears it live; 1.4.0 never gets the new frame, and reads the full list on its next read.
+  const nuno = await account(cores.current, "Nuno", srv)
+  check(`${tag}: ${THIS_VERSION} sees a new member live, with no reload`, await until(() => nova.session.membersOf(COMMON).includes(nuno.address), 30_000))
+  // 1.4.0 reads the list at each join: a reconnect reads it again.
+  velho.session.disconnect()
+  await velho.session.connect()
+  check(
+    `${tag}: ${version} reads the full member list after a reconnect`,
+    await until(() => [velho.address, nova.address, nuno.address].every((a) => velho.session.membersOf(COMMON).includes(a)), 30_000),
+    velho.session.membersOf(COMMON).length,
+  )
+  await velho.session.send(COMMON, line(`depois de religar ${tag}`))
+  check(`${tag}: and ${THIS_VERSION} reads it after that`, await until(() => hears(nuno, COMMON, `depois de religar ${tag}`)))
+  check(`${tag}: the ${version} core reports no error from the public room`, !avisosDoVelho.some((code) => code.startsWith("public-") || code === "frame-invalid"), avisosDoVelho.join(","))
+  check(`${tag}: the ${THIS_VERSION} core reports none either`, !avisosDaNova.some((code) => code.startsWith("public-") || code === "frame-invalid"), avisosDaNova.join(","))
+  for (const s of open.splice(0)) s.disconnect()
+  srv.fechar()
+  srv = null
+  await wait(500)
+}
 
 /** The minimum-version round (`--versao-minima`). See the header of the flag. */
 async function versaoMinimaRound(version) {

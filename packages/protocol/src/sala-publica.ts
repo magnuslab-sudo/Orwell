@@ -62,6 +62,9 @@ import {
  */
 export const CAPACIDADE_SALA_PUBLICA = "sala-publica"
 
+/** The client reads `pub.member`, the live join and leave of a member (1.4.1). Announced in `hello` only. */
+export const CAPACIDADE_MEMBROS_DA_SALA_PUBLICA = "sala-publica-membros"
+
 /**
  * The signature domain. It goes in front of every signed body, so a signature
  * made here never verifies as a login, a device certificate, an authorship

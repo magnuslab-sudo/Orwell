@@ -38,6 +38,7 @@ import {
   CAPACIDADE_REVOGACAO,
   CAPACIDADE_ULTIMO_USO,
   CAPACIDADE_SALA_PUBLICA,
+  CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
   CAPACIDADE_SELO_DO_CONVITE,
   CAPACIDADE_SFU,
   CAPACIDADE_SFU_FOTOGRAMA_CHAVE,
@@ -259,6 +260,8 @@ interface Connection {
   cardMissing: boolean
   /** Announced `CAPACIDADE_SALA_PUBLICA` in `hello`: only these use `pub.*` (1.4.0). See `sala-publica.ts`. */
   salaPublica: boolean
+  /** Announced `CAPACIDADE_MEMBROS_DA_SALA_PUBLICA`: hears `pub.member` (1.4.1). */
+  membrosAoVivo: boolean
   /**
    * The abuse brake (1.3.26). The connection's network as the per-network limit
    * sees it: HMAC keys, never the address. `null` when that limit is off.
@@ -802,6 +805,7 @@ export class Gateway {
       contaComoUso: false,
       cardMissing: false,
       salaPublica: false,
+      membrosAoVivo: false,
       rede: null,
       deLoopback: ip !== undefined && ehLoopback(ip) && this.config.travaoEmLoopback !== true,
       sabeProvaDeTrabalho: false,
@@ -1387,6 +1391,7 @@ export class Gateway {
         connection.contaComoUso = (frame.capabilities?.length ?? 0) > 0
         connection.cardMissing = frame.capabilities?.includes(CAPABILITY_CARD_MISSING) ?? false
         connection.salaPublica = frame.capabilities?.includes(CAPACIDADE_SALA_PUBLICA) ?? false
+        connection.membrosAoVivo = frame.capabilities?.includes(CAPACIDADE_MEMBROS_DA_SALA_PUBLICA) ?? false
         connection.sabeProvaDeTrabalho = frame.capabilities?.includes(CAPACIDADE_PROVA_DE_TRABALHO) ?? false
         connection.sabeContaNova = frame.capabilities?.includes(CAPACIDADE_LIMITES_DE_CONTA_NOVA) ?? false
         connection.sabeLimiteDeCanais = frame.capabilities?.includes(CAPACIDADE_LIMITE_DE_CANAIS) ?? false

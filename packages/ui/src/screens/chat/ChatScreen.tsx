@@ -908,6 +908,8 @@ export function ChatScreen({
                 {oficial && <SeloOficial />}
                 <span className="topbar-contexto" title={topicoNoTopo ? `${labelFor(active)} · ${topicoNoTopo}` : labelFor(active)}>
                   <span className="topbar-comunidade">{labelFor(active)}</span>
+                  {/* The Orwell common room says once, quietly, that it is public (1.4.1). */}
+                  {oficial && <span className="topbar-topico topbar-publica">{strings.members.publicCommunity}</span>}
                   {topicoNoTopo && <span className="topbar-topico">{topicoNoTopo}</span>}
                 </span>
               </>

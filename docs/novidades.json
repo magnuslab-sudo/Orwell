@@ -1,5 +1,28 @@
 [
   {
+    "versao": "1.4.1",
+    "nome": "Verbum",
+    "data": "2026-12-03",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "The Orwell common room now keeps all of its rooms and categories. On a large room, moving them over from the old room could stop part way, and members saw the room without its text and voice rooms. The move now waits its turn instead of stopping, and it runs again until every room is there."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The member list of the Orwell common room is complete. It shows everyone in the room, also members whose app has not updated yet, and it changes as people join and leave, with no need to reload."
+      },
+      {
+        "tipo": "fix",
+        "texto": "On phones, a person's page opened from a community or a room no longer lets the room show through it while you scroll."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The note you can add to a friend request now has the same field style as the rest of the app."
+      }
+    ]
+  },
+  {
     "versao": "1.4.0",
     "nome": "Verbum",
     "data": "2026-12-02",
@@ -10,7 +33,7 @@
       },
       {
         "tipo": "nova",
-        "texto": "The common room of a server is now a public room. Its text rooms are stored by the server, every event signed by the device that wrote it, so the room can hold thousands of members. Its voice rooms and its role rooms stay end-to-end encrypted, and so do profiles, direct conversations, communities and calls."
+        "texto": "The Orwell common room is now a public room. Its text rooms are stored by the server, every event signed by the device that wrote it, so the room can hold thousands of members. Everything else stays end-to-end encrypted: its voice rooms and role rooms, profiles, direct conversations, every other community, and calls."
       },
       {
         "tipo": "nova",

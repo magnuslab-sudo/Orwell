@@ -188,6 +188,12 @@ export type StatusCode =
   | "public-room-refused"
   /** The public common room served an event that did not verify; dropped. Log only. */
   | "public-room-invalid-event"
+  /**
+   * The founder's device could not move the rooms, categories or roles of the
+   * MLS common room into the public room (1.4.1). It tries again by itself; the
+   * `detail` has the reason. Toast, on the founder's device only.
+   */
+  | "public-room-migration-failed"
   /** Text in a voice room or call signalling in a text room, dropped from the cut minute on (1.4.0). See `RoomKindRule`. */
   | "wrong-kind-dropped"
   /** Stored messages hidden from the screen: their author may not write in that read-only room (1.3.38). */

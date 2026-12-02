@@ -154,6 +154,9 @@ describe("terminologia — o carril nomeia o sítio, o vocabulário nomeia a coi
       // Orwell, the community of all users". The phrase says channel for the group;
       // the community is the people in it.
       .filter(({ caminho }) => caminho !== "gate.canalOficial")
+      // The same sense (1.4.1): the header of the Orwell common room says the people
+      // there, and what they write in its text rooms, are public.
+      .filter(({ caminho }) => caminho !== "members.publicCommunity")
       .filter(({ frase }) => /\bcomunidades?\b/i.test(frase))
       .map(({ caminho, frase }) => `${caminho}: ${frase.slice(0, 70)}`)
     expect(

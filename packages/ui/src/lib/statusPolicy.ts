@@ -121,6 +121,9 @@ export function fraseDoStatus(status: SessionStatus, labelFor: (channel: string)
     case "public-room-banned":
       // The public common room (1.4.0): a moderator banned this account. Said once, as a toast.
       return translateError("public-room-banned")
+    case "public-room-migration-failed":
+      // The founder's device (1.4.1): the rooms did not all reach the public room yet. The core tries again.
+      return translateError("public-room-migration-failed")
     case "device-revoked":
       // The account removed this device from another device, or its pairing did not
       // finish (never in the manifest). The UI takes the person to the gate.

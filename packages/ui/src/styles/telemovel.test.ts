@@ -88,6 +88,18 @@ describe("telemovel.css", () => {
     expect(folha).toMatch(/@keyframes telemovel-entra-calma/)
   })
 
+  it("a person's page is opaque over the list, as a pushed screen is (1.4.1: Aurora's glass showed the room through it)", () => {
+    const regra = corpo(":root .app.telemovel > .pagina-da-pessoa")
+    expect(regra).toMatch(/background:\s*var\(--bg-main\)/)
+    expect(regra).toMatch(/z-index:\s*1/)
+    expect(regra).toMatch(/height:\s*100%/)
+  })
+
+  it("the Orwell common room's line says it is public in place of the community name, whole (1.4.1)", () => {
+    expect(corpo(":root .app.telemovel .topbar-empurrada .topbar-contexto:has(> .topbar-publica) > .topbar-comunidade")).toMatch(/display:\s*none/)
+    expect(corpo(":root .app.telemovel .topbar-empurrada .topbar-publica")).toMatch(/flex:\s*none/)
+  })
+
   it("the nudge is in the composer line on the phone", () => {
     expect(corpo(":root .app.telemovel .composer-line .composer-buzz")).toMatch(/display:\s*inline-flex/)
   })

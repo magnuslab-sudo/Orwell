@@ -78,6 +78,8 @@ export interface ConfigDaSalaPublica {
   eventoBytes: number
   /** How far a body's `em` may be from the server's clock, in ms. */
   relogioMs: number
+  /** The rate window, in ms. A minute in production; a test shortens it. */
+  janelaDoRitmoMs?: number
 }
 
 export const CONFIG_DA_SALA_PUBLICA_POR_OMISSAO: ConfigDaSalaPublica = {
@@ -98,6 +100,8 @@ export interface LigacaoDaSalaPublica {
   deviceKey: Uint8Array | null
   /** The connection announced `CAPACIDADE_SALA_PUBLICA` in `hello`. */
   salaPublica: boolean
+  /** The connection announced `CAPACIDADE_MEMBROS_DA_SALA_PUBLICA`: it reads `pub.member` (1.4.1). */
+  membrosAoVivo?: boolean
 }
 
 /** What the module needs from the gateway and the store. */
@@ -115,6 +119,27 @@ export interface PortaDaSalaPublica<L extends LigacaoDaSalaPublica> {
   /** A banned account leaves these channels (the voice groups) on every connection, and its subscriptions go. */
   largarCanais(address: string, canais: readonly string[]): void
 }
+
+/**
+ * The members of the old MLS common room, as `subscriptions` holds them (1.4.1).
+ * Until the cutover minute they are members of the public room too: an account
+ * on a 1.3.x client, or a 1.4.0 device that has not joined yet, is still in the
+ * room, and the member list shows it. One query, by address, after `depois`.
+ */
+const SQL_MEMBROS_COM_A_SALA_ANTIGA = `
+  SELECT address, MIN(antigo) AS antigo FROM (
+    SELECT address, 0 AS antigo FROM public_members WHERE canal = ?
+    UNION ALL
+    SELECT address, 1 AS antigo FROM subscriptions WHERE channel = ?
+  )
+  WHERE address > ? AND address NOT IN (SELECT address FROM public_bans WHERE canal = ?)
+  GROUP BY address ORDER BY address LIMIT ?`
+const SQL_TOTAL_COM_A_SALA_ANTIGA = `
+  SELECT COUNT(*) AS n FROM (
+    SELECT address FROM public_members WHERE canal = ?
+    UNION
+    SELECT address FROM subscriptions WHERE channel = ?
+  ) WHERE address NOT IN (SELECT address FROM public_bans WHERE canal = ?)`
 
 type TramaPublica = Extract<ClientFrame, { t: `pub.${string}` }>
 
@@ -192,16 +217,20 @@ export function chaveDaSalaPublica(config: ConfigDaSalaPublica, dataDir: string)
 /** A fixed-window counter per minute, per kind and account. */
 class Ritmo {
   readonly #janelas = new Map<string, { minuto: number; n: number }>()
-  /** `0` when there is room (and counts it), else the ms until the next minute. */
+  readonly #janelaMs: number
+  constructor(janelaMs = 60_000) {
+    this.#janelaMs = janelaMs
+  }
+  /** `0` when there is room (and counts it), else the ms until the next window. */
   gastar(chave: string, tecto: number, agora: number): number {
-    const minuto = Math.floor(agora / 60_000)
+    const minuto = Math.floor(agora / this.#janelaMs)
     if (this.#janelas.size > 8192) for (const [k, v] of this.#janelas) if (v.minuto < minuto) this.#janelas.delete(k)
     const janela = this.#janelas.get(chave)
     if (!janela || janela.minuto !== minuto) {
       this.#janelas.set(chave, { minuto, n: 1 })
       return 0
     }
-    if (janela.n >= tecto) return (minuto + 1) * 60_000 - agora
+    if (janela.n >= tecto) return (minuto + 1) * this.#janelaMs - agora
     janela.n += 1
     return 0
   }
@@ -232,7 +261,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   readonly #config: ConfigDaSalaPublica
   readonly #chave: Uint8Array
   readonly #juntas = new Set<L>()
-  readonly #ritmo = new Ritmo()
+  readonly #ritmo: Ritmo
   #permissoes: PermissoesDaSalaPublica | null = null
   /** The voice rooms of the room's state, by the address of their MLS group. `null`: not read yet. */
   #vozes: Map<string, string> | null = null
@@ -243,6 +272,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     this.#porta = porta
     this.#config = config
     this.#chave = chave
+    this.#ritmo = new Ritmo(config.janelaDoRitmoMs)
   }
 
   get canal(): string {
@@ -413,10 +443,12 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
         const espera = this.#ritmo.gastar(`entrar|${quem}`, 20, agora)
         if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many joins this minute", retryAfterMs: espera })
         if (this.estaBanido(quem)) return recusar({ code: "pub-banido", message: "this account is banned from this room" })
-        this.#db
-          .prepare("INSERT OR IGNORE INTO public_members (canal, address, minuto) VALUES (?, ?, ?)")
-          .run(this.canal, quem, Math.floor(agora / 60_000))
+        const novo =
+          this.#db
+            .prepare("INSERT OR IGNORE INTO public_members (canal, address, minuto) VALUES (?, ?, ?)")
+            .run(this.canal, quem, Math.floor(agora / 60_000)).changes > 0
         this.#juntas.add(ligacao)
+        if (novo) this.#difundirMembro(quem, true)
         const fundador = this.#porta.fundador()
         this.#porta.enviar(ligacao, {
           t: "pub.joined",
@@ -424,6 +456,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
           cabeca: this.#cabeca(),
           estado: (this.#db.prepare("SELECT COALESCE(MAX(seq), 0) AS n FROM public_state WHERE canal = ?").get(this.canal) as { n: number }).n,
           membros: this.#totalDeMembros(),
+          chaves: this.#contarChaves(),
           ...(fundador !== undefined ? { fundador } : {}),
           ...ref,
         })
@@ -431,8 +464,9 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
       }
       case "pub.leave": {
         this.#juntas.delete(ligacao)
-        this.#db.prepare("DELETE FROM public_members WHERE canal = ? AND address = ?").run(this.canal, quem)
+        const saiu = this.#db.prepare("DELETE FROM public_members WHERE canal = ? AND address = ?").run(this.canal, quem).changes > 0
         this.#porta.enviar(ligacao, { t: "pub.left", canal: this.canal, ...ref })
+        if (saiu) this.#difundirMembro(quem, false)
         return
       }
       case "pub.send":
@@ -457,16 +491,26 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
         if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
         const espera = this.#ritmo.gastar(`ler|${quem}`, this.#config.leiturasPorMinuto, agora)
         if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many reads this minute", retryAfterMs: espera })
-        const linhas = this.#db
-          .prepare("SELECT address FROM public_members WHERE canal = ? AND address > ? ORDER BY address LIMIT ?")
-          .all(this.canal, frame.depois ?? "", MEMBROS_PUBLICOS_POR_PAGINA + 1) as { address: string }[]
+        const comAntiga = this.salaAntigaAberta(agora)
+        const linhas = (
+          comAntiga
+            ? this.#db
+                .prepare(SQL_MEMBROS_COM_A_SALA_ANTIGA)
+                .all(this.canal, this.canal, frame.depois ?? "", this.canal, MEMBROS_PUBLICOS_POR_PAGINA + 1)
+            : this.#db
+                .prepare("SELECT address, 0 AS antigo FROM public_members WHERE canal = ? AND address > ? ORDER BY address LIMIT ?")
+                .all(this.canal, frame.depois ?? "", MEMBROS_PUBLICOS_POR_PAGINA + 1)
+        ) as { address: string; antigo: number }[]
         const mais = linhas.length > MEMBROS_PUBLICOS_POR_PAGINA
+        const pagina = linhas.slice(0, MEMBROS_PUBLICOS_POR_PAGINA)
+        const antigos = pagina.filter((linha) => linha.antigo === 1).map((linha) => linha.address)
         this.#servir(ligacao, {
           t: "pub.members.result",
           canal: this.canal,
-          membros: linhas.slice(0, MEMBROS_PUBLICOS_POR_PAGINA).map((linha) => linha.address),
-          total: this.#totalDeMembros(),
+          membros: pagina.map((linha) => linha.address),
+          total: this.#totalDeMembros(agora),
           mais,
+          ...(antigos.length > 0 ? { antigos } : {}),
           ...ref,
         })
         return
@@ -478,8 +522,29 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     return Math.min(this.#config.paginaBytes, PAGINA_PUBLICA_MAX_BYTES)
   }
 
-  #totalDeMembros(): number {
+  /** Members of the room; until the cutover, with the old MLS room's (1.4.1). See `SQL_MEMBROS_COM_A_SALA_ANTIGA`. */
+  #totalDeMembros(agora = Date.now()): number {
+    if (this.salaAntigaAberta(agora)) {
+      return (this.#db.prepare(SQL_TOTAL_COM_A_SALA_ANTIGA).get(this.canal, this.canal, this.canal) as { n: number }).n
+    }
     return (this.#db.prepare("SELECT COUNT(*) AS n FROM public_members WHERE canal = ?").get(this.canal) as { n: number }).n
+  }
+
+  /**
+   * How many rooms, categories and roles the state holds (1.4.1). The founder's
+   * device compares them with what it holds from the MLS room, and runs the
+   * migration again when the server is short (a migration cut by the rate limit).
+   */
+  #contarChaves(): { salas: number; categorias: number; cargos: number } {
+    const contar = (prefixo: string): number =>
+      (this.#db.prepare("SELECT COUNT(*) AS n FROM public_state WHERE canal = ? AND chave LIKE ?").get(this.canal, `${prefixo}%`) as { n: number }).n
+    return { salas: contar("sala:"), categorias: contar("categoria:"), cargos: contar("cargo:") }
+  }
+
+  /** A member came or went: every joined connection that reads it hears it now (1.4.1). */
+  #difundirMembro(address: string, entrou: boolean): void {
+    const texto = JSON.stringify({ t: "pub.member", canal: this.canal, address, entrou, total: this.#totalDeMembros() } satisfies ServerFrame)
+    for (const ligacao of this.#juntas) if (ligacao.membrosAoVivo === true) this.#porta.enviarTexto(ligacao, texto)
   }
 
   #cabeca(): number {
@@ -608,7 +673,10 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     this.#metricas.enviados += 1
     this.#porta.enviar(ligacao, { t: "pub.sent", canal: this.canal, seq, minuto, ...ref })
     this.#difundir(ligacao, { ...evento, seq, minuto })
-    if (evento.k === "ban" && evento.banido === true && evento.alvo !== undefined) this.#expulsarBanido(evento.alvo)
+    if (evento.k === "ban" && evento.banido === true && evento.alvo !== undefined) {
+      this.#expulsarBanido(evento.alvo)
+      this.#difundirMembro(evento.alvo, false)
+    }
   }
 
   /** One serialization, every joined connection but the sender's. */

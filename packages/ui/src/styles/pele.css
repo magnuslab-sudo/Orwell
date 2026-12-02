@@ -506,6 +506,7 @@ h3 {
 .sheet-body textarea,
 .prompt input,
 .gate-card input,
+.person-profile-nota input,
 .chat-composer input,
 .chat-composer textarea,
 select {
@@ -516,6 +517,7 @@ select {
 .sheet-body input:focus,
 .sheet-body textarea:focus,
 .prompt input:focus,
+.person-profile-nota input:focus,
 select:focus {
   border-color: var(--accent);
 }

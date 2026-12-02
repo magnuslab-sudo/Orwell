@@ -27,7 +27,7 @@ const MURAL_EU = moradaDeTeste("mural eu", "casa.pt")
 
 let onConnection: ((payload: unknown) => void) | null = null
 
-function ponte(topico: string | undefined): EnclaveBridge {
+function ponte(topico: string | undefined, comum = false): EnclaveBridge {
   onConnection = null
   return {
     vault: {
@@ -45,6 +45,7 @@ function ponte(topico: string | undefined): EnclaveBridge {
       connect: async () => ({ ok: true }),
       capabilities: async () => ["mls"],
       setVisible: async () => ({ ok: true }),
+      commonRoom: async () => (comum ? LAGAR : null),
     },
     channels: {
       list: async () => [LAGAR],
@@ -112,9 +113,9 @@ async function ligar(state: ConnectionState): Promise<void> {
   })
 }
 
-async function abrirOLagar(topico?: string): Promise<HTMLElement> {
+async function abrirOLagar(topico?: string, comum = false): Promise<HTMLElement> {
   const user = userEvent.setup()
-  render(<App bridge={ponte(topico)} />)
+  render(<App bridge={ponte(topico, comum)} />)
   await screen.findByRole("button", { name: strings.rail.chat })
   await ligar("online")
   await act(async () => {
@@ -143,6 +144,15 @@ describe("o cabeçalho diz onde estás", () => {
     const topo = await abrirOLagar()
     expect(topo.querySelector(".topbar-comunidade")?.textContent).toBe("O Lagar")
     expect(topo.querySelector(".topbar-topico")).toBeNull()
+    expect(topo.querySelector(".topbar-publica")).toBeNull()
+  })
+
+  // 1.4.1: the Orwell common room is the one room whose text the server holds. It says so, once, quietly.
+  it("a sala comum do Orwell diz que é pública, antes do tópico", async () => {
+    const topo = await abrirOLagar("Vindimas e azeite", true)
+    expect(topo.querySelector(".topbar-publica")?.textContent).toBe("Esta comunidade é pública.")
+    const linha = [...(topo.querySelector(".topbar-contexto")?.children ?? [])].map((filho) => filho.textContent)
+    expect(linha).toEqual(["O Lagar", "Esta comunidade é pública.", "Vindimas e azeite"])
   })
 })
 

@@ -2783,6 +2783,14 @@ const TramasDaSalaPublicaDoServidor = [
     estado: SeqPublico,
     membros: z.number().int().nonnegative(),
     fundador: z.string().optional(),
+    /**
+     * How many rooms, categories and roles the state holds (1.4.1). The
+     * founder's device runs the migration again when the server holds fewer
+     * than it does. Absent from a 1.4.0 server.
+     */
+    chaves: z
+      .object({ salas: z.number().int().nonnegative(), categorias: z.number().int().nonnegative(), cargos: z.number().int().nonnegative() })
+      .optional(),
     ref: RefPublica,
   }),
   z.object({ t: z.literal("pub.left"), canal: z.string(), ref: RefPublica }),
@@ -2807,8 +2815,20 @@ const TramasDaSalaPublicaDoServidor = [
     membros: z.array(z.string()),
     total: z.number().int().nonnegative(),
     mais: z.boolean(),
+    /**
+     * The accounts of this page that are members through the OLD MLS common
+     * room only (1.4.1, until the cutover minute): a 1.3.x client, or a device
+     * that has not joined the public room yet. Shown as members like the rest.
+     */
+    antigos: z.array(z.string()).optional(),
     ref: RefPublica,
   }),
+  /**
+   * A member came (`entrou`) or went (1.4.1), with the new count. Only to a
+   * connection that announced `CAPACIDADE_MEMBROS_DA_SALA_PUBLICA`: a 1.4.0
+   * client's schema would refuse the frame.
+   */
+  z.object({ t: z.literal("pub.member"), canal: z.string(), address: z.string(), entrou: z.boolean(), total: z.number().int().nonnegative() }),
   /** This account was banned: no more events, no more sends, until the ban is lifted. */
   z.object({ t: z.literal("pub.banned"), canal: z.string() }),
   /** A `pub.*` frame refused. Never fatal. See `CODIGOS_DE_RECUSA_DA_SALA_PUBLICA`. */

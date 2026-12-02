@@ -46,10 +46,19 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Verbum 1.4</p>
   <section class="versao">
+    <h2><span class="numero">1.4.1</span> <time class="data" datetime="2026-12-03">December 3, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The Orwell common room now keeps all of its rooms and categories. On a large room, moving them over from the old room could stop part way, and members saw the room without its text and voice rooms. The move now waits its turn instead of stopping, and it runs again until every room is there.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The member list of the Orwell common room is complete. It shows everyone in the room, also members whose app has not updated yet, and it changes as people join and leave, with no need to reload.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">On phones, a person's page opened from a community or a room no longer lets the room show through it while you scroll.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The note you can add to a friend request now has the same field style as the rest of the app.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.4.0</span> <time class="data" datetime="2026-12-02">December 2, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Private rooms. A room can now be made private: only the founder, the admins and the roles or people on its access list see it. Each private room is its own end-to-end encrypted group, so a member without access holds nothing of it, not even its name. Rooms stay open by default, and a restricted category can be made private, with its earlier messages copied in.</span></li>
-      <li><span class="tipo tipo-nova">New</span><span class="texto">The common room of a server is now a public room. Its text rooms are stored by the server, every event signed by the device that wrote it, so the room can hold thousands of members. Its voice rooms and its role rooms stay end-to-end encrypted, and so do profiles, direct conversations, communities and calls.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">The Orwell common room is now a public room. Its text rooms are stored by the server, every event signed by the device that wrote it, so the room can hold thousands of members. Everything else stays end-to-end encrypted: its voice rooms and role rooms, profiles, direct conversations, every other community, and calls.</span></li>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Bans that hold. A ban in the common room is kept by the server on every device of the account. In a community, members refuse to let a banned account back in. Channel settings have a Bans tab to review and lift them.</span></li>
       <li><span class="tipo tipo-nova">New</span><span class="texto">A fifth device no longer fails. Pairing it, or opening the account file on it, proposes the device used least recently to leave, and you can choose another. Devices can now have names, shown in Settings &gt; Devices with the day each one was last used.</span></li>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Updates are now required. Two days after this release, apps older than 1.4.0 can no longer connect. The desktop app then shows one button to the downloads page; the web app reloads itself. Nothing is removed from the device: the new version opens the same account and messages.</span></li>
