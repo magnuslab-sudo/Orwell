@@ -1,0 +1,8 @@
+{
+  "estagio": "E9a",
+  "topo": ["sobreposicoesDe"],
+  "destino": "packages/client-core/src/projeccoes/sobreposicoes.ts",
+  "cabecalho": "import { Sobreposicao } from \"@enclave/protocol\"\n\n/*\n  The overrides stored in a room or category record (D9 split, stage E9,\n  permissions part), moved from `session.ts` as they were so the permissions\n  projection reads them without importing the session. `session.ts` re-exports it.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { sobreposicoesDe } from \"./projeccoes/sobreposicoes.js\"\nexport { sobreposicoesDe } from \"./projeccoes/sobreposicoes.js\"\n"
+}

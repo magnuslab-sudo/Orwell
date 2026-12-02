@@ -1973,6 +1973,12 @@ export interface EnclaveBridge {
      */
     abrir: () => Promise<{ ok: boolean }>
     /**
+     * The same downloads page, in the app's language (1.4.0: the update screen of an app
+     * below the server's minimum version). A language, never an address: the main
+     * process holds the two addresses. Optional: an older `preload` does not have it.
+     */
+    abrirNaLingua?: (lingua: "pt" | "en") => Promise<{ ok: boolean }>
+    /**
      * The outcome of automatic update on this startup (Windows only), for
      * "Send logs": a stable code ("up-to-date", "bad-signature", etc) and the
      * version involved. `null` when no update was attempted. Optional: a

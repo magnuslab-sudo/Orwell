@@ -28,6 +28,8 @@ import {
   lerModoGuardado,
   escreverModo,
   MODO_POR_OMISSAO,
+  versaoActualizada,
+  escreverUltimaVersao,
   textosDaPergunta,
   mensagemDaActualizacao,
   SAIDA_DO_UAC_RECUSADO,
@@ -620,19 +622,33 @@ describe("perguntar antes de instalar (1.3.20)", () => {
     }
   }
 
-  it("por omissão pergunta: sem modo, e com um ficheiro em falta, inválido ou estragado", async () => {
-    expect(MODO_POR_OMISSAO).toBe("perguntar")
-    for (const texto of [null, "", "{estragado", JSON.stringify({ modo: "sempre" }), JSON.stringify({})]) expect(lerModoGuardado(texto)).toBe("perguntar")
-    expect(lerModoGuardado(escreverModo("automaticamente"))).toBe("automaticamente")
-    expect(lerModoGuardado(escreverModo("perguntar"))).toBe("perguntar")
+  it("por omissão instala sozinho (1.3.44): sem modo, e com um ficheiro em falta, inválido ou estragado", async () => {
+    expect(MODO_POR_OMISSAO).toBe("automaticamente")
+    for (const texto of [null, "", "{estragado", JSON.stringify({ modo: "sempre" }), JSON.stringify({})]) expect(lerModoGuardado(texto)).toBe("automaticamente")
 
-    // No mode passed: the startup asks.
+    // No mode passed: the startup does not ask, and installs.
     const { buscar } = servidor(assinado())
     const { perguntar, perguntadas } = pergunta("mais-tarde")
     const p = portas(buscar, { perguntar })
     delete (p as Partial<PortasDoArranque>).modo
-    await arranqueComActualizacao(p)
-    expect(perguntadas).toEqual(["1.0.7"])
+    const r = await arranqueComActualizacao(p)
+    expect(perguntadas).toEqual([])
+    expect(r.codigo).toBe("a-instalar")
+  })
+
+  it("uma escolha guardada vence o novo padrão: quem escolheu perguntar continua a ser perguntado", () => {
+    expect(lerModoGuardado(escreverModo("perguntar"))).toBe("perguntar")
+    expect(lerModoGuardado(escreverModo("automaticamente"))).toBe("automaticamente")
+  })
+
+  it("a primeira abertura depois de uma actualização diz a versão; nada na primeira instalação, na mesma versão, num recuo ou com lixo", () => {
+    expect(versaoActualizada(escreverUltimaVersao("1.3.43"), "1.3.44")).toBe("1.3.44")
+    expect(versaoActualizada(escreverUltimaVersao("1.2.9"), "1.3.0")).toBe("1.3.0")
+    expect(versaoActualizada(null, "1.3.44")).toBeNull()
+    expect(versaoActualizada(escreverUltimaVersao("1.3.44"), "1.3.44")).toBeNull()
+    expect(versaoActualizada(escreverUltimaVersao("1.3.45"), "1.3.44")).toBeNull()
+    expect(versaoActualizada("{estragado", "1.3.44")).toBeNull()
+    expect(versaoActualizada(JSON.stringify({ versao: "x" }), "1.3.44")).toBeNull()
   })
 
   it('"Mais tarde" não descarrega nem executa nada, e entra na versão que tem', async () => {

@@ -1,7 +1,9 @@
 import type { GroupSession } from "@enclave/crypto"
-import type { Payload } from "@enclave/protocol"
+import type { ClientFrame, Payload, Power, ServerFrame, UserAddress } from "@enclave/protocol"
 import type { EstadoDePermissoes } from "@enclave/protocol"
-import type { StoredChatMessage, Vault, VaultContents } from "../vault.js"
+import type { ProfileSendReason, StoredChatMessage, Vault, VaultContents } from "../vault.js"
+import type { OpcoesDaCascata } from "./tipos.js"
+import type { ArmazemDeMedia } from "../armazem/armazem.js"
 import type { SessionEvents } from "./eventos.js"
 
 /**
@@ -125,4 +127,110 @@ export interface PortaDaGuarda {
   escreverFicha(contents: VaultContents, canal: string, grupo: GroupSession): void
   /** The channels whose group changed since the last write. */
   sujos(): Iterable<string>
+}
+
+/**
+ * What the read side of the event log (`sessao/registo.ts`, stage E10) reaches
+ * outside itself: the vault and the media store it reads, and the rules that
+ * decide what a stored entry shows (mentions, read-only rooms, moderation).
+ */
+export interface PortaDaLeitura {
+  vault(): Vault
+  armazem(): ArmazemDeMedia
+  emitir<K extends keyof SessionEvents>(evento: K, dados: SessionEvents[K]): void
+  /** The first read of a quiet channel gets its poll pass (`#rejulgarVotacoes`). */
+  rejulgarAoLer(canal: string): void
+  /** The everyone mention only from those with the permission. */
+  comMencoesConferidas<P extends { t: string }>(canal: string, remetente: string, payload: P): P
+  eDirecta(canal: string): boolean
+  fundadorConhecido(canal: string): string | null
+  podeEscreverNaSala(canal: string, conta: string, sala: string): boolean
+  mayModerate(canal: string, conta?: string): boolean
+  /** From when stored messages are checked against the read-only rule (`Session.ESCRITAS_REVISTAS_DESDE`). */
+  escritasRevistasDesde(): number
+}
+
+/** The tunables of the join cascade, read live from `Session`'s statics (tests set them). */
+export interface RegrasDaCascata {
+  readonly REVEZAMENTO_DAS_SALAS_MS: { readonly de: number; readonly ate: number }
+  readonly REVEZAMENTO_ATRAS_DE_QUEM_ARRUMA_MS: number
+  readonly ARRUMACAO_ESCUTA_MS: number
+  readonly ARRUMACAO_VIGIA_MS: number
+  readonly ARRUMACAO_POR_VEZ_MS: number
+  readonly ARRUMACAO_VEZES: number
+  readonly ARRUMACAO_DEPOIS_DO_ARRANQUE_MS: number
+  readonly ARRUMACAO_OCIOSA_TECTO_MS: number
+}
+
+/**
+ * What the join cascade's decisions (`comunidade/cascata.ts`, stage E12) reach
+ * outside themselves: who we are, the groups, the connection, and the senders
+ * of the cascade's content (rooms, authority, profile, our own resend), which
+ * stay in the session until their stages.
+ */
+export interface PortaDaCascata {
+  vault(): Vault
+  eu(): string
+  chaveDoAparelho(): Uint8Array
+  ligado(): boolean
+  salaComum(): string | null
+  canalDaConta(): string
+  temGrupo(canal: string): boolean
+  grupoDe(canal: string): GroupSession | undefined
+  presente(conta: string): boolean
+  servidorCapaz(capacidade: string): boolean
+  /** The tidy over the ephemeral signal (S4 `arrumar`). */
+  arrumarPeloSinal(canal: string): Promise<boolean>
+  /** Marks the growth a profile-request answer already covered. */
+  respostaF10(canal: string, marca: string): void
+  perfilActualizadoEm(): number
+  eDirecta(canal: string): boolean
+  eMural(canal: string): boolean
+  enviarCategorias(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
+  enviarSalas(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
+  fundadorConhecido(canal: string): string | null
+  perfilPorReenviar(canal: string): boolean
+  reenviarDoProprio(canal: string, soOsCondicionados?: boolean): Promise<void>
+  sinalDeAparelho(canal: string, pedirPerfis?: boolean): Promise<void>
+  anunciarReenvio(canal: string, pedirPerfis?: boolean): Promise<void>
+  categoriesOf(canal: string): readonly unknown[]
+  mayEditChannel(canal: string): boolean
+  membersOf(canal: string): readonly UserAddress[]
+  powersOf(canal: string, conta: string): readonly Power[]
+  publishProfile(canais?: string[], forcar?: boolean, razao?: ProfileSendReason): Promise<string[]>
+  republishAuthority(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
+  republishRooms(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
+  roomsOf(canal: string): readonly unknown[]
+  regras(): RegrasDaCascata
+}
+
+/** A founding or a role assignment heard and not yet written (`#pendingAuthority`). */
+export type PendenteDeAutoridade =
+  | { channel: string; kind: "founder"; address: string; seq: number; payload: StoredChatMessage["payload"] }
+  | { channel: string; kind: "roles"; address: string; roles: string[]; at: number; seq: number; por: string; autoria?: unknown }
+
+/**
+ * What the permissions projection (`projeccoes/permissoes.ts`, stage E9,
+ * permissions part) reaches outside itself: the vault and the lists of what
+ * waits for the write (read, and the founding pushed when the server names
+ * the claimant), the roles read side, and the server owner question.
+ */
+export interface PortaDasPermissoesDaSessao {
+  vault(): Vault
+  emitir<K extends keyof SessionEvents>(evento: K, dados: SessionEvents[K]): void
+  /** Something changed only in memory: the next write carries it. */
+  sujar(): void
+  flush(): Promise<void>
+  enviar(frame: ClientFrame): void
+  esperar(tipo: ServerFrame["t"], prazoMs?: number, etiqueta?: string): Promise<ServerFrame>
+  servidorCapaz(capacidade: string): boolean
+  eDirecta(canal: string): boolean
+  founderOf(canal: string): string | null
+  rolesFor(canal: string, conta: string): string[]
+  rolesOf(canal: string): readonly { role: string; powers: Power[]; rank: number }[]
+  todosOf(canal: string): { powers: Power[] }
+  categoriaDaSala(canal: string, categoria: unknown, carimboDaSala: number): string
+  pendentesDeAutoridade(): PendenteDeAutoridade[]
+  pendentesDeCargos(): readonly { channel: string; role: string; payload: StoredChatMessage["payload"] }[]
+  pendentesDeSalas(): readonly { channel: string; room: string; at: number; payload: StoredChatMessage["payload"]; podeSobrepor: boolean }[]
 }

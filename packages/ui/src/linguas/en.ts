@@ -1729,7 +1729,7 @@ export const en: Traducao = {
     instalarActualizacoes: "Install updates",
     modosDeActualizacao: { perguntar: "Ask first", automaticamente: "Automatically" },
     actualizacoesNota:
-      "With \"Ask first\", the app asks when it opens and a new version is ready. A new version installs at least 24 hours after this device sees it public on GitHub, usually 72 hours. For this, the app contacts GitHub when there is a new version. Only changes this device.",
+      "With \"Automatically\" (the default), a new version installs when the app opens, and the app then says which version it has. With \"Ask first\", the app asks first. A new version installs at least 24 hours after this device sees it public on GitHub, usually 72 hours. For this, the app contacts GitHub when there is a new version. Only changes this device.",
     account: "Account",
     editProfile: "Edit profile",
     notifications: "Notifications",
@@ -2938,6 +2938,14 @@ export const en: Traducao = {
       "On iPhone, the installed app turns off the microphone when you lock the screen. The others stop hearing you. When you unlock, the microphone comes back. To talk with the screen locked, open Orwell in Safari.",
   },
 
+  appDesactualizada: {
+    titulo: "Update Orwell",
+    texto: "This version of Orwell is out of date. It cannot connect. Download the new version from the downloads page and install it.",
+    textoWeb: "This version of Orwell is out of date. Reload the page to get the new version.",
+    dadosFicam: "Your messages and your account stay on this device. The new version opens them.",
+    descarregar: "Open the downloads page",
+    recarregar: "Reload the page",
+  },
   contaSuspensa: {
     titulo: "Account suspended",
     medida: "Measure: suspension of the account.",

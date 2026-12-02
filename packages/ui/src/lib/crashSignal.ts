@@ -55,6 +55,8 @@ export const AUTOMATIC_RELOADS = [
   "retomar-sem-ponte",
   "retomar-recusado",
   "removed-device",
+  // The server takes no app this old (1.4.0 launch): the page reloads into the new version.
+  "app-out-of-date",
 ] as const
 export const USER_RELOADS = [
   "user-button",

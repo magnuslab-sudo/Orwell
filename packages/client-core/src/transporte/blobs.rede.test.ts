@@ -13,11 +13,18 @@ import { ClienteDeBlobs, enderecoDoBlob, TECTOS_DO_CLIENTE_DE_BLOBS, type PortaD
 let servidor: ServidorDeTeste
 let origem: string
 const tectos = { ...TECTOS_DO_CLIENTE_DE_BLOBS }
+/**
+ * How long a reader waits for an upload that stands still. 1.5 s was shorter than
+ * the first 64 KiB part takes to land under a full suite's load on this machine: the
+ * reader gave up on an upload that was running (release 1.3.44 run). 4 s is still
+ * far under production's 60 s, and the second half proves the give-up.
+ */
+const ESPERA_PARADA_MS = 4_000
 
 beforeAll(async () => {
   servidor = await levantarServidor({ blobs: { ligado: true, tectos: { pedacoMaxBytes: 64 * 1024 } } })
   origem = `http://127.0.0.1:${(servidor.enclave.app.server.address() as { port: number }).port}`
-  Object.assign(TECTOS_DO_CLIENTE_DE_BLOBS, { pedacoDeEnvio: 64 * 1024, pedacoDeDescarga: 50 * 1024, esperaMs: 20, passoDaEsperaMs: 50, esperaSemProgressoMs: 1_500 })
+  Object.assign(TECTOS_DO_CLIENTE_DE_BLOBS, { pedacoDeEnvio: 64 * 1024, pedacoDeDescarga: 50 * 1024, esperaMs: 20, passoDaEsperaMs: 50, esperaSemProgressoMs: ESPERA_PARADA_MS })
 })
 
 afterAll(async () => {
@@ -93,7 +100,7 @@ describe("the blob client", () => {
     const nunca = new Uint8Array(randomBytes(1000))
     const inicio = Date.now()
     expect(await leitor.descarregar(enderecoDoBlob(nunca), nunca.length, undefined, { esperarPeloEnvio: true })).toBeNull()
-    expect(Date.now() - inicio).toBeGreaterThanOrEqual(1_500)
+    expect(Date.now() - inicio).toBeGreaterThanOrEqual(ESPERA_PARADA_MS)
     cliente.fechar()
   })
 

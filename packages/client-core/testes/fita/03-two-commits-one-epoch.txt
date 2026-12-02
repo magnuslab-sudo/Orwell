@@ -23,11 +23,16 @@ channel.send c1 application
 channel.send c1 application
 channel.sinal c1
 channel.send c1 application
+channel.send c1 application
+## c1 cofre
+cofre.get c1
+cofre.put c1
 
 # keys the vault writes changed
 aparelhoVistoNoCanal
 autoriasDosPerfis
 capacidadesNoCanal
+cofreAnunciado
 conhecemPermissoes
 deviceManifests
 directory

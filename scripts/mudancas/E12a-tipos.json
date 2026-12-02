@@ -1,0 +1,9 @@
+{
+  "estagio": "E12",
+  "topo": ["OpcoesDaCascata", "TIPOS_DA_CASCATA", "quandoOcioso", "ADMIN_ROLE"],
+  "exportar": ["TIPOS_DA_CASCATA", "quandoOcioso"],
+  "destino": "packages/client-core/src/sessao/tipos.ts",
+  "cabecalho": "/*\n  Small shared types and helpers of the session (D9 split, stage E12), moved\n  from `session.ts` as they were so the modules beside it can use them\n  without importing the session. `session.ts` re-exports the public ones.\n*/\n",
+  "rodape": "",
+  "importNaOrigem": "import { ADMIN_ROLE, TIPOS_DA_CASCATA, quandoOcioso, type OpcoesDaCascata } from \"./sessao/tipos.js\"\nexport { ADMIN_ROLE } from \"./sessao/tipos.js\"\nexport type { OpcoesDaCascata } from \"./sessao/tipos.js\"\n"
+}

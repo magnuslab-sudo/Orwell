@@ -5,6 +5,8 @@ channels
 message c1 profile
 message c1 message
 eco c1
+## c1 cofre
+status c1 cofre-aplicado info
 
 # frames sent
 ## no channel
@@ -20,6 +22,8 @@ channel.backfill c1
 channel.sinal c1
 channel.send c1 application
 channel.send c1 application
+## c1 cofre
+cofre.get c1
 
 # keys the vault writes changed
 enviosPorConfirmar

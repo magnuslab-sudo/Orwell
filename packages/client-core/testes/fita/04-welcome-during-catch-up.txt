@@ -156,6 +156,8 @@ message c1 message
 message c1 message
 message c1 message
 message c1 profile
+## c1 cofre
+status c1 cofre-aplicado info
 ## c2
 message c2 room.created
 status c2 retrato-aplicado info
@@ -164,6 +166,8 @@ status c2 channel-joined info
 message c2 profile
 status c2 welcome-dead info
 message c2 profile
+## c2 cofre
+status c2 cofre-aplicado info
 
 # frames sent
 ## no channel
@@ -183,6 +187,8 @@ channel.sinal c1
 channel.sinal c1
 channel.sinal c1
 channel.send c1 application
+## c1 cofre
+cofre.get c1
 ## c2
 channel.owner c2
 channel.backfill c2
@@ -190,22 +196,28 @@ channel.sinal c2
 channel.send c2 application
 channel.send c2 application
 channel.send c2 application
+## c2 cofre
+cofre.get c2
 
 # keys the vault writes changed
 aparelhoVistoNoCanal
 autoriasDosPerfis
 capacidadesNoCanal
 channelFounder
+cofreAnunciado
 conhecemPermissoes
 deadWelcomes
 gruposNoArmazem
 history
 lastSeq
 pendingKeyPackages
+pendingProfileEdit
+perfilPorPublicar
 perfilPublicadoPara
 perfilPublicadoParaAparelhos
 permissoesAnunciadas
 profileRepairChannels
+profileRepairRound
 publishedProfileAt
 reenviadoPara
 reenvioAnunciado

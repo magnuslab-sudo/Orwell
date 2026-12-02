@@ -132,6 +132,8 @@ export const CANAIS_DE_ACTUALIZACAO = {
   verificar: "actualizacao:verificar",
   dispensar: "actualizacao:dispensar",
   abrir: "actualizacao:abrir",
+  /** The downloads page in a language, "pt" or "en" (1.4.0, the update screen). */
+  abrirNaLingua: "actualizacao:abrir-na-lingua",
   /** The outcome of startup auto-update (Windows). See
    *  `actualizacao-windows.ts`. */
   diagnostico: "actualizacao:diagnostico",
@@ -145,6 +147,8 @@ export const CANAIS_DE_ACTUALIZACAO = {
  *  reason: it's our address, opened in the system browser, where the user sees
  *  where it is before downloading anything. */
 export const ENDERECO_DAS_DESCARGAS = "https://orwell.pt/transferencias/"
+/** The same page in Portuguese. Constant too: the renderer names a language, never an address. */
+export const ENDERECO_DAS_DESCARGAS_PT = "https://orwell.pt/pt/transferencias/"
 
 /** This runs on startup, behind the back of whoever is logging in. Short, and
  *  failure is silent. */

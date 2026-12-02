@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { ARTE_DO_ARRANQUE, FONTE_DO_ARRANQUE, TARJAS_DO_ARRANQUE } from "./arte-do-arranque.gen.js"
-import { codigoDoEstado, HTML_DO_ARRANQUE } from "./ecra-de-arranque.js"
+import { codigoDoEstado, HTML_DO_ARRANQUE, textoDoArranque } from "./ecra-de-arranque.js"
 
 // By path, not `new URL(...)`. In jsdom, `URL` is not Node's, and
 // `fileURLToPath` rejects it.
@@ -93,5 +93,12 @@ describe("a arte do instalador NSIS", () => {
     expect(nsh).toMatch(/!macro customInstallMode[\s\S]*StrCpy \$isForceCurrentInstall "1"[\s\S]*!macroend/)
     // Whoever is already in Program Files stays there: no second copy per user.
     expect(nsh).toMatch(/\$hasPerMachineInstallation == "1"[\s\S]*\$hasPerUserInstallation == "0"[\s\S]*StrCpy \$isForceMachineInstall "1"/)
+  })
+})
+
+describe("a primeira abertura depois de uma actualização (1.3.44)", () => {
+  it('diz "Updated to <versão>." na língua da app, sem barra', () => {
+    expect(textoDoArranque({ fase: "actualizada", versao: "1.3.44" }, "en")).toEqual({ titulo: "Updated to 1.3.44.", detalhe: "", progresso: null })
+    expect(textoDoArranque({ fase: "actualizada", versao: "1.3.44" }, "pt").titulo).toBe("Actualizado para a versão 1.3.44.")
   })
 })

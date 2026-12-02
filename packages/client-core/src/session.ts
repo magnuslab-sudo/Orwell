@@ -420,10 +420,12 @@ import {
 } from "./videos.js"
 import { lugarLimitado, tempoDoMinuto, tempoLimitado } from "./serverTime.js"
 import { isLoopbackHost, INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
-import type { PortaDaGuarda, PortaDoGravador } from "./sessao/portas.js"
+import type { PortaDaCascata, PortaDaGuarda, PortaDaLeitura, PortaDasPermissoesDaSessao, PortaDoGravador } from "./sessao/portas.js"
 import type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
 import { Gravador } from "./sessao/gravador.js"
 import { PausaDaLigacao } from "./pausaDaLigacao.js"
+import { CofreDoCanal, REGRAS_DO_COFRE } from "./cofreDoCanal.js"
+import { CAPACIDADE_COFRE_CIFRADO, nomeDoFacto, type ItemRelatado } from "@enclave/protocol"
 import { GuardaDosGrupos } from "./grupos/guardaDosGrupos.js"
 import { canaisComGrupo } from "./grupos/armazemDeGrupos.js"
 import { esquecerGrupo } from "./grupos/gruposNoCofre.js"
@@ -438,6 +440,12 @@ import { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenvia
 export { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
 export { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
 export { surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
+import { Registo } from "./sessao/registo.js"
+import { ADMIN_ROLE, TIPOS_DA_CASCATA, quandoOcioso, type OpcoesDaCascata } from "./sessao/tipos.js"
+import { Cascata } from "./comunidade/cascata.js"
+import { ProjeccaoDasPermissoes } from "./projeccoes/permissoes.js"
+export { ADMIN_ROLE } from "./sessao/tipos.js"
+export type { OpcoesDaCascata } from "./sessao/tipos.js"
 export { mesmoEstado } from "./sessao/igualdade.js"
 export type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
 export { INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
@@ -523,6 +531,8 @@ const VERSAO_ANTIGA_NA_SONDAGEM = "versao-antiga" as const
 
 const GARANTIAS_DO_CLIENTE = [
   "commit-after-echo",
+  // 1.3.44 (P-10): this client reads and writes the channel state in the server cofre.
+  CAPACIDADE_COFRE_CIFRADO,
   CAPACIDADE_SINAL_EFEMERO,
   CAPACIDADE_ENVIO_RECUSADO,
   CAPACIDADE_HISTORICO_RECUSADO,
@@ -607,33 +617,6 @@ class BuracoDeEpoca extends Error {
   ) {
     super(`frame na epoch ${epocaDoFrame}, grupo na ${epocaDoGrupo}`)
   }
-}
-
-/**
- * A commit from us, assembled but not yet applied.
- *
- * It stays this way until the server confirms, the echo with our `ref`. See
- * `#publicarCommit`, which explains why applying it early broke the room.
- */
-/** How the channel-state cascade goes out. See `#enviarCascata`. */
-export interface OpcoesDaCascata {
-  /** In pieces, with a turn for the page between them (hotfix 1.3.14). */
-  emPedacos?: boolean
-}
-
-/** What a join cascade says (`republishAuthority`, `republishRooms`). See `#arrumarParaQuemEntrou`. */
-const TIPOS_DA_CASCATA: ReadonlySet<string> = new Set(["room.created", "role.define", "role.assign", "space.meta", "channel.meta", "channel.category"])
-
-/**
- * Runs `fn` when the page is idle, and at the latest after `tectoMs`
- * (hotfix 1.3.14). Where there is no `requestIdleCallback` (Node, which is
- * also the desktop main process, and WebKit), it runs at once: the caller
- * already waited with a timer.
- */
-function quandoOcioso(fn: () => void, tectoMs: number): void {
-  const pedir = (globalThis as { requestIdleCallback?: (cb: () => void, opcoes?: { timeout: number }) => number }).requestIdleCallback
-  if (typeof pedir === "function") pedir(() => fn(), { timeout: tectoMs })
-  else fn()
 }
 
 interface CommitNosso {
@@ -777,16 +760,6 @@ export const REJOIN_TURN_MS = 3_000
 export const REPARAR_PAR_MS = 10 * 60_000
 
 /**
- * The built-in role: gives the four responsibilities, plus the one to manage
- * roles.
- *
- * It is not defined or deleted, and is what keeps channels created before named
- * roles working without any migration, the admin list in the old format reads
- * as who has this role.
- */
-export const ADMIN_ROLE = "admin"
-
-/**
  * What a device says in a channel's device signal so others know it deduplicates
  * its own retransmission (S1, §4.6 of the plan). A 0.5.7 client never says it:
  * it stored each comment or ticket retransmitted as a new entry, so that
@@ -811,6 +784,13 @@ export const CAPACIDADE_PEDE_PERFIS = "pede-perfis"
  * because a 1.0.x or a 1.1.0 does not accept what they assign.
  */
 export const CAPACIDADE_PERMISSOES = "permissoes-v1"
+
+/**
+ * In the device signal (1.3.44, P-10): this device reads the channel state from the
+ * server cofre, and knows `canal.chave`. The key is sent only in a channel where
+ * every leaf said so, or declares `EXTENSAO_COFRE_DO_CANAL` in its leaf.
+ */
+export const CAPACIDADE_COFRE_DO_CANAL = "cofre-do-canal-v1"
 
 /** Our own profile heard from another device of the account. `semBytesDoRetrato`: it had a portrait whose bytes did not come. */
 type PerfilProprioQueChega = PerfilQueChega & { semBytesDoRetrato?: true }
@@ -2964,6 +2944,7 @@ export class Session extends Emitter<SessionEvents> {
     // A pause ends here (A-046): what it held is fetched again by the next connection.
     this.#pausa.acabar()
     this.#deliberateClose = true
+    this.#cofre.desligar()
     if (this.#reconnectTimer) {
       clearTimeout(this.#reconnectTimer)
       this.#reconnectTimer = undefined
@@ -3003,7 +2984,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#historicoDosIrmaos?.aoDesligar()
     this.#membrosDoPassado?.aoDesligar()
     this.#passagemDaChaveDaConta?.aoDesligar()
-    this.#pararRevezamentos()
+    this.#cascata.pararRevezamentos()
     this.#chavesProntas = false
     // Exit grace too: restarts at the end of the next handshake (I2).
     this.#limparSaidasPorConfirmar()
@@ -3053,6 +3034,7 @@ export class Session extends Emitter<SessionEvents> {
    * from the vault via `restore()`.
    */
   reset(): void {
+    this.#cofre.desligar()
     // The next unlock reads the last moment online again (see `previousOnlineAt`).
     this.#previousOnlineAt = undefined
     this.#marcaOnlineGravada = 0
@@ -3080,9 +3062,9 @@ export class Session extends Emitter<SessionEvents> {
     this.#desarmarSincronia()
     this.#disarmSeatRequests()
     this.#desarmarCaixa()
-    this.#pararRevezamentos()
-    this.#salasOuvidas.clear()
-    this.#arrumacaoOuvida.clear()
+    this.#cascata.pararRevezamentos()
+    this.#cascata.salasOuvidas.clear()
+    this.#cascata.arrumacaoOuvida.clear()
     // And anti-entropy requests in flight (S4): responses came on this connection.
     this.#antiEntropia?.aoDesligar()
     this.#historicoDosIrmaos?.aoDesligar()
@@ -3200,7 +3182,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#recuperacoesPorFazer.clear()
     this.#recuperacoes.clear()
     this.#avisarRecuperacao()
-    this.#crescidosNaRecuperacao.clear()
+    this.#cascata.crescidosNaRecuperacao.clear()
     this.#f10NoFimDaRecuperacao.clear()
     this.#entradaExternaPorConfirmar.clear()
     this.#pendingAuthority = []
@@ -3783,7 +3765,7 @@ export class Session extends Emitter<SessionEvents> {
       announcement, so the growth cascade it starts republishes the founding, and
       written with the flush below, so a reload finds it.
     */
-    if (this.#fundadorRegistado(channel) === null && !this.#eDirecta(channel) && channel !== this.canalDaConta) {
+    if (this.#permissoes.fundadorRegistado(channel) === null && !this.#eDirecta(channel) && channel !== this.canalDaConta) {
       this.vault.contents.channelFounder[channel] = {
         address: this.identity.address,
         seq: -1,
@@ -5434,7 +5416,7 @@ What was left behind:
   ): Promise<{ result: AddMembersResult; estadoNoRetrato: boolean }> {
     const leem = pacotes.filter((pacote) => declaraRetrato(pacote)).length
     let retrato: RetratoMontado | null = null
-    if (leem > 0 && channel !== this.canalDaConta) {
+    if (leem > 0 && Session.RETRATO_NO_WELCOME && channel !== this.canalDaConta) {
       try {
         retrato = await this.#montarRetrato(channel, atual)
       } catch {
@@ -5442,7 +5424,11 @@ What was left behind:
         retrato = null
       }
     }
-    const result = await addMembers(atual, pacotes, retrato ? { retrato: retrato.bytes } : {})
+    // The cofre key rides in the portrait (P-10): the joiner needs no message after the commit.
+    const chaveDoCofre = retrato ? this.#cofre.chave(channel) : undefined
+    const bytesDoRetrato =
+      retrato && chaveDoCofre ? new TextEncoder().encode(JSON.stringify({ ...retrato.retrato, chave: chaveDoCofre })) : retrato?.bytes
+    const result = await addMembers(atual, pacotes, bytesDoRetrato ? { retrato: bytesDoRetrato } : {})
     /*
       And all read the permissions model (1.2, `EXTENSAO_PERMISSOES`). A 1.1.0
       reads the snapshot but strips the `rank` and `perms` before verifying: a rank
@@ -5834,7 +5820,8 @@ What was left behind:
      * and every elbow. That list has 400 slots per channel, which is
      * exactly the budget that real messages need for themselves.
      */
-    const efemero = payload.t === "typing" || payload.t === "buzz"
+    // `canal.chave` (P-10) is state for the cofre, never a message on screen or in the vault.
+    const efemero = payload.t === "typing" || payload.t === "buzz" || payload.t === "canal.chave"
 
     /**
      * The book (friends and invites) is only saved after the server accepts it.
@@ -5943,7 +5930,8 @@ What was left behind:
     withSend?: (contents: VaultContents, bytes: number) => void,
   ): Promise<Enviado> {
     const reenvio = repeticao !== null
-    const efemero = payload.t === "typing" || payload.t === "buzz"
+    // `canal.chave` (P-10) is state for the cofre, never a message on screen or in the vault.
+    const efemero = payload.t === "typing" || payload.t === "buzz" || payload.t === "canal.chave"
     const doLivro = !efemero && (isFriendPayload(payload) || isInvitePayload(payload))
     // A voice order sent again after a rate refusal leaves with the time it leaves:
     // the receiver reads `at` to tell an order from history (A-070, `MOVER_RECENTE_MS`).
@@ -6261,7 +6249,7 @@ What was left behind:
   #guardarOsSemEco(): void {
     for (const entrada of this.#reenviaveis.values()) {
       // The ledger has its own receipt, and whoever asked for it resends it; ephemeral frames are not resent.
-      const efemero = entrada.tipo === "payload" && (entrada.payload.t === "typing" || entrada.payload.t === "buzz")
+      const efemero = entrada.tipo === "payload" && (entrada.payload.t === "typing" || entrada.payload.t === "buzz" || entrada.payload.t === "canal.chave")
       if (entrada.tipo === "payload" && entrada.livro === null && !efemero && entrada.vida === this.#vida) this.#semEcoPorRepetir.push(entrada)
     }
     this.#semEcoPorRepetir.splice(0, Math.max(0, this.#semEcoPorRepetir.length - Session.REENVIAVEIS_MAX))
@@ -6811,172 +6799,39 @@ What was left behind:
       espera.reject(new Error(motivo, { cause: { channel: espera.channel } }))
     }
   }
-
-  // ------------------------------------------------------- channel presentation
+  /** What an account may do in a channel (D9 split, stage E9, permissions part). See `projeccoes/permissoes.ts`. */
+  readonly #permissoes = new ProjeccaoDasPermissoes(this.#pp())
 
   /**
-   * How this channel presents itself, if anyone has said.
-   *
-   * Read from the vault, not the network, so the name is on screen before the
-   * connection answers. Without this the sidebar flickers the raw identifier at
-   * every start, and the identifier is exactly the ugly thing we wanted to hide.
+   * What this person can do in this channel, in a room or category (1.2). See
+   * `ProjeccaoDasPermissoes.permissoesEm`.
    */
-  /**
-   * Does this account manage roles in this channel?
-   *
-   * Whoever founded it does, and whoever that person named admin. **If we don't
-   * know who founded it, nobody manages.** This line cost effort to reach.
-   *
-   * It said the opposite: a channel with no recorded founder belonged to
-   * everyone, so channels born before we tracked founders wouldn't lack someone
-   * to rename them. The logic was sound for the wrong question. Who doesn't know
-   * the owner isn't just whoever joined an old channel, it's **everyone who
-   * enters after it was founded**: the `room.created` was published once, in an
-   * earlier epoch, and forward secrecy guarantees an invitee never decrypts it.
-   * For each invited person, the channel seemed to have no owner, and "has no
-   * owner" gave them full admin: name themselves, and with the role built in,
-   * everything else. This was proved with two real accounts, see
-   * `apps/server/src/fundador.test.ts`.
-   *
-   * The real fix is `republishAuthority`, which republishes the founder record
-   * to arrivals. But there's always a window between entering and getting that
-   * republish, and this line decides on that window. Opening while we don't know
-   * grants power through ignorance to crown oneself; closing while we don't know
-   * costs delayed admin. Close it.
-   *
-   * The cost, told in full with the workaround beside it: in a genuinely
-   * owner-less channel, those before we tracked founders, this server's common
-   * room, nobody can rename it or name anyone, until someone uses `claimFounder`,
-   * which exists for exactly that and is in the properties screen. One click, and
-   * the channel has admin again. It's a price you pay once, and it's smaller than
-   * the channel belonging to whoever enters it.
-   *
-   * Managing roles is NOT one of the four powers, and that's on purpose. If it
-   * were, having any power would let you name yourself all the others, and the
-   * separation wouldn't last a day.
-   *
-   * In a one-on-one chat nobody has power, and the rule is: "It must not be possible to make admin in the private chat between two
-   * users." The refusal must be here, not the screen, because a hidden button
-   * won't stop anyone calling the bridge, and here everything falls at once:
-   * `mayManageRoles` stops offering it and the two guards on `role.assign` and
-   * `role.define` reception now ignore names that arrive over the wire, from the
-   * other side or from a changed client.
-   *
-   * And it stays this line that makes sure, even with founders locked down on
-   * top: whoever OPENED the chat published a `room.created` there and stays
-   * recorded as founder in the vault itself. Without this first line they'd be
-   * admin of the chat, and the order was exactly that there be none. See
-   * `session.administracao-dm.test.ts`, which locks both sides.
-   *
-   * It's the twin of `#porqueNaoSeElimina`, which refuses to delete a chat for
-   * the same underlying reason: there's no admin there to exercise.
-   */
-  #mandaEm(channel: string, address: string): boolean {
-    if (this.#eDirecta(channel)) return false
-    const fundador = this.#fundadorConhecido(channel)
-    if (!fundador) return false
-    if (fundador === address) return true
-    return this.rolesFor(channel, address).includes(ADMIN_ROLE)
+  permissoesEm(channel: string, address: string, lugar?: string | Lugar): Power[] {
+    return this.#permissoes.permissoesEm(channel, address, lugar)
   }
 
-  /**
-   * Who founded the channel, counting also what hasn't reached the vault yet.
-   *
-   * `founderOf` reads the vault, and the vault only gets the record in the drain
-   *, that is, in the save that closes the event batch. A batch where the
-   * republished `room.created` and a `role.assign` arrive together is normal,
-   * not rare: it's exactly what `republishAuthority` sends, one after the other.
-   * If the guard on `role.assign` asked the vault alone, the founder wouldn't be
-   * there yet, `#mandaEm` would answer "nobody manages" and the name would be
-   * thrown out, the republish would come and not stick, and the channel would
-   * stay with no roles until next time.
-   *
-   * So we also look at what's waiting to be saved. It's not a compromise: it's
-   * the same fact, minutes before disk. And the order `republishAuthority` sends
-   * them in, founding first, always, is what makes sure that when the name is
-   * read, the founding is already here.
-   */
-  #fundadorConhecido(channel: string): string | null {
-    const registado = this.#fundadorRegistado(channel)
-    if (registado) return registado
-    /*
-      No founding record held (1.3.38, security fix): the claimant the server
-      recorded is the founder, with the trust A-018 already gives the server.
-      Before, the channel had no known founder until the founder's device
-      republished its record, and with no founder everyone could do everything
-      (`permissoesEm` now fails closed there too).
-    */
-    const noServidor = this.#donoNoServidor.get(channel)
-    return typeof noServidor === "string" && noServidor !== "" ? noServidor : null
-  }
-
-  /** The founding record held: in the vault, or waiting for the write. See `#fundadorConhecido`. */
-  #fundadorRegistado(channel: string): string | null {
-    const gravado = this.founderOf(channel)
-    if (gravado) return gravado
-    const pendente = this.#pendingAuthority.find((entrada) => entrada.channel === channel && entrada.kind === "founder")
-    return pendente?.address ?? null
-  }
-
-  /**
-   * The server's claimant, only when its claim provably came before the
-   * channel's first use (`desdeOInicio`, 1.3.38). Only this one replaces a
-   * founder already stored: a claim from before 1.3.38 may have been written on
-   * a channel in use by whoever asked first, and a legitimate founder set with
-   * `claimFounder` was wiped by it (review of 1.3.36).
-   */
-  #donoProvado(channel: string): string | undefined {
-    const dono = this.#donoNoServidor.get(channel)
-    return typeof dono === "string" && dono !== "" && this.#donoDesdeOInicio.has(channel) ? dono : undefined
-  }
-  /** Channels whose server claim was written before first use. See `#donoProvado`. */
-  #donoDesdeOInicio = new Set<string>()
-
-  /**
-   * The claimant the server recorded for each channel (A-018), from `channel.owner`.
-   * `null`: the server names nobody. Absent: not asked yet, or the server does
-   * not answer (no `CAPACIDADE_DONO_DO_CANAL`); the old rule (first one seen) stays.
-   */
-  #donoNoServidor = new Map<string, string | null>()
-  #donoAPerguntar = new Map<string, Promise<void>>()
-  /** The `room.created` records heard before the server answered, one per sender. */
-  #fundacoesOuvidas = new Map<string, { address: string; seq: number; payload: StoredChatMessage["payload"] }[]>()
-
-  /**
-   * Ask the server, once per channel and session, who claimed this channel.
-   * A founder stored for another account is dropped at the write that follows.
-   */
-  #perguntarDono(channel: string): Promise<void> {
-    if (this.#donoNoServidor.has(channel) || !this.#serverCapabilities.includes(CAPACIDADE_DONO_DO_CANAL)) return Promise.resolve()
-    const emCurso = this.#donoAPerguntar.get(channel)
-    if (emCurso) return emCurso
-    const pedido = (async (): Promise<void> => {
-      try {
-        this.#send({ t: "channel.owner", channel })
-        const resposta = await this.#await("channel.owner.result", undefined, channel)
-        if (resposta.t !== "channel.owner.result") return
-        this.#donoNoServidor.set(channel, resposta.owner)
-        if (resposta.desdeOInicio === true) this.#donoDesdeOInicio.add(channel)
-        const ouvidas = this.#fundacoesOuvidas.get(channel) ?? []
-        this.#fundacoesOuvidas.delete(channel)
-        const gravado = this.founderOf(channel)
-        if (resposta.owner !== null && gravado !== resposta.owner) {
-          // The claimant's record, if we heard it: it replaces the false one at this write.
-          const doDono = ouvidas.find((ouvida) => ouvida.address === resposta.owner)
-          if (doDono) this.#pendingAuthority.push({ channel, kind: "founder", ...doDono })
-        }
-        if (resposta.owner !== null && gravado !== resposta.owner && (gravado !== null || ouvidas.length > 0)) {
-          this.#memoriaPorGravar = true
-          await this.flush()
-        }
-      } catch {
-        // No answer: the old rule, and the next founding asks again.
-      } finally {
-        this.#donoAPerguntar.delete(channel)
-      }
-    })()
-    this.#donoAPerguntar.set(channel, pedido)
-    return pedido
+  /** What the permissions projection reaches outside itself (D9 split, stage E9, permissions part). See `PortaDasPermissoesDaSessao`. */
+  #pp(): PortaDasPermissoesDaSessao {
+    return {
+      vault: () => this.vault,
+      emitir: (evento, dados) => this.emit(evento, dados),
+      sujar: () => {
+        this.#memoriaPorGravar = true
+      },
+      flush: () => this.flush(),
+      enviar: (frame) => this.#send(frame),
+      esperar: (tipo, prazoMs, etiqueta) => this.#await(tipo, prazoMs, etiqueta),
+      servidorCapaz: (capacidade) => this.#serverCapabilities.includes(capacidade),
+      eDirecta: (canal) => this.#eDirecta(canal),
+      founderOf: (canal) => this.founderOf(canal),
+      rolesFor: (canal, conta) => this.rolesFor(canal, conta),
+      rolesOf: (canal) => this.rolesOf(canal),
+      todosOf: (canal) => this.todosOf(canal),
+      categoriaDaSala: (canal, categoria, carimbo) => this.#categoriaDaSala(canal, categoria, carimbo),
+      pendentesDeAutoridade: () => this.#pendingAuthority,
+      pendentesDeCargos: () => this.#pendingRoleDefs,
+      pendentesDeSalas: () => this.#pendingRooms,
+    }
   }
 
   // ----------------------------------------------------------------- roles
@@ -7068,115 +6923,6 @@ What was left behind:
   }
 
   /**
-   * The channel state as the permissions model reads it (`permissoes.ts`). From
-   * the vault, with founding still to save (`#fundadorConhecido`).
-   */
-  #estadoDePermissoes(channel: string): EstadoDePermissoes {
-    const cargos = new Map<string, CargoDefinido>(this.rolesOf(channel).map((papel) => [papel.role, { powers: papel.powers, rank: papel.rank }]))
-    const salas = this.vault.contents.channelRooms[channel] ?? {}
-    const categorias = this.vault.contents.channelCategories?.[channel] ?? {}
-    return {
-      fundador: this.#fundadorConhecido(channel),
-      cargosDe: (address) => this.rolesFor(channel, address),
-      cargo: (role) => cargos.get(role),
-      todos: this.todosOf(channel).powers,
-      categoriaDaSala: (room) => {
-        const entrada = salas[room]
-        return entrada ? this.#categoriaDaSala(channel, (entrada.payload as { category?: unknown }).category, entrada.at) : ""
-      },
-      sobreposicoesDaSala: (room) => sobreposicoesDe(salas[room]?.payload),
-      sobreposicoesDaCategoria: (category) => sobreposicoesDe(categorias[category]?.payload),
-    }
-  }
-
-  /**
-   * What this person can do in this channel, in a room or category (1.2). The
-   * single source: `powersOf`, `may` and the reception guards ask here. See
-   * `permissoesEm` in `permissoes.ts`, where the rule is written.
-   *
-   * `lugar` is a room identifier, or `{ categoria }`. Without it, the whole
-   * channel (overrides don't count).
-   */
-  permissoesEm(channel: string, address: string, lugar?: string | Lugar): Power[] {
-    const onde: Lugar = typeof lugar === "string" ? { sala: lugar } : (lugar ?? {})
-    return permissoesNoModelo(this.#estadoDePermissoes(channel), address, onde)
-  }
-
-  /**
-   * Whether `address` may write a message in this room, by the read-only rule
-   * (12/11/2026, `soLeituraDe` in the protocol). Direct conversations: always.
-   *
-   * The same `permissoesEm` as everything else, with one difference: it also
-   * counts the room declarations and role assignments that arrived and still wait
-   * for the vault write (`#pendingRooms`, `#pendingAuthority`). A catch-up page
-   * applies many events before it writes. Without this, a role given in the same
-   * page as the first message of whoever got it dropped that message, and a room
-   * turned read-only in the same page as a forbidden message let it in.
-   */
-  #podeEscreverNaSala(channel: string, address: string, room: string): boolean {
-    if (this.#eDirecta(channel)) return true
-    return permissoesNoModelo(this.#estadoComPendentes(channel, address, room), address, { sala: room }).includes("escrever")
-  }
-
-  /**
-   * The permission state of this channel for `address` in `room`, counting what
-   * arrived and still waits for the vault write: room declarations, role
-   * assignments and role definitions of the same catch-up page. See `mayWrite`.
-   */
-  #estadoComPendentes(channel: string, address: string, room: string): EstadoDePermissoes {
-    const estado = this.#estadoDePermissoes(channel)
-    const guardada = this.vault.contents.channelRooms[channel]?.[room]
-    let quandoSala = guardada?.at ?? -1
-    let perms: readonly Sobreposicao[] | undefined = sobreposicoesDe(guardada?.payload)
-    for (const pendente of this.#pendingRooms) {
-      if (pendente.channel !== channel || pendente.room !== room || pendente.at < quandoSala) continue
-      quandoSala = pendente.at
-      // The save rule (`sobreposicoesAGuardar`): absent keeps, without authority it does not count.
-      perms = sobreposicoesAGuardar(perms, sobreposicoesDe(pendente.payload), pendente.podeSobrepor)
-    }
-    let carimbo: { at: number; seq?: number | undefined } | undefined = this.vault.contents.channelMemberRolesAt?.[channel]?.[address]
-    let cargos: readonly string[] | undefined
-    for (const pendente of this.#pendingAuthority) {
-      if (pendente.kind !== "roles" || pendente.channel !== channel || pendente.address !== address) continue
-      if (!venceCarimbo(carimbo, pendente)) continue
-      carimbo = pendente
-      cargos = pendente.roles
-    }
-    // A role defined (or deleted) in the same page counts too: a deleted role no longer matches overrides.
-    const definicoes = new Map<string, CargoDefinido | undefined>()
-    const brutos = new Map<string, Record<string, unknown>>()
-    for (const pendente of this.#pendingRoleDefs) {
-      if (pendente.channel !== channel) continue
-      /*
-        The save rule (`#drenarRegistos`), chained per role: an old writer's republish
-        keeps the newer powers and the rank (`fundirRepublicacaoAntiga`,
-        `fundirCargoAntigo`). Without it, a 1.3.20 republish and a poll in the same
-        catch-up page took `votacoes` away for that poll, and the verdict stays.
-      */
-      const guardado =
-        brutos.get(pendente.role) ??
-        (this.vault.contents.channelRoles[channel]?.[pendente.role]?.payload as Record<string, unknown> | undefined)
-      const bruto = fundirCargoAntigo(guardado, fundirRepublicacaoAntiga(guardado, pendente.payload as Record<string, unknown>))
-      brutos.set(pendente.role, bruto)
-      definicoes.set(
-        pendente.role,
-        bruto["removed"] === true
-          ? undefined
-          : { powers: poderesConhecidos(bruto["powers"]), rank: typeof bruto["rank"] === "number" ? bruto["rank"] : 0 },
-      )
-    }
-    const comPendentes: EstadoDePermissoes = {
-      ...estado,
-      ...(definicoes.size > 0
-        ? { cargo: (role: string) => (definicoes.has(role) ? definicoes.get(role) : estado.cargo(role)) }
-        : {}),
-      sobreposicoesDaSala: (sala) => (sala === room ? perms : estado.sobreposicoesDaSala?.(sala)),
-      ...(cargos ? { cargosDe: (quem: string) => (quem === address ? cargos : estado.cargosDe(quem)) } : {}),
-    }
-    return comPendentes
-  }
-
-  /**
    * The server minute from which polls are judged (`PODER_DAS_VOTACOES_DESDE_MINUTO`).
    * A static so a test with a real server, whose clock is today, can move it.
    */
@@ -7217,7 +6963,7 @@ What was left behind:
     if (this.#eDirecta(channel) || this.#eMural(channel) || channel === this.canalDaConta) return false
     if (!votacaoPedePoder(minuto, Date.now(), Session.VOTACOES_JULGADAS_DESDE_MINUTO)) return false
     const room = typeof payload.room === "string" ? payload.room : DEFAULT_ROOM.room
-    if (permissoesNoModelo(this.#estadoComPendentes(channel, sender, room), sender, { sala: room }).includes("votacoes")) return false
+    if (permissoesNoModelo(this.#permissoes.estadoComPendentes(channel, sender, room), sender, { sala: room }).includes("votacoes")) return false
     this.emit("status", {
       detail: `${channel}: votação de ${sender} sem o poder de criar votações, lida como mensagem`,
       level: "info",
@@ -7269,7 +7015,7 @@ What was left behind:
     const ficam = new Set<string>()
     const mudadas: StoredChatMessage[] = []
     // Once per call: the state is the same for every entry (`#tinhaOPoder`).
-    const estado = this.#estadoDePermissoes(channel)
+    const estado = this.#permissoes.estadoDePermissoes(channel)
     for (const entrada of entradasDoCanal(contents, channel)) {
       if (!entrada.semVotacao || !candidatos.has(entrada.sender)) continue
       /*
@@ -7300,7 +7046,7 @@ What was left behind:
           channel,
           seq: entrada.seq,
           sender: entrada.sender as UserAddress,
-          payload: this.#paraOEcra(this.#comMencoesConferidas(channel, entrada.sender, comoNoEcra(entrada))) as Payload,
+          payload: this.#registo.mostrar(this.#comMencoesConferidas(channel, entrada.sender, comoNoEcra(entrada))) as Payload,
         })
       }
     })
@@ -7325,7 +7071,7 @@ What was left behind:
     contents: VaultContents,
     channel: string,
     entrada: StoredChatMessage,
-    estado: EstadoDePermissoes = this.#estadoDePermissoes(channel),
+    estado: EstadoDePermissoes = this.#permissoes.estadoDePermissoes(channel),
   ): boolean {
     const ate = entrada.semVotacaoAte ?? entrada.at
     if (!Number.isFinite(ate)) return false
@@ -7346,36 +7092,6 @@ What was left behind:
       todos: depois(definicoes[CARGO_TODOS]) ? [...PODERES_DE_TODOS_POR_OMISSAO] : estado.todos,
     }
     return permissoesNoModelo(naqueleTempo, entrada.sender, { sala: room }).includes("votacoes")
-  }
-
-  /**
-   * Whether this payload is a message its author may not write in its room, and
-   * so is dropped on arrival (read-only rooms, 12/11/2026).
-   *
-   * **An app rule, not a crypto rule**, like `mencoesConferidas`: MLS lets any
-   * member encrypt to the group, and an altered app sends what it wants. What
-   * leaves it without effect is each honest app refusing it here, with the
-   * author authenticated by MLS and the roles signed up to the founder.
-   *
-   * Judged at arrival, against the state this device has at that point in the
-   * server order, and never again: the vault keeps what was accepted. That is
-   * what keeps the messages written before the room became read-only, and why
-   * `history` does not filter. Nickname and succession acts are not writing
-   * (`mensagemPrecisaDeEscrita`).
-   */
-  #escritaRecusada(channel: string, sender: string, payload: Payload): boolean {
-    if (!mensagemPrecisaDeEscrita(payload) || this.#eDirecta(channel)) return false
-    const room = (payload as { room?: unknown }).room
-    const sala = typeof room === "string" ? room : DEFAULT_ROOM.room
-    if (this.#podeEscreverNaSala(channel, sender, sala)) return false
-    this.emit("status", {
-      detail: `${channel}: mensagem de ${sender} numa sala só de leitura descartada`,
-      level: "info",
-      code: "read-only-dropped",
-      route: "log",
-      channel,
-    })
-    return true
   }
 
   /**
@@ -7438,7 +7154,7 @@ What was left behind:
 
   /** Whether this account may write in this room (read-only rooms). For the interface. */
   mayWrite(channel: string, room: string): boolean {
-    return this.#podeEscreverNaSala(channel, this.identity.address, room)
+    return this.#permissoes.podeEscreverNaSala(channel, this.identity.address, room)
   }
 
   /**
@@ -7544,19 +7260,19 @@ What was left behind:
    * them (`mayManageRole`).
    */
   mayManageRoles(channel: string): boolean {
-    if (this.#mandaEm(channel, this.identity.address)) return true
+    if (this.#permissoes.mandaEm(channel, this.identity.address)) return true
     // No known foundation means no delegation: `permissoesEm` gives there all that
     // undoes itself, and "manage roles" with the built-in in hand was giving away
     // the rest.
-    if (this.#eDirecta(channel) || this.#fundadorConhecido(channel) === null || !this.delegacaoDeCargos(channel)) return false
+    if (this.#eDirecta(channel) || this.#permissoes.fundadorConhecido(channel) === null || !this.delegacaoDeCargos(channel)) return false
     return this.permissoesEm(channel, this.identity.address).includes("gerircargos")
   }
 
   /** Whether this account can touch THIS role (the hierarchy and the escalation). See `podeGerirCargo`. */
   mayManageRole(channel: string, role: string): boolean {
     if (this.#eDirecta(channel)) return false
-    if (this.#mandaEm(channel, this.identity.address)) return true
-    return this.delegacaoDeCargos(channel) && podeGerirCargo(this.#estadoDePermissoes(channel), this.identity.address, role)
+    if (this.#permissoes.mandaEm(channel, this.identity.address)) return true
+    return this.delegacaoDeCargos(channel) && podeGerirCargo(this.#permissoes.estadoDePermissoes(channel), this.identity.address, role)
   }
 
   /**
@@ -7565,8 +7281,8 @@ What was left behind:
    * phrase as before, which the interface already translates.
    */
   #exigirGestaoDeCargos(channel: string, permitido: (estado: EstadoDePermissoes) => boolean): void {
-    if (this.#mandaEm(channel, this.identity.address)) return
-    if (this.delegacaoDeCargos(channel) && permitido(this.#estadoDePermissoes(channel))) return
+    if (this.#permissoes.mandaEm(channel, this.identity.address)) return
+    if (this.delegacaoDeCargos(channel) && permitido(this.#permissoes.estadoDePermissoes(channel))) return
     throw new Error("only an administrator may manage roles", { cause: { channel } })
   }
 
@@ -7730,7 +7446,7 @@ What was left behind:
   async reorderRoles(channel: string, ordem: string[]): Promise<void> {
     if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
-    if (!this.#mandaEm(channel, this.identity.address)) throw new Error("only an administrator may manage roles", { cause: { channel } })
+    if (!this.#permissoes.mandaEm(channel, this.identity.address)) throw new Error("only an administrator may manage roles", { cause: { channel } })
     const actuais = new Map(this.rolesOf(channel).map((papel) => [papel.role, papel]))
     const lista = [...new Set(ordem)].filter((role) => actuais.has(role))
     // The ones the list does not bring stay below, in the order they were (from `rolesOf`).
@@ -7757,7 +7473,7 @@ What was left behind:
     if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     const lidas = Sobreposicao.array().max(16).parse(perms)
-    const estado = this.#estadoDePermissoes(channel)
+    const estado = this.#permissoes.estadoDePermissoes(channel)
     if (lugar.sala !== undefined) {
       const antes = sobreposicoesDe(this.vault.contents.channelRooms[channel]?.[lugar.sala]?.payload)
       if (!podeSobrepor(estado, this.identity.address, { sala: lugar.sala }, antes, lidas)) {
@@ -7794,7 +7510,7 @@ What was left behind:
   /** Whether this account can change the overrides of this place (without looking at the content). */
   maySetSobreposicoes(channel: string, lugar: Lugar): boolean {
     if (this.#eDirecta(channel)) return false
-    if (this.#mandaEm(channel, this.identity.address)) return true
+    if (this.#permissoes.mandaEm(channel, this.identity.address)) return true
     return this.permissoesEm(channel, this.identity.address, lugar).includes("gerirsalas") && this.founderOf(channel) !== null
   }
 
@@ -7977,8 +7693,8 @@ What was left behind:
   async claimFounder(channel: string): Promise<void> {
     if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     // The server's claimant decides (A-018): no claim over another account's channel.
-    await this.#perguntarDono(channel)
-    const noServidor = this.#donoNoServidor.get(channel)
+    await this.#permissoes.perguntarDono(channel)
+    const noServidor = this.#permissoes.donoNoServidor.get(channel)
     const dono = this.founderOf(channel) ?? (typeof noServidor === "string" && noServidor !== this.identity.address ? noServidor : null)
     if (dono) {
       throw new Error(
@@ -8456,7 +8172,7 @@ What was left behind:
     const perms = next.perms === undefined ? undefined : Sobreposicao.array().max(16).parse(next.perms)
     if (perms !== undefined) {
       const antes = sobreposicoesDe(this.vault.contents.channelRooms[channel]?.[next.room]?.payload)
-      if (this.#eDirecta(channel) || !podeSobrepor(this.#estadoDePermissoes(channel), this.identity.address, { sala: next.room }, antes, perms)) {
+      if (this.#eDirecta(channel) || !podeSobrepor(this.#permissoes.estadoDePermissoes(channel), this.identity.address, { sala: next.room }, antes, perms)) {
         throw new Error("you may not change the permissions of this room", { cause: { channel } })
       }
     }
@@ -9180,7 +8896,7 @@ What was left behind:
         ? sobreposicoesDe(this.vault.contents.channelRooms[channel]?.[lugar.sala]?.payload)
         : sobreposicoesDe(this.vault.contents.channelCategories?.[channel]?.[lugar.categoria ?? ""]?.payload)
     if (!guardadas || guardadas.length === 0 || this.#eDirecta(channel)) return undefined
-    return podeSobrepor(this.#estadoDePermissoes(channel), this.identity.address, lugar, guardadas, guardadas) ? guardadas : undefined
+    return podeSobrepor(this.#permissoes.estadoDePermissoes(channel), this.identity.address, lugar, guardadas, guardadas) ? guardadas : undefined
   }
 
   async republishRooms(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
@@ -9566,140 +9282,12 @@ What was left behind:
    * Whoever hears the cascade start waits for it, and only speaks if it doesn't finish.
    */
   static REVEZAMENTO_ATRAS_DE_QUEM_ARRUMA_MS = 30_000
+  /** What a member re-says for others when a channel grows (D9 split, stage E12). See `comunidade/cascata.ts`. */
+  readonly #cascata = new Cascata(this.#pc())
 
-  /** How many foreign `channel.meta` and `channel.category` were heard, per channel. See `#revezarSalas`. */
-  #salasOuvidas = new Map<string, number>()
-  /** How many times the cascade from whoever manages the channel starting was heard, per channel. See `#ouviuQuemArruma`. */
-  #arrumacaoOuvida = new Map<string, number>()
-  /** The turn-takings waiting their turn, one per channel. */
-  #revezamentos = new Map<string, ReturnType<typeof setTimeout>>()
-
-  /**
-   * The rooms and categories, said by a member WITHOUT a role to whoever just
-   * entered (the bug: "users on mobile aren't seeing the
-   * rooms of the communities").
-   *
-   * `republishRooms` only comes from whoever manages the channel. With nobody from
-   * administration online, whoever entered depended only on anti-entropy reports, which
-   * sometimes don't arrive: measured in
-   * `apps/server/src/salas-sem-administrador.test.ts`, the person was stuck for minutes
-   * with a room of four, not knowing who founded the channel. In the common room this is
-   * the rule not the exception: you join through the page, any time, almost
-   * always on mobile.
-   *
-   * **It doesn't change anyone's authority**, and here's why:
-   *
-   * - whoever receives a `channel.meta` or a `channel.category` never asked the
-   *   sender whether they manage the channel (see receiving `channel.meta`); the
-   *   guard for `republishRooms` is only on the sender side. A malicious member already today
-   *   can post a room; this gives them nothing they don't already have;
-   * - what's in the vault goes, with the ORIGINAL timestamp: it loses against any
-   *   more recent change, and doesn't bring back anything someone deleted;
-   * - pinned rooms only go from whoever has `fixar`, as in `republishRooms`, and whoever
-   *   receives throws away those from people who don't have it;
-   * - the foundation, roles, and banner DO NOT go: those are `republishAuthority`, and
-   *   signing someone else's foundation would be taking their channel.
-   *
-   * And it doesn't repeat what someone else already said. Waits a random time within
-   * `REVEZAMENTO_DAS_SALAS_MS`; if in that time they heard rooms or categories from
-   * someone else (the admin, or the first member taking a turn), they stay quiet.
-   * Whoever manages the channel doesn't wait and doesn't go through here: they already said it.
-   */
-  #revezarSalas(channel: string): void {
-    if (!this.#guarda.temGrupo(channel) || this.mayEditChannel(channel)) return
-    if (channel === this.canalDaConta || this.#eDirecta(channel) || this.#eMural(channel)) return
-    if (this.#revezamentos.has(channel)) return
-    if (this.roomsOf(channel).length === 0 && this.categoriesOf(channel).length === 0) return
-    const ouvidasAntes = this.#salasOuvidas.get(channel) ?? 0
-    const arrumacaoAntes = this.#arrumacaoOuvida.get(channel) ?? 0
-    // A cascade claim (`ar`) also means an admin is about to speak: its cascade starts after
-    // `ARRUMACAO_ESCUTA_MS` of listening, often past this turn. See `#arrumarParaQuemEntrou`.
-    const reivindicadasAntes = this.#reivindicacoesTotal.get(channel) ?? 0
-    const { de, ate } = Session.REVEZAMENTO_DAS_SALAS_MS
-    const espera = de + Math.floor(Math.random() * Math.max(0, ate - de))
-    /*
-      At most twice: the normal turn and, if during it they heard whoever manages the channel
-      start the cascade (the foundation, a role, an assignment), a second,
-      long, waiting for their rooms to arrive. Before (3/11/2026, `!984`),
-      turn-taking only stayed quiet when it heard rooms, and the admin's came
-      after 80 assignments: each join received the rooms four times, one
-      from whoever manages and the others from vaults that could be delayed.
-    */
-    const vez = (ms: number, jaEsperouPorQuemArruma: boolean): void => {
-      this.#revezamentos.set(
-        channel,
-        setTimeout(() => {
-          this.#revezamentos.delete(channel)
-          if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) return
-          if ((this.#salasOuvidas.get(channel) ?? 0) !== ouvidasAntes) return
-          const quemArrumaFalou =
-            (this.#arrumacaoOuvida.get(channel) ?? 0) !== arrumacaoAntes ||
-            (this.#reivindicacoesTotal.get(channel) ?? 0) !== reivindicadasAntes
-          if (!jaEsperouPorQuemArruma && quemArrumaFalou) {
-            vez(Session.REVEZAMENTO_ATRAS_DE_QUEM_ARRUMA_MS, true)
-            return
-          }
-          // Categories before rooms, in the order of `republishAuthority`:
-          // a room that arrives before its category draws without a group.
-          void this.#enviarCategorias(channel)
-            .catch(() => {})
-            .then(() => this.#enviarSalas(channel))
-            .catch(() => {})
-        }, ms),
-      )
-    }
-    vez(espera, false)
-  }
-
-  /** Someone other than us said a room or category: turn-taking for this channel stays quiet. */
-  #ouviuSalas(channel: string, sender: string): void {
-    if (sender !== this.identity.address) this.#salasOuvidas.set(channel, (this.#salasOuvidas.get(channel) ?? 0) + 1)
-  }
-
-  /**
-   * Whoever manages the channel started the cascade (foundation, roles, assignments, banner):
-   * their rooms come after, and turn-taking waits for them. Only from whoever can
-   * say them (`renomear`, like `republishRooms`); from anyone else it doesn't count.
-   */
-  #ouviuQuemArruma(channel: string, sender: string, seq = -1): void {
-    if (sender === this.identity.address || this.#eDirecta(channel)) return
-    if (!this.powersOf(channel, sender).includes("renomear")) return
-    this.#arrumacaoOuvida.set(channel, (this.#arrumacaoOuvida.get(channel) ?? 0) + 1)
-    if (seq > (this.#ultimaArrumacaoSeq.get(channel) ?? -1)) this.#ultimaArrumacaoSeq.set(channel, seq)
-  }
-
-  /**
-   * The highest `seq` of a cascade frame heard (or said, see `#arrumarParaQuemEntrou`),
-   * and of the last growth, per channel (hotfix 1.3.12, review finding 1). A growth
-   * newer than the last cascade is a join nobody covered: the common room by the card
-   * with no admin online. Memory only: a recovery reads both again from the pages.
-   */
-  #ultimaArrumacaoSeq = new Map<string, number>()
-  #ultimoCrescimentoSeq = new Map<string, number>()
-
-  /**
-   * The channel's growth so far, as a key for the profile caps (third security
-   * review, N3-S1): it moves only when someone new joins (`#noteMembership`, on our
-   * commits and on others'). An empty commit, a removal or a key rotation leaves it,
-   * so they no longer open a new slot. The epoch did, and any member can move it.
-   */
-  #marcaDoCrescimento(channel: string): string {
-    return String(this.#crescimentos.get(channel) ?? 0)
-  }
-
-  /** How many times each channel grew while this session watched it. Memory only. See `#marcaDoCrescimento`. */
-  readonly #crescimentos = new Map<string, number>()
-
-  /** Stop turn-takings waiting: the connection ended, and the next join asks for them again. */
-  #pararRevezamentos(): void {
-    for (const relogio of this.#revezamentos.values()) clearTimeout(relogio)
-    this.#revezamentos.clear()
-    for (const relogio of this.#arrumacoesPorVez.values()) clearTimeout(relogio)
-    this.#arrumacoesPorVez.clear()
-    for (const relogio of this.#vigiasDaArrumacao.values()) clearTimeout(relogio)
-    this.#vigiasDaArrumacao.clear()
-    this.#reivindicacoes.clear()
-    this.#reivindicacoesTotal.clear()
+  /** Counts of the common room tidy (cascades said, stayed quiet, resumed). See `Cascata`. */
+  get estatisticasDaArrumacao(): { cascatas: number; caladas: number; retomas: number } {
+    return this.#cascata.estatisticasDaArrumacao
   }
 
   /**
@@ -9767,7 +9355,7 @@ What was left behind:
 
     // Only the founder and `admin` republish everything: delegation (1.2) doesn't manage
     // roles above it, and the receiver would refuse half of them.
-    if (this.#mandaEm(channel, this.identity.address)) {
+    if (this.#permissoes.mandaEm(channel, this.identity.address)) {
       /**
        * The roles defined, rebuilt field by field for the reason of
        * `republishRooms`: what's in the vault came from the network, and a payload that
@@ -10198,6 +9786,43 @@ What was left behind:
     return true
   }
 
+  /** What the join cascade's decisions reach outside themselves (D9 split, stage E12). See `PortaDaCascata`. */
+  #pc(): PortaDaCascata {
+    return {
+      vault: () => this.vault,
+      eu: () => this.identity.address,
+      chaveDoAparelho: () => this.identity.deviceSigningPublicKey,
+      ligado: () => this.#connection === "online",
+      salaComum: () => this.#commonRoom,
+      canalDaConta: () => this.canalDaConta,
+      temGrupo: (canal) => this.#guarda.temGrupo(canal),
+      grupoDe: (canal) => this.#guarda.grupoDe(canal),
+      presente: (conta) => this.#presentes.has(conta),
+      servidorCapaz: (capacidade) => this.#serverCapabilities.includes(capacidade),
+      arrumarPeloSinal: (canal) => this.#anti.arrumar(canal),
+      respostaF10: (canal, marca) => this.#respostaF10PorCrescimento.set(canal, marca),
+      perfilActualizadoEm: () => this.profile.updatedAt,
+      eDirecta: (canal) => this.#eDirecta(canal),
+      eMural: (canal) => this.#eMural(canal),
+      enviarCategorias: (canal, opcoes) => this.#enviarCategorias(canal, opcoes),
+      enviarSalas: (canal, opcoes) => this.#enviarSalas(canal, opcoes),
+      fundadorConhecido: (canal) => this.#permissoes.fundadorConhecido(canal),
+      perfilPorReenviar: (canal) => this.#perfilPorReenviar(canal),
+      reenviarDoProprio: (canal, soOsCondicionados) => this.#reenviarDoProprio(canal, soOsCondicionados),
+      sinalDeAparelho: (canal, pedirPerfis) => this.#sinalDeAparelho(canal, pedirPerfis),
+      anunciarReenvio: (canal, pedirPerfis) => this.#anunciarReenvio(canal, pedirPerfis),
+      categoriesOf: (canal) => this.categoriesOf(canal),
+      mayEditChannel: (canal) => this.mayEditChannel(canal),
+      membersOf: (canal) => this.membersOf(canal),
+      powersOf: (canal, conta) => this.powersOf(canal, conta),
+      publishProfile: (canais, forcar, razao) => this.publishProfile(canais, forcar, razao),
+      republishAuthority: (canal, opcoes) => this.republishAuthority(canal, opcoes),
+      republishRooms: (canal, opcoes) => this.republishRooms(canal, opcoes),
+      roomsOf: (canal) => this.roomsOf(canal),
+      regras: () => Session,
+    }
+  }
+
   /** Whether a leaf that never announced is dead for §4.6. See `#todasAsFolhasReenviam`. */
   #calada(channel: string, aparelho: string, mortasDaConta: string[] | null): boolean {
     if (mortasDaConta === null || !mortasDaConta.includes(aparelho)) return false
@@ -10235,6 +9860,8 @@ What was left behind:
     this.vault.contents.reenvioAnunciado = { ...this.vault.contents.reenvioAnunciado, [channel]: Date.now() }
     // The same signal carries `CAPACIDADE_PERMISSOES` since 1.2.
     this.vault.contents.permissoesAnunciadas = { ...this.vault.contents.permissoesAnunciadas, [channel]: Date.now() }
+    // And `CAPACIDADE_COFRE_DO_CANAL` since 1.3.44.
+    this.vault.contents.cofreAnunciado = { ...this.vault.contents.cofreAnunciado, [channel]: Date.now() }
     this.#memoriaPorGravar = true
     this.#gravador.gravarJa()
   }
@@ -10247,7 +9874,8 @@ What was left behind:
       // A device that announced before 1.2 announces again, once, for the permissions model.
       const jaDisse =
         this.vault.contents.reenvioAnunciado?.[channel] !== undefined &&
-        this.vault.contents.permissoesAnunciadas?.[channel] !== undefined
+        this.vault.contents.permissoesAnunciadas?.[channel] !== undefined &&
+        this.vault.contents.cofreAnunciado?.[channel] !== undefined
       if (jaDisse || this.#eDirecta(channel)) continue
       await this.#anunciarReenvio(channel).catch(() => {})
     }
@@ -10380,7 +10008,7 @@ What was left behind:
     const aparelhosDitos = this.vault.contents.perfilPublicadoParaAparelhos?.[channel]
     const ditos = new Set(aparelhosDitos ?? [])
     const folhaNovaSemPedido =
-      aparelhosDitos !== undefined && this.#folhasDosOutros(grupo.state.ratchetTree).some((folha) => !ditos.has(folha.aparelho) && !folha.pedeOsPerfis)
+      aparelhosDitos !== undefined && this.#cascata.folhasDosOutros(grupo.state.ratchetTree).some((folha) => !ditos.has(folha.aparelho) && !folha.pedeOsPerfis)
     const responde = podeResponderAPedidoDePerfis({
       eu: this.identity.address,
       contas: [...memberAddresses(grupo.state.ratchetTree).values()].map(String),
@@ -10408,7 +10036,7 @@ What was left behind:
       - and the requester goes into `perfilPublicadoPara` now, not when the send is
         acknowledged, so the newcomer path does not open again for it.
     */
-    const marca = this.#marcaDoCrescimento(channel)
+    const marca = this.#cascata.marcaDoCrescimento(channel)
     if (this.#respostaF10PorCrescimento.get(channel) === marca) return
     if (!this.#podeAgora(this.#respostasF10PorConta, `${channel}|${sender}`, Session.PEDIDO_DE_PERFIS_MS)) return
     this.vault.contents.perfisDadosEm = maisRecentes(
@@ -10436,7 +10064,7 @@ What was left behind:
 
   /** The F10 answer itself: one forced publish, marked for this membership. */
   #responderF10Agora(channel: string): void {
-    this.#respostaF10PorCrescimento.set(channel, this.#marcaDoCrescimento(channel))
+    this.#respostaF10PorCrescimento.set(channel, this.#cascata.marcaDoCrescimento(channel))
     void this.publishProfile([channel], true, "request").catch(() => {})
   }
 
@@ -10966,7 +10594,7 @@ What was left behind:
     const contas = grupo ? [...new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))].sort() : []
     contents.perfilPublicadoPara = { ...contents.perfilPublicadoPara, [channel]: contas }
     if (channel !== this.#commonRoom && !this.#eDirecta(channel)) {
-      const aparelhos = grupo ? this.#folhasDosOutros(grupo.state.ratchetTree).map((folha) => folha.aparelho).sort() : []
+      const aparelhos = grupo ? this.#cascata.folhasDosOutros(grupo.state.ratchetTree).map((folha) => folha.aparelho).sort() : []
       contents.perfilPublicadoParaAparelhos = { ...contents.perfilPublicadoParaAparelhos, [channel]: aparelhos }
     }
     if (reason === "repair" && !(contents.profileRepairChannels ?? []).includes(channel)) {
@@ -14453,6 +14081,7 @@ What was left behind:
       CAPACIDADE_REENVIO,
       CAPACIDADE_SINCRONIA,
       CAPACIDADE_PERMISSOES,
+      CAPACIDADE_COFRE_DO_CANAL,
       ...(pedirPerfis ? [CAPACIDADE_PEDE_PERFIS] : []),
     ]
     // `until: 0`, not "now minus one" (M4): with the clock of whoever receives it
@@ -16081,7 +15710,7 @@ What was left behind:
     const papeis = restrita ? this.rolesFor(canal, quem) : []
     const privilegiado =
       restrita &&
-      (this.#fundadorConhecido(canal) === quem || papeis.includes(ADMIN_ROLE) || this.permissoesEm(canal, quem).includes("renomear"))
+      (this.#permissoes.fundadorConhecido(canal) === quem || papeis.includes(ADMIN_ROLE) || this.permissoesEm(canal, quem).includes("renomear"))
     return leSala({ sala, categoria, rolesDaCategoria, restritas: this.#salasRestritas(canal), privilegiado, papeis })
   }
 
@@ -16610,12 +16239,12 @@ What was left behind:
       // A cascade claim from an admin device, ours included. See `#arrumarParaQuemEntrou`.
       aoArrumacao: (canal, de, aparelho) => {
         if (canal !== this.#commonRoom || !this.powersOf(canal, de).includes("renomear")) return
-        const lista = this.#reivindicacoes.get(canal) ?? []
-        const n = (this.#reivindicacoesTotal.get(canal) ?? 0) + 1
-        this.#reivindicacoesTotal.set(canal, n)
+        const lista = this.#cascata.reivindicacoes.get(canal) ?? []
+        const n = (this.#cascata.reivindicacoesTotal.get(canal) ?? 0) + 1
+        this.#cascata.reivindicacoesTotal.set(canal, n)
         lista.push({ conta: de, aparelho, n })
         if (lista.length > 64) lista.splice(0, lista.length - 64)
-        this.#reivindicacoes.set(canal, lista)
+        this.#cascata.reivindicacoes.set(canal, lista)
       },
       gravarRelatado: (canal, seq, autor, payload) => this.#gravarRelatado(canal, seq, autor, payload),
       escoar: () => this.flush(),
@@ -16667,7 +16296,7 @@ What was left behind:
           wave is not held back, and an empty commit does not open a new slot.
         */
         if (!this.#podeAgora(this.#perfisRepublicadosAPedido, `${canal}|${quem}`, Session.PEDIDO_DE_PERFIS_MS)) return
-        if (!this.#podeAgora(this.#perfisRepublicadosAPedido, `${canal}|${this.#marcaDoCrescimento(canal)}|${this.profile.updatedAt}`, Session.PEDIDO_DE_PERFIS_MS)) return
+        if (!this.#podeAgora(this.#perfisRepublicadosAPedido, `${canal}|${this.#cascata.marcaDoCrescimento(canal)}|${this.profile.updatedAt}`, Session.PEDIDO_DE_PERFIS_MS)) return
         void this.publishProfile([canal], true, "request").catch(() => {})
       },
       aoPerfisRelatados: (canal, perfis) => {
@@ -16978,7 +16607,7 @@ What was left behind:
       const naFila = this.#pendingDirectory[i]!
       if (naFila.payload === queChegou) naFila.payload = absorvido
     }
-    return this.#paraOEcra(absorvido) as unknown as Payload
+    return this.#registo.mostrar(absorvido) as unknown as Payload
   }
 
   /** The own portrait (`avatarDataUrl`) moves to the store: it becomes `avatarRef`. */
@@ -17557,6 +17186,8 @@ What was left behind:
 
   /** How long to wait for the portrait asked from the members. Static for tests. */
   static TRAZER_RETRATO_MS = 15_000
+  /** The Welcome carries the portrait. Off only in tests that prove the cofre alone (P-10). */
+  static RETRATO_NO_WELCOME = true
 
   // ------------------------------------------------- the post video
 
@@ -17927,7 +17558,7 @@ What was left behind:
       just before it.
     */
     // The read-only rule, as on live arrival. See `#escritaRecusada`.
-    if (this.#escritaRecusada(canal, autor, payload)) return
+    if (this.#permissoes.escritaRecusada(canal, autor, payload)) return
     // The same event without `id` already at that `seq`: nothing to store. See `relatoJaGuardado`.
     if (relatoJaGuardado(this.vault.contents, canal, seq, autor, payload as unknown as StoredPayload)) return
     const ocupado = seq >= 0 && entradasDoCanal(this.vault.contents, canal).some((entrada) => entrada.seq === seq)
@@ -21258,7 +20889,7 @@ What was left behind:
         if (geracao === this.#geracaoDaLigacao) {
           this.#recuperacoesPorFazer.delete(channel)
           // No founding record after the catch-up: the server's claimant founds (`#fundadorConhecido`). Once per session.
-          if (this.#fundadorRegistado(channel) === null && !this.#eDirecta(channel)) void this.#perguntarDono(channel)
+          if (this.#permissoes.fundadorRegistado(channel) === null && !this.#eDirecta(channel)) void this.#permissoes.perguntarDono(channel)
           // A recovery that ends with no gap read everything the server has: what
           // was ahead of our epoch either entered or was garbage. Without this,
           // whoever saw it never published a card again until restart.
@@ -21297,7 +20928,7 @@ What was left behind:
           if (this.#connection === "online") {
             // And the F10 requests read in it, answered once, in the epoch of now (N3-S2).
             const f10 = this.#f10NoFimDaRecuperacao.delete(channel)
-            if (this.#crescidosNaRecuperacao.delete(channel)) this.#dizerAQuemEntrou(channel, false, f10)
+            if (this.#cascata.crescidosNaRecuperacao.delete(channel)) this.#cascata.dizerAQuemEntrou(channel, false, f10)
             else if (f10) this.#responderF10Agora(channel)
           }
         }
@@ -22817,22 +22448,25 @@ What was left behind:
     semVotacao = false,
     minuto?: number,
   ): boolean {
+    if (sender === this.#identity?.address && nomeDoFacto({ a: sender, p: payload as unknown as Record<string, unknown> }) !== null) {
+      this.#cofre.agendarEscrita(channel)
+    }
     // Anything that came out of the group at all proves this member's seat is
     // live — the profile they republish on every epoch counts exactly as much
     // as a post, and for a feed reader it is the only thing there is.
     this.#pendingTransmitters.push({ channel, address: sender })
     // Before the repeat filter (A-018): a device that stored a false founder must still
     // ask, and keep the real founder's record for when the server answers.
-    if (payload.t === "room.created" && seq >= 0 && !this.#donoNoServidor.has(channel)) {
-      const ouvidas = this.#fundacoesOuvidas.get(channel) ?? []
+    if (payload.t === "room.created" && seq >= 0 && !this.#permissoes.donoNoServidor.has(channel)) {
+      const ouvidas = this.#permissoes.fundacoesOuvidas.get(channel) ?? []
       if (!ouvidas.some((ouvida) => ouvida.address === sender)) ouvidas.push({ address: sender, seq, payload })
-      this.#fundacoesOuvidas.set(channel, ouvidas)
-      void this.#perguntarDono(channel)
+      this.#permissoes.fundacoesOuvidas.set(channel, ouvidas)
+      void this.#permissoes.perguntarDono(channel)
     }
     if (seq >= 0 && this.#estadoRepetido(channel, sender, payload)) {
       // Heard all the same: the turn-takings (`#revezarSalas`, `#arrumarParaQuemEntrou`) count a cascade by these.
-      if (payload.t === "channel.meta" || payload.t === "channel.category") this.#ouviuSalas(channel, sender)
-      else this.#ouviuQuemArruma(channel, sender, seq)
+      if (payload.t === "channel.meta" || payload.t === "channel.category") this.#cascata.ouviuSalas(channel, sender)
+      else this.#cascata.ouviuQuemArruma(channel, sender, seq)
       this.estatisticasDoEstado.repetidos += 1
       return false
     }
@@ -22922,17 +22556,17 @@ What was left behind:
       // in the same write as the rest, see `channelFounder`.
       // Only from the claimant the server names, when it names one (A-018). The first
       // time, ask: a record taken before the answer is checked again at the next write.
-      const dono = this.#donoNoServidor.get(channel)
+      const dono = this.#permissoes.donoNoServidor.get(channel)
       if (typeof dono !== "string" || dono === sender) this.#pendingAuthority.push({ channel, kind: "founder", address: sender, seq, payload })
-      void this.#perguntarDono(channel)
-      this.#ouviuQuemArruma(channel, sender, seq)
+      void this.#permissoes.perguntarDono(channel)
+      this.#cascata.ouviuQuemArruma(channel, sender, seq)
     } else if (payload.t === "role.assign") {
       // Only the sender can name. Without this, any member would declare themselves
       // admin with a phrase in the thread.
       //
       // With the stamp of who granted it and the `seq` (F11): the higher stamp wins,
       // and `seq` breaks ties. See `channelMemberRolesAt`.
-      this.#ouviuQuemArruma(channel, sender, seq)
+      this.#cascata.ouviuQuemArruma(channel, sender, seq)
       if (this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingAuthority.push({
           channel,
@@ -22954,12 +22588,12 @@ What was left behind:
       // color: `powersOf` doesn't read the stored powers of `admin`, and `rolesOf`
       // doesn't list it, so emptying or deleting it here changes nothing. See
       // `defineRole` and `adminRole`.
-      this.#ouviuQuemArruma(channel, sender, seq)
+      this.#cascata.ouviuQuemArruma(channel, sender, seq)
       if (this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingRoleDefs.push({ channel, role: payload.role, at: payload.definedAt || Date.now(), seq, por: sender, payload })
       }
     } else if (payload.t === "channel.meta") {
-      this.#ouviuSalas(channel, sender)
+      this.#cascata.ouviuSalas(channel, sender)
       // A room inside the channel. The most recent write wins, like everything else
       // that describes the channel and not a person.
       //
@@ -22992,7 +22626,7 @@ What was left behind:
           ),
       })
     } else if (payload.t === "channel.category") {
-      this.#ouviuSalas(channel, sender)
+      this.#cascata.ouviuSalas(channel, sender)
       // A declared category. Same rule as everything else that describes the channel,
       // not a person: the most recent write wins.
       this.#pendingCategories.push({
@@ -23016,7 +22650,7 @@ What was left behind:
       // For the same reason as the profile: we want the most recent one, not the series, and
       // a repeated icon in the history would consume the media budget that belongs to messages.
       this.#pendingSpaceMeta.push({ channel, at: payload.updatedAt || Date.now(), seq, por: sender, payload })
-      this.#ouviuQuemArruma(channel, sender, seq)
+      this.#cascata.ouviuQuemArruma(channel, sender, seq)
     }
     return true
   }
@@ -23068,7 +22702,7 @@ What was left behind:
       case "room.created": {
         // When the server names the claimant (A-018): another account's founding is noise,
         // and the claimant's is new unless it is the founder stored.
-        const dono = this.#donoNoServidor.get(channel)
+        const dono = this.#permissoes.donoNoServidor.get(channel)
         if (typeof dono === "string") return sender !== dono || contents.channelFounder[channel]?.address === dono
         // The first one wins forever: with a founder known, any later one changes nothing.
         return contents.channelFounder[channel] !== undefined || this.#pendingAuthority.some((p) => p.channel === channel && p.kind === "founder")
@@ -23105,9 +22739,9 @@ What was left behind:
    * Same question at live arrival, in telemetry, and in the Welcome snapshot.
    */
   #autoridadeAceita(channel: string, sender: string, payload: Readonly<Record<string, unknown>>): boolean {
-    if (this.#mandaEm(channel, sender)) return true
+    if (this.#permissoes.mandaEm(channel, sender)) return true
     if (this.#eDirecta(channel)) return false
-    const estado = this.#estadoDePermissoes(channel)
+    const estado = this.#permissoes.estadoDePermissoes(channel)
     if (payload["t"] === "role.assign") {
       const subject = typeof payload["subject"] === "string" ? payload["subject"] : ""
       const roles = Array.isArray(payload["roles"]) ? (payload["roles"] as unknown[]).filter((r): r is string => typeof r === "string") : []
@@ -23136,7 +22770,7 @@ What was left behind:
     depois: readonly Sobreposicao[],
   ): boolean {
     if (this.#eDirecta(channel)) return false
-    return podeSobrepor(this.#estadoDePermissoes(channel), sender, lugar, antes, depois)
+    return podeSobrepor(this.#permissoes.estadoDePermissoes(channel), sender, lugar, antes, depois)
   }
 
   /** Nicknames already judged, waiting for the next write (phase 3). See `apelidos.ts`. */
@@ -23436,9 +23070,9 @@ What was left behind:
          * When the server names the channel's claimant (A-018), only that account
          * founds, and its record replaces a different one stored before we knew.
          */
-        const dono = this.#donoNoServidor.get(channel)
+        const dono = this.#permissoes.donoNoServidor.get(channel)
         if (typeof dono === "string" && address !== dono) continue
-        const provado = this.#donoProvado(channel)
+        const provado = this.#permissoes.donoProvado(channel)
         if (!contents.channelFounder[channel] || (provado !== undefined && contents.channelFounder[channel].address !== provado)) {
           contents.channelFounder[channel] = { address, seq, payload: structuredClone(entrada.payload) }
         }
@@ -23464,9 +23098,9 @@ What was left behind:
     // A founder stored before the server named another account is not the founder (A-018).
     // Any path may have written it (a live record, the Welcome portrait, anti-entropy).
     // Only when the claim provably came before the channel's first use (1.3.38): see `#donoProvado`.
-    for (const channel of this.#donoNoServidor.keys()) {
+    for (const channel of this.#permissoes.donoNoServidor.keys()) {
       const gravado = contents.channelFounder[channel]
-      const dono = this.#donoProvado(channel)
+      const dono = this.#permissoes.donoProvado(channel)
       if (dono === undefined || !gravado || gravado.address === dono) continue
       delete contents.channelFounder[channel]
       cargosMexidos.set(channel, "todos")
@@ -23481,66 +23115,29 @@ What was left behind:
     // the cost of each received message. See `#escreverLacunas`.
     this.#escreverLacunas(contents)
   }
+  /** The event log and its read side (D9 split, stage E10). See `sessao/registo.ts`. */
+  readonly #registo = new Registo(this.#pl())
 
-  /** Stored history for a channel, oldest first. A copy: the vault's is live. */
   history(channel: string, limit?: number): StoredChatMessage[] {
-    // A quiet channel gets its pass too, the first time it is read (I3 of the review). See `#rejulgarVotacoes`.
-    this.#rejulgarAoLer(channel)
-    // Both lists (conversation and state log), in server order. Without the actions
-    // inherited from pairing: this device never decrypted them, and the interface never had them (phase S2).
-    const escondidas = this.#escritasSemPermissao(channel)
-    const list = entradasDoCanal(this.vault.contents, channel).filter((entrada) => !entrada.herdado && !escondidas.has(entrada))
-    const copia = structuredClone(limit === undefined ? list : list.slice(-limit))
-    // The everyone mention only from those with the permission (`#comMencoesConferidas`).
-    // And the measurements of each media item by reference, for the screen (`paraOEcra`).
-    // And a poll its author could not create, as a plain message (`semVotacao`).
-    for (const entrada of copia) entrada.payload = this.#paraOEcra(this.#comMencoesConferidas(channel, entrada.sender, comoNoEcra(entrada)))
-    return copia
+    return this.#registo.history(channel, limit)
   }
 
-  /**
-   * Messages stored since the 1.3.36 server went live (27/11/2026) in rooms where
-   * their author may not write, by the rule as it stands now (security incident of
-   * 30/11/2026). From 27/11 a device that had lost the channel's founder let
-   * anyone write in a read-only room, and kept what arrived. Hidden from the
-   * screen at read time, never deleted: the vault keeps them, and a role or a
-   * founder that arrives later shows them again. Only with a founder known, so
-   * that ignorance hides nothing. Logged once per count. See `history`.
-   */
-  #escritasSemPermissao(channel: string): Set<StoredChatMessage> {
-    const escondidas = new Set<StoredChatMessage>()
-    if (this.#eDirecta(channel) || this.#fundadorConhecido(channel) === null) return escondidas
-    const pode = new Map<string, boolean>()
-    for (const entrada of entradasDoCanal(this.vault.contents, channel)) {
-      if (entrada.at < Session.ESCRITAS_REVISTAS_DESDE || !mensagemPrecisaDeEscrita(entrada.payload as Payload)) continue
-      const room = (entrada.payload as { room?: unknown }).room
-      const sala = typeof room === "string" ? room : DEFAULT_ROOM.room
-      const chave = `${entrada.sender}\u0000${sala}`
-      let escreve = pode.get(chave)
-      if (escreve === undefined) {
-        escreve = this.#podeEscreverNaSala(channel, entrada.sender, sala)
-        pode.set(chave, escreve)
-      }
-      if (!escreve) escondidas.add(entrada)
-    }
-    if ((this.#escondidasAvisadas.get(channel) ?? 0) !== escondidas.size) {
-      this.#escondidasAvisadas.set(channel, escondidas.size)
-      if (escondidas.size > 0) {
-        this.emit("status", {
-          detail: `${channel}: ${escondidas.size} mensagem(ns) guardada(s) numa sala só de leitura, de quem lá não pode escrever, ocultada(s)`,
-          level: "info",
-          code: "read-only-hidden",
-          route: "log",
-          channel,
-        })
-      }
-    }
-    return escondidas
+  async conversaArquivada(
+    channel: string,
+    cursor?: number | null,
+  ): Promise<{ entradas: StoredChatMessage[]; seguinte: number | null; falhou?: true }> {
+    return this.#registo.conversaArquivada(channel, cursor)
+  }
+
+  temConversaArquivada(channel: string): boolean {
+    return this.#registo.temConversaArquivada(channel)
+  }
+
+  directorySnapshot(): Record<string, StoredPeerProfile> {
+    return this.#registo.directorySnapshot()
   }
   /** From when stored messages are checked against the read-only rule: the 1.3.36 server went live on 27/11/2026. */
   static ESCRITAS_REVISTAS_DESDE = Date.UTC(2026, 10, 27)
-  /** The last count of hidden messages logged per channel. See `#escritasSemPermissao`. */
-  readonly #escondidasAvisadas = new Map<string, number>()
 
   /**
    * Every chat reaction this vault holds for a channel, in server order (B6, 1.3.25).
@@ -23557,68 +23154,89 @@ What was left behind:
     )
   }
 
-  /**
-   * The conversation older than the vault, one page at a time, newest first (17/11/2026).
-   *
-   * `cursor` absent: the first page, which is what waits for an archive page
-   * (`porArquivar`), or the newest archived page. Then the `seguinte` of each
-   * answer, until it is `null`. Entries come oldest first inside a page, like
-   * `history`. A page in the index that does not open comes back empty with
-   * `falhou`, and with its `seguinte`: the interface says "Erro 523", and the
-   * next tap goes past it, the first page included (M2, review of 1.3.18).
-   */
-  async conversaArquivada(
-    channel: string,
-    cursor?: number | null,
-  ): Promise<{ entradas: StoredChatMessage[]; seguinte: number | null; falhou?: true }> {
-    const contents = this.vault.contents
-    const paginas = contents.arquivoDaConversa?.[channel] ?? []
-    // The amendments the ledger let go (I3): a deleted message never shows, and an
-    // edited one comes with its last edit, which the interface folds as always.
-    const emendas = contents.emendasArquivadas?.[channel]
-    // Deleted by its author, or by someone who may moderate; edited only by its author (I4).
-    const podeModerar = (quem: string): boolean => this.mayModerate(channel, quem)
-    const aEcra = (entradas: StoredChatMessage[]): StoredChatMessage[] => {
-      const vivas = entradas.filter((entrada) => !entrada.herdado && !apagadoNoArquivo(emendas, entrada, podeModerar))
-      const edicoes: StoredChatMessage[] = []
-      for (const entrada of vivas) {
-        const edicao = edicaoNoArquivo(emendas, entrada)
-        if (edicao) edicoes.push(edicao)
-      }
-      const copia = structuredClone([...vivas, ...edicoes])
-      for (const entrada of copia) entrada.payload = this.#paraOEcra(this.#comMencoesConferidas(channel, entrada.sender, comoNoEcra(entrada)))
-      return copia
-    }
-    if (cursor === undefined || cursor === null) {
-      const espera = contents.porArquivar?.[channel] ?? []
-      if (espera.length > 0) return { entradas: aEcra(espera), seguinte: paginas.length > 0 ? paginas.length - 1 : null }
-      if (paginas.length === 0) return { entradas: [], seguinte: null }
-      cursor = paginas.length - 1
-    }
-    if (cursor < 0 || cursor >= paginas.length) return { entradas: [], seguinte: null }
-    await this.vault.armazemPronto()
-    const seguinte = cursor > 0 ? cursor - 1 : null
-    try {
-      return { entradas: aEcra(await lerPagina(contents, this.#armazem, channel, cursor)), seguinte }
-    } catch {
-      return { entradas: [], seguinte, falhou: true }
-    }
-  }
+  /** The channel state from the server cofre (1.3.44, P-10). See `cofreDoCanal.ts`. */
+  readonly #cofre = new CofreDoCanal({
+    vault: () => this.vault,
+    /*
+      No write of its own, and no mark either. What the cofre keeps in the vault
+      (a key, the version read, a capable device) comes from an event or a read
+      whose anchor write follows, and the vault is written whole, so it lands with
+      that write. Lost to a crash before it, the event or the read comes again.
+      A write of its own, or the memory mark, cost a return to the foreground in
+      three channels nine writes, then two (\`session.voltar.rede.test.ts\`).
+    */
+    sujar: () => {},
+    ligado: () => this.#connection === "online",
+    servidorCapaz: (capacidade) => this.#serverCapabilities.includes(capacidade),
+    enviar: (frame) => this.#send(frame),
+    esperar: (tipo, ref) => this.#await(tipo, REGRAS_DO_COFRE.ESPERA_MS, undefined, ref),
+    enviarPayload: (canal, payload) => this.send(canal, payload),
+    grupoDe: (canal) => this.#guarda.grupoDe(canal),
+    todasAsFolhasDisseram: (canal, capazes) => this.#todasAsFolhasDisseram(canal, capazes),
+    canalDaConta: () => this.canalDaConta,
+    salaComum: () => this.#commonRoom,
+    eDirecta: (canal) => this.#eDirecta(canal),
+    eMural: (canal) => this.#eMural(canal),
+    itens: (canal) => this.#itensParaOCofre(canal),
+    aplicar: (canal, itens) => this.#aplicarItens(canal, itens, this.vault.contents.lastSeq[canal] ?? 0, "cofre"),
+    eu: () => this.identity.address,
+    registar: (detail, canal) => this.emit("status", { detail: `${canal}: ${detail}`, level: "info", code: "cofre-do-canal", route: "log", channel: canal }),
+    agendar: (fn, ms) => {
+      const relogio = soltar(setTimeout(fn, ms))
+      return () => clearTimeout(relogio)
+    },
+  })
 
-  /** Is there conversation older than the vault on this device? */
-  temConversaArquivada(channel: string): boolean {
-    const contents = this.vault.contents
-    return (contents.porArquivar?.[channel]?.length ?? 0) > 0 || (contents.arquivoDaConversa?.[channel]?.length ?? 0) > 0
+  /** The cofre's counts, for tests and the log. */
+  get estatisticasDoCofre(): CofreDoCanal["estatisticas"] {
+    return this.#cofre.estatisticas
   }
 
   /**
-   * A payload as the interface reads it (Task 10): each `{ ref }` with `w`,
-   * `h`, `mini`, `b`, and `falta` if the original is not on this device. With
-   * the store not yet open, nothing is missing: it is not known.
+   * The channel state this device holds, as signed items for the cofre: the
+   * portrait's items, in the light form (a portrait by its reference, never its
+   * bytes), so each fact fits in one entry.
    */
-  #paraOEcra(payload: StoredPayload): StoredPayload {
-    const armazem = this.#armazem
-    return paraOEcra(payload, this.vault.contents.media ?? {}, (sha) => !armazem.aberto || armazem.tem(sha))
+  async #itensParaOCofre(channel: string): Promise<ItemRelatado[]> {
+    const grupo = this.#guarda.grupoDe(channel)
+    if (!grupo || !this.vault.unlocked) return []
+    const eu = this.identity.address
+    const profile = this.profile
+    const perfil = profile.displayName ? (this.#payloadDoPerfil(profile, channel) as unknown as StoredPayload) : null
+    const membros = [...new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))]
+    const retrato = montarRetrato(
+      {
+        canal: channel,
+        eu: this.#quemRelata(),
+        conteudo: this.vault.contents,
+        membros,
+        perfilProprio: perfil,
+        fundador: this.founderOf(channel) === eu,
+        gerePapeis: this.mayManageRoles(channel),
+        arruma: this.mayEditChannel(channel),
+        fixa: this.may(channel, "fixar"),
+        cargosDe: (address) => this.rolesFor(channel, address),
+      },
+      Date.now(),
+      Number.MAX_SAFE_INTEGER,
+    )
+    return retrato.retrato.itens
+  }
+
+  /** What the read side of the event log reaches outside itself (D9 split, stage E10). See `PortaDaLeitura`. */
+  #pl(): PortaDaLeitura {
+    return {
+      vault: () => this.vault,
+      armazem: () => this.#armazem,
+      emitir: (evento, dados) => this.emit(evento, dados),
+      rejulgarAoLer: (canal) => this.#rejulgarAoLer(canal),
+      comMencoesConferidas: (canal, remetente, payload) => this.#comMencoesConferidas(canal, remetente, payload),
+      eDirecta: (canal) => this.#eDirecta(canal),
+      fundadorConhecido: (canal) => this.#permissoes.fundadorConhecido(canal),
+      podeEscreverNaSala: (canal, conta, sala) => this.#permissoes.podeEscreverNaSala(canal, conta, sala),
+      mayModerate: (canal, conta) => this.mayModerate(canal, conta),
+      escritasRevistasDesde: () => Session.ESCRITAS_REVISTAS_DESDE,
+    }
   }
 
   /** The stored notification log, a copy. */
@@ -23630,14 +23248,6 @@ What was left behind:
     await this.vault.update((contents) => {
       contents.notifications = entries
     })
-  }
-
-  /** Every profile the vault remembers, keyed by address. */
-  directorySnapshot(): Record<string, StoredPeerProfile> {
-    const copia = structuredClone(this.vault.contents.directory)
-    // The portrait with the measurements and the thumbnail, so the lists ask the store for it (Task 10).
-    for (const perfil of Object.values(copia)) perfil.payload = this.#paraOEcra(perfil.payload)
-    return copia
   }
 
   /**
@@ -24701,7 +24311,14 @@ None of this touches the deafness counter: whoever reads it is the next
       // A device that speaks now is not a dead pool to brake (24/11/2026). See `#emptyClaims`.
       if (aoVivo && this.#emptyClaims.size > 0) this.#forgetEmptyClaims(result.sender, [toBase64(result.senderDeviceKey)])
       // And for anti-entropy election (S4), live only: live is "gave a signal recently".
-      if (aoVivo) this.#anti.notarVivo(toBase64(result.senderDeviceKey))
+      /*
+        Not a cofre key (P-10): the device that makes one sends it as it finishes a
+        commit or its first cofre write, and may leave at once. Counted as live, it
+        held back F10 for a newcomer whose sessions never overlap with the others'
+        (\`session.profile-no-overlap.rede.test.ts\`): it does not prove the device
+        answers profile requests now.
+      */
+      if (aoVivo && result.payload.t !== "canal.chave") this.#anti.notarVivo(toBase64(result.senderDeviceKey))
       // The device signal of a sibling: he knows he is in the account channel.
       if (
         result.sender === this.identity.address &&
@@ -24726,6 +24343,7 @@ None of this touches the deafness counter: whoever reads it is the next
         }
         if (capacidades.includes(CAPACIDADE_PEDE_PERFIS)) this.#responderAPedidoDePerfis(channel, result.sender, seq, aoVivo)
         if (capacidades.includes(CAPACIDADE_PERMISSOES)) this.#notarPermissoes(channel, result.senderDeviceKey)
+        if (capacidades.includes(CAPACIDADE_COFRE_DO_CANAL)) this.#cofre.notarCapaz(channel, toBase64(result.senderDeviceKey))
       }
       /*
         The account channel is not a conversation: what comes there is state
@@ -24755,6 +24373,11 @@ None of this touches the deafness counter: whoever reads it is the next
         result.sender !== this.identity.address &&
         this.#bloqueadoAqui(channel, result.sender)
       ) {
+        return
+      }
+      if (result.payload.t === "canal.chave") {
+        // The channel cofre key (P-10): kept, never shown, never stored as a message.
+        if (channel !== this.canalDaConta) this.#cofre.chaveRecebida(channel, result.payload)
         return
       }
       if (result.payload.t.startsWith("voice.")) {
@@ -24980,7 +24603,7 @@ None of this touches the deafness counter: whoever reads it is the next
       // A message in a read-only room from someone who may not write there: not
       // stored, not shown. Decided NOW, in server order, so what was written
       // before the room became read-only stays. See `#escritaRecusada`.
-      if (this.#escritaRecusada(channel, result.sender, result.payload)) return
+      if (this.#permissoes.escritaRecusada(channel, result.sender, result.payload)) return
       // Our own profile from another device of the account, in any channel (hotfix 1.3.26-2).
       const perfilProprio = this.#perfilProprioQueChega(result.sender, result.senderDeviceKey, result.payload)
       if (perfilProprio) {
@@ -24996,8 +24619,8 @@ None of this touches the deafness counter: whoever reads it is the next
       // on disk, and voice.* already returned above.
       // A repeat of state we already hold stops here: no queue, no `message`, no render (hotfix 1.3.12).
       // The turns of the join cascade hear our own account's other devices too, and watch for its tail.
-      if (seq >= 0 && result.sender === this.identity.address) this.#ouviuIrmaoArrumar(channel, seq, result.payload)
-      if (seq >= 0) this.#ouviuCaudaDaArrumacao(channel, result.sender, result.payload)
+      if (seq >= 0 && result.sender === this.identity.address) this.#cascata.ouviuIrmaoArrumar(channel, seq, result.payload)
+      if (seq >= 0) this.#cascata.ouviuCaudaDaArrumacao(channel, result.sender, result.payload)
       const gravarDesde = aoVivo ? 0 : costNow()
       const historiaDesde = this.#pendingHistory.length
       const diretorioDesde = this.#pendingDirectory.length
@@ -25062,7 +24685,7 @@ None of this touches the deafness counter: whoever reads it is the next
       const grew = this.#noteMembership(channel)
       // The newcomer does not read telemetry from conversation before this commit (S4). See `piso`.
       if (grew && seq >= 0) this.#anti.aoCrescer(channel, seq)
-      if (grew && seq > (this.#ultimoCrescimentoSeq.get(channel) ?? -1)) this.#ultimoCrescimentoSeq.set(channel, seq)
+      if (grew && seq > (this.#cascata.ultimoCrescimentoSeq.get(channel) ?? -1)) this.#cascata.ultimoCrescimentoSeq.set(channel, seq)
       // A direct message that ended up with just us because another device committed (F9).
       if (aoVivo) this.#directaSozinha(channel)
       // In the account channel, the newcomer gets the entire state, nothing else.
@@ -25078,10 +24701,11 @@ None of this touches the deafness counter: whoever reads it is the next
           
           Once is enough: it leaves on the current epoch, which everyone who joined deciphers, and it says the current state, which is what matters.
           */
-        if (!aoVivo && this.#recuperacoes.has(channel)) this.#crescidosNaRecuperacao.add(channel)
-        else this.#dizerAQuemEntrou(channel, aoVivo)
-        // And the rooms, if we do not fix the channel and nobody who would fix it tells them.
-        this.#revezarSalas(channel)
+        if (!aoVivo && this.#recuperacoes.has(channel)) this.#cascata.crescidosNaRecuperacao.add(channel)
+        else this.#cascata.dizerAQuemEntrou(channel, aoVivo)
+        // And the rooms, if we do not fix the channel and nobody who would fix it tells them;
+        // nobody needs to when every leaf reads them from the cofre (P-10).
+        if (!this.#cofre.serve(channel)) this.#cascata.revezarSalas(channel)
       }
     }
   }
@@ -25122,352 +24746,21 @@ None of this touches the deafness counter: whoever reads it is the next
       if (this.vault.contents.publishedProfileAt[channel] !== this.profile.updatedAt) return true
       if (channel === this.#commonRoom) return false
       const eu = this.identity.address
-      return this.#folhasDosOutros(grupo.state.ratchetTree).some((folha) => folha.conta !== eu && !folha.pedeOsPerfis)
+      return this.#cascata.folhasDosOutros(grupo.state.ratchetTree).some((folha) => folha.conta !== eu && !folha.pedeOsPerfis)
     }
     return perfilPorReenviar({
       eu: this.identity.address,
       versao: this.profile.updatedAt,
       publicada: this.vault.contents.publishedProfileAt[channel],
       aparelhosDitos: this.vault.contents.perfilPublicadoParaAparelhos?.[channel],
-      folhas: this.#folhasDosOutros(grupo.state.ratchetTree),
+      folhas: this.#cascata.folhasDosOutros(grupo.state.ratchetTree),
     })
-  }
-
-  /**
-   * Our profile when WE just got a seat in a channel: a join, or a reseat
-   * (Release 1, P2).
-   *
-   * A seat was a forced profile, whole, with the portrait: a device re-seated in
-   * 95 channels sent 95 profiles of ~86 KB, and a deaf device re-seated at each
-   * start did it at each start. Our first send there is how the others hear the
-   * seat is alive, and the small device signal (`#sinalDeAparelho`) says that
-   * just as well. So the whole profile goes only where this version never went
-   * out from this device, or to a newcomer that will not ask for it
-   * (`#perfilPorReenviar`, outside a direct and the common room, where it always
-   * answers yes). The members already have our profile: it is per account, and a
-   * new leaf of ours does not change it.
-   */
-  #profileOnJoin(channel: string): Promise<unknown> {
-    if (!this.vault.unlocked || this.vault.contents.publishedProfileAt[channel] !== this.profile.updatedAt) {
-      return this.publishProfile([channel], false, "joined")
-    }
-    if (channel !== this.#commonRoom && !this.#eDirecta(channel) && this.#perfilPorReenviar(channel)) {
-      return this.publishProfile([channel], true, "newcomer")
-    }
-    if (this.#connection !== "online") return Promise.resolve()
-    return this.#sinalDeAparelho(channel)
-  }
-
-  /** Every leaf of the tree but ours: account, device key, and whether it asks for profiles (`EXTENSAO_PERFIS_A_PEDIDO`). */
-  #folhasDosOutros(arvore: GroupSession["state"]["ratchetTree"]): { conta: string; aparelho: string; pedeOsPerfis: boolean }[] {
-    const meu = toBase64(this.identity.deviceSigningPublicKey)
-    const folhas: { conta: string; aparelho: string; pedeOsPerfis: boolean }[] = []
-    for (const [folha, conta] of memberAddresses(arvore)) {
-      const chave = deviceKeyAtLeaf(arvore, folha)
-      if (!chave || toBase64(chave) === meu) continue
-      folhas.push({ conta: String(conta), aparelho: toBase64(chave), pedeOsPerfis: leafDeclares(arvore, folha, EXTENSAO_PERFIS_A_PEDIDO) })
-    }
-    return folhas
-  }
-
-  /**
-   * What we tell a newcomer to a channel: the profile, the authority, the rooms and the roles, forwarding and what is ours. Send and forget.
-   */
-  /** `f10`: F10 requests were read in the catch-up that ends here; the forced profile answers them too (N3-S2). */
-  #dizerAQuemEntrou(channel: string, aoVivo: boolean, f10 = false): void {
-    /*
-      Not in the common room (12/11/2026). There every online member republished
-      its profile on every join: one join cost one send per online member, and
-      the wave of 11/11 (248 joins into 409 members) put ~220 events in the room
-      per join, 54 486 in one day. Every member decrypts, applies and renders all
-      of them, and every send writes the whole vault in the per-channel queue
-      that the person's own message waits in. The newcomer by card asks for the
-      names it lacks instead (`#pedirPerfisNaSalaComum`): one leaf relays the
-      signed profiles, and only the accounts named in the request publish theirs.
-    */
-    // Only the LIVE growth skips it. Coming back after joins (the end of a recovery) says it once
-    // per connection, not once per join: whoever joined while we were away has no other way to hear it.
-    // Forced only for a newcomer that will not ask for it (1.3.26): see `#perfilPorReenviar`.
-    if (channel !== this.#commonRoom || !aoVivo) {
-      if (f10) this.#respostaF10PorCrescimento.set(channel, this.#marcaDoCrescimento(channel))
-      const forcar = f10 || this.#perfilPorReenviar(channel)
-      void this.publishProfile([channel], forcar, f10 ? "request" : "newcomer").catch(() => {})
-      // The proof that our seat is alive where no device signal goes on growth (A-123): see `#perfilPorReenviar`.
-      if (!forcar && (channel === this.#commonRoom || this.#eDirecta(channel)) && this.#connection === "online") {
-        void this.#sinalDeAparelho(channel).catch(() => {})
-      }
-    }
-    /*
-      The authority and the rooms: once per join, never once per admin (hotfix 1.3.12).
-      Every admin device that saw the channel grow said them again, so one join cost
-      one full cascade per admin online (~176 frames each in the common room).
-      Outside the common room the newcomer came by a Welcome, and the inviter covers
-      it (the portrait, or its own cascade in `#announceLocalEpoch`). In the common
-      room the newcomer came by the card, with no inviter: ONE admin says it, by turn.
-      See `#arrumarParaQuemEntrou` and `republicar-so-com-sinal.test.ts`.
-    */
-    /*
-      Live, or at the end of a recovery when nobody covered the join: someone came in
-      by the card while no admin was online (review finding 1). If the pages of the
-      recovery brought another admin's cascade after the growth, we stay quiet.
-    */
-    if (
-      channel === this.#commonRoom &&
-      (aoVivo || (this.#ultimoCrescimentoSeq.get(channel) ?? -1) > (this.#ultimaArrumacaoSeq.get(channel) ?? -1))
-    ) {
-      this.#arrumarParaQuemEntrou(channel, aoVivo)
-    }
-    // The newcomer learns that we deduplicate forwarding (§4.6).
-    void this.#anunciarReenvio(channel)
-      .catch(() => {})
-      // And what is ours, for the same reason as the other three: someone who just joined cannot decipher anything in there. The wall, comments, likes and votes, and tickets (S1).
-      .then(() => this.#reenviarDoProprio(channel))
-      .catch(() => {})
-  }
-
-  /**
-   * The cascade of who runs the channel (`republishAuthority`, then `republishRooms`)
-   * for someone who joined the common room by the card, said by ONE admin device
-   * (hotfix 1.3.12, and one cascade, 25/11/2026).
-   *
-   * The admin DEVICES that may say it are ordered: the accounts the server shows
-   * online first, the founder first among equals, then by address, then each
-   * account's devices by device key. Every device computes the same order. Each
-   * waits its turn (`ARRUMACAO_POR_VEZ_MS` per place) and stays quiet if,
-   * meanwhile, it heard the cascade start from someone else, its own account's
-   * other devices included (`#ouviuQuemArruma`, `#ouviuIrmaoArrumar`), or heard
-   * another device claim it (`ar`). When its turn comes it claims it, listens
-   * `ARRUMACAO_ESCUTA_MS`, and speaks only if in that time no device earlier in
-   * the fixed order (`#acimaNaArrumacao`, without presence) claimed it too and
-   * no cascade started. Only the first `ARRUMACAO_VEZES` accounts take a turn:
-   * past them, members without a role still say the rooms (`#revezarSalas`),
-   * and anti-entropy brings the rest.
-   *
-   * A device that stayed quiet watches (`#vigiarArrumacao`): if the tail of the
-   * cascade (rooms, categories, banner) does not arrive within
-   * `ARRUMACAO_VIGIA_MS`, the one who spoke dropped midway, and the turns run
-   * once more.
-   *
-   * Measured in production on 25/11/2026 (`!984`, 24 h): 2 to 4 cascades per
-   * join. The turn went by account, so every device of the first admin spoke at
-   * once, and none counted its sibling's frames. And the first frame of a
-   * cascade waits for the group's turn and a whole vault write: often more than
-   * one 1.2 s turn, so the next admin had heard nothing and spoke too. The claim
-   * is a signal: it leaves at once and is never stored.
-   *
-   * An admin on 1.3.10 or older still says its cascade on every join and every
-   * connection, and one before this change still speaks on its turn without a
-   * claim. Hearing either counts the same: this one stays quiet.
-   */
-  #arrumarParaQuemEntrou(channel: string, aoVivo = true, retoma = false): void {
-    if (!this.#guarda.temGrupo(channel) || !this.mayEditChannel(channel)) return
-    if (this.#arrumacoesPorVez.has(channel)) return
-    const vigia = this.#vigiasDaArrumacao.get(channel)
-    if (vigia) {
-      clearTimeout(vigia)
-      this.#vigiasDaArrumacao.delete(channel)
-    }
-    const eu = this.identity.address
-    const meuAparelho = toBase64(this.identity.deviceSigningPublicKey)
-    const fundador = this.#fundadorConhecido(channel)
-    const membros = new Set(this.membersOf(channel).map(String))
-    const candidatos = [
-      ...new Set([
-        ...(fundador ? [fundador] : []),
-        ...Object.entries(this.vault.contents.channelMemberRoles[channel] ?? {})
-          .filter(([, papeis]) => papeis.includes(ADMIN_ROLE))
-          .map(([address]) => address),
-      ]),
-    ].filter((address) => membros.has(address))
-    const ligado = (address: string): boolean => address === eu || this.#presentes.has(address)
-    // The founder first among equals: its `room.created` is what makes the newcomer accept the rest.
-    candidatos.sort(
-      (a, b) =>
-        Number(ligado(b)) - Number(ligado(a)) || Number(b === fundador) - Number(a === fundador) || (a < b ? -1 : a > b ? 1 : 0),
-    )
-    const conta = candidatos.indexOf(eu)
-    // Not in the list: an editor by delegated power (`renomear`), not by `admin`. Last turn.
-    if (conta >= Session.ARRUMACAO_VEZES) return
-    const aparelhos = this.#aparelhosDaArrumacao(channel, conta === -1 ? candidatos : candidatos.slice(0, Session.ARRUMACAO_VEZES))
-    const vez = aparelhos.findIndex((a) => a.conta === eu && a.aparelho === meuAparelho)
-    const lugar = conta === -1 || vez === -1 ? aparelhos.length : vez
-    const ouvidaAntes = this.#arrumacaoOuvida.get(channel) ?? 0
-    const reivindicadasAntes = this.#reivindicacoesTotal.get(channel) ?? 0
-    const calar = (): void => {
-      this.estatisticasDaArrumacao.caladas += 1
-      if (!retoma) this.#vigiarArrumacao(channel, aoVivo)
-    }
-    const falar = (): void => {
-      this.estatisticasDaArrumacao.cascatas += 1
-      // Ours covers every growth seen so far, but only once it has fully gone out.
-      // In pieces the cascade takes seconds: marking it before the end would leave a
-      // newcomer with half the state if the connection dropped midway, and this
-      // admin would never say it again (review of hotfix 1.3.14).
-      const crescimento = this.#ultimoCrescimentoSeq.get(channel) ?? -1
-      const opcoes: OpcoesDaCascata = aoVivo ? {} : { emPedacos: true }
-      let completa = true
-      void this.republishAuthority(channel, opcoes)
-        .catch(() => {
-          completa = false
-        })
-        .then(() => (aoVivo ? undefined : cederAVez()))
-        .then(() => this.republishRooms(channel, opcoes))
-        .then(() => {
-          if (completa && crescimento > (this.#ultimaArrumacaoSeq.get(channel) ?? -1)) {
-            this.#ultimaArrumacaoSeq.set(channel, crescimento)
-          }
-        })
-        .catch(() => {})
-    }
-    const dizer = (): void => {
-      // A disconnect cleared the turn (and a new connection may hold its own): stay quiet.
-      if (this.#arrumacoesPorVez.get(channel) !== relogio) return
-      if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) {
-        this.#arrumacoesPorVez.delete(channel)
-        return
-      }
-      // Someone started it, or claimed it, while we waited our turn.
-      if ((this.#arrumacaoOuvida.get(channel) ?? 0) !== ouvidaAntes || (this.#reivindicacoesTotal.get(channel) ?? 0) !== reivindicadasAntes) {
-        this.#arrumacoesPorVez.delete(channel)
-        calar()
-        return
-      }
-      void this.#reivindicarArrumacao(channel).then((reivindicada) => {
-        if (this.#arrumacoesPorVez.get(channel) !== relogio) return
-        if (!reivindicada) {
-          // No signal path (an old server, a backoff): speak as before.
-          this.#arrumacoesPorVez.delete(channel)
-          falar()
-          return
-        }
-        const escuta = setTimeout(() => {
-          if (this.#arrumacoesPorVez.get(channel) !== escuta) return
-          this.#arrumacoesPorVez.delete(channel)
-          if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) return
-          // Two claims at once: the one first in the fixed order speaks, the other yields.
-          const acima = (this.#reivindicacoes.get(channel) ?? [])
-            .filter((r) => r.n > reivindicadasAntes)
-            .some((r) => this.#acimaNaArrumacao(channel, r.conta, r.aparelho, eu, meuAparelho))
-          if ((this.#arrumacaoOuvida.get(channel) ?? 0) !== ouvidaAntes || acima) {
-            calar()
-            return
-          }
-          falar()
-        }, Session.ARRUMACAO_ESCUTA_MS)
-        this.#arrumacoesPorVez.set(channel, escuta)
-      })
-    }
-    /*
-      At the end of a recovery, off the login path (hotfix 1.3.14). Measured in
-      production on 13/11/2026: the owner, founder and admin, logs in and the
-      cascade for joins nobody covered (~175 frames in the common room) went out
-      as soon as the room's recovery ended, in the same seconds as the rest of
-      the login, and the app froze 3 to 4 s. Now it waits
-      `ARRUMACAO_DEPOIS_DO_ARRANQUE_MS`, then for the page to be idle (at most
-      `ARRUMACAO_OCIOSA_TECTO_MS`), and goes in pieces. The wait is also time
-      for another admin's cascade to arrive: heard, this one stays quiet.
-      Live joins keep the old turn: the newcomer is waiting for it.
-    */
-    const espera = lugar * Session.ARRUMACAO_POR_VEZ_MS + (aoVivo ? 0 : Session.ARRUMACAO_DEPOIS_DO_ARRANQUE_MS)
-    const relogio = setTimeout(() => (aoVivo ? dizer() : quandoOcioso(dizer, Session.ARRUMACAO_OCIOSA_TECTO_MS)), espera)
-    this.#arrumacoesPorVez.set(channel, relogio)
-  }
-
-  /**
-   * The admin devices of these accounts, in their order, each account's devices
-   * by device key: the leaves of the tree, which every member reads the same.
-   */
-  #aparelhosDaArrumacao(channel: string, contas: readonly string[]): { conta: string; aparelho: string }[] {
-    const arvore = this.#guarda.grupoDe(channel)?.state.ratchetTree
-    if (!arvore) return []
-    const porConta = new Map<string, string[]>()
-    for (const [folha, conta] of memberAddresses(arvore)) {
-      const chave = deviceKeyAtLeaf(arvore, folha)
-      if (!chave) continue
-      const lista = porConta.get(String(conta)) ?? []
-      lista.push(toBase64(chave))
-      porConta.set(String(conta), lista)
-    }
-    return contas.flatMap((conta) => (porConta.get(conta) ?? []).sort().map((aparelho) => ({ conta, aparelho })))
-  }
-
-  /**
-   * Whether device `aparelho` of account `conta` comes before ours in the FIXED
-   * order of the cascade: the founder first, then by address, then by device
-   * key. Presence stays out of it: two devices that see different people online
-   * still agree on which of them yields.
-   */
-  #acimaNaArrumacao(channel: string, conta: string, aparelho: string, eu: string, meuAparelho: string): boolean {
-    const fundador = this.#fundadorConhecido(channel)
-    if (conta === fundador && eu !== fundador) return true
-    if (eu === fundador && conta !== fundador) return false
-    if (conta !== eu) return conta < eu
-    return aparelho < meuAparelho
-  }
-
-  /** Claims the cascade by signal (`ar`). `false` when it cannot go: the caller speaks without listening. */
-  async #reivindicarArrumacao(channel: string): Promise<boolean> {
-    if (!this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO)) return false
-    try {
-      return await this.#anti.arrumar(channel)
-    } catch {
-      return false
-    }
-  }
-
-  /**
-   * After staying quiet: if the tail of the cascade (a room, a category or the
-   * banner, from someone who may say them) does not arrive within
-   * `ARRUMACAO_VIGIA_MS`, whoever spoke dropped midway. The turns run once more,
-   * with the same claim and listening, so only one device takes over.
-   */
-  #vigiarArrumacao(channel: string, aoVivo: boolean): void {
-    const anterior = this.#vigiasDaArrumacao.get(channel)
-    if (anterior) clearTimeout(anterior)
-    const caudaAntes = this.#caudaDaArrumacao.get(channel) ?? 0
-    const relogio = setTimeout(() => {
-      if (this.#vigiasDaArrumacao.get(channel) !== relogio) return
-      this.#vigiasDaArrumacao.delete(channel)
-      if (this.#connection !== "online" || !this.#guarda.temGrupo(channel)) return
-      if ((this.#caudaDaArrumacao.get(channel) ?? 0) !== caudaAntes) return
-      this.estatisticasDaArrumacao.retomas += 1
-      this.#arrumarParaQuemEntrou(channel, aoVivo, true)
-    }, Session.ARRUMACAO_VIGIA_MS)
-    this.#vigiasDaArrumacao.set(channel, relogio)
-  }
-
-  /** A cascade frame from another device of our own account: heard, like anyone else's (one cascade, 25/11/2026). */
-  #ouviuIrmaoArrumar(channel: string, seq: number, payload: Payload): void {
-    if (!TIPOS_DA_CASCATA.has(payload.t) || channel !== this.#commonRoom) return
-    this.#arrumacaoOuvida.set(channel, (this.#arrumacaoOuvida.get(channel) ?? 0) + 1)
-    if (seq > (this.#ultimaArrumacaoSeq.get(channel) ?? -1)) this.#ultimaArrumacaoSeq.set(channel, seq)
-  }
-
-  /**
-   * The tail of a cascade from someone who may say it: the rooms, which go last
-   * (`republishRooms`), or, in a channel without rooms, the categories, or the
-   * banner. See `#vigiarArrumacao`.
-   */
-  #ouviuCaudaDaArrumacao(channel: string, sender: string, payload: Payload): void {
-    if (channel !== this.#commonRoom) return
-    const cauda = this.roomsOf(channel).length > 0 ? "channel.meta" : this.categoriesOf(channel).length > 0 ? "channel.category" : "space.meta"
-    if (payload.t !== cauda) return
-    if (!this.powersOf(channel, sender).includes("renomear")) return
-    this.#caudaDaArrumacao.set(channel, (this.#caudaDaArrumacao.get(channel) ?? 0) + 1)
   }
 
   /** The listening after a claim, before the cascade. Static for tests. */
   static ARRUMACAO_ESCUTA_MS = 1_500
   /** How long a quiet admin device waits for the tail of someone else's cascade before taking over. Static for tests. */
   static ARRUMACAO_VIGIA_MS = 30_000
-  /** Cascade claims heard (`ar`), per channel, in order. Cleared with the connection. */
-  #reivindicacoes = new Map<string, { conta: string; aparelho: string; n: number }[]>()
-  /** How many claims were heard per channel on this connection: the `n` of the last one. */
-  #reivindicacoesTotal = new Map<string, number>()
-  /** Tail frames of a cascade heard, per channel. See `#vigiarArrumacao`. */
-  #caudaDaArrumacao = new Map<string, number>()
-  /** The watches waiting, one per channel. Cleared with the connection. */
-  #vigiasDaArrumacao = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** The wait per place in `#arrumarParaQuemEntrou`. Static for tests. */
   static ARRUMACAO_POR_VEZ_MS = 1_200
@@ -25477,15 +24770,6 @@ None of this touches the deafness counter: whoever reads it is the next
   static ARRUMACAO_DEPOIS_DO_ARRANQUE_MS = 6_000
   /** The cap on the idle wait after `ARRUMACAO_DEPOIS_DO_ARRANQUE_MS`. */
   static ARRUMACAO_OCIOSA_TECTO_MS = 4_000
-  /** The turns waiting, one per channel. Cleared with the connection. */
-  #arrumacoesPorVez = new Map<string, ReturnType<typeof setTimeout>>()
-  /** For tests and the report: full cascades said for a join, turns that stayed quiet, and takeovers by the watch. */
-  readonly estatisticasDaArrumacao = { cascatas: 0, caladas: 0, retomas: 0 }
-
-  /**
-   * Channels that grew during recovery and have not yet told the newcomer. They leave at the end of the channel recovery, once. A channel whose recovery ended without a connection stays here until the next recovery.
-   */
-  #crescidosNaRecuperacao = new Set<string>()
 
   /**
    * An epoch left this direct with just our account: repair the pair, only it (F9).
@@ -25531,7 +24815,11 @@ None of this touches the deafness counter: whoever reads it is the next
     const group = this.#guarda.grupoDe(channel)
     if (!group) return
     if (channel === this.feedChannel) this.#outroEventoNoFeed()
+    const antes = this.#memberCounts.get(channel)
     const cresceu = this.#noteMembership(channel)
+    // Someone left by our commit: the cofre key turns, so what they held no longer opens what comes (P-10).
+    const depois = this.#memberCounts.get(channel)
+    if (antes && depois && [...antes.enderecos].some((quem) => !depois.enderecos.has(quem))) void this.#cofre.rodarChave(channel).catch(() => {})
     this.emit("epoch", { channel, epoch: epochOf(group).toString() })
     this.emit("channels", { channels: this.channels })
 
@@ -25555,7 +24843,16 @@ None of this touches the deafness counter: whoever reads it is the next
     if (cresceu) {
       // Someone who just joined a direct reads the friendship state. See `#agendarUltimoActo`.
       this.#agendarUltimoActo(channel)
-      const comEstado = retrato === undefined
+      /*
+        P-10: when every leaf reads the channel cofre, the newcomer gets the key and
+        reads the state there, fresh, with nobody else online. The cascade of
+        authority and rooms, and the relay, are not needed: this is what ends the
+        flood on each join. Old leaves still get the cascade, as before.
+      */
+      const peloCofre = retrato !== "recebido" && this.#cofre.serve(channel)
+      // The key went in the portrait when it was delivered; otherwise it goes now, in the new epoch.
+      if (peloCofre) void (retrato === "entregue" ? this.#cofre.escrever(channel) : this.#cofre.darChaveAQuemEntrou(channel)).catch(() => {})
+      const comEstado = retrato === undefined && !peloCofre
       void (comEstado ? this.republishAuthority(channel) : Promise.resolve())
         .catch(() => {})
         .then(() => (comEstado ? this.republishRooms(channel) : undefined))
@@ -25573,7 +24870,7 @@ None of this touches the deafness counter: whoever reads it is the next
         */
         .then(() => {
           if (retrato === "entregue") return undefined
-          if (entramos) return this.#profileOnJoin(channel)
+          if (entramos) return this.#cascata.profileOnJoin(channel)
           return this.publishProfile([channel], this.#perfilPorReenviar(channel), "newcomer")
         })
         .catch(() => {})
@@ -25584,7 +24881,7 @@ None of this touches the deafness counter: whoever reads it is the next
         .then(() => this.#reenviarDoProprio(channel))
         .catch(() => {})
       // And the rooms, if we do not fix the channel and nobody who would fix it tells them.
-      if (retrato !== "recebido") this.#revezarSalas(channel)
+      if (retrato !== "recebido" && !peloCofre) this.#cascata.revezarSalas(channel)
     }
   }
 
@@ -25615,7 +24912,7 @@ None of this touches the deafness counter: whoever reads it is the next
       }
     }
     const cresceu = chegouAlguemNovo(antes, agora)
-    if (cresceu) this.#crescimentos.set(channel, (this.#crescimentos.get(channel) ?? 0) + 1)
+    if (cresceu) this.#cascata.crescimentos.set(channel, (this.#cascata.crescimentos.get(channel) ?? 0) + 1)
     return cresceu
   }
 
@@ -25684,6 +24981,10 @@ None of this touches the deafness counter: whoever reads it is the next
       not bring the next request forward. See `PedidosDeLugar.adiantar`.
     */
     if (frame.t === "channel.rejoin.sent") this.#pedidosDeLugar.ouvido(frame.channel, frame.ouviram > 1)
+    if (frame.t === "cofre.versoes") {
+      this.#cofre.aoVersoes(frame.cofres)
+      return
+    }
     const queue = this.#pending.get(chave)
     if (queue && queue.length > 0) {
       /*
@@ -25731,6 +25032,12 @@ None of this touches the deafness counter: whoever reads it is the next
       return
     }
 
+    if (frame.t === "error" && frame.code === CODIGO_VERSAO_ANTIGA) {
+      // Below the server's minimum version (1.4.0 launch): the same refusal on every try. Stop, keep the vault; the app shows the update screen.
+      this.emit("status", { detail: frame.message, level: "error", code: "app-out-of-date", route: "log" })
+      this.disconnect()
+      return
+    }
     if (frame.t === "error" && frame.code === "account-suspended") {
       /*
         The account is suspended on this server (reports, §8). Reconnecting gives the same refusal: disconnect right now, no reconnect. The notice reads from the signed request, which does not need the gate; without it, the status comes out the same.
@@ -26162,6 +25469,17 @@ None of this touches the deafness counter: whoever reads it is the next
       this.emit("status", { detail: `${channel}: o retrato do Welcome não se lê`, level: "info", code: "retrato-ilegivel", route: "log", channel })
       return false
     }
+    if (retrato.chave) this.#cofre.chaveRecebida(channel, retrato.chave)
+    return (await this.#aplicarItens(channel, retrato.itens, seq, "retrato")) > 0
+  }
+
+  /**
+   * Applies signed state items from a Welcome portrait or from the channel cofre
+   * (P-10), with the same trust rules. Returns how many were kept.
+   */
+  async #aplicarItens(channel: string, itens: readonly ItemRelatado[], seq: number, origem: "retrato" | "cofre"): Promise<number> {
+    if (channel === this.canalDaConta) return 0
+    const retrato = { itens }
     try {
       const eu = this.identity.address
       const membros = new Set(this.membersOf(channel).map(String))
@@ -26221,11 +25539,11 @@ None of this touches the deafness counter: whoever reads it is the next
       const fundacoes = aceites.filter((aceite) => aceite.payload["t"] === "room.created")
       if (fundacoes.length > 0) {
         // Only the claimant the server names can be the founder (A-018).
-        await this.#perguntarDono(channel)
-        const donoNoServidor = this.#donoNoServidor.get(channel)
+        await this.#permissoes.perguntarDono(channel)
+        const donoNoServidor = this.#permissoes.donoNoServidor.get(channel)
         const candidatas = typeof donoNoServidor === "string" ? fundacoes.filter((aceite) => aceite.autor === donoNoServidor) : fundacoes
         const escolhido =
-          this.#fundadorRegistado(channel) === null && candidatas.length > 0
+          this.#permissoes.fundadorRegistado(channel) === null && candidatas.length > 0
             ? escolherFundador(
                 candidatas.map((aceite) => aceite.autor),
                 this.#contaNaFolhaZero(channel),
@@ -26264,7 +25582,8 @@ None of this touches the deafness counter: whoever reads it is the next
         const avatar = aceite.payload["avatar"] as { evicted?: unknown } | undefined
         if (aceite.payload["t"] === "profile" && avatar?.evicted === true) leves.push({ address: aceite.autor, versao: aceite.payload["updatedAt"] })
       }
-      await this.flush()
+      // A cofre read that kept nothing writes nothing: it rides on the next write (`session.voltar.rede.test.ts`).
+      if (gravados > 0 || origem === "retrato") await this.flush()
       if (leves.length > 0) {
         await this.vault.update((contents) => {
           for (const { address, versao } of leves) {
@@ -26293,22 +25612,22 @@ None of this touches the deafness counter: whoever reads it is the next
         .map(([razao, n]) => `${razao} ${n}`)
         .join(", ")
       this.emit("status", {
-        detail: `${channel}: retrato do Welcome, ${gravados} de ${retrato.itens.length} itens${razoes ? ` (recusados: ${razoes})` : ""}`,
+        detail: `${channel}: ${origem === "cofre" ? "cofre do canal" : "retrato do Welcome"}, ${gravados} de ${retrato.itens.length} itens${razoes ? ` (recusados: ${razoes})` : ""}`,
         level: "info",
-        code: "retrato-aplicado",
+        code: origem === "cofre" ? "cofre-aplicado" : "retrato-aplicado",
         route: "log",
         channel,
       })
-      return gravados > 0
+      return gravados
     } catch (erro) {
       this.emit("status", {
-        detail: `${channel}: o retrato do Welcome não se aplicou (${(erro as Error).message})`,
+        detail: `${channel}: ${origem === "cofre" ? "o cofre do canal" : "o retrato do Welcome"} não se aplicou (${(erro as Error).message})`,
         level: "info",
-        code: "retrato-falhou",
+        code: origem === "cofre" ? "cofre-falhou" : "retrato-falhou",
         route: "log",
         channel,
       })
-      return false
+      return 0
     }
   }
 

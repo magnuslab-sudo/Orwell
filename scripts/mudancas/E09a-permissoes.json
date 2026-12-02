@@ -1,0 +1,53 @@
+{
+  "estagio": "E9a",
+  "destino": "packages/client-core/src/projeccoes/permissoes.ts",
+  "membros": [
+    "#mandaEm",
+    "#fundadorConhecido",
+    "#fundadorRegistado",
+    "#donoProvado",
+    "#donoDesdeOInicio",
+    "#donoNoServidor",
+    "#donoAPerguntar",
+    "#fundacoesOuvidas",
+    "#perguntarDono",
+    "#estadoDePermissoes",
+    "permissoesEm",
+    "#podeEscreverNaSala",
+    "#estadoComPendentes",
+    "#escritaRecusada"
+  ],
+  "publicos": [
+    "#donoNoServidor",
+    "#donoProvado",
+    "#escritaRecusada",
+    "#estadoComPendentes",
+    "#estadoDePermissoes",
+    "#fundacoesOuvidas",
+    "#fundadorConhecido",
+    "#fundadorRegistado",
+    "#mandaEm",
+    "#perguntarDono",
+    "#podeEscreverNaSala"
+  ],
+  "saida": {
+    "this.#pp().": "this.#p."
+  },
+  "entrada": {
+    "this.#estadoComPendentes": "this.#permissoes.estadoComPendentes",
+    "this.#estadoDePermissoes": "this.#permissoes.estadoDePermissoes",
+    "this.#podeEscreverNaSala": "this.#permissoes.podeEscreverNaSala",
+    "this.#fundadorConhecido": "this.#permissoes.fundadorConhecido",
+    "this.#fundadorRegistado": "this.#permissoes.fundadorRegistado",
+    "this.#fundacoesOuvidas": "this.#permissoes.fundacoesOuvidas",
+    "this.#escritaRecusada": "this.#permissoes.escritaRecusada",
+    "this.#donoNoServidor": "this.#permissoes.donoNoServidor",
+    "this.#perguntarDono": "this.#permissoes.perguntarDono",
+    "this.#donoProvado": "this.#permissoes.donoProvado",
+    "this.#mandaEm": "this.#permissoes.mandaEm"
+  },
+  "cabecalho": "import {\n  CAPACIDADE_DONO_DO_CANAL,\n  DEFAULT_ROOM,\n  fundirCargoAntigo,\n  fundirRepublicacaoAntiga,\n  mensagemPrecisaDeEscrita,\n  permissoesEm as permissoesNoModelo,\n  poderesConhecidos,\n  sobreposicoesAGuardar,\n  type CargoDefinido,\n  type EstadoDePermissoes,\n  type Lugar,\n  type Payload,\n  type Power,\n  type Sobreposicao,\n} from \"@enclave/protocol\"\nimport { venceCarimbo } from \"../dobras.js\"\nimport type { StoredChatMessage } from \"../vault.js\"\nimport { sobreposicoesDe } from \"./sobreposicoes.js\"\nimport type { PortaDasPermissoesDaSessao } from \"../sessao/portas.js\"\nimport { ADMIN_ROLE } from \"../sessao/tipos.js\"\n\n/**\n * What an account may do in a channel, by the community's state (D9 split,\n * stage E9, permissions part; 1.3.44). The founder (the record held, or the\n * claimant the server names), the permission state with what still waits for\n * the vault write, and the write rule every receiver applies: a write the\n * state refuses is dropped, and with no founder known nothing is granted\n * (fail-closed, 1.3.38). Moved from `session.ts` as it was.\n *\n * Fed by records, whatever brought them: an MLS event, a Welcome portrait, the\n * channel cofre (P-10), and later the signed events of the public room. Home\n * of the ban record (A-015) and of the private rooms' authority (1.4.0).\n */\nexport class ProjeccaoDasPermissoes {\n  readonly #p: PortaDasPermissoesDaSessao\n\n  constructor(porta: PortaDasPermissoesDaSessao) {\n    this.#p = porta\n  }\n",
+  "rodape": "}\n",
+  "colaNaOrigem": "  /** What an account may do in a channel (D9 split, stage E9, permissions part). See `projeccoes/permissoes.ts`. */\n  readonly #permissoes = new ProjeccaoDasPermissoes(this.#pp())\n\n  /**\n   * What this person can do in this channel, in a room or category (1.2). See\n   * `ProjeccaoDasPermissoes.permissoesEm`.\n   */\n  permissoesEm(channel: string, address: string, lugar?: string | Lugar): Power[] {\n    return this.#permissoes.permissoesEm(channel, address, lugar)\n  }\n",
+  "importNaOrigem": "import { ProjeccaoDasPermissoes } from \"./projeccoes/permissoes.js\"\n"
+}

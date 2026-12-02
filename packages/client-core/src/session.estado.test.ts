@@ -1090,7 +1090,12 @@ describe("dois aparelhos com a chave de conta (I4)", () => {
     // And `reenvio-v1` from phase S1 of sync (§4.6): the same signal says the device deduplicates the resend.
     // And `sincronia-v1` from S4: it knows about anti-entropy.
     // And `permissoes-v1` from 1.2: it reads the permissions model (the delegation gate).
-    expect(sinais).toContainEqual({ t: "typing", until: 0, capacidades: ["estado-da-conta", "chave-de-conta", "reenvio-v1", "sincronia-v1", "permissoes-v1"] })
+    // And `cofre-do-canal-v1` from 1.3.44: it reads the channel state from the server cofre (P-10).
+    expect(sinais).toContainEqual({
+      t: "typing",
+      until: 0,
+      capacidades: ["estado-da-conta", "chave-de-conta", "reenvio-v1", "sincronia-v1", "permissoes-v1", "cofre-do-canal-v1"],
+    })
   }, 60_000)
 })
 

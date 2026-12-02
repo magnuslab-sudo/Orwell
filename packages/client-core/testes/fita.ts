@@ -34,8 +34,14 @@ import type { Session, Vault, VaultBackend } from "@enclave/client-core"
 
 const TRAMAS_DE_RUIDO = new Set(["ping", "presence.set", "typing"])
 const EVENTOS_DE_RUIDO = new Set(["presence", "typing", "sincronia", "connection", "historico", "recuperacao"])
-/** Vault keys that change with the clock, not with behaviour. */
-const CHAVES_DE_RUIDO = new Set(["lastOnlineAt", "relogio", "sincronia", "marcas", "lugaresPorPedir"])
+/**
+ * Vault keys that change with the clock, not with behaviour. And the channel
+ * cofre's marks (P-10): they ride on whichever write comes next, by design (no
+ * write of their own, see the cofre port in \`session.ts\`), so whether a write of
+ * the recorded window carries them is timing. \`session.cofre.rede.test.ts\` and
+ * \`session.voltar.rede.test.ts\` prove what they hold and when they are written.
+ */
+const CHAVES_DE_RUIDO = new Set(["lastOnlineAt", "relogio", "sincronia", "marcas", "lugaresPorPedir", "chavesDosCanais", "cofresVistos", "conhecemCofre"])
 
 export class Fita {
   readonly eventos: string[] = []
@@ -106,6 +112,8 @@ export class Fita {
     if (TRAMAS_DE_RUIDO.has(t)) return
     const partes = [t]
     if (typeof frame["channel"] === "string") partes.push(this.alias(frame["channel"]))
+    // A channel cofre frame (P-10) names its channel in the scope: it goes in that channel's stream.
+    else if (typeof frame["escopo"] === "string" && frame["escopo"].startsWith("canal:")) partes.push(this.alias(frame["escopo"].slice("canal:".length)))
     if (typeof frame["kind"] === "string") partes.push(frame["kind"])
     this.tramas.push(partes.join(" "))
   }
@@ -156,11 +164,22 @@ function porCanal(linhas: readonly string[]): string[] {
   const fluxos = new Map<string, string[]>()
   for (const linha of linhas) {
     const canal = /^\S+ (c\d+)\b/.exec(linha)?.[1] ?? "-"
-    let fluxo = fluxos.get(canal)
-    if (!fluxo) fluxos.set(canal, (fluxo = []))
+    /*
+      The channel cofre (P-10) has a stream of its own per channel: its reads
+      follow the server's version notices, which come at their own time, so their
+      place among the channel's other frames and events is timing, not behaviour.
+      Their order among themselves is kept.
+    */
+    const chave = canal !== "-" && /^(cofre\.|status c\d+ cofre-)/.test(linha) ? `${canal} cofre` : canal
+    let fluxo = fluxos.get(chave)
+    if (!fluxo) fluxos.set(chave, (fluxo = []))
+    // In the cofre stream, a repeat of the line before is one line: how many version
+    // notices a burst of writes makes, and so how many reads, is the server's timing.
+    if (chave !== canal && fluxo[fluxo.length - 1] === linha) continue
     fluxo.push(linha)
   }
-  const ordem = [...fluxos.keys()].sort((a, b) => (a === "-" ? -1 : b === "-" ? 1 : Number(a.slice(1)) - Number(b.slice(1))))
+  const numero = (chave: string): number => Number(chave.slice(1).split(" ")[0]) * 2 + (chave.endsWith(" cofre") ? 1 : 0)
+  const ordem = [...fluxos.keys()].sort((a, b) => (a === "-" ? -1 : b === "-" ? 1 : numero(a) - numero(b)))
   return ordem.flatMap((canal) => [`## ${canal === "-" ? "no channel" : canal}`, ...fluxos.get(canal)!])
 }
 

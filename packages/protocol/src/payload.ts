@@ -2730,6 +2730,27 @@ export const Payload = z.discriminatedUnion("t", [
     /** From the account key, over `deviceRevocationMessage`. 86 characters. */
     sig: Base64Url.max(128),
   }),
+
+  // ------------------------------------------------------------ cofre do canal
+
+  /**
+   * The key of the channel's cofre (1.3.44, P-10). See `cofreDoCanal.ts`.
+   *
+   * Sent by the member that makes the key (the first capable writer, or whoever
+   * removes someone: a new key in the new epoch), and by an inviter to a
+   * newcomer. Only in a channel where every leaf declares
+   * `EXTENSAO_COFRE_DO_CANAL`: an older client counts an unknown kind toward
+   * deafness. Never shown, never stored as a message.
+   */
+  z.object({
+    t: z.literal("canal.chave"),
+    /** 32 bytes, base64url. */
+    k: Base64Url.min(43).max(43),
+    /** 12 bytes, base64url. */
+    kid: Base64Url.min(16).max(16),
+    /** The epoch the key was made in. */
+    desde: z.number().int().nonnegative(),
+  }),
 ])
 export type Payload = z.infer<typeof Payload>
 

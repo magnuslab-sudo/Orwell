@@ -328,8 +328,9 @@ it already saw, and fewer duplicate state frames. Older clients drop both.
 
 The server side of an encrypted state store (`cofre.*`) exists: channel state
 (rooms, roles, profiles) and account state, so a newcomer can read it with
-nobody online. Never conversation. **No client uses it yet**; this is what the
-server will learn when one does.
+nobody online. Never conversation. From 1.3.44 clients use it for the state of
+community channels (see "The channel cofre in use" below); account state does
+not use it yet.
 
 - **Stored:** scope (`canal:` or `conta:` plus address), an opaque HMAC key,
   version, ciphertext, tombstone flag, minute of write. **No author column**;
@@ -1036,6 +1037,48 @@ device of the recipient (only for a device on record). `welcome.resync` still
 gives every Welcome of the account. **What it gives away:** which device a
 Welcome is for; the server already knew which device's key package was claimed,
 in the same second.
+
+## The channel cofre in use (from 1.3.44)
+
+Clients write and read the cofre of community channels (not the account
+channel, directs, feeds or the common room).
+
+- **Stored per channel:** one entry per fact of the channel state (founding,
+  roles, assignments, categories, rooms, banner; not profiles yet). Each entry is
+  the original signed payload, sealed with XChaCha20-Poly1305 under the channel
+  key `K_canal`, with the channel address, entry name and key id as additional
+  data.
+- **Names:** the first 16 bytes of HMAC-SHA256 under `K_canal` of a logical name
+  such as `sala:geral`. The server never sees the logical name; the same fact
+  keeps the same name while the key lasts, so the server sees when an (unnamed)
+  fact changes.
+- **Padding** to a multiple of 1 KiB. The server learns the number of entries,
+  their size in 1 KiB buckets and when each changes.
+- **The key:** 32 random bytes made by a member, sent only inside the channel's
+  MLS group (`canal.chave`) or the encrypted Welcome portrait. A removal makes a
+  new key in the new epoch; the removed member cannot open what is written after.
+  Entries under an old key are deleted by the next writer.
+- **Trust:** a reader trusts neither the server nor the writer: every item gets
+  the checks of a relayed item (signature, author's device, block, tombstone,
+  founder rule, role authority). A dishonest server can hold back, serve old
+  entries or delete them: a delay.
+- **Not yet (1.4.x):** a write key tied to the commit. Until then any seated
+  account can write entries, and a removed member that still holds a
+  subscription can fill the cofre up to its cap under the old key. Readers drop
+  them; writers delete them.
+
+## Windows desktop updates (from 1.3.44: by default without asking)
+
+The packaged Windows app installs a new version at the next start by itself,
+unless the person chose "Ask first" in Settings (a stored choice is kept; only a
+missing or unreadable one falls back to the default). The checks do not change
+with the mode: a valid Ed25519 signature from the key built into the app, a
+newer version, the same manifest public on GitHub for 72 hours on this device
+(24 if signed urgent) before any download, the installer's SHA-512 checked again
+right before it runs, and UAC for an install to Program Files. What the default
+removes is the question before an update that passed all of this: whoever holds
+the signing key could ship a version that installs without a question after the
+wait. The next start says "Updated to <version>.", so an update is never silent.
 
 ## Other known limits
 

@@ -146,7 +146,8 @@ import { useAvisoDeAmigo } from "./components/AvisosDeAmigos.js"
 import { comentariosPorAtender, engagementOf } from "./screens/social/engagement.js"
 import { ehCanalOficial, ehSalaDeAnuncios, NOME_CANAL_OFICIAL } from "./lib/oficial.js"
 import { corDosPapeis, hexDaCor } from "./lib/roleColours.js"
-import { strings, translateError, traduzirErro } from "./strings.js"
+import { reloadPage } from "./lib/reloadPage.js"
+import { linguaActual, strings, translateError, traduzirErro } from "./strings.js"
 import { AvisoDeActualizacao } from "./components/AvisoDeActualizacao.js"
 import { ErrorBoundary } from "./components/ErrorBoundary.js"
 import { capturarErrosGlobais } from "./lib/falhas.js"
@@ -172,6 +173,7 @@ import { entrarNumaContaNova } from "./screens/gate/outraEntrada.js"
 import type { TelaDoSetup } from "./screens/gate/Setup.js"
 import { pagina } from "./screens/gate/MudarDeConta.js"
 import { ContaSuspensa } from "./screens/gate/ContaSuspensa.js"
+import { AppDesactualizada } from "./screens/gate/AppDesactualizada.js"
 import { SaiuDeBeta } from "./screens/gate/SaiuDeBeta.js"
 import { CallDock } from "./screens/call/CallDock.js"
 import { useEcraLargo } from "./hooks/useEcraLargo.js"
@@ -1222,6 +1224,12 @@ function Shell({
    */
   const [avisoDeSuspensao, setAvisoDeSuspensao] = useState<AvisoDeSuspensao | null>(null)
   const contaSuspensaRef = useRef(false)
+  /**
+   * The server refused this app as older than its minimum version (`app-out-of-date`,
+   * 1.4.0 launch). The installed app stops at `AppDesactualizada`; the web app reloads
+   * itself (`reloadPage`, which stops a loop). Same latch as `contaSuspensaRef`.
+   */
+  const appDesactualizadaRef = useRef(false)
   /** Switch to the gate and remount, idle, when `enter` is refused. */
   const [vezDoPortao, setVezDoPortao] = useState(0)
   /** The stage, as read by the caller at the moment of a session event. */
@@ -3324,6 +3332,12 @@ function Shell({
         })
       }
     }
+    if (status.code === "app-out-of-date") {
+      appDesactualizadaRef.current = true
+      // The web app gets the new version by a reload; the loop breaker stops a reload that does not bring it.
+      if (!bridge.actualizacao && reloadPage("app-out-of-date")) return
+      setStage("desactualizada")
+    }
     if (status.code === "account-suspended") {
       contaSuspensaRef.current = true
       setAvisoDeSuspensao(status.aviso ?? null)
@@ -4690,6 +4704,12 @@ function Shell({
         if (aparelhoRemovidoRef.current) return
         setVezDoPortao((vez) => vez + 1)
         setStage("removido")
+        return
+      }
+      // The server takes no app this old (1.4.0 launch): stop at the update screen. Nothing is erased.
+      if (appDesactualizadaRef.current) {
+        setAddress(addr)
+        setStage("desactualizada")
         return
       }
       // The connection failed because the account is suspended: stays in the notice, with the vault open.
@@ -9116,6 +9136,18 @@ function Shell({
           <AparelhoRemovido
             onFicheiro={() => sairDoAparelhoRemovido("ficheiro")}
             onOutroAparelho={() => sairDoAparelhoRemovido("outro-aparelho")}
+          />
+        ) : stage === "desactualizada" ? (
+          <AppDesactualizada
+            web={!bridge.actualizacao}
+            onAbrir={() => {
+              const actualizacao = bridge.actualizacao
+              if (!actualizacao) {
+                reloadPage("update-button")
+                return
+              }
+              void (actualizacao.abrirNaLingua ? actualizacao.abrirNaLingua(linguaActual()) : actualizacao.abrir())
+            }}
           />
         ) : stage === "suspensa" ? (
           <ContaSuspensa

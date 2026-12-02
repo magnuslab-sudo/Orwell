@@ -266,6 +266,8 @@ export type EstadoDoEcra =
   | { fase: "a-descarregar"; versao: string; recebidos: number; total: number }
   | { fase: "a-pedir-autorizacao"; versao: string }
   | { fase: "a-instalar"; versao: string }
+  /** The first start after an update: "Updated to <version>." for a moment. */
+  | { fase: "actualizada"; versao: string }
 
 /** The user's answer to the UAC dialog. */
 export type RespostaDoUac = "aceite" | "recusado"
@@ -351,21 +353,26 @@ export function escreverVista(vista: Vista): string {
   return `${JSON.stringify(vista)}\n`
 }
 
-/** How this device takes a new version: ask first (the default), or by itself. */
+/**
+ * How this device takes a new version: by itself (the default since 1.3.44),
+ * or ask first. By itself it installs at the next start, after
+ * the same checks and the same wait (72 hours, 24 for a signed urgent fix), and
+ * the next start says "Updated to <version>."
+ */
 export type ModoDeActualizacao = "perguntar" | "automaticamente"
-export const MODO_POR_OMISSAO: ModoDeActualizacao = "perguntar"
+export const MODO_POR_OMISSAO: ModoDeActualizacao = "automaticamente"
 /** The answer to "A new version is ready". */
 export type RespostaDaPergunta = "instalar" | "mais-tarde"
 
 /** The file in `userData` that keeps the choice. */
 export const FICHEIRO_DO_MODO = "actualizacoes.json"
 
-/** Anything that is not a known mode reads as the default: ask. */
+/** A mode the person chose is kept, either one; anything else reads as the default. */
 export function modoValido(valor: unknown): ModoDeActualizacao {
-  return valor === "automaticamente" ? "automaticamente" : MODO_POR_OMISSAO
+  return valor === "automaticamente" || valor === "perguntar" ? valor : MODO_POR_OMISSAO
 }
 
-/** The stored file, tolerant: missing or junk is "perguntar". */
+/** The stored file, tolerant: missing or junk is the default. */
 export function lerModoGuardado(texto: string | null): ModoDeActualizacao {
   if (!texto) return MODO_POR_OMISSAO
   try {
@@ -377,6 +384,36 @@ export function lerModoGuardado(texto: string | null): ModoDeActualizacao {
 
 export function escreverModo(modo: ModoDeActualizacao): string {
   return `${JSON.stringify({ modo })}\n`
+}
+
+/** The file in `userData` with the version this device last started. */
+export const FICHEIRO_DA_ULTIMA_VERSAO = "ultima-versao.json"
+
+/** `a` is newer than `b`, both "x.y.z". */
+function maisNova(a: string, b: string): boolean {
+  const pa = a.split(".").map(Number)
+  const pb = b.split(".").map(Number)
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] ?? 0) > (pb[i] ?? 0)
+  return false
+}
+
+/**
+ * The version to announce at this start ("Updated to <version>."), or null.
+ * Only when the stored record names an OLDER version: a first install, a junk
+ * file, the same version or a downgrade say nothing.
+ */
+export function versaoActualizada(guardado: string | null, instalada: string): string | null {
+  if (!guardado || !VERSAO.test(instalada)) return null
+  try {
+    const anterior = (JSON.parse(guardado) as { versao?: unknown } | null)?.versao
+    return typeof anterior === "string" && VERSAO.test(anterior) && maisNova(instalada, anterior) ? instalada : null
+  } catch {
+    return null
+  }
+}
+
+export function escreverUltimaVersao(versao: string): string {
+  return `${JSON.stringify({ versao })}\n`
 }
 
 /**

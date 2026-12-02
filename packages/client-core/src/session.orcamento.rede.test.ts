@@ -1,3 +1,4 @@
+import { createServer } from "node:net"
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -50,10 +51,29 @@ const TECTO_MB = 200
 let servidor: { NOME: string; fechar: () => void }
 const abertas: Session[] = []
 
+/**
+ * A port nobody holds now, from the system. The fixed 8788/8789 clashed with any
+ * e2e run on this machine (other worktrees use the same defaults), and the test
+ * failed in its setup, not on memory.
+ */
+function portaQualquer(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sonda = createServer()
+    sonda.once("error", reject)
+    sonda.listen(0, "127.0.0.1", () => {
+      const porta = (sonda.address() as { port: number }).port
+      sonda.close(() => resolve(porta))
+    })
+  })
+}
+
 beforeEach(async () => {
+  const frente = Number(process.env["E2E_PORTA_DA_FRENTE"] ?? (await portaQualquer()))
+  let doServidor = Number(process.env["E2E_PORTA_DO_SERVIDOR"] ?? (await portaQualquer()))
+  while (doServidor === frente) doServidor = await portaQualquer()
   servidor = await levantarServidor({
-    frente: Number(process.env["E2E_PORTA_DA_FRENTE"] ?? 8788),
-    servidor: Number(process.env["E2E_PORTA_DO_SERVIDOR"] ?? 8789),
+    frente,
+    servidor: doServidor,
     etiqueta: "a-098",
   })
 }, 60_000)

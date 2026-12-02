@@ -1,15 +1,20 @@
 # events
 ## c1
 message c1 profile
+## c1 cofre
+status c1 cofre-aplicado info
 
 # frames sent
 ## c1
 channel.send c1 application
+## c1 cofre
+cofre.get c1
 
 # keys the vault writes changed
 autoriasDosPerfis
 directory
 gruposNoArmazem
+lastSeq
 pendingProfileEdit
 perfilPorPublicar
 profile

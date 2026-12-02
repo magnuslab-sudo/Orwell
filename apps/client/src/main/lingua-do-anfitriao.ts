@@ -51,6 +51,8 @@ export interface TextosDoAnfitriao {
     carregaEmSim: string
     aInstalar: (versao: string) => string
     abreDeNovo: string
+    /** The first start after an update (1.3.44). */
+    actualizada: (versao: string) => string
   }
   bandeja: {
     porLer: (n: number) => string
@@ -77,6 +79,7 @@ const EN: TextosDoAnfitriao = {
     carregaEmSim: 'Click "Yes" to continue.',
     aInstalar: (versao) => `Installing version ${versao}`,
     abreDeNovo: "The app opens again when it finishes.",
+    actualizada: (versao) => `Updated to ${versao}.`,
   },
   bandeja: {
     porLer: (n) => `Orwell (${n} unread)`,
@@ -102,6 +105,7 @@ const PT: TextosDoAnfitriao = {
     carregaEmSim: 'Carrega em "Sim" para continuar.',
     aInstalar: (versao) => `A instalar a versão ${versao}`,
     abreDeNovo: "A aplicação abre de novo quando terminar.",
+    actualizada: (versao) => `Actualizado para a versão ${versao}.`,
   },
   bandeja: {
     porLer: (n) => `Orwell (${n} por ler)`,

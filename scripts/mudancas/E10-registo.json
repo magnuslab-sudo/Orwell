@@ -1,0 +1,24 @@
+{
+  "estagio": "E10",
+  "destino": "packages/client-core/src/sessao/registo.ts",
+  "membros": [
+    "history",
+    "#escritasSemPermissao",
+    "#escondidasAvisadas",
+    "conversaArquivada",
+    "temConversaArquivada",
+    "#paraOEcra",
+    "directorySnapshot"
+  ],
+  "publicos": [],
+  "saida": {
+    "this.#pl().": "this.#p."
+  },
+  "entrada": {
+    "this.#paraOEcra(": "this.#registo.mostrar("
+  },
+  "cabecalho": "import { DEFAULT_ROOM, mensagemPrecisaDeEscrita, type Payload } from \"@enclave/protocol\"\nimport { lerPagina } from \"../armazem/conversaArquivada.js\"\nimport { paraOEcra } from \"../armazem/referencias.js\"\nimport {\n  apagadoNoArquivo,\n  edicaoNoArquivo,\n  entradasDoCanal,\n  type StoredChatMessage,\n  type StoredPayload,\n  type StoredPeerProfile,\n} from \"../vault.js\"\nimport { comoNoEcra } from \"../votos.js\"\nimport type { PortaDaLeitura } from \"./portas.js\"\n\n/**\n * The event log of a session (D9 split, stage E10): what the interface reads\n * of the stored conversation, the reactions, the archived pages and the\n * directory, each as the screen shows it. Moved from `session.ts` as it was.\n *\n * The pending record lists and the drain join this class after stage E9 moves\n * the projection lists they also write.\n */\nexport class Registo {\n  readonly #p: PortaDaLeitura\n\n  constructor(porta: PortaDaLeitura) {\n    this.#p = porta\n  }\n\n  /** A payload as the interface reads it. See \\`#paraOEcra\\`. */\n  mostrar(payload: StoredPayload): StoredPayload {\n    return this.#paraOEcra(payload)\n  }\n",
+  "rodape": "}\n",
+  "colaNaOrigem": "  /** The event log and its read side (D9 split, stage E10). See `sessao/registo.ts`. */\n  readonly #registo = new Registo(this.#pl())\n\n  history(channel: string, limit?: number): StoredChatMessage[] {\n    return this.#registo.history(channel, limit)\n  }\n\n  async conversaArquivada(\n    channel: string,\n    cursor?: number | null,\n  ): Promise<{ entradas: StoredChatMessage[]; seguinte: number | null; falhou?: true }> {\n    return this.#registo.conversaArquivada(channel, cursor)\n  }\n\n  temConversaArquivada(channel: string): boolean {\n    return this.#registo.temConversaArquivada(channel)\n  }\n\n  directorySnapshot(): Record<string, StoredPeerProfile> {\n    return this.#registo.directorySnapshot()\n  }\n",
+  "importNaOrigem": "import { Registo } from \"./sessao/registo.js\"\n"
+}

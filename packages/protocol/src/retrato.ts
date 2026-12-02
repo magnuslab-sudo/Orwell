@@ -59,6 +59,12 @@ export const Retrato = z.object({
   itens: z.array(ItemRelatado).max(RETRATO_ITENS_MAX),
   /** The builder's clock. Diagnostic only: it decides nothing. */
   geradoEm: z.number().int().nonnegative(),
+  /**
+   * The key of the channel cofre (1.3.44, P-10), for a joiner that reads it. In the
+   * Welcome, so the joiner has it with no message after the commit. A reader
+   * before 1.3.44 drops the field.
+   */
+  chave: z.object({ k: z.string().max(64), kid: z.string().max(32), desde: z.number().int().nonnegative() }).optional(),
 })
 export type Retrato = z.infer<typeof Retrato>
 

@@ -10,7 +10,7 @@ import {
   type ServidorDeTeste,
 } from "../../../apps/server/testes/cliente-de-teste.js"
 import { aquietar, escutarTramas, Fita, golden } from "../testes/fita.js"
-import type { Session } from "@enclave/client-core"
+import { Session as SessionDoTeste, type Session } from "@enclave/client-core"
 
 /**
  * The tape of the `session.ts` split (D9, stage E0). See `testes/fita.ts`.
@@ -40,7 +40,10 @@ beforeEach(async () => {
   observado = null
 }, 30_000)
 
+let revezamentoAntes: { de: number; ate: number } | undefined
 afterEach(async () => {
+  if (revezamentoAntes) SessionDoTeste.REVEZAMENTO_DAS_SALAS_MS = revezamentoAntes
+  revezamentoAntes = undefined
   for (const session of abertas.splice(0)) session.disconnect()
   await servidor?.fechar()
 })
@@ -194,4 +197,43 @@ describe("the tape", () => {
     bento!.session.reset()
     await conferir("08-disconnect-reset", f)
   }, 120_000)
+
+  /**
+   * A community with 20 rooms and 5 roles, then Carla joins. What the inviter (the founder) re-says (D9 split, stage E12).
+   *
+   * The room relay of a member without the power to rename waits a random 2 to 6 s
+   * (\`REVEZAMENTO_DAS_SALAS_MS\`), and whether that fell inside the recorded window
+   * was chance: scenario 10 failed 1 run in 6 on \`v1.3.44-m\` and on the release tip
+   * alike. Seeded here, as the split plan asks: one fixed wait past the window. The
+   * relay itself is proven by \`revezamento-com-administrador.test.ts\` and
+   * \`salas-sem-administrador.test.ts\`.
+   */
+  async function comunidadeGrande(): Promise<{ ana: ContaDeTeste; bento: ContaDeTeste; carla: ContaDeTeste; canal: string }> {
+    revezamentoAntes ??= SessionDoTeste.REVEZAMENTO_DAS_SALAS_MS
+    SessionDoTeste.REVEZAMENTO_DAS_SALAS_MS = { de: 120_000, ate: 120_000 }
+    const [ana, bento, carla] = await contas(["Ana", "Bento", "Carla"])
+    const canal = await canalComTodos(servidor, ana!, [bento!])
+    for (let i = 0; i < 5; i++) await ana!.session.defineRole(canal, { role: `cargo${i}`, name: `Cargo ${i}`, powers: ["fixar"] })
+    for (let i = 0; i < 20; i++) await ana!.session.upsertRoom(canal, { room: `sala${i}`, name: `Sala ${i}`, kind: "text" })
+    await ana!.session.assignRoles(canal, bento!.address, ["cargo0"])
+    await ate(() => bento!.session.roomsOf(canal).some((r) => r.room === "sala19") && bento!.session.rolesFor(canal, bento!.address).includes("cargo0"), "Bento has the state", 60_000)
+    await new Promise((r) => setTimeout(r, 1_500))
+    return { ana: ana!, bento: bento!, carla: carla!, canal }
+  }
+
+  it("9. a join into a community of 20 rooms and 5 roles: what the inviter sends", async () => {
+    const { ana, bento, carla, canal } = await comunidadeGrande()
+    const f = gravar(ana, [bento, carla])
+    await ana.session.seat(canal, carla.address)
+    await ate(() => carla.session.roomsOf(canal).some((r) => r.room === "sala19"), "Carla sees the rooms", 60_000)
+    await conferir("09-join-inviter-cascade", f)
+  }, 180_000)
+
+  it("10. a join into a community of 20 rooms and 5 roles: what a member with a role sends", async () => {
+    const { ana, bento, carla, canal } = await comunidadeGrande()
+    const f = gravar(bento, [ana, carla])
+    await ana.session.seat(canal, carla.address)
+    await ate(() => carla.session.roomsOf(canal).some((r) => r.room === "sala19"), "Carla sees the rooms", 60_000)
+    await conferir("10-join-member-cascade", f)
+  }, 180_000)
 })

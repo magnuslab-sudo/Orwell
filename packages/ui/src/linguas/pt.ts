@@ -3138,7 +3138,7 @@ export const pt = {
     instalarActualizacoes: "Instalar actualizações",
     modosDeActualizacao: { perguntar: "Perguntar antes", automaticamente: "Automaticamente" },
     actualizacoesNota:
-      "Com \"Perguntar antes\", a app pergunta ao abrir quando há uma versão nova. Uma versão nova só se instala pelo menos 24 horas depois de este aparelho a ver pública no GitHub, em regra 72 horas. Para isso, a app contacta o GitHub quando há uma versão nova. Só muda este aparelho.",
+      "Com \"Automaticamente\" (o padrão), uma versão nova instala-se quando a app abre, e a app diz depois que versão tem. Com \"Perguntar antes\", a app pergunta primeiro. Uma versão nova só se instala pelo menos 24 horas depois de este aparelho a ver pública no GitHub, em regra 72 horas. Para isso, a app contacta o GitHub quando há uma versão nova. Só muda este aparelho.",
     account: "Conta",
     /* The door to the profile editor from Settings: it used to be only through
        the account card, and whoever came here looking for the name did not find it. */
@@ -4937,6 +4937,14 @@ export const pt = {
     measure, the duration, the scope, the facts, the source, the rule and the
     redress routes. See `ContaSuspensa`.
   */
+  appDesactualizada: {
+    titulo: "Actualiza o Orwell",
+    texto: "Esta versão do Orwell está desactualizada. Não consegue ligar. Descarrega a versão nova na página de transferências e instala-a.",
+    textoWeb: "Esta versão do Orwell está desactualizada. Recarrega a página para teres a versão nova.",
+    dadosFicam: "As tuas mensagens e a tua conta ficam neste aparelho. A versão nova abre-as.",
+    descarregar: "Abrir a página de transferências",
+    recarregar: "Recarregar a página",
+  },
   contaSuspensa: {
     titulo: "Conta suspensa",
     medida: "Medida: suspensão da conta.",

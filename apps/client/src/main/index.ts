@@ -56,7 +56,7 @@ import { release } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { abridorNoWorker, decifradorNoWorker, seladorNoWorker } from "@enclave/client-core/selo-worker"
 import { trabalhadorDoSelo } from "./selador.js"
-import { CANAIS_DE_ACTUALIZACAO, ENDERECO_DAS_DESCARGAS, verificarActualizacao } from "./actualizacao.js"
+import { CANAIS_DE_ACTUALIZACAO, ENDERECO_DAS_DESCARGAS, ENDERECO_DAS_DESCARGAS_PT, verificarActualizacao } from "./actualizacao.js"
 import {
   ARGUMENTOS_DO_INSTALADOR,
   ARGUMENTOS_DO_INSTALADOR_PARA_TODOS,
@@ -71,6 +71,9 @@ import {
   escreverVista,
   FICHEIRO_DA_VISTA,
   FICHEIRO_DO_MODO,
+  FICHEIRO_DA_ULTIMA_VERSAO,
+  escreverUltimaVersao,
+  versaoActualizada,
   lerVista,
   lerModoGuardado,
   modoValido,
@@ -480,7 +483,7 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
       const chave = chavePublicaDe(CHAVE_PUBLICA_DE_ACTUALIZACOES)
       const { janela, mostrar } = abrirEcraDeArranque()
       ecra = janela
-      return arranqueComActualizacao({
+      const resultadoDoArranque = await arranqueComActualizacao({
         instalada: app.getVersion(),
         chave,
         pasta: PASTA_DA_ACTUALIZACAO,
@@ -529,6 +532,18 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
             join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
           ),
       })
+      // The first start after an update says so, briefly (1.3.44): updates install by themselves by default now.
+      if (resultadoDoArranque.accao === "entrar") {
+        const caminho = join(app.getPath("userData"), FICHEIRO_DA_ULTIMA_VERSAO)
+        const guardado = await readFile(caminho, "utf8").catch(() => null)
+        const nova = versaoActualizada(guardado, app.getVersion())
+        await writeFile(caminho, escreverUltimaVersao(app.getVersion()), "utf8").catch(() => {})
+        if (nova) {
+          mostrar({ fase: "actualizada", versao: nova })
+          await new Promise((resolver) => setTimeout(resolver, 2_500))
+        }
+      }
+      return resultadoDoArranque
     },
     (registo) => writeFile(FICHEIRO_DO_ARRANQUE, `${JSON.stringify(registo)}\n`, "utf8"),
   )
@@ -1047,6 +1062,11 @@ function registerIpc(window: BrowserWindow): void {
 
   tratar(CANAIS_DE_ACTUALIZACAO.abrir, async () => {
     await shell.openExternal(ENDERECO_DAS_DESCARGAS)
+    return { ok: true }
+  })
+  // The update screen of an app below the server's minimum (from 1.3.44): a language, never an address.
+  tratar(CANAIS_DE_ACTUALIZACAO.abrirNaLingua, async (_event, lingua: unknown) => {
+    await shell.openExternal(lingua === "pt" ? ENDERECO_DAS_DESCARGAS_PT : ENDERECO_DAS_DESCARGAS)
     return { ok: true }
   })
 

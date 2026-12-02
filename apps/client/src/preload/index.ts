@@ -261,6 +261,7 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     verificar: () => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.verificar),
     dispensar: (versao: string) => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.dispensar, versao),
     abrir: () => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.abrir),
+    abrirNaLingua: (lingua: "pt" | "en") => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.abrirNaLingua, lingua === "pt" ? "pt" : "en"),
     diagnostico: () => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.diagnostico),
     modo: () => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.modo),
     definirModo: (modo: string) => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.definirModo, modo),

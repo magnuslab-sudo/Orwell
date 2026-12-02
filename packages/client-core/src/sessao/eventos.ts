@@ -107,6 +107,10 @@ export type StatusCode =
   | "retrato-aplicado"
   | "retrato-ilegivel"
   | "retrato-falhou"
+  /** 1.3.44 (P-10): the channel cofre read and applied (with the count), failed, or a write that did not go. Logging only. */
+  | "cofre-aplicado"
+  | "cofre-falhou"
+  | "cofre-do-canal"
   | "server-error"
   /** A vault recording failed. See `#falhaAoGravar`. */
   | "persist-failed"
@@ -167,6 +171,8 @@ export type StatusCode =
   | "device-revoke-invalid"
   /** A message in a read-only room from someone who may not write there, dropped (12/11/2026). */
   | "read-only-dropped"
+  /** The server refused this app as older than its minimum version (`versao-antiga`, from 1.3.44, armed by the 1.4.0 server). The app shows the update screen. */
+  | "app-out-of-date"
   /** Stored messages hidden from the screen: their author may not write in that read-only room (1.3.38). */
   | "read-only-hidden"
   /** A poll from someone without `votacoes` (1.3.21), read as a plain message. See `#votacaoSemPoder`. */

@@ -46,6 +46,16 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Carmelo 1.3</p>
   <section class="versao">
+    <h2><span class="numero">1.3.44</span> <time class="data" datetime="2026-12-02">December 2, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Joining a community is lighter. Its rooms, roles and name are now kept on the server in encrypted form, and a new member reads them from there, even when nobody else is online. Members no longer send the whole community state again each time someone joins.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">The server stores this state only as encrypted entries under names it cannot read, padded to a fixed size. Removing a member changes the key, so they cannot read what comes after.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Windows desktop app: new versions now install by themselves when the app opens, after the same checks and the same wait as before, and the app then shows &quot;Updated to&quot; with the new version. If you chose &quot;Ask first&quot; in Settings, the app still asks.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">When a server only accepts newer versions, the desktop app now says so and shows one button to the downloads page, in the app's language. The web app reloads itself to get the new version.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A new member whose sessions never overlap with the others' now always asks for the missing names, instead of waiting for a member who has just left.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.3.43</span> <time class="data" datetime="2026-12-01">December 1, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">History between your own devices is much faster. Photos and videos now go through the server as encrypted files instead of small pieces. A newly paired device that used to wait minutes for a few photos now gets them in seconds.</span></li>

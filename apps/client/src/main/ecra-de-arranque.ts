@@ -46,6 +46,8 @@ export function textoDoArranque(
       return { titulo: texto.aPedirAutorizacao(estado.versao), detalhe: texto.carregaEmSim, progresso: null }
     case "a-instalar":
       return { titulo: texto.aInstalar(estado.versao), detalhe: texto.abreDeNovo, progresso: 1 }
+    case "actualizada":
+      return { titulo: texto.actualizada(estado.versao), detalhe: "", progresso: null }
   }
 }
 

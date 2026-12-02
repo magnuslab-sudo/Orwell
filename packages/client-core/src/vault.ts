@@ -552,6 +552,17 @@ export interface VaultContents {
   /** When this device said, in each channel, that it reads the permissions model. */
   permissoesAnunciadas?: Record<string, number>
   /**
+   * The channel cofre (1.3.44, P-10). The key of each channel's cofre on the
+   * server (`canal.chave`), the last cofre version read per scope, the devices
+   * that said they read the cofre (`CAPACIDADE_COFRE_DO_CANAL`), and when this
+   * device said so. Optional, no migration: a build without them drops them, and
+   * the next `canal.chave` or read puts them back.
+   */
+  chavesDosCanais?: Record<string, { k: string; kid: string; desde: number }>
+  cofresVistos?: Record<string, number>
+  conhecemCofre?: Record<string, Record<string, number>>
+  cofreAnunciado?: Record<string, number>
+  /**
    * When an event from each device in each channel was last opened, by device key
    * (§4.6, finding 13 from the 0.7.0 revision). With `canalObservadoDesde`, this is what
    * tells a dead leaf (silent for `FOLHA_CALADA_MS`) from a live 0.6.0 that has not announced

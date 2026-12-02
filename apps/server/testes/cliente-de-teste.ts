@@ -262,9 +262,19 @@ export async function levantarServidor(extra: Partial<ServerConfig> = {}, opcoes
   const sala = `!orwell:${casa}`
   config.serverName = casa
   config.commonRoom = sala
+  /*
+    The raw socket dials an address this server really holds. With port 0 the
+    system picks the port on the first address "localhost" resolves to, and
+    Fastify binds the others with the same port only when it is free there. On a
+    machine with other test servers (other worktrees), 127.0.0.1 with that port
+    can belong to another process: the raw socket then reached it and got "404"
+    (lugares.test.ts, P8, in a release run). The IPv4 address only when this
+    server bound it; otherwise ::1.
+  */
+  const ipv4 = enclave.app.addresses().some((endereco) => endereco.family === "IPv4" && endereco.port === porta)
   return {
     enclave,
-    url: `ws://127.0.0.1:${porta}/_enclave/gateway`,
+    url: ipv4 ? `ws://127.0.0.1:${porta}/_enclave/gateway` : `ws://[::1]:${porta}/_enclave/gateway`,
     casa,
     sala,
     baseDeDados: config.databasePath,
