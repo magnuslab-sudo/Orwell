@@ -338,3 +338,33 @@
 :root[data-theme="aurora"] .person-profile-nota input:focus {
   border-color: var(--accent-deep);
 }
+
+/* The members column beside the call in a voice room (`pele.css`), at the
+   Aurora weight: the 1.3.19 room grid comes back scoped and would win. */
+@media (min-width: 1101px) {
+  :root[data-theme="aurora"] .app:not(.so-palco) .main.com-sala {
+    grid-template-columns: minmax(0, 1fr) 224px;
+    grid-template-areas:
+      "banner banner"
+      "topbar topbar"
+      "call members"
+      "pedido members"
+      "intro members"
+      "timeline members"
+      "composer composer"
+      "status status";
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto auto;
+  }
+
+  :root[data-theme="aurora"] .app:not(.so-palco) .main.com-sala > .members {
+    display: flex;
+  }
+}
+
+/* The flat skin's 12 px around the call in a voice room: Aurora's shell
+   already keeps 12 px around the main area. */
+@media (min-width: 841px) {
+  :root[data-theme="aurora"] .call.call-sala {
+    padding: 0;
+  }
+}

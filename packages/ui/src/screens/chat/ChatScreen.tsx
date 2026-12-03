@@ -871,6 +871,47 @@ export function ChatScreen({
       fichasDe(message).length > 0)
 
   /**
+   * The members column, the same beside a text room and, on a wide screen,
+   * beside a voice room (1.4.3): people in a call keep seeing who is in the
+   * channel. The sheet shows it in a room with a call only above 1100 px
+   * (`pele.css`), where it fits as a column and is not a drawer.
+   */
+  const painelDeMembros = active ? (
+      <MemberPanel
+        channel={active}
+        open={membersOpen}
+        onClose={fecharMembros}
+        onVoltar={onVoltar ? fecharMembros : undefined}
+        members={members}
+        state={membersState}
+        onRetry={onRetryMembers}
+        me={address}
+        directory={directory}
+        nameFor={nameFor}
+        /* The member footer opens on the link: the door that was always there,
+           and the address is visible in the header. */
+        onInvite={convidarPeloLink}
+        // Absent means "cannot": an old host cannot answer
+        // this question, and promising the door to someone about to refuse it is worse
+        // than not showing it. See `podeConvidar` in MemberPanel.
+        podeConvidar={!ehDirecta && (bridge.channels.mayInvite?.(active) ?? false)}
+        /* The list answers "who can read this", and in the common channel the
+           answer is not just the names there. See `MemberPanel`. */
+        oficial={oficial}
+        onOpenProfile={abrirPerfilDoMembro}
+        onUserMenu={menuDoMembro}
+        presenceFor={presenceFor}
+        presenceHint={presenceHint}
+        emChamada={emChamada}
+        roleFor={roleFor}
+        apelidoDe={apelidoDe}
+        pedirPerfis={active && pedirPerfis ? (contas) => void pedirPerfis(active, contas).catch(() => undefined) : undefined}
+        syncing={historicoASincronizar}
+        daysAway={diasSemEntrar}
+      />
+  ) : null
+
+  /**
    * The shake lives in the conversation frame, not in the whole window.
    *
    * Shaking the `<body>` would take the sidebar and people list with it. More
@@ -1193,26 +1234,30 @@ export function ChatScreen({
         </div>
       ) : active && salaDeVozAberta ? (
         /* A voice room has no text. In the call, the call is the whole area;
-           out of it, one line and the way in. */
-        naSala ? null : (
-          <div className="sala-de-voz-vazia" role="status">
-            <span>{strings.chat.voiceRoomNoText}</span>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setCallChannel(active)
-                setCallRoom?.(activeRoom)
-                void bridge.call.join(active, { room: activeRoom }).catch((error: Error) => {
-                  setCallChannel(null)
-                  setCallRoom?.("")
-                  toast(traduzirErro(error), "error")
-                })
-              }}
-            >
-              {strings.chat.voiceRoomJoin}
-            </Button>
-          </div>
-        )
+           out of it, one line and the way in. On a wide screen the members
+           column stays beside both, except with only the stage on screen. */
+        <>
+          {naSala ? null : (
+            <div className="sala-de-voz-vazia" role="status">
+              <span>{strings.chat.voiceRoomNoText}</span>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCallChannel(active)
+                  setCallRoom?.(activeRoom)
+                  void bridge.call.join(active, { room: activeRoom }).catch((error: Error) => {
+                    setCallChannel(null)
+                    setCallRoom?.("")
+                    toast(traduzirErro(error), "error")
+                  })
+                }}
+              >
+                {strings.chat.voiceRoomJoin}
+              </Button>
+            </div>
+          )}
+          {ecraLargo && !soPalco && painelDeMembros}
+        </>
       ) : active ? (
         <>
           {/* `podeMenuAlheio`: pinning almost always means pinning someone ELSE's
@@ -1312,38 +1357,7 @@ export function ChatScreen({
               ))}
             </p>
           )}
-          <MemberPanel
-            channel={active}
-            open={membersOpen}
-            onClose={fecharMembros}
-            onVoltar={onVoltar ? fecharMembros : undefined}
-            members={members}
-            state={membersState}
-            onRetry={onRetryMembers}
-            me={address}
-            directory={directory}
-            nameFor={nameFor}
-            /* The member footer opens on the link: the door that was always there,
-               and the address is visible in the header. */
-            onInvite={convidarPeloLink}
-            // Absent means "cannot": an old host cannot answer
-            // this question, and promising the door to someone about to refuse it is worse
-            // than not showing it. See `podeConvidar` in MemberPanel.
-            podeConvidar={!ehDirecta && (bridge.channels.mayInvite?.(active) ?? false)}
-            /* The list answers "who can read this", and in the common channel the
-               answer is not just the names there. See `MemberPanel`. */
-            oficial={oficial}
-            onOpenProfile={abrirPerfilDoMembro}
-            onUserMenu={menuDoMembro}
-            presenceFor={presenceFor}
-            presenceHint={presenceHint}
-            emChamada={emChamada}
-            roleFor={roleFor}
-            apelidoDe={apelidoDe}
-            pedirPerfis={active && pedirPerfis ? (contas) => void pedirPerfis(active, contas).catch(() => undefined) : undefined}
-            syncing={historicoASincronizar}
-            daysAway={diasSemEntrar}
-          />
+          {painelDeMembros}
           {notasDeVersao ? (
             /* Read-only, with the reason in place of the box. See `novidades`
                in strings and `NotasDeVersao`. */

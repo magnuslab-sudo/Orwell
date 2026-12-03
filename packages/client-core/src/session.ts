@@ -7355,8 +7355,8 @@ What was left behind:
 
   /** Whether this account has this power in this channel, or in this room. */
   may(channel: string, power: Power, room?: string): boolean {
-    // The public common room has no MLS group to remove a leaf from: there the ban takes the place of expel (1.4.0).
-    if (power === "expulsar" && this.#salaPublica.cobre(channel)) return false
+    // The public common room has no MLS group: no leaf to remove (the ban takes the place of expel, 1.4.0), none to invite to (all join at sign-up).
+    if ((power === "expulsar" || power === "convidar") && this.#salaPublica.cobre(channel)) return false
     return this.permissoesEm(channel, this.identity.address, room).includes(power)
   }
 

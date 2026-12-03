@@ -1310,6 +1310,28 @@ function Shell({
     preferido?: string
   } | null>(null)
   /**
+   * Whether the invite sheet may exist for this channel: never a direct
+   * conversation or a feed, and never where the core says no (the public common
+   * room, which has no group to invite into). An old host without `mayInvite`
+   * keeps inviting as it always could.
+   */
+  const podeConvidarEm = (canal: string): boolean =>
+    !isDirect(canal) && !isFeed(canal) && (bridge.channels.mayInvite?.(canal) ?? true)
+  const podeConvidarNaFolha = convidar?.channel ? podeConvidarEm(convidar.channel) : false
+  /*
+    The sheet closes when the answer for its channel turns from yes to no (the
+    room became the public one). Only on that edge: the desktop's `mayInvite` is
+    a cached read that starts at no, and a no that turns yes must not close
+    a sheet the person asked for.
+  */
+  const convidarVisto = useRef<{ channel: string; pode: boolean } | null>(null)
+  useEffect(() => {
+    const canal = convidar?.channel ?? null
+    const antes = convidarVisto.current
+    convidarVisto.current = canal === null ? null : { channel: canal, pode: podeConvidarNaFolha }
+    if (canal !== null && antes?.channel === canal && antes.pode && !podeConvidarNaFolha) setConvidar(null)
+  }, [convidar?.channel, podeConvidarNaFolha])
+  /**
    * What is being renamed with the `Prompt`: a room of the open channel, or a
    * category of it. Used to be a `window.prompt`, with no theme and no house words.
    */
@@ -9542,7 +9564,7 @@ function Shell({
       /* The single sheet for inviting, with this conversation's channel filled in. The
          member header and footer open it the same way. */
       onConvidar={(modo) => {
-        if (active && !isDirect(active)) setConvidar({ channel: active, ...(modo ? { modo } : {}) })
+        if (active && podeConvidarEm(active)) setConvidar({ channel: active, ...(modo ? { modo } : {}) })
       }}
       hasStoredHistory={active !== null && seededChannels.has(active)}
       aLerOCofre={active !== null && channels.includes(active) && !semeadosNoEcra.has(active)}
@@ -10615,7 +10637,10 @@ function Shell({
             onPick={(room) => setConvidar({ ...convidar, channel: room })}
           />
         )}
-        {convidar && convidar.channel !== null && (
+        {/* Drawn only while the channel still takes invites: a sheet open when
+            the room turns public stops offering the link and the address form
+            at once, and the effect above then clears it. */}
+        {convidar && convidar.channel !== null && podeConvidarNaFolha && (
           <ConvidarSheet
             channel={convidar.channel}
             label={labelFor(convidar.channel)}

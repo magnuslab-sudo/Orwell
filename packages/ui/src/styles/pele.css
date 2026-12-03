@@ -614,6 +614,12 @@ select option {
   .members {
     overflow: hidden;
   }
+
+  /* The call in a voice room keeps 12 px from the sidebar, the top and the
+     members column: the shell above has no gaps on this skin. */
+  .call.call-sala {
+    padding: var(--space-4);
+  }
 }
 
 
@@ -640,6 +646,30 @@ select option {
 
 .main.com-sala > :not(.connection-banner, .call, .chat-pedido, .statusbar) {
   display: none;
+}
+
+/* Above 1100 px the members column stays beside the call (1.4.3, from the
+   owner): it runs from the call down to the timeline row, as beside a text
+   room. At 1100 px and below it is a drawer (`screens.css`), so the room stays
+   the call alone; with only the stage on screen the call takes the window. */
+@media (min-width: 1101px) {
+  .app:not(.so-palco) .main.com-sala {
+    grid-template-columns: minmax(0, 1fr) 224px;
+    grid-template-areas:
+      "banner banner"
+      "topbar topbar"
+      "call members"
+      "pedido members"
+      "intro members"
+      "timeline members"
+      "composer composer"
+      "status status";
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto auto;
+  }
+
+  .app:not(.so-palco) .main.com-sala > .members {
+    display: flex;
+  }
 }
 
 .main.com-sala .call-people {

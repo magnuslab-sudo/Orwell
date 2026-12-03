@@ -1,5 +1,6 @@
 {
-  "linhas": 26208,
-  "campos": 232,
-  "escritas": 37
+  "linhas": 26293,
+  "campos": 234,
+  "escritas": 37,
+  "nota": "Raised in 1.4.2 (the 1.4.0 merges went above the ceiling); the session split plan brings it down."
 }

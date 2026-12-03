@@ -1,6 +1,6 @@
 {
   "name": "@enclave/bot",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "private": true,
   "type": "module",
   "description": "A webhook bot for Orwell: a member account that posts what it receives on a local HTTP port, encrypted like any client.",

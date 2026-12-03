@@ -1,4 +1,4 @@
-import { parseServerName } from "@enclave/protocol"
+import { moradaDeSala, parseServerName } from "@enclave/protocol"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -120,6 +120,17 @@ describe("public common room: sessions", () => {
     const b = bruno as ContaDeTeste
     await ate(() => b.session.salaPublica.juntos, "Bruno joined")
     expect(ana.session.salaPublica.fundador).toBe(ana.address)
+    // No invite and no expel there, for the founder too: the room has no MLS group, everyone
+    // joins it at sign-up, and an invite failed with "not a member of this channel" (03/12/2026).
+    expect(ana.session.may(s.sala, "convidar")).toBe(false)
+    expect(ana.session.may(s.sala, "expulsar")).toBe(false)
+    // Only there: in a community of her own the founder still invites, and the invite is made.
+    const adega = moradaDeSala(s.casa)
+    await ana.session.createSpaceChannel(adega, "Adega")
+    await ate(() => ana.session.founderOf(adega) === ana.address, "Ana founds a community")
+    expect(ana.session.may(adega, "convidar")).toBe(true)
+    const convite = await ana.session.criarConvite(adega)
+    expect(convite.longa.length).toBeGreaterThan(0)
     // Bruno is not the founder: his ban attempt is refused by the server.
     await expect(b.session.banFromCommonRoom(ana.address)).rejects.toThrow("refused")
     await ana.session.banFromCommonRoom(b.address)

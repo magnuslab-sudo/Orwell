@@ -102,6 +102,11 @@ try {
     if (vista) await voz.click()
     check(`${p.nome} is in the call`, await p.page.locator(".call-barra").waitFor({ timeout: 60_000 }).then(() => true, () => false))
   }
+  if (process.env.E2E_CAPTURAS) {
+    await new Promise((r) => setTimeout(r, 3000))
+    await ana.page.screenshot({ path: `${process.env.E2E_CAPTURAS}/ana-na-chamada.png` })
+    await carla.page.screenshot({ path: `${process.env.E2E_CAPTURAS}/carla-na-chamada.png` })
+  }
   // Ana speaks (the synthetic voice at -20 dBFS); Carla is silent. Then the other way.
   await ana.page.evaluate(() => window.__definirSom("voz", 0))
   await carla.page.evaluate(() => window.__definirSom("silencio", 0))
