@@ -1,5 +1,24 @@
 [
   {
+    "versao": "1.4.4",
+    "nome": "Verbum",
+    "data": "2026-12-03",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "The Orwell community has its Invite button again. It gives you a link to Orwell to send to a friend: they create an account, join the Orwell community and see your profile. Invites to other communities work as before."
+      },
+      {
+        "tipo": "fix",
+        "texto": "In a large community, the expanded member list now fills the whole column and scrolls with it, with no empty space above the Invite button."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Channels that stayed on \"joining the channel\" forever are gone. They were voice-call groups of the Orwell community that another of your devices was added to by mistake; devices are no longer added to them."
+      }
+    ]
+  },
+  {
     "versao": "1.4.3",
     "nome": "Verbum",
     "data": "2026-12-03",

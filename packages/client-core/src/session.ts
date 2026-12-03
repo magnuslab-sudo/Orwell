@@ -17371,12 +17371,10 @@ What was left behind:
         Thirty days and done (M1): the server's retention already removed the Welcome
         that gave the right to ask, and asking forever was a frame refused on each
         connection of each device.
-      */
-      /*
         And a channel the account left or deleted on purpose (fix of 30/11/2026):
-        nobody seats an account that is no longer in the tree.
+        nobody seats an account that is no longer in the tree. Nor a voice group (1.4.4).
       */
-      if (agora - lugar.desde > LUGAR_POR_PEDIR_MS || this.#guarda.temGrupo(canal) || saidaDe(this.vault.contents, canal) !== undefined) {
+      if (agora - lugar.desde > LUGAR_POR_PEDIR_MS || this.#guarda.temGrupo(canal) || saidaDe(this.vault.contents, canal) !== undefined || this.#vozPublica.eDaSala(canal)) {
         expirados.push(canal)
         if (!this.#guarda.temGrupo(canal)) semResposta.push(canal)
         mudou = true
@@ -17495,7 +17493,7 @@ What was left behind:
       // Left or deleted on purpose, here or on a sibling: no seat to ask (fix of 30/11/2026).
       if (saidaDe(contents, channel) !== undefined) continue
       // The account channel and the common room have their own ways back (`#cuidarDoCanalDaConta`, `ensureCommonRoom`).
-      if (channel === this.canalDaConta || channel === this.#commonRoom) continue
+      if (channel === this.canalDaConta || channel === this.#commonRoom || this.#vozPublica.eDaSala(channel)) continue
       let newest = 0
       for (const entry of contents.history?.[channel] ?? []) if (entry.at > newest) newest = entry.at
       if (newest === 0 || agora - newest > LUGAR_POR_PEDIR_MS) continue
@@ -17531,7 +17529,7 @@ What was left behind:
     return Object.entries(known)
       .filter(([channel, bruto]) => {
         if (this.#guarda.temGrupo(channel) || left[channel] !== undefined || channel === this.canalDaConta) return false
-        if (saidaDe(contents, channel) !== undefined) return false
+        if (saidaDe(contents, channel) !== undefined || this.#vozPublica.eDaSala(channel)) return false
         return !lugarCaducado(typeof bruto === "number" ? bruto : bruto.desde, agora)
       })
       .map(([channel]) => channel)
@@ -17674,7 +17672,8 @@ What was left behind:
       })
     }
     for (const canal of canais) {
-      if (canal === this.#commonRoom) continue
+      // Nor a voice group of the public room (1.4.4): it is the call of this device only. See `VozPublica.eDaSala`.
+      if (canal === this.#commonRoom || this.#vozPublica.eDaSala(canal)) continue
       // The account channel only takes devices that announced themselves: it's
       // `#cuidarDoCanalDaConta` that invites them, and a 0.5.7 leaf stays out.
       if (canal === this.canalDaConta) continue
@@ -23064,6 +23063,7 @@ What was left behind:
    */
   readonly #vozPublica = new VozPublica({
     sala: () => this.#salaPublica.canal,
+    salas: (sala) => this.roomsOf(sala).map((room) => room.room),
     temGrupo: (canal) => this.#guarda.temGrupo(canal),
     reclamar: async (canal) => {
       try {
@@ -25289,7 +25289,8 @@ None of this touches the deafness counter: whoever reads it is the next
           swaps both groups.
         */
         const desempate = hadChannel ? this.#desempateDaDirecta(channel, session, seq) : null
-        if (desempate === "manter-o-nosso") {
+        // And a voice group of the public room outside a call here (1.4.4): a sibling's call, refused the same way.
+        if (desempate === "manter-o-nosso" || (this.#vozPublica.eDaSala(channel) && !this.#vozPublica.eVoz(channel))) {
           this.#gastarMetade(id)
           this.#keyPackagesDirty = true
           await this.vault.update((contents) => {
@@ -25444,8 +25445,6 @@ None of this touches the deafness counter: whoever reads it is the next
       Welcome is skipped by the check above), and catch-up replays old Welcomes
       one after another. Waiting for the write window on each one held every
       channel's recovery for a second per Welcome.
-    */
-    /*
       Whether this dead Welcome is a lost seat to ask for (fix of 30/11/2026).
 
       Not when the account left or deleted the channel after this Welcome
@@ -25457,7 +25456,7 @@ None of this touches the deafness counter: whoever reads it is the next
       And a channel with nothing of it on this device counts its deadline from
       the Welcome's own time, not from now: the old Welcome of a channel left
       before this fix (no mark) is past the deadline at once, while a fresh
-      invite that did not open still gets its days.
+      invite that did not open still gets its days. Never a voice group (1.4.4).
     */
     const quando = tempoDoMinuto(minuto)
     const agoraDoLugar = Date.now()
@@ -25469,6 +25468,7 @@ None of this touches the deafness counter: whoever reads it is the next
     const desdeDoLugar = semRasto ? Math.min(quando, agoraDoLugar) : agoraDoLugar
     const pedirLugar =
       !this.#guarda.temGrupo(channel) &&
+      !this.#vozPublica.eDaSala(channel) &&
       !welcomeAntesDaSaida(c0, channel, quando) &&
       (c0.lugaresPorPedir?.[channel] !== undefined || !lugarCaducado(desdeDoLugar, agoraDoLugar))
     void this.vault.updateEmBreve((contents) => {

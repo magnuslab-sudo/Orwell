@@ -24,6 +24,8 @@ import { moradaDaVozPublica } from "@enclave/protocol"
 export interface PortaDaVozPublica {
   /** The public room, when the server has one. */
   sala(): string | null
+  /** The room ids of the public room (its voice rooms among them). */
+  salas(sala: string): readonly string[]
   temGrupo(canal: string): boolean
   /** `channel.claim`: whether the address is ours and nobody used it yet. `null` offline. */
   reclamar(canal: string): Promise<{ mine: boolean; empty: boolean } | null>
@@ -61,6 +63,19 @@ export class VozPublica {
   /** Whether this channel is the group of a voice room this device is in. */
   eVoz(canal: string): boolean {
     return this.#canais.has(canal)
+  }
+
+  /**
+   * Whether this channel is the group of a voice room of the public room, in a
+   * call on this device or not (1.4.4). Such a group is the call of the device
+   * in it: never a channel to seat sibling devices in, to adopt from a Welcome
+   * outside a call, or to ask a seat in. Seated there by a sibling, a device
+   * showed it as a channel with no name, then as "joining the channel" for days.
+   */
+  eDaSala(canal: string): boolean {
+    if (this.#canais.has(canal)) return true
+    const sala = this.#porta.sala()
+    return sala !== null && this.#porta.salas(sala).some((room) => moradaDaVozPublica(sala, room) === canal)
   }
 
   /** The room of a voice group, or `undefined`. */

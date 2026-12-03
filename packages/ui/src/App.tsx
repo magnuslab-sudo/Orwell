@@ -268,6 +268,7 @@ import { calarSalaComumUmaVez } from "./lib/salaComumCalada.js"
 import { ContextMenu, type MenuItem } from "./screens/overlays/ContextMenu.js"
 import { NotificationPanel } from "./screens/overlays/NotificationPanel.js"
 import { ConvidarSheet, type ModoDeConvite } from "./screens/overlays/ConvidarSheet.js"
+import { ConviteParaOrwell } from "./screens/overlays/ConviteParaOrwell.js"
 import { Prompt } from "./screens/overlays/Prompt.js"
 import { ExpelModal } from "./screens/chat/ExpelModal.js"
 import { BanModal } from "./screens/chat/BanModal.js"
@@ -1310,28 +1311,6 @@ function Shell({
     preferido?: string
   } | null>(null)
   /**
-   * Whether the invite sheet may exist for this channel: never a direct
-   * conversation or a feed, and never where the core says no (the public common
-   * room, which has no group to invite into). An old host without `mayInvite`
-   * keeps inviting as it always could.
-   */
-  const podeConvidarEm = (canal: string): boolean =>
-    !isDirect(canal) && !isFeed(canal) && (bridge.channels.mayInvite?.(canal) ?? true)
-  const podeConvidarNaFolha = convidar?.channel ? podeConvidarEm(convidar.channel) : false
-  /*
-    The sheet closes when the answer for its channel turns from yes to no (the
-    room became the public one). Only on that edge: the desktop's `mayInvite` is
-    a cached read that starts at no, and a no that turns yes must not close
-    a sheet the person asked for.
-  */
-  const convidarVisto = useRef<{ channel: string; pode: boolean } | null>(null)
-  useEffect(() => {
-    const canal = convidar?.channel ?? null
-    const antes = convidarVisto.current
-    convidarVisto.current = canal === null ? null : { channel: canal, pode: podeConvidarNaFolha }
-    if (canal !== null && antes?.channel === canal && antes.pode && !podeConvidarNaFolha) setConvidar(null)
-  }, [convidar?.channel, podeConvidarNaFolha])
-  /**
    * What is being renamed with the `Prompt`: a room of the open channel, or a
    * category of it. Used to be a `window.prompt`, with no theme and no house words.
    */
@@ -1792,6 +1771,35 @@ function Shell({
    * too early is a delay, showing it too late would be a lie.
    */
   const [commonRoom, setCommonRoom] = useState<string | null>(null)
+  /**
+   * The Orwell community when it is the public room (1.4.4): the core says no
+   * (no MLS group), and the invite is a link to Orwell instead, for anyone in
+   * it. Every account joins that community at sign-up. See `ConviteParaOrwell`.
+   */
+  const conviteParaOrwellEm = (canal: string): boolean =>
+    address !== null && ehCanalOficial(canal, commonRoom) && !(bridge.channels.mayInvite?.(canal) ?? true)
+  /**
+   * Whether the invite sheet may exist for this channel: never a direct
+   * conversation or a feed, and never where the core says no, except the
+   * Orwell community, where the sheet is the link to Orwell. An old host
+   * without `mayInvite` keeps inviting as it always could.
+   */
+  const podeConvidarEm = (canal: string): boolean =>
+    !isDirect(canal) && !isFeed(canal) && ((bridge.channels.mayInvite?.(canal) ?? true) || conviteParaOrwellEm(canal))
+  const podeConvidarNaFolha = convidar?.channel ? podeConvidarEm(convidar.channel) : false
+  /*
+    The sheet closes when the answer for its channel turns from yes to no (the
+    room became the public one). Only on that edge: the desktop's `mayInvite` is
+    a cached read that starts at no, and a no that turns yes must not close
+    a sheet the person asked for.
+  */
+  const convidarVisto = useRef<{ channel: string; pode: boolean } | null>(null)
+  useEffect(() => {
+    const canal = convidar?.channel ?? null
+    const antes = convidarVisto.current
+    convidarVisto.current = canal === null ? null : { channel: canal, pode: podeConvidarNaFolha }
+    if (canal !== null && antes?.channel === canal && antes.pode && !podeConvidarNaFolha) setConvidar(null)
+  }, [convidar?.channel, podeConvidarNaFolha])
   /** Who is seated in MY feed, read from its own key tree. The other half of
    * the circle: these people read me, whether or not I read them yet. */
   const [myFeedMembers, setMyFeedMembers] = useState<string[]>([])
@@ -10471,7 +10479,7 @@ function Shell({
                     emChamada: callChannel === menu.channel,
                     porLer: (unreads.get(menu.channel) ?? 0) > 0,
                     podeOrganizar: bridge.channels.mayEdit?.(menu.channel) ?? false,
-                    podeConvidar: bridge.channels.mayInvite?.(menu.channel) ?? true,
+                    podeConvidar: (bridge.channels.mayInvite?.(menu.channel) ?? true) || conviteParaOrwellEm(menu.channel),
                     /*
                       From the core, in full. `mayDeleteChannel` combines the ability
                       to "delete" with exceptions that do not depend on any permission: the
@@ -10640,7 +10648,10 @@ function Shell({
         {/* Drawn only while the channel still takes invites: a sheet open when
             the room turns public stops offering the link and the address form
             at once, and the effect above then clears it. */}
-        {convidar && convidar.channel !== null && podeConvidarNaFolha && (
+        {convidar && convidar.channel !== null && podeConvidarNaFolha && address !== null && conviteParaOrwellEm(convidar.channel) && (
+          <ConviteParaOrwell me={address} onClose={() => setConvidar(null)} />
+        )}
+        {convidar && convidar.channel !== null && podeConvidarNaFolha && !conviteParaOrwellEm(convidar.channel) && (
           <ConvidarSheet
             channel={convidar.channel}
             label={labelFor(convidar.channel)}

@@ -9,15 +9,15 @@ import { moradaDeTeste } from "../testes/moradas.js"
 afterEach(cleanup)
 
 /**
- * No invite in the public common room, and invites everywhere else (1.4.3).
+ * The invite in the Orwell community when it is the public room (1.4.4), and
+ * invites everywhere else.
  *
- * The public room has no MLS group: everyone joins at sign-up, so there is no
- * one to invite and nothing an invite could carry. The core already says so
- * (`Session.may(channel, "convidar")` is false there, and the bridge's
- * `mayInvite` asks it). What this file measures is the shell: every door to
- * the invite sheet asks the same question, and a sheet already open closes
- * when the answer turns to no, instead of offering a link and an address form
- * that the server would refuse.
+ * The public room has no MLS group: everyone joins it at sign-up, so the core
+ * says no to `mayInvite` there (1.4.3) and an invite cannot be a seat in a
+ * group. 1.4.3 took the button away; 1.4.4 makes invites work there instead:
+ * the button is back, for anyone in the room, and the sheet gives the link to
+ * Orwell (the account's friend link), never the address form or a channel
+ * link the server would refuse.
  *
  * And the other side, which matters as much: in any other channel the sheet
  * still opens and still makes an invite.
@@ -36,6 +36,8 @@ interface Bancada {
   create: ReturnType<typeof vi.fn>
   list: ReturnType<typeof vi.fn>
   invite: ReturnType<typeof vi.fn>
+  /** The connection opens: the shell asks which channel is the common one. */
+  ligar: () => void
   /** Draws the app again without touching `mayInvite`: a presence event. */
   redesenhar: () => void
 }
@@ -47,6 +49,7 @@ function bancada(recusaInicial: string[] = [COMUM]): Bancada {
   const invite = vi.fn(async () => ({ ok: true }))
   let presenca: ((event: { address: string; online: boolean }) => void) | null = null
   let online = false
+  let ligacao: ((payload: unknown) => void) | null = null
   const bridge = {
     vault: {
       status: async () => ({ exists: true, supportsOsProtection: true }),
@@ -63,6 +66,8 @@ function bancada(recusaInicial: string[] = [COMUM]): Bancada {
       connect: async () => ({ ok: true }),
       capabilities: async () => ["mls", "presence"],
       setVisible: async () => ({ ok: true }),
+      // What the server announced in `hello.ok`: the Orwell community.
+      commonRoom: async () => COMUM,
     },
     channels: {
       list: async () => [COMUM, LAGAR],
@@ -78,7 +83,6 @@ function bancada(recusaInicial: string[] = [COMUM]): Bancada {
       history: async () => [],
       forget: async () => ({ ok: true }),
       safetyNumber: async () => null,
-      commonRoom: async () => COMUM,
       // Read on every draw, like the desktop's cached read: the answer is
       // whatever the set says at that moment.
       mayInvite: (canal: string) => !recusa.has(canal),
@@ -109,7 +113,10 @@ function bancada(recusaInicial: string[] = [COMUM]): Bancada {
       message: () => () => {},
       epoch: () => () => {},
       status: () => () => {},
-      connection: () => () => {},
+      connection: (handler: (payload: unknown) => void) => {
+        ligacao = handler
+        return () => {}
+      },
       channels: () => () => {},
       presence: (handler: (event: { address: string; online: boolean }) => void) => {
         presenca = handler
@@ -127,6 +134,7 @@ function bancada(recusaInicial: string[] = [COMUM]): Bancada {
     create,
     list,
     invite,
+    ligar: () => act(() => ligacao?.({ state: "online" })),
     redesenhar: () => {
       online = !online
       act(() => presenca?.({ address: ANA, online }))
@@ -140,11 +148,29 @@ const linhaDoCanal = (padrao: RegExp): HTMLElement => {
 }
 
 const folhaAberta = (): HTMLElement | null => document.querySelector(".convidar")
+const folhaDoOrwell = (): HTMLElement | null => document.querySelector(".convidar-orwell")
+/** The friend link of `EU` on `casa.pt`, short form. */
+const LIGACAO_DO_ORWELL = "https://casa.pt/a#eu"
+
+/** The sheet of the Orwell community: the link to Orwell, nothing to mint, no address form. */
+function eAFolhaDoOrwell(b: Bancada): void {
+  const folha = folhaDoOrwell() as HTMLElement
+  expect(folha).toBeTruthy()
+  expect(within(folha).getByRole("heading", { name: strings.convidar.orwellTitulo })).toBeTruthy()
+  expect((within(folha).getByLabelText(strings.convidar.orwellLigacao) as HTMLInputElement).value).toBe(LIGACAO_DO_ORWELL)
+  expect(within(folha).getByRole("button", { name: strings.invite.copyLink })).toBeTruthy()
+  expect(screen.queryByRole("group", { name: strings.convidar.modosLabel })).toBeNull()
+  expect(screen.queryByRole("button", { name: strings.invite.createLink })).toBeNull()
+  expect(chamadasPara(b.create, COMUM)).toBe(0)
+  expect(chamadasPara(b.invite, COMUM)).toBe(0)
+}
 
 async function arrancar(b: Bancada): Promise<void> {
   render(<App bridge={b.bridge} />)
   await screen.findByRole("button", { name: strings.rail.chat })
   await waitFor(() => expect(linhaDoCanal(/lagar/)).toBeTruthy())
+  b.ligar()
+  await act(async () => {})
 }
 
 /** From the channel menu to the sheet, in link mode (the mode that lists and mints). */
@@ -159,65 +185,47 @@ const chamadasPara = (fn: ReturnType<typeof vi.fn>, canal: string): number =>
   fn.mock.calls.filter((args) => args[0] === canal).length
 
 describe("convidar na sala pública", () => {
-  it("uma folha aberta fecha quando a sala deixa de aceitar convites, e nada mais lhe é pedido", async () => {
+  it("a coluna de membros da sala pública tem o botão de convidar, e ele abre o link para o Orwell", async () => {
+    const b = bancada()
+    await arrancar(b)
+    fireEvent.click(linhaDoCanal(/orwell/i))
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(strings.members.inviteSomeone) }))
+    await waitFor(() => expect(folhaDoOrwell()).toBeTruthy())
+    eAFolhaDoOrwell(b)
+    expect(chamadasPara(b.list, COMUM)).toBe(0)
+  })
+
+  it('o menu da sala pública tem "Convidar", e abre o link para o Orwell', async () => {
+    const user = userEvent.setup()
+    const b = bancada()
+    await arrancar(b)
+    fireEvent.contextMenu(linhaDoCanal(/orwell/i))
+    await user.click(screen.getByRole("menuitem", { name: strings.menu.invite }))
+    await waitFor(() => expect(folhaDoOrwell()).toBeTruthy())
+    eAFolhaDoOrwell(b)
+  })
+
+  it("uma folha aberta passa a dar o link para o Orwell quando a sala fica pública", async () => {
     const user = userEvent.setup()
     // The room still answers yes when the sheet opens (the cached read before
     // the core learns the room is the public one).
     const b = bancada([])
     await arrancar(b)
-    await abrirFolhaPeloMenu(user, /comum/)
+    await abrirFolhaPeloMenu(user, /orwell/i)
     expect(folhaAberta()).toBeTruthy()
-    await waitFor(() => expect(chamadasPara(b.list, COMUM)).toBeGreaterThan(0))
+    expect(folhaDoOrwell()).toBeNull()
 
     b.recusa.add(COMUM)
     b.redesenhar()
 
-    await waitFor(() => expect(folhaAberta()).toBeNull())
-    const antes = { create: chamadasPara(b.create, COMUM), list: chamadasPara(b.list, COMUM), invite: chamadasPara(b.invite, COMUM) }
-    // Nothing on screen to mint a link or send an address with.
+    await waitFor(() => expect(folhaDoOrwell()).toBeTruthy())
+    const antes = { create: chamadasPara(b.create, COMUM), invite: chamadasPara(b.invite, COMUM) }
     expect(screen.queryByRole("button", { name: strings.invite.createLink })).toBeNull()
     expect(screen.queryByRole("group", { name: strings.convidar.modosLabel })).toBeNull()
     b.redesenhar()
     expect(chamadasPara(b.create, COMUM)).toBe(antes.create)
-    expect(chamadasPara(b.list, COMUM)).toBe(antes.list)
     expect(chamadasPara(b.invite, COMUM)).toBe(antes.invite)
-    expect(antes.create).toBe(0)
     expect(antes.invite).toBe(0)
-  })
-
-  it("o botão da coluna de membros não abre a folha para a sala pública", async () => {
-    // The button is drawn while the room still says yes; the answer turns to
-    // no before anything draws again, and then the button is pressed.
-    const b = bancada([])
-    await arrancar(b)
-    fireEvent.click(linhaDoCanal(/comum/))
-    const botao = await screen.findByRole("button", { name: new RegExp(strings.members.inviteSomeone) })
-
-    b.recusa.add(COMUM)
-    fireEvent.click(botao)
-
-    await act(async () => {})
-    expect(folhaAberta()).toBeNull()
-    expect(chamadasPara(b.list, COMUM)).toBe(0)
-  })
-
-  // Pins: these doors were already shut by the core fix (89ff1c94).
-
-  it("a coluna de membros da sala pública não tem botão de convidar", async () => {
-    const b = bancada()
-    await arrancar(b)
-    fireEvent.click(linhaDoCanal(/comum/))
-    await screen.findByRole("button", { name: strings.chat.membersToggle })
-    await act(async () => {})
-    expect(screen.queryByRole("button", { name: new RegExp(strings.members.inviteSomeone) })).toBeNull()
-  })
-
-  it('o menu da sala pública não tem "Convidar"', async () => {
-    const b = bancada()
-    await arrancar(b)
-    fireEvent.contextMenu(linhaDoCanal(/comum/))
-    expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0)
-    expect(screen.queryByRole("menuitem", { name: strings.menu.invite })).toBeNull()
   })
 
   it("a lista de canais do menu de uma pessoa não traz a sala pública", async () => {
@@ -235,7 +243,7 @@ describe("convidar na sala pública", () => {
     const lista = document.querySelector(".room-pick-list") as HTMLElement
     const nomes = [...lista.querySelectorAll("button")].map((botao) => botao.textContent ?? "")
     expect(nomes.some((nome) => /lagar/.test(nome))).toBe(true)
-    expect(nomes.some((nome) => /comum/.test(nome))).toBe(false)
+    expect(nomes.some((nome) => /orwell/i.test(nome))).toBe(false)
   })
 
   it("noutra comunidade a folha abre e faz o convite", async () => {

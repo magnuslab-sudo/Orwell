@@ -544,7 +544,7 @@ export function janelaDaLista(
 
 /**
  * The offline members of a big channel, drawn only where the eye is: a fixed
- * row height, a scroll box, and the rows of the window plus a margin. Asks for
+ * row height, the column's scroll, and the rows of the window plus a margin. Asks for
  * the names of the nameless rows that come into view, once each.
  */
 function ListaEmJanela({
@@ -562,9 +562,30 @@ function ListaEmJanela({
   const [altura, setAltura] = useState(ALTURA_DA_LINHA * 10)
   const caixa = useRef<HTMLUListElement>(null)
   const pedidos = useRef(new Set<string>())
+  /*
+    The window follows the column's own scroll (1.4.4). The list used to be a
+    scroll box of its own, capped at 60 % of the window: below it the column
+    stayed empty down to the invite button (the gap the owner saw), and the
+    rest of the people sat in a second scroll inside the first. Now the rows
+    fill the column, and `topo` is how far the column has scrolled into this
+    list.
+  */
   useEffect(() => {
-    const elemento = caixa.current
-    if (elemento && elemento.clientHeight > 0) setAltura(elemento.clientHeight)
+    const lista = caixa.current
+    const rolo = lista?.closest<HTMLElement>(".member-list")
+    if (!lista || !rolo) return
+    const medir = (): void => {
+      setTopo(Math.max(0, rolo.getBoundingClientRect().top - lista.getBoundingClientRect().top))
+      if (rolo.clientHeight > 0) setAltura(rolo.clientHeight)
+    }
+    medir()
+    rolo.addEventListener("scroll", medir, { passive: true })
+    const observador = typeof ResizeObserver === "function" ? new ResizeObserver(medir) : null
+    observador?.observe(rolo)
+    return () => {
+      rolo.removeEventListener("scroll", medir)
+      observador?.disconnect()
+    }
   }, [])
   const { inicio, fim, acima, abaixo } = janelaDaLista(membros.length, topo, altura)
   const janela = membros.slice(inicio, fim)
@@ -578,12 +599,7 @@ function ListaEmJanela({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inicio, fim, membros])
   return (
-    <ul
-      ref={caixa}
-      className="member-group-list member-janela"
-      style={{ maxHeight: `min(60vh, ${membros.length * ALTURA_DA_LINHA}px)`, overflowY: "auto" }}
-      onScroll={(evento) => setTopo(evento.currentTarget.scrollTop)}
-    >
+    <ul ref={caixa} className="member-group-list member-janela">
       {acima > 0 && <li aria-hidden="true" style={{ height: acima }} />}
       {janela.map((membro) => linhaDe(membro))}
       {abaixo > 0 && <li aria-hidden="true" style={{ height: abaixo }} />}

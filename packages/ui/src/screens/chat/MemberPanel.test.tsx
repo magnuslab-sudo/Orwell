@@ -713,8 +713,10 @@ describe("MemberPanel — lista em janela", () => {
         0,
       )
     expect(soma()).toBe(400 * ALTURA_DA_LINHA)
-    caixa.scrollTop = 200 * ALTURA_DA_LINHA
-    fireEvent.scroll(caixa)
+    // The column scrolls, not the list (1.4.4): the list's top goes 200 rows above the column's.
+    const coluna = document.querySelector<HTMLElement>(".member-list")!
+    caixa.getBoundingClientRect = () => ({ top: -200 * ALTURA_DA_LINHA }) as DOMRect
+    fireEvent.scroll(coluna)
     expect(caixa.firstElementChild?.hasAttribute("aria-hidden")).toBe(true)
     expect(soma()).toBe(400 * ALTURA_DA_LINHA)
   })

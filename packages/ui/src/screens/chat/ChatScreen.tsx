@@ -894,7 +894,9 @@ export function ChatScreen({
         // Absent means "cannot": an old host cannot answer
         // this question, and promising the door to someone about to refuse it is worse
         // than not showing it. See `podeConvidar` in MemberPanel.
-        podeConvidar={!ehDirecta && (bridge.channels.mayInvite?.(active) ?? false)}
+        // The Orwell community always has the button (1.4.4): where it is the
+        // public room, the sheet is the link to Orwell (`ConviteParaOrwell`).
+        podeConvidar={!ehDirecta && ((bridge.channels.mayInvite?.(active) ?? false) || oficial)}
         /* The list answers "who can read this", and in the common channel the
            answer is not just the names there. See `MemberPanel`. */
         oficial={oficial}

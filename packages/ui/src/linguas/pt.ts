@@ -3956,6 +3956,11 @@ export const pt = {
     meterSemAparelho:
       "A pessoa já está no canal. Um dos aparelhos dela entra quando se ligar.",
     escolherCanal: "Convidar para que canal?",
+    /** The Orwell community (1.4.4): everyone joins it with a new account, so the invite is a link to Orwell. */
+    orwellTitulo: "Convidar para o Orwell",
+    orwellCorpo:
+      "Todas as pessoas entram na comunidade Orwell quando criam a conta. Envia este link a um amigo. O link abre o Orwell. O teu amigo cria a conta e depois vê o teu perfil.",
+    orwellLigacao: "O teu link de convite",
   },
 
   /**

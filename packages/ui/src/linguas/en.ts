@@ -2304,6 +2304,11 @@ export const en: Traducao = {
     meterSemAparelho:
       "The person is in the channel. One of their devices joins when it connects.",
     escolherCanal: "Invite to which channel?",
+    /** The Orwell community (1.4.4): everyone joins it with a new account, so the invite is a link to Orwell. */
+    orwellTitulo: "Invite to Orwell",
+    orwellCorpo:
+      "Everyone joins the Orwell community when they create an account. Send this link to a friend. The link opens Orwell. Your friend creates an account and then sees your profile.",
+    orwellLigacao: "Your invite link",
   },
 
   rooms: {
