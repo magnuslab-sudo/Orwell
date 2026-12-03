@@ -23812,7 +23812,7 @@ None of this touches the deafness counter: whoever reads it is the next
       this.#notarVivo(channel, result.senderDeviceKey, declaredEpoch(ciphertext))
       await this.#aplicarPayloadAberto(channel, result, seq, aoVivo, minuto, retidaMs)
     } else if (result.kind === "epoch") {
-      this.emit("epoch", { channel, epoch: result.epoch.toString() })
+      this.emit("epoch", { channel: this.#canalVisivel(channel), epoch: result.epoch.toString() })
       // An epoch change is a membership change: whoever just joined has never
       // seen our profile — it was published before they held keys. Re-publish
       // into this channel so new members get names and avatars now, not on
@@ -24358,7 +24358,7 @@ None of this touches the deafness counter: whoever reads it is the next
     // Someone left by our commit: the cofre key turns, so what they held no longer opens what comes (P-10).
     const depois = this.#memberCounts.get(channel)
     if (antes && depois && [...antes.enderecos].some((quem) => !depois.enderecos.has(quem))) void this.#cofre.rodarChave(channel).catch(() => {})
-    this.emit("epoch", { channel, epoch: epochOf(group).toString() })
+    this.emit("epoch", { channel: this.#canalVisivel(channel), epoch: epochOf(group).toString() })
     this.emit("channels", { channels: this.channels })
 
     // Our commits never come back to us on the events path, so the common room card must be restored here: without it, an admission or expulsion made by this device left on the server a card that no longer described the room, and whoever arrived next entered into a void.

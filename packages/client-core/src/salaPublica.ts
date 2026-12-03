@@ -353,7 +353,9 @@ export class SalaPublica {
     let corpoPayload = payload as unknown as Record<string, unknown>
     let esperasDoMover = 0
     let esperasDoEstado = 0
-    const deEstado = chaveDeEstado({ k: "payload", p: payload as unknown as Record<string, unknown>, autor: "" }) !== null
+    // The founding (`room.created`) is not state, but it opens the founder's migration: refused
+    // by a minute already spent (a reload in the middle of a run), it stopped the whole migration.
+    const deEstado = payload.t === "room.created" || chaveDeEstado({ k: "payload", p: payload as unknown as Record<string, unknown>, autor: "" }) !== null
     for (let tentativa = 0; tentativa < 2; tentativa++) {
       let evento
       try {

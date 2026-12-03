@@ -68,12 +68,18 @@ describe("public room: voice rooms are small MLS groups", () => {
     })
 
     // Ana is first: she makes the group. Bruno joins it by its card.
+    const epocasNaAna: string[] = []
+    ana.session.on("epoch", (evento) => epocasNaAna.push(evento.channel))
     await ana.session.send(s.sala, juntar(room))
     expect(temGrupo(ana.vault.contents, grupo)).toBe(true)
     expect(ana.session.channels).not.toContain(grupo)
     await bruno.session.send(s.sala, juntar(room))
     expect(temGrupo(bruno.vault.contents, grupo)).toBe(true)
     await ate(() => ana.session.membersOf(grupo).includes(bruno.address), "Bruno is in Ana's group")
+    // The call is in the public room, so the group's new epoch reaches it as the room's: Ana's
+    // sender rekeys for Bruno. Heard as the group's, nobody joining later heard the first one (03/12/2026).
+    await ate(() => epocasNaAna.includes(s.sala), "Ana hears the group's epoch as the public room's")
+    expect(epocasNaAna).not.toContain(grupo)
 
     // The media key is the group's: both sides derive the same key for Ana's leaf.
     await ate(async () => {

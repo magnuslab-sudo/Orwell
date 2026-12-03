@@ -1,24 +1,23 @@
 [
   {
+    "versao": "1.4.2",
+    "nome": "Verbum",
+    "data": "2026-12-03",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "Voice rooms in the Orwell common room work again: everyone in a call hears everyone. A person who joined first was not heard by the people who joined after."
+      }
+    ]
+  },
+  {
     "versao": "1.4.1",
     "nome": "Verbum",
     "data": "2026-12-03",
     "itens": [
       {
         "tipo": "fix",
-        "texto": "The Orwell common room now keeps all of its rooms and categories. On a large room, moving them over from the old room could stop part way, and members saw the room without its text and voice rooms. The move now waits its turn instead of stopping, and it runs again until every room is there."
-      },
-      {
-        "tipo": "fix",
-        "texto": "The member list of the Orwell common room is complete. It shows everyone in the room, also members whose app has not updated yet, and it changes as people join and leave, with no need to reload."
-      },
-      {
-        "tipo": "fix",
         "texto": "On phones, a person's page opened from a community or a room no longer lets the room show through it while you scroll."
-      },
-      {
-        "tipo": "fix",
-        "texto": "The note you can add to a friend request now has the same field style as the rest of the app."
       }
     ]
   },

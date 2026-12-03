@@ -156,6 +156,13 @@ describe("public room, client: what the server serves is checked", () => {
     await mover
     expect(enviados.filter((frame) => frame.t === "pub.send")).toHaveLength(3)
     recusas = 0
+    // The founding (`room.created`) opens the founder's migration: it waits too, or a minute
+    // already spent by the session before a reload stopped the whole migration (production, 03/12/2026).
+    recusas = 0
+    const fundacao = sala.enviar({ t: "room.created", name: "orwell", createdAt: Date.now() } as never)
+    await responder(2)
+    await fundacao
+    recusas = 0
     const mensagemRecusada = sala.enviar({ t: "message", id: "cliente-9999", sentAt: Date.now(), body: "x", attachments: [], links: [], mentions: [] } as never)
     const resposta = responder(1)
     await expect(mensagemRecusada).rejects.toThrow("refused")
