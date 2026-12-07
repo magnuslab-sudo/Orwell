@@ -1,4 +1,5 @@
 import type { AcessoDoFilho, FilhoMeta } from "./filho.js"
+import { stampWithinDeviceBound } from "./stamps.js"
 import type { ItemRelatado } from "./autoria.js"
 import {
   alturaDe,
@@ -139,16 +140,23 @@ export interface FilhoGuardado {
  *   they are founder.
  * - Newer stamp wins. Same stamp: the stored one stays (a replay changes nothing).
  * - A tombstone absorbs: once `removed`, an older live record never revives it.
+ * - A stamp more than `DEVICE_STAMP_AHEAD_MAX_MS` (a day) past this device's clock
+ *   (`agora`) is refused, and a stored one past it no longer wins: a far-future
+ *   `updatedAt` froze the room's access for ever, its author included in it
+ *   (1.4.7, U4). `filho.meta` has no server time, so the bound is the receiving
+ *   device's clock.
  */
 export function acessoAGuardar(
   guardado: FilhoGuardado | undefined,
   proposto: FilhoGuardado,
   pode: boolean,
+  agora = Date.now(),
 ): FilhoGuardado | undefined {
   if (!pode) return guardado
+  if (!stampWithinDeviceBound(proposto.meta.updatedAt, agora)) return guardado
   if (!guardado) return proposto
   if (guardado.meta.parent !== proposto.meta.parent) return guardado
-  if (proposto.meta.updatedAt <= guardado.meta.updatedAt) return guardado
+  if (proposto.meta.updatedAt <= guardado.meta.updatedAt && stampWithinDeviceBound(guardado.meta.updatedAt, agora)) return guardado
   return proposto
 }
 

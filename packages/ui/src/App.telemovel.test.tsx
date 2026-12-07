@@ -315,6 +315,47 @@ describe("telemóvel, opção B: a lista de Comunidades", () => {
     expect(empurrado()).not.toBeNull()
   })
 
+  /*
+    U22 (1.4.7): in a voice room and in the AFK room the members are a pushed
+    screen too. Before, the panel was drawn only on a wide screen: the tap
+    opened nothing and added a dead back step.
+  */
+  const comSalasDeVoz = (bridge: EnclaveBridge): void => {
+    bridge.channels.rooms = (channel: string) =>
+      channel === LAGAR
+        ? [
+            ...(SALAS[LAGAR] ?? []),
+            { room: "conversa", name: "conversa", category: "", kind: "voice", position: 2 },
+            { room: "dormir", name: "dormir", category: "", kind: "voice", position: 3, afk: { minutos: 5 } },
+          ]
+        : (SALAS[channel] ?? [])
+    // Out of the call: a tap on a voice room tries to join, and this bridge has no media.
+    ;(bridge as unknown as { call: Record<string, unknown> }).call = {
+      ...(bridge.call as unknown as Record<string, unknown>),
+      join: async () => {
+        throw new Error("no call")
+      },
+      leave: async () => {},
+    }
+  }
+  for (const [tipo, nome] of [["voice", "conversa"], ["AFK", "dormir"]] as const) {
+    it(`in ${tipo === "AFK" ? "an" : "a"} ${tipo} room the members button pushes the members; back closes only the members`, async () => {
+      telemovel()
+      // jsdom has no media: the call preview's video plays nothing.
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
+      const user = await abrir(comSalasDeVoz)
+      await abrirSala(user, nome)
+      await user.click(screen.getByRole("button", { name: strings.chat.membersToggle }))
+      const membros = document.querySelector(".members") as HTMLElement | null
+      expect(membros).not.toBeNull()
+      expect(membros!.classList.contains("open")).toBe(true)
+      expect(app().dataset.profundidade).toBe("2")
+      await user.click(within(membros!).getByRole("button", { name: strings.telemovel.voltar }))
+      expect(app().dataset.profundidade).toBe("1")
+      expect(empurrado()).not.toBeNull()
+    })
+  }
+
   it("the browser back button closes the members first, then the conversation", async () => {
     telemovel()
     const user = await abrir()

@@ -4,6 +4,7 @@ import {
   Payload,
   TIPOS_EFEMEROS_DA_SALA_PUBLICA,
   assinarEventoPublico,
+  stateStampWithinBound,
   chaveDeEstado,
   eDeCargos,
   fromBase64,
@@ -62,6 +63,17 @@ export interface EventoAplicavel {
   minuto?: number | undefined
 }
 
+/**
+ * One page back in the public room (1.4.7, U2). `applied`: the events this page
+ * applied. `more`: the server holds older events still. `failed`: the page did
+ * not come (not a rate refusal: those are waited out); the next tap tries again.
+ */
+export interface OlderPage {
+  applied: number
+  more: boolean
+  failed: boolean
+}
+
 /** What the module needs from the session. */
 export interface PortaDaSalaPublica {
   identidade(): Identity
@@ -77,6 +89,11 @@ export interface PortaDaSalaPublica {
    */
   gravarAncora(canal: string, seq: number, adiar?: boolean): Promise<void>
   ancora(canal: string): number
+  /**
+   * The oldest log `seq` of a line this device holds in the room (1.4.7, U2):
+   * where a page back starts after a reload. Optional: without it, the newest page.
+   */
+  oldestHeld?(canal: string): number | undefined
   estadoAte(canal: string): number
   gravarEstadoAte(canal: string, seq: number): Promise<void>
   /** Whether this device knows `ap` was revoked by `address`. */
@@ -87,7 +104,7 @@ export interface PortaDaSalaPublica {
   /** The owner of the room as the server knows it, told right after the join and before any state is read. */
   fundador(canal: string, fundador: string | undefined): void
   /** A ban or its lifting, as the server took it (it checked `banir`). For the list moderators read. */
-  banimento(canal: string, alvo: string, banido: boolean, em: number, por: string): void
+  banimento(canal: string, alvo: string, banido: boolean, em: number, por: string, seq?: number): void
   /**
    * Write what the pipeline queued (1.4.5), so the next pass of the state fold
    * reads it. And whether a state event is what this device holds now.
@@ -106,8 +123,6 @@ interface Pedido {
   prazo: ReturnType<typeof setTimeout>
 }
 
-/** How long a `pub.*` request waits for its answer. */
-const PRAZO_MS = 15_000
 
 /** How many rate refusals a voice move waits out before it gives up. */
 const ESPERAS_DO_MOVER = 3
@@ -158,10 +173,22 @@ export class SalaPublica {
   #invalidos = 0
   /** The oldest log `seq` this session read from the room (not state): where `antes` goes on from. */
   #maisAntigo: number | undefined
+  /**
+   * The log on this device has no hole up to the head (1.4.7, U11): the
+   * catch-up of this connection reached it. Until then a live event or an own
+   * send is applied but does not move the anchor: the next join must read on
+   * from where the log is whole, or the events between are never read here.
+   */
+  #emDia = false
+  /** What the last page back (or the newest page at the first join) said of older events. `undefined`: not asked yet. */
+  #maisNoServidor: boolean | undefined
 
   constructor(porta: PortaDaSalaPublica) {
     this.#porta = porta
   }
+
+  /** How long a `pub.*` request waits for its answer. Static for tests. */
+  static PRAZO_MS = 15_000
 
   /** The capability the client announces in `hello`. */
   static readonly CAPACIDADE = CAPACIDADE_SALA_PUBLICA
@@ -172,6 +199,7 @@ export class SalaPublica {
       this.#aplicados.clear()
       this.#membros = new Set()
       this.#maisAntigo = undefined
+      this.#maisNoServidor = undefined
     }
     this.#canal = canal
   }
@@ -225,6 +253,7 @@ export class SalaPublica {
   /** The connection closed: every wait fails, and the next connection joins again. */
   aoDesligar(): void {
     this.#juntos = false
+    this.#emDia = false
     this.#entrada = null
     this.#retidos = null
     clearTimeout(this.#deNovo)
@@ -281,6 +310,7 @@ export class SalaPublica {
   #falhas = 0
 
   async #entrarAgora(canal: string): Promise<void> {
+    this.#emDia = false
     this.#retidos = []
     const resposta = await this.#pedirComEspera({ t: "pub.join", canal })
     if (resposta.t === "pub.rejected") {
@@ -304,6 +334,7 @@ export class SalaPublica {
       // State first: rooms, roles and profiles, so the messages that follow are read against them.
       await this.#lerEstado(canal)
       await this.#recuperar(canal, resposta.cabeca)
+      this.#emDia = true
     } finally {
       // What came live during the catch-up, in order, once. Also when the catch-up failed:
       // a live event held here and never let go was a message that never showed.
@@ -402,26 +433,32 @@ export class SalaPublica {
     if (ancora < 0) {
       const pagina = await this.#pedirComEspera({ t: "pub.page", canal })
       if (pagina.t !== "pub.events") throw this.#falhaDaLeitura(canal, "log", pagina)
-      await this.#aplicarPagina(canal, pagina.eventos)
+      this.#maisNoServidor = pagina.mais
+      await this.#aplicarPagina(canal, pagina.eventos, true)
       return
     }
     for (let paginas = 0; paginas < 10_000; paginas++) {
       const pagina = await this.#pedirComEspera({ t: "pub.page", canal, depois: ancora })
       if (pagina.t !== "pub.events") throw this.#falhaDaLeitura(canal, "log", pagina)
       if (pagina.eventos.length === 0) return
-      await this.#aplicarPagina(canal, pagina.eventos)
+      await this.#aplicarPagina(canal, pagina.eventos, false)
       ancora = Math.max(ancora, ...pagina.eventos.map((evento) => evento.seq ?? 0))
       if (!pagina.mais) return
     }
   }
 
-  async #aplicarPagina(canal: string, eventos: readonly EventoPublico[]): Promise<number> {
+  /**
+   * `recuar`: a page back or the newest page, which moves where the next page
+   * back starts (`#maisAntigo`). A forward catch-up page does not: it is above
+   * what this device holds (1.4.7, U2).
+   */
+  async #aplicarPagina(canal: string, eventos: readonly EventoPublico[], recuar: boolean): Promise<number> {
     let maior = -1
     let aplicados = 0
     for (const evento of eventos) {
       if (await this.#receber(evento, false)) aplicados += 1
       maior = Math.max(maior, evento.seq ?? -1)
-      if (evento.seq !== undefined && (this.#maisAntigo === undefined || evento.seq < this.#maisAntigo)) this.#maisAntigo = evento.seq
+      if (recuar && evento.seq !== undefined && (this.#maisAntigo === undefined || evento.seq < this.#maisAntigo)) this.#maisAntigo = evento.seq
     }
     // Always one write: an older page does not move the anchor, but what it brought must reach the vault now.
     await this.#porta.gravarAncora(canal, Math.max(maior, this.#porta.ancora(canal)))
@@ -429,19 +466,35 @@ export class SalaPublica {
   }
 
   /**
-   * Older events, before `seq` (absent: before the oldest this session read,
-   * or the newest page when it read none): one page. Returns how many were
-   * applied. `0` also when the room has nothing older (the archive from before
-   * the cutover is already on this device). State events do not count as the
-   * oldest: they keep their old `seq` and would stop the paging there.
+   * Whether "Load older" may still bring events from the room's log (1.4.7, U2).
+   * True until a page says there is nothing older: a device that has not asked
+   * yet does not know, and one tap settles it.
    */
-  async antes(seq?: number): Promise<number> {
+  get hasOlder(): boolean {
+    return this.#maisNoServidor !== false
+  }
+
+  /**
+   * Older events, before `seq` (absent: below both the oldest this session paged
+   * back to and the oldest line the device holds; with neither, the newest page): one page.
+   * `more: false` when the room has nothing older (the archive from before the
+   * cutover is already on this device). State events do not count as the
+   * oldest: they keep their old `seq` and would stop the paging there. A rate
+   * refusal is waited out (1.4.7, U2), as the join's reads are.
+   */
+  async antes(seq?: number): Promise<OlderPage> {
     const canal = this.#canal
-    if (canal === null || !this.#juntos) return 0
-    const limite = seq ?? this.#maisAntigo
-    const pagina = await this.#pedir({ t: "pub.page", canal, ...(limite !== undefined ? { antes: limite } : {}) })
-    if (pagina.t !== "pub.events") return 0
-    return this.#aplicarPagina(canal, pagina.eventos)
+    const falhou: OlderPage = { applied: 0, more: this.hasOlder, failed: true }
+    if (canal === null) return falhou
+    if (!this.#juntos) await this.entrar().catch(() => {})
+    if (!this.#juntos) return falhou
+    const limites = [this.#maisAntigo, this.#porta.oldestHeld?.(canal)].filter((limite): limite is number => limite !== undefined)
+    const limite = seq ?? (limites.length > 0 ? Math.min(...limites) : undefined)
+    const pagina = await this.#pedirComEspera({ t: "pub.page", canal, ...(limite !== undefined ? { antes: limite } : {}) })
+    if (pagina.t !== "pub.events") return falhou
+    this.#maisNoServidor = pagina.mais
+    const applied = await this.#aplicarPagina(canal, pagina.eventos, true)
+    return { applied, more: pagina.mais, failed: false }
   }
 
   /** All member pages. The interface reads `membros()` after the `members` event. */
@@ -499,7 +552,7 @@ export class SalaPublica {
       if (resposta.t === "pub.sent") {
         if (resposta.seq === undefined) return
         await this.#receber({ ...evento, seq: resposta.seq, ...(resposta.minuto !== undefined ? { minuto: resposta.minuto } : {}) }, true)
-        if (resposta.seq > this.#porta.ancora(canal)) await this.#porta.gravarAncora(canal, resposta.seq)
+        if (resposta.seq > this.#porta.ancora(canal)) await this.#porta.gravarAncora(canal, this.#ancoraDepois(canal, resposta.seq))
         return
       }
       if (resposta.t === "pub.rejected") {
@@ -559,7 +612,7 @@ export class SalaPublica {
       throw new Error(ERRO_SALA_PUBLICA_RECUSOU, { cause: { channel: canal, code: resposta.code satisfies CodigoDeRecusaDaSalaPublica } })
     }
     if (resposta.t !== "pub.sent") throw new Error("the server did not answer in time", { cause: { channel: canal } })
-    this.#porta.banimento(canal, alvo, banido, evento.em, identidade.address)
+    this.#porta.banimento(canal, alvo, banido, evento.em, identidade.address, resposta.seq)
     if (banido) this.#membros.delete(alvo)
     this.#porta.membros(canal)
   }
@@ -634,11 +687,21 @@ export class SalaPublica {
     return true
   }
 
-  /** A live event: applied, then its anchor written (deferred), as MLS does for a live frame. */
+  /**
+   * A live event: applied, then its anchor written (deferred), as MLS does for
+   * a live frame. Before the catch-up reached the head, the write keeps the
+   * anchor where it is (1.4.7, U11).
+   */
   async #receberAoVivo(evento: EventoPublico): Promise<void> {
     const canal = this.#canal
     if (canal === null || !(await this.#receber(evento, true))) return
-    if (evento.seq !== undefined && evento.seq > this.#porta.ancora(canal)) await this.#porta.gravarAncora(canal, evento.seq, true).catch(() => {})
+    if (evento.seq !== undefined && evento.seq > this.#porta.ancora(canal)) await this.#porta.gravarAncora(canal, this.#ancoraDepois(canal, evento.seq), true).catch(() => {})
+  }
+
+  /** The anchor after an event with this `seq` was applied: it moves only over a log with no hole (1.4.7, U11). */
+  #ancoraDepois(canal: string, seq: number): number {
+    const ancora = this.#porta.ancora(canal)
+    return this.#emDia && seq > ancora ? seq : ancora
   }
 
   #banido(canal: string): void {
@@ -675,7 +738,7 @@ export class SalaPublica {
       return false
     }
     if (evento.k === "ban") {
-      if (evento.alvo !== undefined && evento.banido !== undefined) this.#porta.banimento(canal, evento.alvo, evento.banido, evento.em, evento.autor)
+      if (evento.alvo !== undefined && evento.banido !== undefined) this.#porta.banimento(canal, evento.alvo, evento.banido, evento.em, evento.autor, seq)
       if (evento.alvo === this.#porta.identidade().address && evento.banido === true && aoVivo) this.#banido(canal)
       if (evento.alvo !== undefined) {
         if (evento.banido === true) this.#membros.delete(evento.alvo)
@@ -683,6 +746,8 @@ export class SalaPublica {
       }
       return true
     }
+    // A far-future state stamp would hold its key for ever: the server and the fold refuse it, and so does this device (1.4.7, U4).
+    if (!stateStampWithinBound(evento)) return false
     const payload = Payload.safeParse(evento.p)
     if (!payload.success) {
       // A newer client's payload this version has no schema for: read, not shown.
@@ -713,7 +778,7 @@ export class SalaPublica {
       const prazo = setTimeout(() => {
         this.#pedidos.delete(ref)
         resolve({ t: "error", code: "timeout", message: "the server did not answer in time", fatal: false })
-      }, PRAZO_MS)
+      }, SalaPublica.PRAZO_MS)
       this.#pedidos.set(ref, { resolver: resolve, prazo })
       try {
         this.#porta.enviar({ ...frame, ref } as ClientFrame)

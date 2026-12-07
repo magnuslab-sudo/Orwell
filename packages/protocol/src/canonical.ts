@@ -124,3 +124,32 @@ export function fromBase64(text: string): Uint8Array {
   }
   return saida
 }
+
+/**
+ * The one spelling of these bytes: decoded, then encoded again as base64url with
+ * no padding (1.4.7, U15). `fromBase64` reads several texts as the same bytes
+ * (the spare bits of the last character, `+/` for `-_`, anything after `=`), so a
+ * key compared or stored as text goes through here first. A text that does not
+ * decode comes back as it is: it matches no key.
+ */
+export function canonicalBase64(text: string): string {
+  try {
+    return toBase64(fromBase64(text))
+  } catch {
+    return text
+  }
+}
+
+/**
+ * The one spelling of a 32-byte key (an Ed25519 device or account key), for a key
+ * compared or stored as text (1.4.7, U15). Any other text (not a key) comes back
+ * as it is, so labels and test values that are not keys keep their own identity.
+ */
+export function canonicalKey(text: string): string {
+  try {
+    const bytes = fromBase64(text)
+    return bytes.length === 32 ? toBase64(bytes) : text
+  } catch {
+    return text
+  }
+}

@@ -30,7 +30,7 @@ function montar(eu: Identity, revogados = new Set<string>()) {
     aviso: (code) => void avisos.push(code),
     membros: () => {},
     fundador: () => {},
-    banimento: (_canal, alvo, banido, _em, por) => void bans.push(`${banido ? "ban" : "lift"}:${alvo}:${por}`),
+    banimento: (_canal, alvo, banido, _em, por, seq) => void bans.push(`${banido ? "ban" : "lift"}:${alvo}:${por}:${seq}`),
   })
   sala.activar(SALA)
   return { sala, aplicados, avisos, enviados, bans }
@@ -89,12 +89,23 @@ describe("public room, client: what the server serves is checked", () => {
     const { sala, avisos, bans } = montar(eu)
     sala.aoFrame({ t: "pub.event", canal: SALA, evento: evento(ana, {}, 30, { k: "ban", alvo: bruno.address, banido: true, p: undefined }) })
     await assentar()
-    // The ban list records it, with who made it.
-    expect(bans).toEqual([`ban:${bruno.address}:${ana.address}`])
+    // The ban list records it, with who made it and the server's seq (its order, 1.4.7 U4).
+    expect(bans).toEqual([`ban:${bruno.address}:${ana.address}:30`])
     expect(avisos).not.toContain(AVISO_SALA_PUBLICA_BANIDO)
     sala.aoFrame({ t: "pub.banned", canal: SALA })
     expect(avisos).toContain(AVISO_SALA_PUBLICA_BANIDO)
     expect(sala.juntos).toBe(false)
+  })
+
+  it("a state event whose stamp is far past its em is not applied (1.4.7, U4); an honest one is", async () => {
+    const { sala, aplicados } = montar(eu)
+    const congelar = { t: "role.assign", subject: bruno.address, roles: ["mod"], assignedAt: Number.MAX_SAFE_INTEGER }
+    sala.aoFrame({ t: "pub.event", canal: SALA, evento: evento(ana, congelar, 35) })
+    await assentar()
+    expect(aplicados).toHaveLength(0)
+    sala.aoFrame({ t: "pub.event", canal: SALA, evento: evento(ana, { ...congelar, assignedAt: Date.now() }, 36) })
+    await assentar()
+    expect(aplicados).toHaveLength(1)
   })
 
   it("a send is signed by this device, with a counter that only grows", async () => {
@@ -253,4 +264,197 @@ describe("public room, client: the join waits out the rate and tries again", () 
     await new Promise((resolve) => setTimeout(resolve, 3_300))
     expect(pedidos.filter((frame) => frame.t === "pub.join")).toHaveLength(1)
   })
+})
+
+/**
+ * A server in a box that keeps a log and pages it as the real server does
+ * (`apps/server/src/sala-publica.ts`, `#pagina`): at most `porPagina` events,
+ * ascending; `depois` goes forward, `antes` (or nothing) gives the newest below.
+ * `responder` can change or hold back one answer.
+ */
+function registoNaCaixa(o: {
+  eu: Identity
+  eventos: EventoPublico[]
+  ancora?: number
+  oldestHeld?: number
+  porPagina?: number
+  responder?: (frame: ClientFrame, vez: number) => Record<string, unknown> | null | undefined
+}) {
+  const porPagina = o.porPagina ?? 200
+  const pedidos: ClientFrame[] = []
+  const aplicados: number[] = []
+  const ancoras: number[] = []
+  let ancora = o.ancora ?? -1
+  let cabeca = Math.max(0, ...o.eventos.map((evento) => evento.seq ?? 0))
+  const pagina = (frame: Extract<ClientFrame, { t: "pub.page" }>) => {
+    const porSeq = [...o.eventos].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    if (frame.depois !== undefined) {
+      const seguintes = porSeq.filter((evento) => (evento.seq ?? 0) > (frame.depois as number))
+      return { t: "pub.events", canal: SALA, eventos: seguintes.slice(0, porPagina), mais: seguintes.length > porPagina }
+    }
+    const abaixo = porSeq.filter((evento) => (evento.seq ?? 0) < (frame.antes ?? Number.MAX_SAFE_INTEGER))
+    return { t: "pub.events", canal: SALA, eventos: abaixo.slice(-porPagina), mais: abaixo.length > porPagina }
+  }
+  const sala: SalaPublica = new SalaPublica({
+    identidade: () => o.eu,
+    enviar: (frame) => {
+      pedidos.push(frame)
+      const vez = pedidos.filter((outro) => outro.t === frame.t).length
+      const proprio = o.responder?.(frame, vez)
+      let resposta: Record<string, unknown> | null = null
+      if (proprio !== undefined) resposta = proprio
+      else if (frame.t === "pub.join") resposta = { t: "pub.joined", canal: SALA, cabeca, estado: 0, membros: 2 }
+      else if (frame.t === "pub.state") resposta = { t: "pub.state.result", canal: SALA, eventos: [], ate: 0, mais: false }
+      else if (frame.t === "pub.page") resposta = pagina(frame)
+      else if (frame.t === "pub.members") resposta = { t: "pub.members.result", canal: SALA, membros: [], total: 2, mais: false }
+      if (resposta) queueMicrotask(() => sala.aoFrame({ ...resposta, ref: (frame as { ref?: string }).ref } as never))
+    },
+    agora: () => Date.now(),
+    aplicar: async (evento) => void aplicados.push(evento.seq),
+    gravarAncora: async (_canal, seq) => {
+      ancora = seq
+      ancoras.push(seq)
+    },
+    ancora: () => ancora,
+    oldestHeld: () => o.oldestHeld,
+    estadoAte: () => 0,
+    gravarEstadoAte: async () => {},
+    revogado: () => false,
+    aviso: () => {},
+    membros: () => {},
+    fundador: () => {},
+    banimento: () => {},
+  })
+  sala.activar(SALA)
+  return {
+    sala,
+    pedidos,
+    aplicados,
+    ancoras,
+    ancora: () => ancora,
+    /** A new event reaches the log (and the head moves). */
+    acrescentar: (evento: EventoPublico) => {
+      o.eventos.push(evento)
+      cabeca = Math.max(cabeca, evento.seq ?? 0)
+    },
+  }
+}
+
+const paginasAntes = (pedidos: ClientFrame[]) => pedidos.filter((frame) => frame.t === "pub.page" && (frame as { depois?: number }).depois === undefined)
+
+/*
+  Older history in the public room (1.4.7, U2). "Load older" asked the members
+  for the MLS past, and the public room has no MLS group: a newcomer saw the
+  newest page and never anything before it.
+*/
+describe("public room, client: a newcomer pages back to the start (1.4.7, U2)", () => {
+  const eu = generateIdentity(CASA)
+  const ana = generateIdentity(CASA)
+  const log = Array.from({ length: 260 }, (_, i) => evento(ana, mensagem(`linha ${i + 1}`), i + 1))
+
+  it("the join brings the newest page; one page back brings the oldest, and says there is no more", async () => {
+    const caixa = registoNaCaixa({ eu, eventos: [...log] })
+    await caixa.sala.entrar()
+    expect(caixa.aplicados).toHaveLength(200)
+    expect(Math.min(...caixa.aplicados)).toBe(61)
+    expect(caixa.sala.hasOlder).toBe(true)
+    const pagina = await caixa.sala.antes()
+    expect(pagina).toEqual({ applied: 60, more: false, failed: false })
+    expect(caixa.aplicados).toContain(1)
+    expect(caixa.sala.hasOlder).toBe(false)
+    expect((paginasAntes(caixa.pedidos).at(-1) as { antes?: number }).antes).toBe(61)
+  })
+
+  it("with more pages left, a page back says `more`", async () => {
+    const caixa = registoNaCaixa({ eu, eventos: [...log], porPagina: 100 })
+    await caixa.sala.entrar()
+    expect(await caixa.sala.antes()).toEqual({ applied: 100, more: true, failed: false })
+    expect(await caixa.sala.antes()).toEqual({ applied: 60, more: false, failed: false })
+  })
+
+  it("a rate refusal on a page back is waited out, not a failure", async () => {
+    const caixa = registoNaCaixa({
+      eu,
+      eventos: [...log],
+      responder: (frame, vez) =>
+        frame.t === "pub.page" && (frame as { antes?: number }).antes !== undefined && vez === 2
+          ? { t: "pub.rejected", canal: SALA, code: "pub-ritmo", message: "slow down", retryAfterMs: 30 }
+          : undefined,
+    })
+    await caixa.sala.entrar()
+    expect(await caixa.sala.antes()).toEqual({ applied: 60, more: false, failed: false })
+    expect(paginasAntes(caixa.pedidos)).toHaveLength(3)
+  })
+
+  it("a page back that fails says `failed`, and the next tap may try again", async () => {
+    const caixa = registoNaCaixa({
+      eu,
+      eventos: [...log],
+      responder: (frame, vez) =>
+        frame.t === "pub.page" && vez === 2 ? { t: "pub.rejected", canal: SALA, code: "pub-nao-membro", message: "x" } : undefined,
+    })
+    await caixa.sala.entrar()
+    expect(await caixa.sala.antes()).toEqual({ applied: 0, more: true, failed: true })
+    expect(caixa.sala.hasOlder).toBe(true)
+    expect(await caixa.sala.antes()).toEqual({ applied: 60, more: false, failed: false })
+  })
+
+  it("after a reload, the page back starts below the oldest line this device holds", async () => {
+    // A device that holds 61..260 from an earlier session, with the anchor at the head: the join reads nothing.
+    const caixa = registoNaCaixa({ eu, eventos: [...log], ancora: 260, oldestHeld: 61 })
+    await caixa.sala.entrar()
+    expect(caixa.aplicados).toHaveLength(0)
+    expect(await caixa.sala.antes()).toEqual({ applied: 60, more: false, failed: false })
+    expect((paginasAntes(caixa.pedidos).at(-1) as { antes?: number }).antes).toBe(61)
+  })
+})
+
+/*
+  The catch-up anchor (1.4.7, U11). A live event moved the anchor even when the
+  catch-up had stopped half way: the next join went on from the live event, and
+  the events between were never read on this device.
+*/
+describe("public room, client: the anchor moves only over a log with no hole (1.4.7, U11)", () => {
+  const eu = generateIdentity(CASA)
+  const ana = generateIdentity(CASA)
+
+  it("the second page times out, a live event arrives, the anchor stays; the next join fills the hole", async () => {
+    const prazo = SalaPublica.PRAZO_MS
+    SalaPublica.PRAZO_MS = 200
+    try {
+      const log = Array.from({ length: 30 }, (_, i) => evento(ana, mensagem(`linha ${i + 1}`), i + 1))
+      let calar = true
+      const caixa = registoNaCaixa({
+        eu,
+        eventos: [...log],
+        ancora: 10,
+        porPagina: 10,
+        // The second forward page gets no answer: it times out.
+        responder: (frame) => (frame.t === "pub.page" && (frame as { depois?: number }).depois === 20 && calar ? null : undefined),
+      })
+      const entrada = caixa.sala.entrar()
+      // A live event while the catch-up runs (held, then applied after it).
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const aoVivo = evento(ana, mensagem("ao vivo"), 31)
+      caixa.acrescentar(aoVivo)
+      caixa.sala.aoFrame({ t: "pub.event", canal: SALA, evento: aoVivo })
+      await expect(entrada).rejects.toThrow()
+      // And one more after the failure.
+      const depois = evento(ana, mensagem("depois da falha"), 32)
+      caixa.acrescentar(depois)
+      caixa.sala.aoFrame({ t: "pub.event", canal: SALA, evento: depois })
+      await assentar()
+      // Both live events show, but the anchor stays where the log has no hole.
+      expect(caixa.aplicados).toEqual(expect.arrayContaining([31, 32]))
+      expect(caixa.ancora()).toBe(20)
+      expect(Math.max(...caixa.ancoras)).toBe(20)
+      // The join tries again by itself (3 s) and reads on from 20: the hole fills.
+      calar = false
+      await new Promise((resolve) => setTimeout(resolve, 3_400))
+      for (let seq = 21; seq <= 30; seq++) expect(caixa.aplicados).toContain(seq)
+      expect(caixa.ancora()).toBe(32)
+    } finally {
+      SalaPublica.PRAZO_MS = prazo
+    }
+  }, 20_000)
 })

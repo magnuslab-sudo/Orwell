@@ -5,6 +5,7 @@ import { Avatar } from "../../components/Avatar.js"
 import { Button } from "../../components/Button.js"
 import { degrausDe, gruposDePermissoes, POWERS, RolePowers } from "../../components/RolePowers.js"
 import { Interruptor } from "../../components/Interruptor.js"
+import { useTelemovel } from "../../hooks/useTelemovel.js"
 import {
   AnuncioDaOrdem,
   classesDaLinha,
@@ -154,6 +155,13 @@ export function RoleEditor({
   const [novo, setNovo] = useState<Rascunho | null>(null)
   const [separador, setSeparador] = useState<Separador>("aparencia")
   const [aAdicionar, setAAdicionar] = useState(false)
+  /**
+   * On a phone the arrows wait for the Reorder mode (1.4.7, mockup "Roles on
+   * phone"): a 390 px row has room for the name or for the buttons, not both.
+   * On a computer the arrows are always there.
+   */
+  const telemovel = useTelemovel()
+  const [aOrdenar, setAOrdenar] = useState(false)
 
   /**
    * The list, with the built-in role at the head.
@@ -176,6 +184,19 @@ export function RoleEditor({
     ...(admin?.colour ? { colour: admin.colour } : {}),
   }
   const lista: ChannelRole[] = [embutido, ...ordenados]
+  const modoOrdenar = telemovel && ordem.pode && aOrdenar
+  const comSetas = !telemovel || modoOrdenar
+
+  /**
+   * Changes save on their own (1.4.7): a role that exists is written the moment
+   * a colour or a permission changes, and its name when the field loses focus.
+   * A new role still waits for "Create role": until then it has no id.
+   */
+  const guardarJa = (rascunho: Rascunho): void => {
+    const nome = rascunho.name.trim()
+    if (!rascunho.role || !nome) return
+    onEditRole(rascunho.role, nome, POWERS.filter((poder) => rascunho.powers.includes(poder)), rascunho.colour)
+  }
 
   const abrir = (papel: Rascunho): void => {
     // Opening another role drops the draft of the last one, like Cancel. Discord
@@ -203,26 +224,45 @@ export function RoleEditor({
 
       {novo === null ? (
         <>
+          {telemovel && ordem.pode && declarados.length > 1 && (
+            <button
+              type="button"
+              className="ghost cargos-ordenar"
+              aria-pressed={aOrdenar}
+              onClick={() => setAOrdenar(!aOrdenar)}
+            >
+              {aOrdenar ? strings.roles.reorderDone : strings.roles.reorder}
+            </button>
+          )}
           {ordem.pode && declarados.length > 1 && (
             <p className="field-note">
-              {strings.cargosEPermissoes.ordemComoMudar} {strings.cargosEPermissoes.ordemFixa}
+              {modoOrdenar
+                ? strings.roles.reorderHint
+                : telemovel
+                  ? `${strings.roles.manageBelow} ${strings.cargosEPermissoes.ordemFixa}`
+                  : `${strings.cargosEPermissoes.ordemComoMudar} ${strings.roles.keyboardHint} ${strings.roles.manageBelow} ${strings.cargosEPermissoes.ordemFixa}`}
             </p>
           )}
           <AnuncioDaOrdem ordem={ordem} />
-          <ul>
+          <ul data-ordenar={modoOrdenar ? "sim" : undefined}>
+            <LinhaFixa qual="fundador" />
             {lista.map((papel) => (
               <CartaoDoCargo
                 key={papel.role}
                 papel={papel}
                 // `admin` is line 0 and doesn't move: the order indices are the declared ones.
                 ordem={papel.role === ADMIN ? undefined : { controlo: ordem, indice: lista.indexOf(papel) - 1 }}
+                comSetas={comSetas}
+                soOrdenar={modoOrdenar}
                 souFundador={souFundador}
                 onAbrir={() => abrirExistente(papel)}
                 onDeleteRole={onDeleteRole}
                 onRenomear={(nome) => onEditRole(papel.role, nome, papel.powers, papel.colour)}
               />
             ))}
+            <LinhaFixa qual="todos" />
           </ul>
+          {ordem.pode && declarados.length > 1 && <p className="field-note">{strings.roles.autoSave}</p>}
           <Button variant="ghost" className="wide" type="button" onClick={() => abrir({ role: "", name: "", powers: [] })}>
             {strings.roles.add}
           </Button>
@@ -282,6 +322,16 @@ export function RoleEditor({
             souFundador={souFundador}
             membros={membros}
             onSetMemberRole={onSetMemberRole}
+            // Founder is place 1 and `admin` place 2; Everyone is the last.
+            lugar={novo.role ? { lugar: lista.findIndex((papel) => papel.role === novo.role) + 2, total: lista.length + 2 } : null}
+            onMudar={(rascunho) => {
+              setNovo(rascunho)
+              guardarJa(rascunho)
+            }}
+            onNomeFeito={() => {
+              const actual = lista.find((papel) => papel.role === novo.role)
+              if (actual && novo.name.trim() !== actual.name) guardarJa(novo)
+            }}
             onDeleteRole={(role) => {
               onDeleteRole(role)
               setNovo(null)
@@ -323,6 +373,30 @@ export function RoleEditor({
 }
 
 /**
+ * A locked row (1.4.7, roles redesign): Founder always first, Everyone always
+ * last. Not a role you drag, rename or delete; the protocol refuses any role
+ * above the founder or below Everyone (`roleRankWithinBounds`), so the screen
+ * shows the two places as fixed. No buttons: there is nothing to do here.
+ */
+function LinhaFixa({ qual }: { qual: "fundador" | "todos" }): React.JSX.Element {
+  const fundador = qual === "fundador"
+  return (
+    <li className="role-fixa" data-fixa={qual} title={strings.roles.lockedTitle}>
+      {fundador ? (
+        <svg className="role-fixa-cadeado" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+      ) : (
+        <span className="role-colour-dot none" aria-hidden="true" />
+      )}
+      <span className="role-fixa-nome">{fundador ? strings.roles.founderRow : strings.cargosEPermissoes.todos}</span>
+      <span className="role-fixa-lugar">{fundador ? strings.roles.alwaysFirst : strings.roles.alwaysLast}</span>
+    </li>
+  )
+}
+
+/**
  * A role in the closed list: the name, what it grants, and what you can do with it.
  *
  * **The name changes in place** (requirement: "the founder should
@@ -337,6 +411,8 @@ export function RoleEditor({
 function CartaoDoCargo({
   papel,
   ordem,
+  comSetas = true,
+  soOrdenar = false,
   souFundador,
   onAbrir,
   onDeleteRole,
@@ -345,6 +421,10 @@ function CartaoDoCargo({
   papel: ChannelRole
   /** The position of this role in the reorderable order. Absent in `admin`, which stays at the top. */
   ordem?: { controlo: OrdemDosCargos; indice: number } | undefined
+  /** Whether the Up/Down arrows show (on a phone, only in the Reorder mode). */
+  comSetas?: boolean
+  /** The phone's Reorder mode: the row shows only its name and the arrows. */
+  soOrdenar?: boolean
   souFundador: boolean
   onAbrir: () => void
   onDeleteRole: (role: string) => void
@@ -358,11 +438,24 @@ function CartaoDoCargo({
     // Empty or unchanged is not a change: a role with no name doesn't read in the list.
     if (nome && nome !== papel.name) onRenomear(nome)
   }
+  const ordenavel = ordem !== undefined && ordem.controlo.pode
   return (
     <li
       className={ordem ? classesDaLinha(ordem.controlo, "role-card", ordem.indice, papel.role) : "role-card"}
       data-embutido={embutido ? "sim" : undefined}
       {...(ordem ? ordem.controlo.arrasto(ordem.indice, papel.role) : {})}
+      // Alt+Up and Alt+Down from any button of the row, as in the communities list (1.4.6).
+      {...(ordenavel
+        ? {
+            "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown",
+            onKeyDown: (evento: React.KeyboardEvent<HTMLLIElement>) => {
+              if (!evento.altKey || (evento.key !== "ArrowUp" && evento.key !== "ArrowDown")) return
+              if (evento.target instanceof HTMLInputElement) return
+              evento.preventDefault()
+              ordem.controlo.mover(ordem.indice, ordem.indice + (evento.key === "ArrowUp" ? -1 : 1))
+            },
+          }
+        : {})}
     >
       <span className="role-head">
         {ordem && <PegaDaOrdem ordem={ordem.controlo} nome={papel.name} />}
@@ -394,7 +487,7 @@ function CartaoDoCargo({
             }}
           />
         )}
-        {aRenomear === null && (
+        {aRenomear === null && !soOrdenar && (
           <button
             type="button"
             className="role-edit"
@@ -408,16 +501,18 @@ function CartaoDoCargo({
             would strip everyone who has it, including whoever created it. The
             guard is in the core; here it's just not offering what will be refused.
             Opens in read mode, so you can see what it grants. */}
-        <button
-          type="button"
-          className="role-edit"
-          title={embutido ? strings.cargos.openTitle(papel.name) : strings.roles.editTitle(papel.name)}
-          onClick={onAbrir}
-        >
-          {embutido ? strings.cargos.open : strings.roles.edit}
-        </button>
+        {!soOrdenar && (
+          <button
+            type="button"
+            className="role-edit"
+            title={embutido ? strings.cargos.openTitle(papel.name) : strings.roles.editTitle(papel.name)}
+            onClick={onAbrir}
+          >
+            {embutido ? strings.cargos.open : strings.roles.edit}
+          </button>
+        )}
         {/* A word not an `×`: deleting a role can't be hidden. */}
-        {!embutido && (
+        {!embutido && !soOrdenar && (
           <button
             type="button"
             className="role-drop"
@@ -427,11 +522,11 @@ function CartaoDoCargo({
             {strings.roles.deleteLabel}
           </button>
         )}
-        {ordem && <SetasDaOrdem ordem={ordem.controlo} role={papel.role} nome={papel.name} indice={ordem.indice} />}
+        {ordem && comSetas && <SetasDaOrdem ordem={ordem.controlo} role={papel.role} nome={papel.name} indice={ordem.indice} />}
       </span>
       {/* The same component the person's profile uses: here you define the role,
           there you read who has it, and what each one grants is the same sentence. */}
-      <RolePowers powers={papel.powers} />
+      {!soOrdenar && <RolePowers powers={papel.powers} />}
       {embutido && souFundador && <p className="cargos-aviso">{strings.cargos.adminWarning}</p>}
     </li>
   )
@@ -451,6 +546,9 @@ function FolhaDoCargo({
   souFundador,
   membros,
   onSetMemberRole,
+  lugar,
+  onMudar,
+  onNomeFeito,
   onDeleteRole,
   onGuardar,
   onFechar,
@@ -467,6 +565,12 @@ function FolhaDoCargo({
   souFundador: boolean
   membros: readonly MembroDoCanal[] | undefined
   onSetMemberRole: ((address: string, role: string, ter: boolean) => void) | undefined
+  /** The role's place in the whole list, Founder and Everyone counted. Null for a new role. */
+  lugar: { lugar: number; total: number } | null
+  /** A colour or a permission changed: a role that exists saves at once. */
+  onMudar: (rascunho: Rascunho) => void
+  /** The name field lost focus: a role that exists saves its new name. */
+  onNomeFeito: () => void
   onDeleteRole: (role: string) => void
   onGuardar: () => void
   onFechar: () => void
@@ -500,6 +604,7 @@ function FolhaDoCargo({
         <span className="role-name" style={tinta}>
           {nomeVisivel}
         </span>
+        {lugar && <span className="cargos-lugar">{strings.roles.positionOf(lugar.lugar, lugar.total)}</span>}
         {novo.role !== "" && !embutido && (
           <button
             type="button"
@@ -544,10 +649,10 @@ function FolhaDoCargo({
         data-separador={separador}
       >
         {separador === "aparencia" && (
-          <Aparencia nomeDoNovo={nomeDoNovo} novo={novo} setNovo={setNovo} embutido={embutido} />
+          <Aparencia nomeDoNovo={nomeDoNovo} novo={novo} setNovo={setNovo} mudar={onMudar} onNomeFeito={onNomeFeito} embutido={embutido} />
         )}
         {separador === "permissoes" && (
-          <Permissoes novo={novo} setNovo={setNovo} embutido={embutido} souFundador={souFundador} />
+          <Permissoes novo={novo} setNovo={onMudar} embutido={embutido} souFundador={souFundador} />
         )}
         {separador === "membros" && (
           <Membros
@@ -565,14 +670,24 @@ function FolhaDoCargo({
           and responsibilities save together. The built-in role saves too since
           2/11/2026, but only the name and color: its permissions don't change
           (see `defineRole` in the core). */}
-      <div className="role-form-actions">
-        <Button variant="primary" type="button" onClick={onGuardar}>
-          {novo.role ? strings.roles.save : strings.roles.create}
-        </Button>
-        <Button variant="ghost" type="button" onClick={onFechar}>
-          {strings.prompts.cancel}
-        </Button>
-      </div>
+      {novo.role ? (
+        // A role that exists saved each change already (1.4.7): the way out is back to the list.
+        <div className="role-form-actions">
+          <Button variant="ghost" type="button" onClick={onFechar}>
+            {strings.roles.closeRole}
+          </Button>
+          <p className="field-note">{strings.roles.autoSave}</p>
+        </div>
+      ) : (
+        <div className="role-form-actions">
+          <Button variant="primary" type="button" onClick={onGuardar}>
+            {strings.roles.create}
+          </Button>
+          <Button variant="ghost" type="button" onClick={onFechar}>
+            {strings.prompts.cancel}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
@@ -582,11 +697,17 @@ function Aparencia({
   nomeDoNovo,
   novo,
   setNovo,
+  mudar,
+  onNomeFeito,
   embutido,
 }: {
   nomeDoNovo: string
   novo: Rascunho
+  /** Typing: the draft only. */
   setNovo: (rascunho: Rascunho) => void
+  /** A colour chosen: saves at once for a role that exists. */
+  mudar: (rascunho: Rascunho) => void
+  onNomeFeito: () => void
   embutido: boolean
 }): React.JSX.Element {
   const tinta = tintaDoPapel(hexDaCor(novo.colour))
@@ -599,6 +720,7 @@ function Aparencia({
         value={novo.name}
         placeholder={strings.roles.namePlaceholder}
         onChange={(event) => setNovo({ ...novo, name: event.target.value })}
+        onBlur={onNomeFeito}
       />
 
       {embutido && <p className="field-note">{strings.cargos.adminAppearance}</p>}
@@ -624,7 +746,7 @@ function Aparencia({
               title={strings.roles.colourNoneTitle}
               onClick={() => {
                 const { colour: _cor, ...resto } = novo
-                setNovo(resto)
+                mudar(resto)
               }}
             >
               <span className="role-colour-dot none" aria-hidden="true" />
@@ -637,7 +759,7 @@ function Aparencia({
                 className={novo.colour === cor ? "chip role-colour on" : "chip role-colour"}
                 aria-pressed={novo.colour === cor}
                 title={strings.roles.colourTitle(strings.roles.colourNames[cor] ?? cor)}
-                onClick={() => setNovo({ ...novo, colour: cor })}
+                onClick={() => mudar({ ...novo, colour: cor })}
               >
                 <span className="role-colour-dot" style={{ background: ROLE_COLOUR_HEX[cor] }} aria-hidden="true" />
                 {strings.roles.colourNames[cor] ?? cor}
@@ -704,7 +826,7 @@ function Permissoes({
         return (
           <fieldset
             key={grupo}
-            className={cifra ? "role-group sealed cargos-grupo" : "role-group cargos-grupo"}
+            className={cifra ? "role-group sealed cargos-grupo cargos-cartoes" : "role-group cargos-grupo cargos-cartoes"}
             data-grupo={grupo}
           >
             <legend>{cifra ? strings.roles.sealedGroup : (strings.cargos.groups[grupo] ?? grupo)}</legend>

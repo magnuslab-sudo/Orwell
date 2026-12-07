@@ -3,6 +3,7 @@ import { decodePayload, encodePayload, Payload, type Power } from "./payload.js"
 import { CARGO_ADMIN, CARGO_TODOS, type CargoDefinido, type EstadoDePermissoes, PODERES_DE_TODOS_POR_OMISSAO } from "./permissoes.js"
 import type { AcessoDoFilho, FilhoMeta } from "./filho.js"
 import { levaAutoria } from "./autoria.js"
+import { DEVICE_STAMP_AHEAD_MAX_MS } from "./stamps.js"
 import {
   acessoAGuardar,
   adicoesIndevidas,
@@ -142,6 +143,26 @@ describe("acessoAGuardar", () => {
     expect(acessoAGuardar(g(meta(2)), g(meta(2, { access: acesso([]) })), true)?.meta.access.roles).toEqual(["equipa"])
     expect(acessoAGuardar(g(meta(2)), g(meta(3, { parent: "outro" })), true)?.meta.parent).toBe("pai")
     expect(acessoAGuardar(g(meta(2)), g(meta(3)), false)?.meta.updatedAt).toBe(2)
+  })
+})
+
+describe("acessoAGuardar: the author's stamp is bounded (1.4.7, U4)", () => {
+  const meta = (updatedAt: number): FilhoMeta => ({ t: "filho.meta", parent: "pai", access: acesso(["equipa"]), removed: false, updatedAt })
+  const g = (m: FilhoMeta) => ({ meta: m, autor: ANA, seq: 1 })
+  const agora = 1_800_000_000_000
+
+  it("a stamp past now + DEVICE_STAMP_AHEAD_MAX_MS is refused; one stored that way no longer wins", () => {
+    expect(acessoAGuardar(g(meta(agora)), g(meta(Number.MAX_SAFE_INTEGER)), true, agora)?.meta.updatedAt).toBe(agora)
+    expect(acessoAGuardar(undefined, g(meta(agora + DEVICE_STAMP_AHEAD_MAX_MS + 1)), true, agora)).toBeUndefined()
+    expect(acessoAGuardar(undefined, g(meta(agora + DEVICE_STAMP_AHEAD_MAX_MS)), true, agora)?.meta.updatedAt).toBe(agora + DEVICE_STAMP_AHEAD_MAX_MS)
+    expect(acessoAGuardar(g(meta(Number.MAX_SAFE_INTEGER)), g(meta(agora)), true, agora)?.meta.updatedAt).toBe(agora)
+  })
+
+  it("a stamp from a device two hours ahead is taken, and a later write built on it wins", () => {
+    const adiantado = agora + 2 * 3_600_000
+    expect(acessoAGuardar(g(meta(agora)), g(meta(adiantado)), true, agora)?.meta.updatedAt).toBe(adiantado)
+    expect(acessoAGuardar(g(meta(adiantado)), g(meta(agora)), true, agora)?.meta.updatedAt).toBe(adiantado)
+    expect(acessoAGuardar(g(meta(adiantado)), g(meta(adiantado + 1)), true, agora)?.meta.updatedAt).toBe(adiantado + 1)
   })
 })
 

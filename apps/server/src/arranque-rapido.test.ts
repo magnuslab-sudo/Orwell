@@ -78,7 +78,7 @@ describe("os índices parciais de events", () => {
     const indices = (db.prepare("PRAGMA index_list(events)").all() as { name: string; partial: number }[])
       .filter((indice) => indice.partial === 1)
       .map((indice) => indice.name)
-    expect(indices).toEqual(expect.arrayContaining(["events_welcomes", "events_handshakes"]))
+    expect(indices).toEqual(expect.arrayContaining(["events_welcomes_v2", "events_handshakes"]))
     expect((db.prepare("SELECT COUNT(*) AS n FROM events").get() as { n: number }).n).toBe(3)
     expect(new Store(db).pendingWelcomes("@ana:x", 10)).toHaveLength(1)
     db.close()
@@ -89,16 +89,7 @@ describe("os índices parciais de events", () => {
   it("as consultas do arranque e do login não varrem events", () => {
     const db = openDatabase(caminho)
     // The one inicializarEpochs runs.
-    expect(
-      varreTudo(
-        plano(
-          db,
-          `SELECT channel, ciphertext FROM events
-            WHERE kind = 'handshake' AND channel NOT IN (SELECT channel FROM channel_epochs)
-            ORDER BY channel, seq`,
-        ),
-      ),
-    ).toBe(false)
+    expect(varreTudo(plano(db, Store.SQL_UNSCANNED_HANDSHAKES))).toBe(false)
     // The one every login runs (pendingWelcomes).
     const welcomes = plano(db, Store.SQL_DOS_WELCOMES_PENDENTES, "@ana:x", "[]", 10)
     expect(varreTudo(welcomes)).toBe(false)

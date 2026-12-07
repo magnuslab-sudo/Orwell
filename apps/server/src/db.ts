@@ -40,6 +40,7 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
   const db = medir(relogio, "abrir-base", () => {
     mkdirSync(dirname(path), { recursive: true })
     const aberta = new DatabaseSync(path)
+    refuseNewerSchema(aberta, path)
     aberta.exec("PRAGMA journal_mode = WAL")
     aberta.exec("PRAGMA foreign_keys = ON")
     // Durability matters more than throughput here: a lost commit desynchronises
@@ -62,9 +63,47 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
     migrarDispositivoDoWelcome(db)
     migrarUltimoUsoDosAparelhos(db)
     criarIndicesParciaisDeEvents(db)
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   })
 
   return db
+}
+
+/**
+ * The schema version this code writes and understands (1.4.7, part of U7).
+ *
+ * Kept in `PRAGMA user_version`. Every database up to 1.4.6 reads 0: the steps above
+ * detect what is missing and add it, and then the version is stamped. Raise this
+ * number when a migration changes something an older server would misread, and
+ * add the step above.
+ *
+ * Why: a rollback to an older image, or a restore of an older backup next to a
+ * newer database, used to run the old code on a schema it did not know, silently.
+ * Now the older code stops at startup with a clear line. 1.4.6 and earlier do not
+ * read the version, so a rollback from 1.4.7 to 1.4.6 still starts.
+ */
+export const SCHEMA_VERSION = 1
+
+/** Startup refusal: the database was migrated by a newer server. */
+export class DatabaseNewerThanCode extends Error {
+  readonly found: number
+  constructor(path: string, found: number) {
+    super(
+      `the database at ${path} has schema version ${found}, and this server knows up to ${SCHEMA_VERSION}. ` +
+        "A newer server migrated it. Start that version again, or restore a backup made by this version. Nothing was changed.",
+    )
+    this.name = "DatabaseNewerThanCode"
+    this.found = found
+  }
+}
+
+/** Closes the database and throws when it is newer than this code. Reads only. */
+function refuseNewerSchema(db: DatabaseSync, path: string): void {
+  const found = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
+  if (found > SCHEMA_VERSION) {
+    db.close()
+    throw new DatabaseNewerThanCode(path, found)
+  }
 }
 
 /** Every table, for a new database; on an existing one, `IF NOT EXISTS` makes it a no-op. */
@@ -545,6 +584,19 @@ function criarEsquema(db: DatabaseSync): void {
       at_second  INTEGER NOT NULL,
       ate_second INTEGER
     );
+
+    -- How far the startup epoch scan read the handshakes of a channel that still has
+    -- no row in channel_epochs (1.4.7, U8): no handshake up to scanned_seq was a
+    -- readable commit, so the next start reads only the ones after it. A channel
+    -- leaves this table when it gets an epoch. seq never goes back in a channel
+    -- (seq_floor), so the mark stays true.
+    --
+    -- What this teaches the operator: the seq of a channel's newest handshake, which
+    -- the events table already shows.
+    CREATE TABLE IF NOT EXISTS epoch_scan (
+      channel     TEXT PRIMARY KEY,
+      scanned_seq INTEGER NOT NULL
+    );
   `)
 }
 
@@ -582,8 +634,22 @@ function migrarDispositivoDoWelcome(db: DatabaseSync): void {
   if (!colunas.some((coluna) => coluna.name === "device")) db.exec("ALTER TABLE events ADD COLUMN device TEXT")
 }
 
+/**
+ * `events_welcomes_v2` (1.4.7, U8) replaces `events_welcomes (recipient, channel, seq)`.
+ *
+ * Since 1.3.43 the prune partitions by `device` too, and the old index did not hold it:
+ * every Welcome row was read from the table. A Welcome carries the ratchet tree (about
+ * 200 KB each on the production copy of 07/12, 314 MB in all), and `device` was added
+ * after the ciphertext, so reaching it walks the whole overflow chain. That was most of
+ * the 4.8 s `welcomes` phase of the 1.4.5 deploy, and the same read ran every hour on the
+ * event loop. With `device` in the index the prune reads the index alone.
+ *
+ * Built on the first open (one pass over the Welcomes). An older server that starts on
+ * the same database builds `events_welcomes` again (1.4.6 and earlier, `IF NOT EXISTS`).
+ */
 function criarIndicesParciaisDeEvents(db: DatabaseSync): void {
-  db.exec("CREATE INDEX IF NOT EXISTS events_welcomes ON events (recipient, channel, seq) WHERE kind = 'welcome'")
+  db.exec("CREATE INDEX IF NOT EXISTS events_welcomes_v2 ON events (recipient, channel, device, seq) WHERE kind = 'welcome'")
+  db.exec("DROP INDEX IF EXISTS events_welcomes")
   db.exec("CREATE INDEX IF NOT EXISTS events_handshakes ON events (channel, seq) WHERE kind = 'handshake'")
 }
 

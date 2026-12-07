@@ -452,9 +452,9 @@ export interface LoadOlderResult {
   /**
    * `loaded`: lines came, or members served and more may come. `end`: the past is
    * complete on this device. `no-member`: no member online answered. `offline`: no
-   * connection to ask on.
+   * connection to ask on. `failed`: the public room's page back did not come (1.4.7, U2).
    */
-  outcome: "loaded" | "end" | "no-member" | "offline"
+  outcome: "loaded" | "end" | "no-member" | "offline" | "failed"
   /** The lines of the asked room (or of the channel) that came. */
   lines: number
 }

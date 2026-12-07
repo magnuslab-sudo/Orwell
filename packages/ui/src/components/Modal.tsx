@@ -1,7 +1,20 @@
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Where focus goes when a dialog opens (1.4.7, U41): a control that already
+ * took it (`autoFocus`) keeps it; else the first control in the body, never
+ * the header's Close (the invite sheet opened on "Close"); else the first
+ * control; else the card.
+ */
+function focoInicial(card: HTMLElement): HTMLElement {
+  const activo = document.activeElement
+  if (activo instanceof HTMLElement && activo !== card && card.contains(activo)) return activo
+  const todos = [...card.querySelectorAll<HTMLElement>(FOCUSABLE)]
+  return todos.find((el) => !el.closest(".sheet-header")) ?? todos[0] ?? card
+}
 
 /**
  * Which dialogs are open, from oldest to newest.
@@ -73,6 +86,13 @@ export function Modal({
   const eu = useRef<symbol | null>(null)
   eu.current ??= Symbol("modal")
 
+  /*
+    The control that opened the dialog, read on the first render (1.4.7, U41).
+    In the effect it was too late: a child with `autoFocus` had already taken
+    focus, so focus "returned" to that child, which was gone, and was lost.
+  */
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
+
   /** There is a "discard?" question waiting for an answer. Two clicks on the backdrop do not make two. */
   const pergunta = useRef(false)
   const requestClose = useCallback((): void => {
@@ -97,10 +117,8 @@ export function Modal({
   }, [])
 
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const node = card.current
-    const first = node?.querySelector<HTMLElement>(FOCUSABLE)
-    ;(first ?? node)?.focus()
+    if (node) focoInicial(node).focus()
 
     const identidade = eu.current as symbol
     abertos.push(identidade)
@@ -149,9 +167,9 @@ export function Modal({
       document.removeEventListener("keydown", onKey)
       const onde = abertos.indexOf(identidade)
       if (onde >= 0) abertos.splice(onde, 1)
-      opener?.focus()
+      if (opener?.isConnected) opener.focus()
     }
-  }, [requestClose])
+  }, [requestClose, opener])
 
   const stop = (event: React.MouseEvent): void => event.stopPropagation()
 

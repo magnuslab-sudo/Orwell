@@ -521,3 +521,28 @@ describe("D2: quem entra depois de uma sala aberta", () => {
     expect(m.conteudo.membrosNasAberturas?.[PAI]).toContain("@eva:t")
   })
 })
+
+describe("filho.meta: the author's stamp is bounded (1.4.7, U4)", () => {
+  const meta = (updatedAt: number, members: string[] = []) => ({ t: "filho.meta" as const, parent: PAI, access: { roles: ["equipa"], members }, removed: false, updatedAt })
+
+  it("a far-future updatedAt is refused, and the founder's later change is taken", () => {
+    const { m, salas } = mundo(BRUNO)
+    const filho = "filho:t"
+    m.grupos.add(filho)
+    expect(salas.receberMeta(filho, ANA, 1, meta(Date.now()))).toBe(true)
+    // Dario (admin) adds himself with a stamp nobody could ever beat.
+    expect(salas.receberMeta(filho, DARIO, 2, meta(Number.MAX_SAFE_INTEGER, [DARIO]))).toBe(false)
+    expect(salas.acessoDe(filho)?.members).toEqual([])
+    expect(salas.receberMeta(filho, ANA, 3, meta(Date.now() + 1, [CARLA]))).toBe(true)
+    expect(salas.acessoDe(filho)?.members).toEqual([CARLA])
+  })
+
+  it("a far-future filho.meta stored before the bound does not hold its place", () => {
+    const { m, salas } = mundo(BRUNO)
+    const filho = "filho:t"
+    m.grupos.add(filho)
+    m.conteudo.filhos = { [filho]: { meta: meta(Number.MAX_SAFE_INTEGER, [DARIO]), autor: DARIO, seq: 1 } }
+    expect(salas.receberMeta(filho, ANA, 2, meta(Date.now()))).toBe(true)
+    expect(salas.acessoDe(filho)?.members).toEqual([])
+  })
+})

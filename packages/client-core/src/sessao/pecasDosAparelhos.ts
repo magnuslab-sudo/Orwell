@@ -19,6 +19,14 @@ export function umSoCommit(commits: Uint8Array[]): Uint8Array {
   return commit
 }
 
+/**
+ * The account is already in the tree and missing a device whose key package
+ * the server does not have. Raised by `#invite` and caught by `repairInvite`,
+ * which tells it apart from "the account has no keys" (transient, races with
+ * pool publication) because this one is not transient: the missing device may
+ * never connect again, and retrying on each connection, per friend, with three
+ * attempts and three seconds' wait, was the cost of having it in the manifest.
+ */
 export class AparelhoSemChaves extends Error {
   /** The devices the claim named and the server had no key package for (1.3.26). Empty when unknown. */
   readonly aparelhos: readonly string[]

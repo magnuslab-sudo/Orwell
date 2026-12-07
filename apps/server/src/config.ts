@@ -570,6 +570,15 @@ export interface TectosDoCofre {
    * `cofre-abuso`. The first rejection never closes, like with signals.
    */
   recusasAteFechar: number
+  /**
+   * Live vault bytes per account (1.4.7, gateway audit G2): the scopes of the
+   * channels the account created (its claims) plus its own account scope. Writes
+   * that grow past it are refused entry by entry (`tecto`). 256 MiB is sixteen
+   * channels at the per-channel cap; a real channel uses a few MiB at most.
+   */
+  accountBudgetBytes: number
+  /** Live vault bytes on the whole server (G2). 4 GiB, sixteen accounts at their budget. */
+  globalBudgetBytes: number
 }
 
 export const TECTOS_DO_COFRE: Readonly<TectosDoCofre> = Object.freeze({
@@ -580,6 +589,8 @@ export const TECTOS_DO_COFRE: Readonly<TectosDoCofre> = Object.freeze({
   escritasPorMinuto: 120,
   leiturasPorMinuto: 60,
   recusasAteFechar: 30,
+  accountBudgetBytes: 256 * 1024 * 1024,
+  globalBudgetBytes: 4 * 1024 * 1024 * 1024,
 })
 
 /** The vault caps that apply, with defaults filling what is missing. */
@@ -610,6 +621,12 @@ function readTectosDoCofre(env: NodeJS.ProcessEnv): TectosDoCofre {
     escritasPorMinuto: readTectoDoSinal("ENCLAVE_COFRE_ESCRITAS_POR_MINUTO", env.ENCLAVE_COFRE_ESCRITAS_POR_MINUTO, TECTOS_DO_COFRE.escritasPorMinuto),
     leiturasPorMinuto: readTectoDoSinal("ENCLAVE_COFRE_LEITURAS_POR_MINUTO", env.ENCLAVE_COFRE_LEITURAS_POR_MINUTO, TECTOS_DO_COFRE.leiturasPorMinuto),
     recusasAteFechar: readTectoDoSinal("ENCLAVE_COFRE_RECUSAS_ATE_FECHAR", env.ENCLAVE_COFRE_RECUSAS_ATE_FECHAR, TECTOS_DO_COFRE.recusasAteFechar),
+    accountBudgetBytes: readTectoDoSinal(
+      "ENCLAVE_COFRE_ACCOUNT_BUDGET_BYTES",
+      env.ENCLAVE_COFRE_ACCOUNT_BUDGET_BYTES,
+      TECTOS_DO_COFRE.accountBudgetBytes,
+    ),
+    globalBudgetBytes: readTectoDoSinal("ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES", env.ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES, TECTOS_DO_COFRE.globalBudgetBytes),
   }
 }
 

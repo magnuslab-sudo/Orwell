@@ -4,6 +4,7 @@ import {
   NomesSelados,
   RESPOSTA_DE_NOMES_MAX_BYTES,
   assinarNomePublico,
+  stampWithinDeviceBound,
   fromBase64,
   toBase64,
   verificarNomePublico,
@@ -73,8 +74,12 @@ const PEDIDOS_POR_MINUTO = 10
 const DEPOIS_DE_ONLINE_MS = 3_000
 /** Before an address whose name is known, but not signed here, is asked again (to its owner only). */
 const DE_NOVO_COM_NOME_MS = 6 * 3_600_000
-/** The most signed names kept per room, newest first. */
-export const NOMES_GUARDADOS_MAX = 600
+/**
+ * The most signed names kept per room, newest first. Above the size of the room
+ * (1.4.7: production has about 824 members; 600 dropped some for ever), with room
+ * to grow. A signed name is about 0.5 KB, so the cap is about 1 MB in the vault.
+ */
+export const NOMES_GUARDADOS_MAX = 2_000
 
 export class NomesDaSalaPublica {
   readonly #porta: PortaDosNomes
@@ -326,24 +331,33 @@ export class NomesDaSalaPublica {
     }
     const lido = NomesSelados.safeParse(bruto)
     if (!lido.success) return
-    await this.receberAssinados(lido.data)
+    // Only the authors this request asked for (1.4.7, U5): an answerer cannot push names nobody asked it for.
+    await this.receberAssinados(lido.data, emCurso.quem)
   }
 
   /**
    * Signed names from anywhere (an answer, a test): each checked, the newest
    * per person kept and handed to the directory. Returns the addresses taken.
+   *
+   * Only members of the room count (1.4.7, U5). With `pedidos` (an answer), only
+   * the authors that request asked for.
    */
-  async receberAssinados(lista: readonly unknown[]): Promise<string[]> {
+  async receberAssinados(lista: readonly unknown[], pedidos?: ReadonlySet<string>): Promise<string[]> {
     const nomes = this.#carregar()
     const canal = this.#porta.canal()
     if (nomes === null || canal === null) return []
     const eu = this.#porta.identidade().address
+    const membros = new Set(this.#porta.membros())
+    const agora = Date.now()
     const novos: Record<string, { displayName: string; updatedAt: number }> = {}
     for (const bruto of lista) {
       const nome = await verificarNomePublico(bruto, canal)
       if (nome === null || nome.autor === eu || this.#porta.revogado(nome.autor, nome.ap)) continue
+      if (!membros.has(nome.autor) || (pedidos !== undefined && !pedidos.has(nome.autor))) continue
+      // The name's `em` is its author's clock: a far-future one is dropped, and one kept that way no longer holds (1.4.7, U4).
+      if (!stampWithinDeviceBound(nome.em, agora)) continue
       const actual = nomes.get(nome.autor)
-      if (actual && actual.em >= nome.em) continue
+      if (actual && actual.em >= nome.em && stampWithinDeviceBound(actual.em, agora)) continue
       nomes.set(nome.autor, nome)
       novos[nome.autor] = { displayName: nome.nome, updatedAt: nome.em }
     }

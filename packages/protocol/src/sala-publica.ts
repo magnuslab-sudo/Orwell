@@ -8,6 +8,8 @@ import { Sobreposicao, type Power } from "./payload.js"
 import { CorpoPublico, EventoPublico, EventoPublicoAssinado, TIPOS_DE_CORPO, VERSAO_DO_EVENTO_PUBLICO } from "./sala-publica-fio.js"
 
 export { CorpoPublico, EventoPublico, EventoPublicoAssinado, TIPOS_DE_CORPO, VERSAO_DO_EVENTO_PUBLICO }
+export { STAMP_AHEAD_MAX_MS } from "./stamps.js"
+import { stampWithinBound } from "./stamps.js"
 import {
   CARGO_ADMIN,
   CARGO_TODOS,
@@ -18,6 +20,7 @@ import {
   podeGerirCargo,
   podeSobrepor,
   poderesConhecidos,
+  roleRankWithinBounds,
   type CargoDefinido,
   type EstadoDePermissoes,
 } from "./permissoes.js"
@@ -280,6 +283,19 @@ export function carimboDoEstado(corpo: Pick<CorpoPublico, "k" | "p" | "em">): nu
   return typeof campo === "number" && Number.isSafeInteger(campo) ? campo : corpo.em
 }
 
+/**
+ * Whether a state event's stamp is within `STAMP_AHEAD_MAX_MS` of its own
+ * `em` (1.4.7, U4). The server keeps `em` near its clock (`pub-relogio`), so a
+ * stamp past this bound is a far-future stamp that would hold its key for
+ * ever. The server refuses it at receipt (`pub-relogio`), the fold refuses it
+ * (also a row stored before the bound), and a client does not apply it. A
+ * non-state event and a ban (its stamp IS `em`) always pass.
+ */
+export function stateStampWithinBound(corpo: Pick<CorpoPublico, "k" | "p" | "em" | "alvo" | "autor">): boolean {
+  if (corpo.k === "ban" || chaveDeEstado(corpo) === null) return true
+  return stampWithinBound(carimboDoEstado(corpo), corpo.em)
+}
+
 // ------------------------------------------------------------ permissions
 
 interface CargoNoEstado extends CargoDefinido {
@@ -307,7 +323,8 @@ export function podeBanirEm(estado: EstadoDePermissoes, actor: string, alvo: str
  * nobody bans, and no role or room change is accepted.
  *
  * A change is accepted when its author may make it on the state BEFORE it, and
- * when its stamp is newer than the one held for the same key. Events are folded
+ * when its stamp is newer than the one held for the same key and not past its
+ * own `em` by more than `STAMP_AHEAD_MAX_MS` (1.4.7, U4). Events are folded
  * in `seq` order, the server's order, on both sides.
  */
 export class PermissoesDaSalaPublica {
@@ -370,12 +387,26 @@ export class PermissoesDaSalaPublica {
     return this.#decidir(corpo, true)
   }
 
-  #decidir(corpo: CorpoPublico, mudar: boolean): boolean {
+  /**
+   * Folds a row the server already accepted (1.4.7, U10): the stamp order and
+   * the stamp bound hold, the author's present powers are not asked again. Only
+   * for the server's own stored state (`foldAcceptedState`). Fail closed
+   * without a founder, as `aplicar`.
+   */
+  aplicarAceite(corpo: CorpoPublico): boolean {
+    return this.#decidir(corpo, true, false)
+  }
+
+  #decidir(corpo: CorpoPublico, mudar: boolean, julgar = true): boolean {
     const estado = this.#ler()
+    // Not judged: each power check below passes. Never without a founder (fail closed).
+    if (!julgar && estado.fundador === null) return false
     const autor = corpo.autor
     if (corpo.k === "ban") return corpo.alvo !== undefined && this.podeBanir(autor, corpo.alvo)
     const p = corpo.p ?? {}
     const carimbo = carimboDoEstado(corpo)
+    // A far-future stamp never takes a key, nor keeps one (1.4.7, U4).
+    if (!stateStampWithinBound(corpo)) return false
     switch (p.t) {
       case "role.define": {
         const role = typeof p.role === "string" ? p.role : ""
@@ -383,15 +414,17 @@ export class PermissoesDaSalaPublica {
         const poderes = poderesConhecidos(Array.isArray(p.powers) ? p.powers : [])
         if (role === CARGO_TODOS) {
           if ((this.#todos?.definedAt ?? -1) >= carimbo) return false
-          if (!podeGerirCargo(estado, autor, CARGO_TODOS, { depois: { powers: poderes, rank: -1 } })) return false
+          if (julgar && !podeGerirCargo(estado, autor, CARGO_TODOS, { depois: { powers: poderes, rank: -1 } })) return false
           if (mudar) this.#todos = { powers: p.removed === true ? [...PODERES_DE_TODOS_POR_OMISSAO] : poderes, definedAt: carimbo }
           return true
         }
+        // A rank outside the locked places is refused, not read as the old one (1.4.7).
+        if (p.removed !== true && !roleRankWithinBounds(p.rank)) return false
         const antes = this.#cargos.get(role)
         if (antes && antes.definedAt >= carimbo) return false
         const rank = typeof p.rank === "number" && Number.isSafeInteger(p.rank) ? p.rank : (antes?.rank ?? 0)
         const depois = p.removed === true ? undefined : { powers: poderes, rank }
-        if (!podeGerirCargo(estado, autor, role, { antes, depois })) return false
+        if (julgar && !podeGerirCargo(estado, autor, role, { antes, depois })) return false
         if (mudar) {
           if (depois) this.#cargos.set(role, { ...depois, definedAt: carimbo })
           else this.#cargos.delete(role)
@@ -403,7 +436,7 @@ export class PermissoesDaSalaPublica {
         const roles = Array.isArray(p.roles) ? p.roles.filter((role): role is string => typeof role === "string") : []
         const antes = this.#atribuicoes.get(subject)
         if (subject === "" || (antes && antes.assignedAt >= carimbo)) return false
-        if (!podeAtribuir(estado, autor, subject, antes?.roles ?? [], roles)) return false
+        if (julgar && !podeAtribuir(estado, autor, subject, antes?.roles ?? [], roles)) return false
         if (mudar) this.#atribuicoes.set(subject, { roles, assignedAt: carimbo })
         return true
       }
@@ -416,11 +449,11 @@ export class PermissoesDaSalaPublica {
         const poderes = this.poderes(autor, room)
         // Pins are written through `channel.meta` by whoever has `fixar` there;
         // the rest of a room (name, kind, place, overrides) needs `gerirsalas`.
-        const geremSalas = poderes.includes("gerirsalas")
+        const geremSalas = !julgar || poderes.includes("gerirsalas")
         if (!geremSalas && !poderes.includes("fixar")) return false
         if (!geremSalas && antes && (antes.category !== category || mudouSobreposicoes(antes.perms, perms))) return false
         if (!geremSalas && !antes) return false
-        if (mudouSobreposicoes(antes?.perms, perms) && !podeSobrepor(estado, autor, { sala: room }, antes?.perms, perms ?? [])) return false
+        if (julgar && mudouSobreposicoes(antes?.perms, perms) && !podeSobrepor(estado, autor, { sala: room }, antes?.perms, perms ?? [])) return false
         if (mudar) this.#salas.set(room, { category, perms, updatedAt: carimbo })
         return true
       }
@@ -429,14 +462,14 @@ export class PermissoesDaSalaPublica {
         const antes = this.#categorias.get(category)
         if (antes && antes.updatedAt >= carimbo) return false
         const perms = lerSobreposicoes(p.perms)
-        if (!permissoesEm(estado, autor, { categoria: category }).includes("gerirsalas")) return false
-        if (mudouSobreposicoes(antes?.perms, perms) && !podeSobrepor(estado, autor, { categoria: category }, antes?.perms, perms ?? [])) return false
+        if (julgar && !permissoesEm(estado, autor, { categoria: category }).includes("gerirsalas")) return false
+        if (julgar && mudouSobreposicoes(antes?.perms, perms) && !podeSobrepor(estado, autor, { categoria: category }, antes?.perms, perms ?? [])) return false
         if (mudar) this.#categorias.set(category, { perms, updatedAt: carimbo })
         return true
       }
       case "space.meta": {
         if (this.#espaco >= carimbo) return false
-        if (!this.poderes(autor).includes("renomear")) return false
+        if (julgar && !this.poderes(autor).includes("renomear")) return false
         if (mudar) this.#espaco = carimbo
         return true
       }
@@ -476,6 +509,20 @@ export function dobrarEstadoGuardado(permissoes: PermissoesDaSalaPublica, evento
     }
   }
   return [...ate(eventos.filter(eDeCargos)), ...ate(eventos.filter((corpo) => !eDeCargos(corpo)))]
+}
+
+/**
+ * Fold the server's OWN stored state (1.4.7, U10): every row was accepted when
+ * it was sent, so each is taken in `seq` order without asking again whether its
+ * author holds the power today. `dobrarEstadoGuardado` re-judged each row against
+ * the present powers, and so dropped the roles, assignments, rooms and names a
+ * moderator made before being demoted, on every restart. Newest stamp per key
+ * and the stamp bound (U4) still hold. Returns the rows not taken.
+ *
+ * Only for rows the server itself stored. Judging a NEW event stays `aceita`.
+ */
+export function foldAcceptedState(permissoes: PermissoesDaSalaPublica, eventos: readonly CorpoPublico[]): CorpoPublico[] {
+  return eventos.filter((corpo) => !permissoes.aplicarAceite(corpo))
 }
 
 function lerSobreposicoes(valor: unknown): Sobreposicao[] | undefined {

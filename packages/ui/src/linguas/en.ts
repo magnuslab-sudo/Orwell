@@ -749,6 +749,18 @@ export const en: Traducao = {
     deleteLabel: "Delete",
     deleteTitle: (role: string): string => `Delete the ${role} role`,
     deleteNote: "People with this role lose its powers. Nobody is expelled.",
+    founderRow: "Founder",
+    alwaysFirst: "Always first",
+    alwaysLast: "Always last",
+    lockedTitle: "This place does not change.",
+    keyboardHint: "On a keyboard, press Alt+Up or Alt+Down on a role.",
+    manageBelow: "A role can manage only the roles below it.",
+    reorder: "Reorder",
+    reorderDone: "Done",
+    reorderHint: "Move a role up or down. A role can manage only the roles below it.",
+    autoSave: "Changes save on their own. Members see them right away.",
+    closeRole: "Back to the roles",
+    positionOf: (lugar: number, total: number): string => `Place ${lugar} of ${total}`,
     powers: {
       expulsar: "expel",
       convidar: "invite",
@@ -3615,6 +3627,12 @@ export const errosEn: Record<string, FraseDeErro> = {
   "could not join the voice room": "You could not join this voice room. Try again.",
   "you may not ban this person here": "You cannot ban this person in this channel.",
   "this account is banned from this channel": "This person is banned from this channel. A moderator must lift the ban first.",
+  "the server records the founder of the public room": "The server records who founded the Orwell channel. Nobody can claim it.",
+  "the public room has no seats to repair": "The Orwell channel has no seats to repair.",
+  "the older messages did not load": "The older messages did not load. Try again.",
+  "the public room has no posts or polls": "The Orwell channel has no posts or polls.",
+  "friend requests go in a direct conversation, not in the public room":
+    "Send a friend request in a direct conversation. The Orwell channel does not carry it.",
   "this account file is from a device that left the account":
     "This file no longer opens the account. Use a newer one.",
   "this account is full, so the file cannot add a device":

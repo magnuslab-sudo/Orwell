@@ -216,3 +216,82 @@
     animation-duration: 620ms !important;
   }
 }
+
+/* ------------------------------------------------- roles redesign (1.4.7)
+   Founder locked on top and Everyone fixed at the bottom: rows, not cards.
+   No handle and no buttons; the dashed edge of Everyone says "always last". */
+
+.role-fixa {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.role-fixa[data-fixa="todos"] {
+  border-style: dashed;
+  color: var(--text-dim);
+}
+
+.role-fixa-cadeado {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.role-fixa-nome {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.role-fixa-lugar {
+  flex: none;
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+/* The phone's Reorder button: a 44 px target at the end of the title line. */
+.cargos-ordenar {
+  align-self: flex-end;
+  min-height: 44px;
+}
+
+/* In the Reorder mode a row is the name and two 44 px arrows. */
+.role-editor ul[data-ordenar="sim"] .cep-setas button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.cargos-lugar {
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+/* Permission cards: two columns where the sheet is wide, one on a phone. The
+   cipher group keeps its accent box; each permission inside is a card. */
+.role-group.cargos-cartoes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-2);
+}
+
+.role-group.cargos-cartoes > legend,
+.role-group.cargos-cartoes > .field-note {
+  grid-column: 1 / -1;
+}
+
+.role-group.cargos-cartoes .cargo-poder {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  padding: var(--space-3);
+}
+
+.role-group.cargos-cartoes .cargo-poder.final {
+  border-left: 2px solid var(--warning);
+}

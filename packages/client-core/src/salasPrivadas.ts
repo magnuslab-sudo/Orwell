@@ -1,5 +1,6 @@
 import {
   acessoAGuardar,
+  nextStamp,
   direitoAoFilho,
   type AcessoDoFilho,
   type AparelhoDoFilho,
@@ -421,7 +422,7 @@ export class SalasPrivadas {
     const conteudo = this.#h.conteudo()
     conteudo.membrosNasAberturas = { ...(conteudo.membrosNasAberturas ?? {}), [pai]: [...new Set(this.#h.membrosDe(pai))] }
     // 3. Retire the child: a tombstone every member reads, then leave it here.
-    const meta: FilhoMeta = { ...g.meta, removed: true, updatedAt: Math.max(Date.now(), g.meta.updatedAt + 1) }
+    const meta: FilhoMeta = { ...g.meta, removed: true, updatedAt: nextStamp(g.meta.updatedAt) }
     delete (meta as { autoria?: unknown }).autoria
     this.#guardar(filho, { meta, autor: eu, seq: -1 })
     await this.#h.enviar(filho, meta)
@@ -499,7 +500,7 @@ export class SalasPrivadas {
     if (!podeDefinirAcesso(estado, eu, g.meta.access, acesso, membro)) {
       throw new Error("you may not manage this private room", { cause: { channel: filho } })
     }
-    const meta: FilhoMeta = { ...g.meta, access: { roles: [...acesso.roles], members: [...acesso.members] }, updatedAt: Math.max(Date.now(), g.meta.updatedAt + 1) }
+    const meta: FilhoMeta = { ...g.meta, access: { roles: [...acesso.roles], members: [...acesso.members] }, updatedAt: nextStamp(g.meta.updatedAt) }
     delete (meta as { autoria?: unknown }).autoria
     this.#guardar(filho, { meta, autor: eu, seq: -1 })
     await this.#h.enviar(filho, meta)

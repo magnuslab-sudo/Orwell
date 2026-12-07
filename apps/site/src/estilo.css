@@ -1144,6 +1144,21 @@ svg {
   text-wrap: balance;
 }
 
+/* One short accent line under the title: the hero's mono voice, in the accent colour. */
+.heroi-mote {
+  margin: 24px 0 0;
+  font-family: var(--mono);
+  max-width: 40em;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  color: var(--acento);
+}
+
+.heroi-mote + .heroi-lead {
+  margin-top: 20px;
+}
+
 .heroi-lead {
   max-width: 32em;
   margin: 36px 0 0;
@@ -2125,6 +2140,10 @@ svg {
 
   .heroi-lead {
     font-size: 17px;
+  }
+
+  .heroi-mote {
+    font-size: 13px;
   }
 
   .ponto {

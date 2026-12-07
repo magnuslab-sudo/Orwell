@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { loadConfig } from "./config.js"
 
@@ -115,5 +116,67 @@ describe("a chave VAPID", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+/**
+ * Compose passes every setting the server reads (1.4.7, U16).
+ *
+ * Compose hands the container only the variables it lists. A variable that is only
+ * in `.env` is silently ignored, and that trap had already bitten four times
+ * (`ENCLAVE_COMMON_ROOM`, `ENCLAVE_COMMUNITY_MODE`, the SFU, the abuse brake). In
+ * 1.4.6, 20 settings `config.ts` reads were missing, the blob kill switch among
+ * them: an operator who set `ENCLAVE_BLOBS=off` in `.env` changed nothing.
+ */
+describe("compose passes every setting config.ts reads (U16)", () => {
+  const root = new URL("../../../", import.meta.url)
+  const configSource = readFileSync(new URL("apps/server/src/config.ts", root), "utf8")
+  const compose = readFileSync(new URL("infra/docker-compose.yml", root), "utf8")
+  const envExample = readFileSync(new URL("infra/.env.example", root), "utf8")
+
+  /** Names read in code: `env.NAME` or a quoted "NAME" (comments use backticks and are left out). */
+  const read = [
+    ...new Set([...configSource.matchAll(/(?:env\.|")(ENCLAVE_[A-Z0-9_]*[A-Z0-9])\b/g)].map((match) => match[1] as string)),
+  ].sort()
+  /** Names in the server's `environment:` block, with their compose default. */
+  const passed = new Map(
+    [...compose.matchAll(/^ {6}(ENCLAVE_[A-Z0-9_]+): (.*)$/gm)].map((match) => [match[1] as string, match[2] as string]),
+  )
+
+  /** Read by config.ts and left out of compose on purpose, with the reason. */
+  const LEFT_OUT: Record<string, string> = {
+    ENCLAVE_DB_PATH: "would point the database outside the server-data volume; it would vanish on the next up",
+  }
+
+  it("the list of names read is not empty (the pattern still finds them)", () => {
+    expect(read.length).toBeGreaterThan(40)
+    expect(read).toContain("ENCLAVE_BLOBS")
+  })
+
+  it("every name config.ts reads is passed by compose or left out with a reason", () => {
+    const missing = read.filter((name) => !passed.has(name) && !(name in LEFT_OUT))
+    expect(missing).toEqual([])
+    // An exclusion for a name no longer read is stale.
+    expect(Object.keys(LEFT_OUT).filter((name) => !read.includes(name))).toEqual([])
+  })
+
+  /** Passed from `.env` under their own name but not listed in infra/.env.example, with the reason. */
+  const UNDOCUMENTED: Record<string, string> = {
+    ENCLAVE_CHANNELS_PER_ACCOUNT: "old name of ENCLAVE_ROOMS_PER_ACCOUNT, read for one version; .env.example names the new one",
+    ENCLAVE_NEW_ACCOUNT_CHANNELS: "old name of ENCLAVE_NEW_ACCOUNT_ROOMS, read for one version; .env.example names the new one",
+  }
+
+  it("every setting the operator sets in .env is in infra/.env.example, so the operator can find it", () => {
+    const fromEnv = read.filter((name) => passed.get(name)?.startsWith(`\${${name}`) && !(name in UNDOCUMENTED))
+    const documented = (name: string): boolean => new RegExp(`^#?${name}=`, "m").test(envExample)
+    expect(fromEnv.filter((name) => !documented(name))).toEqual([])
+  })
+
+  it("the empty passthrough changes nothing: every name passed as ${NAME:-} read empty gives the default config", () => {
+    const empty = Object.fromEntries(
+      [...passed].filter(([name, value]) => value === `\${${name}:-}` && read.includes(name)).map(([name]) => [name, ""]),
+    )
+    expect(Object.keys(empty).length).toBeGreaterThan(20)
+    expect(loadConfig(empty as NodeJS.ProcessEnv)).toEqual(loadConfig({} as NodeJS.ProcessEnv))
   })
 })

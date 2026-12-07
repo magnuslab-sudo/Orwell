@@ -361,6 +361,14 @@
   }
 }
 
+/* At 1100 px and below the members button opens the drawer over the call
+   (`pele.css`, 1.4.7, U22), at the Aurora weight. */
+@media (max-width: 1100px) {
+  :root[data-theme="aurora"] .app:not(.so-palco) .main.com-sala > .members.open {
+    display: flex;
+  }
+}
+
 /* The flat skin's 12 px around the call in a voice room: Aurora's shell
    already keeps 12 px around the main area. */
 @media (min-width: 841px) {

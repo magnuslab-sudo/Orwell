@@ -258,10 +258,13 @@
 }
 
 /* The strip at the left edge that starts the swipe back. Over the content,
-   20 px wide; `pan-y` keeps the vertical scroll for the browser. */
+   20 px wide; `pan-y` keeps the vertical scroll for the browser. It starts
+   below the 56 px header (1.4.7, U23): over it, it swallowed taps on the left
+   part of the back arrow. A tap on it goes to what is under it
+   (`BordaDeVoltar`). */
 .borda-de-voltar {
   position: absolute;
-  top: 0;
+  top: 56px;
   bottom: 0;
   left: 0;
   width: 20px;

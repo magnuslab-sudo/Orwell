@@ -51,6 +51,21 @@ function animar(elemento: HTMLElement, de: number, ate: number, depois: () => vo
   animacao.oncancel = depois
 }
 
+/**
+ * A tap on the strip (no swipe) goes to what is under it (1.4.7, U23): the
+ * strip is over the content, 20 px wide, and swallowed taps on a link, a
+ * button or the composer at the left edge.
+ */
+function passarOToque(faixa: HTMLElement, x: number, y: number): void {
+  const antes = faixa.style.pointerEvents
+  faixa.style.pointerEvents = "none"
+  const debaixo = document.elementFromPoint(x, y)
+  faixa.style.pointerEvents = antes
+  if (!(debaixo instanceof HTMLElement) || faixa.contains(debaixo)) return
+  if (debaixo.matches("input, textarea, select, [contenteditable='true']")) debaixo.focus()
+  debaixo.click()
+}
+
 interface Gesto {
   x: number
   y: number
@@ -83,6 +98,8 @@ export function BordaDeVoltar({
   onVoltar: () => void
 }): React.JSX.Element {
   const gesto = useRef<Gesto | null>(null)
+  /** The last gesture moved sideways: the click that follows it is not a tap. */
+  const deslizou = useRef(false)
 
   const largura = (): number => alvo.current?.getBoundingClientRect().width || window.innerWidth
 
@@ -102,6 +119,7 @@ export function BordaDeVoltar({
       data-testid="borda-de-voltar"
       aria-hidden="true"
       onPointerDown={(evento) => {
+        deslizou.current = false
         if (evento.pointerType === "mouse") return
         gesto.current = { x: evento.clientX, y: evento.clientY, t: performance.now(), dx: 0, horizontal: null }
         try {
@@ -123,6 +141,7 @@ export function BordaDeVoltar({
             return
           }
         }
+        deslizou.current = true
         agora.dx = Math.max(0, dx)
         if (alvo.current) alvo.current.style.transform = `translateX(${agora.dx}px)`
       }}
@@ -147,6 +166,10 @@ export function BordaDeVoltar({
         })
       }}
       onPointerCancel={repor}
+      onClick={(evento) => {
+        if (deslizou.current) return
+        passarOToque(evento.currentTarget, evento.clientX, evento.clientY)
+      }}
     />
   )
 }

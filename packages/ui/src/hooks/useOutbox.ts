@@ -80,7 +80,7 @@ export type OutboxAction =
   | { type: "failed"; id: string }
   | { type: "sending"; id: string }
   | { type: "waiting"; id: string; motivo?: "sala" }
-  | { type: "delivered"; channel: string; body: string; id?: string }
+  | { type: "delivered"; channel: string; body: string; id?: string; onlyById?: boolean }
   | { type: "loaded"; entries: OutboxEntry[] }
 
 export function outboxReducer(state: OutboxEntry[], action: OutboxAction): OutboxEntry[] {
@@ -114,6 +114,8 @@ export function outboxReducer(state: OutboxEntry[], action: OutboxAction): Outbo
       if (action.id !== undefined && state.some((entry) => entry.id === action.id)) {
         return state.filter((entry) => entry.id !== action.id)
       }
+      // An echo with the server's seq (the public room) matches by id only: a body is not ours.
+      if (action.onlyById) return state
       /**
        * The session emitted one of our own messages. Its payload id is a UUID
        * the bridge minted after the outbox entry was created, so there is no
@@ -250,10 +252,19 @@ export function useOutbox(
   /**
    * Own messages are the ones the session emits with `seq: -1` — they never
    * round-trip through MLS, so that sentinel is reliable and needs no address.
+   *
+   * In the public room our own message comes back with the server's real seq
+   * (1.4.7, P-01): it matches by id only. The id is the entry's (the bridge
+   * sends it as the message id), so a message with that id is this entry, sent,
+   * also when the send timed out and the entry waits or failed.
    */
   const noteOwnMessage = useCallback((message: ChatMessage) => {
-    if (message.seq !== -1 || message.payload.t !== "message") return
+    if (message.payload.t !== "message") return
     const id = (message.payload as { id?: unknown }).id
+    if (message.seq !== -1) {
+      if (typeof id === "string") dispatch({ type: "delivered", channel: message.channel, body: "", id, onlyById: true })
+      return
+    }
     dispatch({ type: "delivered", channel: message.channel, body: message.payload.body ?? "", ...(typeof id === "string" ? { id } : {}) })
   }, [])
 

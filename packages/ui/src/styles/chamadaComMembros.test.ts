@@ -92,8 +92,10 @@ describe("the voice room keeps the members column on a wide screen", () => {
       const daColuna = regras(folha).filter((r) => r.selector.includes(".com-sala") && r.selector.includes("members"))
       expect(daColuna.length).toBeGreaterThan(0)
       for (const r of daColuna) {
-        expect(r.media).toBe(LARGO)
-        expect(r.selector).toContain(".app:not(.so-palco)")
+        // At 1100 px and below only the open drawer (and its scrim) shows over the call (1.4.7, U22).
+        if (r.media === "(max-width: 1100px)") expect(r.selector).toMatch(/\.members\.open|\.members-scrim/)
+        else expect(r.media).toBe(LARGO)
+        expect(r.selector).toMatch(/\.app:not\(\.so-palco[,)]/)
       }
     }
   })

@@ -151,6 +151,37 @@ services:
       ENCLAVE_PUSH: ${ENCLAVE_PUSH:-off}
       ENCLAVE_PUSH_CONTACTO: ${ENCLAVE_PUSH_CONTACTO:-}
       ENCLAVE_PUSH_SERVICOS: ${ENCLAVE_PUSH_SERVICOS:-}
+      # The remaining caps the server reads (1.4.7). Listed because of the trap above: in
+      # .env only, a value here did nothing, the blob kill switch included. Empty is the
+      # server's own default for each one, so listing them changes nothing until a value
+      # is set. See infra/.env.example; apps/server/src/config.test.ts fails when a name
+      # the server reads is missing here.
+      #   Blob store: ENCLAVE_BLOBS=off is the kill switch.
+      ENCLAVE_BLOBS: ${ENCLAVE_BLOBS:-}
+      ENCLAVE_BLOB_QUOTA_MIB: ${ENCLAVE_BLOB_QUOTA_MIB:-}
+      ENCLAVE_BLOB_DISCO_GIB: ${ENCLAVE_BLOB_DISCO_GIB:-}
+      ENCLAVE_BLOB_HORAS: ${ENCLAVE_BLOB_HORAS:-}
+      #   Encrypted vaults.
+      ENCLAVE_COFRE_ENTRADA_MAX_BYTES: ${ENCLAVE_COFRE_ENTRADA_MAX_BYTES:-}
+      ENCLAVE_COFRE_ENTRADAS_POR_ESCOPO: ${ENCLAVE_COFRE_ENTRADAS_POR_ESCOPO:-}
+      ENCLAVE_COFRE_BYTES_POR_CANAL: ${ENCLAVE_COFRE_BYTES_POR_CANAL:-}
+      ENCLAVE_COFRE_BYTES_POR_CONTA: ${ENCLAVE_COFRE_BYTES_POR_CONTA:-}
+      ENCLAVE_COFRE_ESCRITAS_POR_MINUTO: ${ENCLAVE_COFRE_ESCRITAS_POR_MINUTO:-}
+      ENCLAVE_COFRE_LEITURAS_POR_MINUTO: ${ENCLAVE_COFRE_LEITURAS_POR_MINUTO:-}
+      ENCLAVE_COFRE_RECUSAS_ATE_FECHAR: ${ENCLAVE_COFRE_RECUSAS_ATE_FECHAR:-}
+      ENCLAVE_COFRE_ACCOUNT_BUDGET_BYTES: ${ENCLAVE_COFRE_ACCOUNT_BUDGET_BYTES:-}
+      ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES: ${ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES:-}
+      #   Public common room.
+      ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO: ${ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO:-}
+      ENCLAVE_SALA_PUBLICA_LEITURAS_POR_MINUTO: ${ENCLAVE_SALA_PUBLICA_LEITURAS_POR_MINUTO:-}
+      ENCLAVE_SALA_PUBLICA_EFEMEROS_POR_MINUTO: ${ENCLAVE_SALA_PUBLICA_EFEMEROS_POR_MINUTO:-}
+      ENCLAVE_SALA_PUBLICA_PAGINA_BYTES: ${ENCLAVE_SALA_PUBLICA_PAGINA_BYTES:-}
+      ENCLAVE_SALA_PUBLICA_EVENTO_BYTES: ${ENCLAVE_SALA_PUBLICA_EVENTO_BYTES:-}
+      #   Signalling.
+      ENCLAVE_SINAL_POR_MINUTO: ${ENCLAVE_SINAL_POR_MINUTO:-}
+      ENCLAVE_SINAL_MAX_BYTES: ${ENCLAVE_SINAL_MAX_BYTES:-}
+      ENCLAVE_SINAL_BYTES_POR_CANAL: ${ENCLAVE_SINAL_BYTES_POR_CANAL:-}
+      ENCLAVE_SINAL_RECUSAS_ATE_FECHAR: ${ENCLAVE_SINAL_RECUSAS_ATE_FECHAR:-}
       # Left OUT on purpose, not by oversight: the other two that the server reads. Putting
       # them in .env does nothing, just as it did nothing for the ones above; the difference is
       # that here that is the desired behavior:

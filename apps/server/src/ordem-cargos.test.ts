@@ -47,15 +47,15 @@ describe("a ordem dos cargos entre clientes", () => {
     for (const conta of [ana, bruno, carla]) expect(ordem(conta, canal)).toEqual(["chefe", "guia", "porteiro"])
 
     await ana.session.reorderRoles(canal, ["porteiro", "chefe", "guia"])
-    // One `role.define` per role that changes place: we wait for the last one.
+    // One `role.define` per role whose rank must change (1.4.7, sparse ranks): Guia keeps 0, two events.
     for (const conta of [bruno, carla]) {
-      await ate(() => conta.session.rolesOf(canal).map((papel) => papel.rank).join() === "3,2,1", `${conta.nome} lê a ordem nova`)
+      await ate(() => conta.session.rolesOf(canal).map((papel) => papel.rank).join() === "2,1,0", `${conta.nome} lê a ordem nova`)
     }
     for (const conta of [ana, bruno, carla]) {
       expect(ordem(conta, canal)).toEqual(["porteiro", "chefe", "guia"])
       // A 1.1.x client, which only knows position, reads the same order.
       expect(ordemAntiga(conta, canal)).toEqual(["porteiro", "chefe", "guia"])
-      expect(conta.session.rolesOf(canal).map((papel) => papel.rank)).toEqual([3, 2, 1])
+      expect(conta.session.rolesOf(canal).map((papel) => papel.rank)).toEqual([2, 1, 0])
     }
 
     await ana.session.defineRole(canal, { role: "novo", name: "Novo", powers: [] })

@@ -58,6 +58,11 @@ function foraDoProduto(caminho: string): boolean {
 const TOLERADAS: Readonly<Record<string, string>> = {
   // The send module's constant (moved from session.ts in 1.3.42, E5a): a literal there, with code 396.
   "packages/client-core/src/session.ts::ERRO_ORDEM_DE_VOZ_SEM_LUGAR": "constant from `sessao/tiposDoEnvio.ts`, with code 396",
+  // Public-room guards (1.4.7, U20): constants from `membroDe.ts`, with codes 840 and 841.
+  "packages/client-core/src/session.ts::ERRO_FUNDADOR_DA_SALA_PUBLICA": "constant from `membroDe.ts`, with code 840",
+  "packages/client-core/src/session.ts::ERRO_SALA_PUBLICA_SEM_LUGARES": "constant from `membroDe.ts`, with code 841",
+  // Acts the public room cannot carry (1.4.7, step 14): constants from `membroDe.ts`, with codes 843 and 844.
+  "packages/client-core/src/membroDe.ts::motivo": "one of two constants from `membroDe.ts`, with codes 843 and 844",
   // The fifth device (1.4.0): `recusaDaEscolha` returns one of three literal keys, each with a code (749-751).
   "packages/client-core/src/conta/aparelhos.ts::recusa": "one of three keys of `recusaDaEscolha`, with codes 749 to 751",
   "packages/client-core/src/passagem.ts::recusa": "one of three keys of `recusaDaEscolha`, with codes 749 to 751",

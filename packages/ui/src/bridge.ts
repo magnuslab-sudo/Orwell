@@ -1543,12 +1543,14 @@ export interface EnclaveBridge {
      * "Load older" past what this device holds (history-last-100): the next lines of the
      * channel's past, of `room` when given, from a member online. What comes arrives as
      * live messages. `no-member`: no member online answered; `end`: the past is complete
-     * here. Absent on an older host: the start of the device is the start.
+     * here; `failed`: the public room's page back did not come (1.4.7: in the public
+     * room the lines come from the room's own log). Absent on an older host: the start
+     * of the device is the start.
      */
     loadOlderFromMembers?: (
       channel: string,
       room?: string,
-    ) => Promise<{ outcome: "loaded" | "end" | "no-member" | "offline"; lines: number }>
+    ) => Promise<{ outcome: "loaded" | "end" | "no-member" | "offline" | "failed"; lines: number }>
     /** Whether the members may still have older lines of this channel. Absent on an older host: no. */
     hasOlderFromMembers?: (channel: string) => Promise<boolean>
     /**

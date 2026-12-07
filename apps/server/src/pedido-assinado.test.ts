@@ -221,3 +221,62 @@ describe("NoncesVistos: o tecto de tamanho", () => {
     })
   })
 })
+
+/**
+ * One key, one spelling (1.4.7, U15). The base64 decoder reads several texts as
+ * the same 32 bytes: a 43-character key has 2 spare bits in its last character.
+ * Revocation compared the text, so a revoked device that signed with another
+ * last character passed. The server checks revocation on the canonical text and
+ * refuses a key that is not in it.
+ */
+describe("verificarPedidoAssinado: one key, one spelling (1.4.7, U15)", () => {
+  const ALFABETO = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+  /** The same 32 bytes with the spare bits of the last character set. */
+  function outraGrafia(chave: string): string {
+    const ultimo = ALFABETO.indexOf(chave.at(-1)!)
+    return chave.slice(0, -1) + ALFABETO[ultimo ^ 1]
+  }
+  function assinadoCom(identidade: AccountIdentity, aparelho: string) {
+    const pedido = assinarPedido(identidade, ROTAS_DA_DENUNCIA.enviar, {})
+    const { as: _as, v: _v, ...semAssinatura } = { ...pedido, aparelho }
+    return { ...pedido, aparelho, as: toBase64(signWithDevice(identidade, mensagemDoPedido(semAssinatura))) }
+  }
+
+  it("a revoked device that signs with an alternate last character gets device-revoked", () => {
+    const { identidade, nonces } = preparar()
+    const canonica = toBase64(identidade.deviceSigningPublicKey)
+    const base = openDatabase(":memory:")
+    const revogada = new Store(base)
+    revogada.registerOrVerifyAccount(identidade.address, identidade.signingPublicKey)
+    base.prepare("INSERT INTO revoked_devices (address, device_key, revoked_minute) VALUES (?, ?, ?)").run(identidade.address, canonica, 0)
+    const pedido = assinadoCom(identidade, outraGrafia(canonica))
+    expect(pedido.aparelho).not.toBe(canonica)
+    expect(verificarPedidoAssinado(pedido, ROTAS_DA_DENUNCIA.enviar, { store: revogada, serverName: SERVIDOR, nonces })).toEqual({
+      ok: false,
+      razao: "device-revoked",
+    })
+  })
+
+  it("a device that is not revoked, with a key not in canonical form, is refused; the canonical form passes", () => {
+    const { store, identidade, nonces } = preparar()
+    const canonica = toBase64(identidade.deviceSigningPublicKey)
+    const deps = { store, serverName: SERVIDOR, nonces }
+    expect(verificarPedidoAssinado(assinadoCom(identidade, outraGrafia(canonica)), ROTAS_DA_DENUNCIA.enviar, deps)).toEqual({
+      ok: false,
+      razao: "malformed",
+    })
+    const honesto = verificarPedidoAssinado(assinadoCom(identidade, canonica), ROTAS_DA_DENUNCIA.enviar, deps)
+    expect(honesto.ok).toBe(true)
+  })
+
+  it("a revoked key stored from a manifest is found by any spelling", () => {
+    const { identidade } = preparar()
+    const canonica = toBase64(identidade.deviceSigningPublicKey)
+    const base = openDatabase(":memory:")
+    const revogada = new Store(base)
+    base.prepare("INSERT INTO revoked_devices (address, device_key, revoked_minute) VALUES (?, ?, ?)").run(identidade.address, canonica, 0)
+    expect(revogada.isDeviceRevoked(identidade.address, outraGrafia(canonica))).toBe(true)
+    expect(revogada.isDeviceRevoked(identidade.address, canonica)).toBe(true)
+    expect(revogada.isDeviceRevoked(identidade.address, identidade.deviceSigningPublicKey)).toBe(true)
+  })
+})

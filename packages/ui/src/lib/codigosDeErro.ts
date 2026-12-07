@@ -512,6 +512,14 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // The screen stopped (1.3.27): a crash in the interface, caught by `ErrorBoundary`
   // instead of a black page. Reloading opens the vault again and the sync continues.
   "the app screen stopped working": 901,
+  // Guards on the public room (1.4.7, U20, `client-core/src/membroDe.ts`): it has no MLS group.
+  "the server records the founder of the public room": 840,
+  "the public room has no seats to repair": 841,
+  // "Load older" in the public room (1.4.7, U2): the page back from the room's log did not come.
+  "the older messages did not load": 842,
+  // Acts the public room cannot carry (1.4.7, step 14, `client-core/src/membroDe.ts`): refused before the send.
+  "the public room has no posts or polls": 843,
+  "friend requests go in a direct conversation, not in the public room": 844,
 }
 
 /**

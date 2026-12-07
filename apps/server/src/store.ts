@@ -2,6 +2,7 @@ import {
   ALFABETO_DO_CODIGO_CURTO,
   APARELHOS_POR_CONTA,
   aparelhosRevogados,
+  canonicalKey,
   CODIGO_CURTO_CARACTERES,
   COFRE_BALDE_BYTES,
   CORTE_DA_1_0,
@@ -83,6 +84,12 @@ export interface LimitesDoEscopo {
   entradaMaxBytes: number
   entradas: number
   bytes: number
+  /**
+   * How many bytes this write may add to the live vault, summed over its
+   * entries (1.4.7, G2): what is left of the account and global budgets. An
+   * overwrite that does not grow and a delete always pass. Absent: no budget.
+   */
+  growthMaxBytes?: number
 }
 
 /** The counters for a scope. See `cofres_meta` in `db.ts`. */
@@ -497,7 +504,7 @@ export class Store {
       for (const chave of revogados) {
         this.#db
           .prepare("INSERT OR IGNORE INTO revoked_devices (address, device_key, revoked_minute) VALUES (?, ?, ?)")
-          .run(wire.address, chave, minuto)
+          .run(wire.address, canonicalKey(chave), minuto)
         this.#db
           .prepare("DELETE FROM key_packages WHERE address = ? AND device = ? AND claimed = 0")
           .run(wire.address, fromBase64(chave))
@@ -525,7 +532,8 @@ export class Store {
    * the manifest is published only after `pronto`).
    */
   isDeviceRevoked(address: string, deviceKey: string | Uint8Array): boolean {
-    const chave = typeof deviceKey === "string" ? deviceKey : toBase64(deviceKey)
+    // On the one spelling of the key (1.4.7, U15): rows are stored that way.
+    const chave = typeof deviceKey === "string" ? canonicalKey(deviceKey) : toBase64(deviceKey)
     return (
       this.#db.prepare("SELECT 1 AS x FROM revoked_devices WHERE address = ? AND device_key = ?").get(address, chave) !==
       undefined
@@ -894,8 +902,12 @@ export class Store {
    * the highest epoch plus one from its contiguous history.
    *
    * Idempotent: a channel that already has a row is not touched. A channel with no
-   * readable commits stays without a row, and is read again at the next startup
-   * (they are only handshakes, and there are few).
+   * readable commits stays without a row; since 1.4.7 (U8) the scan remembers the
+   * newest handshake it read there (`epoch_scan`), and the next startup reads only
+   * the handshakes after it. A handshake carries a ratchet tree, so re-reading every
+   * one of those channels at every start grew with them. The result is the same as
+   * a full scan: up to the mark no row was a readable commit, so none of them would
+   * count (no epoch, no re-founding at 0).
    *
    * Cards for ALL channels are reviewed at the end, for the same reason
    * `#descartarCartaoVencido` exists.
@@ -908,16 +920,16 @@ export class Store {
    */
   inicializarEpochs(refundavel: (channel: string) => boolean): number {
     return this.#transaction(() => {
-      const linhas = this.#db
-        .prepare(
-          `SELECT channel, ciphertext FROM events
-            WHERE kind = 'handshake' AND channel NOT IN (SELECT channel FROM channel_epochs)
-            ORDER BY channel, seq`,
-        )
-        .all() as { channel: string; ciphertext: Uint8Array }[]
+      const linhas = this.#db.prepare(Store.SQL_UNSCANNED_HANDSHAKES).all() as {
+        channel: string
+        seq: number
+        ciphertext: Uint8Array
+      }[]
 
       const commitsPorCanal = new Map<string, number[]>()
-      for (const { channel, ciphertext } of linhas) {
+      const scannedUpTo = new Map<string, number>()
+      for (const { channel, seq, ciphertext } of linhas) {
+        scannedUpTo.set(channel, seq)
         const epoch = epochDeCommit(ciphertext, channel)
         if (epoch === undefined) continue
         const epochs = commitsPorCanal.get(channel) ?? []
@@ -935,6 +947,15 @@ export class Store {
         ganharam += 1
       }
 
+      const mark = this.#db.prepare(
+        `INSERT INTO epoch_scan (channel, scanned_seq) VALUES (?, ?)
+         ON CONFLICT (channel) DO UPDATE SET scanned_seq = excluded.scanned_seq`,
+      )
+      for (const [channel, seq] of scannedUpTo) {
+        if (this.epochDoCanal(channel) === undefined) mark.run(channel, seq)
+      }
+      this.#db.exec("DELETE FROM epoch_scan WHERE channel IN (SELECT channel FROM channel_epochs)")
+
       const comCartao = this.#db.prepare("SELECT channel FROM group_infos").all() as { channel: string }[]
       for (const { channel } of comCartao) {
         const proxima = this.epochDoCanal(channel)
@@ -943,6 +964,24 @@ export class Store {
       return ganharam
     })
   }
+
+  /**
+   * The handshakes the startup epoch scan still has to read (1.4.7, U8): those of the
+   * channels with no epoch, after the `epoch_scan` mark. The rank reads only the
+   * `events_handshakes` index and the mark; the ciphertext is read for the rows kept.
+   * Public so a test can run it.
+   */
+  static readonly SQL_UNSCANNED_HANDSHAKES = `
+    SELECT e.channel, e.seq, e.ciphertext
+      FROM (
+        SELECT h.channel, h.seq FROM events AS h
+          LEFT JOIN epoch_scan AS m ON m.channel = h.channel
+         WHERE h.kind = 'handshake'
+           AND h.channel NOT IN (SELECT channel FROM channel_epochs)
+           AND h.seq > COALESCE(m.scanned_seq, -1)
+      ) AS r
+      JOIN events AS e ON e.channel = r.channel AND e.seq = r.seq
+     ORDER BY r.channel, r.seq`
 
   /**
    * Events after a given sequence number, oldest first.
@@ -994,7 +1033,8 @@ export class Store {
    * the cap grows with the devices on record (at most `APARELHOS_POR_CONTA`).
    * Rows at or below the first five are kept without the device count.
    *
-   * Read from the `events_welcomes` partial index alone, in one pass (1.3.26). It was a
+   * Read from the `events_welcomes_v2` partial index alone, in one pass (1.3.26; the
+   * index holds `device` since 1.4.7, so the read never reaches the table). It was a
    * `DELETE ... NOT IN (correlated subquery)` that, for every Welcome, walked the
    * channel backwards by its primary key until it had seen five Welcomes for the same
    * person, reading every ciphertext on the way. On the 1.6 GB production database that
@@ -1036,7 +1076,7 @@ export class Store {
    * first, then the second newest of every channel, and so on. The cut used to
    * come after `ORDER BY channel`, so past the limit the channels with the
    * highest ids got no Welcome at all, at any login (A-007). The rank reads
-   * only the `events_welcomes` index; the ciphertext is read for the rows kept.
+   * only the `events_welcomes_v2` index; the ciphertext is read for the rows kept.
    *
    * `skip` is the client's list of Welcomes it already resolved (A-003). They are
    * left out before the rank, so an older Welcome of the same channel moves up.
@@ -2276,6 +2316,7 @@ export class Store {
       const aceites: ResultadoDoPut["aceites"] = []
       const recusadas: ResultadoDoPut["recusadas"] = []
       let bytesAceites = 0
+      let crescimento = 0
       const minuto = currentMinute()
       const escrever = this.#db.prepare(
         `INSERT INTO cofres (escopo, chave, versao, conteudo, lapide, epoch, at_minute) VALUES (?, ?, ?, ?, 0, NULL, ?)
@@ -2301,10 +2342,13 @@ export class Store {
         const viva = actual !== undefined && !actual.lapide
         const entradasDepois = meta.entradas + (viva ? 0 : 1)
         const bytesDepois = meta.bytes - (viva ? actual.tamanho : 0) + tamanho
-        if (entradasDepois > limites.entradas || bytesDepois > limites.bytes) {
+        const delta = bytesDepois - meta.bytes
+        const foraDoOrcamento = delta > 0 && limites.growthMaxBytes !== undefined && crescimento + delta > limites.growthMaxBytes
+        if (entradasDepois > limites.entradas || bytesDepois > limites.bytes || foraDoOrcamento) {
           recusadas.push({ chave: entrada.chave, razao: "tecto" })
           continue
         }
+        crescimento += delta
         meta.versaoGlobal += 1
         meta.entradas = entradasDepois
         meta.bytes = bytesDepois
@@ -2421,6 +2465,28 @@ export class Store {
       )
       .all(JSON.stringify(escopos)) as { escopo: string; versao_global: number }[]
     return rows.map((row) => ({ escopo: row.escopo, versaoGlobal: row.versao_global }))
+  }
+
+  /** Live vault bytes on the whole server (1.4.7, G2). */
+  cofreBytesTotais(): number {
+    const row = this.#db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM cofres_meta").get() as { n: number }
+    return row.n
+  }
+
+  /**
+   * Live vault bytes that count against `address` (1.4.7, G2): the scopes of the
+   * channels it claimed (created) and its own account scope. By the claim, not
+   * by the writer: the vault keeps no author, on purpose (see `cofres` in db.ts).
+   */
+  cofreBytesDoDono(address: string): number {
+    const canais = this.#db
+      .prepare(
+        `SELECT COALESCE(SUM(m.bytes), 0) AS n FROM channel_claims c
+           JOIN cofres_meta m ON m.escopo = 'canal:' || c.channel
+          WHERE c.owner = ?`,
+      )
+      .get(address) as { n: number }
+    return canais.n + this.#metaDoCofre(`conta:${address}`).bytes
   }
 
   /** The counters for a scope, for tests and for the operator. No content. */

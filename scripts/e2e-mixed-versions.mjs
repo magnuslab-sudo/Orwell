@@ -430,6 +430,8 @@ async function deviceRounds(version) {
  *  5. A private room is opened (D2): the old member gains the room and reads it from then
  *     on (its earlier history is signed over the room's address, which an old core cannot
  *     verify, so it is not shown there), and goes deaf nowhere.
+ *  With an old core of 1.4.x (it has private rooms), steps 2 and 3 expect the opposite: Bruno
+ *  and Carla's old device are seated in the room and read it.
  *  6. Two accounts join after the opening: the one on THIS core gets the room's earlier lines,
  *     once each; the one on the OLD core reads the room from then on and is not deaf.
  */
@@ -437,6 +439,8 @@ async function rondaDasSalasPrivadas(version) {
   const old = cores[version]
   const novo = cores.current
   const tag = `${version} salas privadas`
+  // Private rooms came with 1.4.0: a 1.3.x core is never seated in one, a 1.4.x core is.
+  const comSalasPrivadas = Number(version.split(".")[1]) >= 4
   console.log(`\n=== ${tag}: Ana and Carla on ${novo.label}, Bruno and Carla's second device on ${old.label} ===`)
   srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-versions-salas" })
   const ana = await account(novo, "Ana", srv)
@@ -459,14 +463,36 @@ async function rondaDasSalasPrivadas(version) {
   check(`${tag}: Carla (${novo.label}) is seated in the private room`, await until(() => carla.session.channels.includes(filho)))
   await ana.session.send(filho, { ...line(`segredo ${tag}`), room: "secreta" })
   check(`${tag}: Carla reads the private room`, await until(() => hears(carla, filho, `segredo ${tag}`)))
-  check(`${tag}: Ana learns that Bruno must update`, await until(() => ana.session.salasPrivadas.porActualizar(filho).includes(bruno.address)))
-  check(`${tag}: Bruno (${old.label}) is never seated`, !bruno.session.channels.includes(filho) && !ana.session.membersOf(filho).map(String).includes(bruno.address))
-  check(`${tag}: Bruno's vault holds nothing of the room`, !JSON.stringify(bruno.vault.contents).includes(filho) && !JSON.stringify(bruno.vault.contents).includes("sala-secreta"))
+  if (comSalasPrivadas) {
+    check(`${tag}: Bruno (${old.label}) is seated in the private room`, await until(() => bruno.session.channels.includes(filho)))
+    check(`${tag}: Bruno (${old.label}) reads the private room`, await until(() => hears(bruno, filho, `segredo ${tag}`)))
+  } else {
+    check(`${tag}: Ana learns that Bruno must update`, await until(() => ana.session.salasPrivadas.porActualizar(filho).includes(bruno.address)))
+    check(`${tag}: Bruno (${old.label}) is never seated`, !bruno.session.channels.includes(filho) && !ana.session.membersOf(filho).map(String).includes(bruno.address))
+    check(`${tag}: Bruno's vault holds nothing of the room`, !JSON.stringify(bruno.vault.contents).includes(filho) && !JSON.stringify(bruno.vault.contents).includes("sala-secreta"))
+  }
   await ana.session.send(pai, line(`no pai da Ana ${tag}`))
   await bruno.session.send(pai, line(`no pai do Bruno ${tag}`))
   check(`${tag}: Bruno still reads the community`, await until(() => hears(bruno, pai, `no pai da Ana ${tag}`)))
   check(`${tag}: Ana still reads Bruno`, await until(() => hears(ana, pai, `no pai do Bruno ${tag}`)))
   check(`${tag}: no channel is deaf on Bruno's device`, (bruno.session.deafChannels?.() ?? []).length === 0)
+
+  // 2b (1.4.7, G1). An old core still writes the channel vault: the server takes a vault write
+  //    only from a seat held now. Bruno (old) founds a community, seats Ana, and adds a room.
+  const doBruno = moradaDeSala(srv.NOME)
+  await bruno.session.createSpaceChannel(doBruno, "do-bruno")
+  await until(() => bruno.session.founderOf(doBruno) === bruno.address, 30_000)
+  await bruno.session.seat(doBruno, ana.address)
+  check(`${tag}: Ana is seated in Bruno's community`, await until(() => ana.session.channels.includes(doBruno)))
+  const cofreAntes = { ...bruno.session.estatisticasDoCofre }
+  await bruno.session.upsertRoom(doBruno, { room: "sala-do-bruno", name: "sala-do-bruno", kind: "text", position: 900 })
+  check(`${tag}: Ana sees the room Bruno made`, await until(() => ana.session.roomsOf(doBruno).some((sala) => sala.room === "sala-do-bruno")))
+  check(
+    `${tag}: Bruno (${old.label}) writes the channel vault`,
+    await until(() => bruno.session.estatisticasDoCofre.escritas > cofreAntes.escritas, 60_000, 500),
+    JSON.stringify({ antes: cofreAntes, depois: bruno.session.estatisticasDoCofre }),
+  )
+  check(`${tag}: the server refused none of Bruno's vault writes`, bruno.session.estatisticasDoCofre.recusadas === cofreAntes.recusadas, JSON.stringify(bruno.session.estatisticasDoCofre))
 
   // 3. Carla's second device, on the old core.
   const carla2 = await pairDevice(carla, old)
@@ -474,7 +500,8 @@ async function rondaDasSalasPrivadas(version) {
   check(`${tag}: the old device gets the community`, await until(() => carla2.session.channels.includes(pai), 120_000, 500))
   check(`${tag}: the old device gets the community's history`, await until(() => hears(carla2, pai, `no pai da Ana ${tag}`), 180_000, 1_000))
   await wait(5_000)
-  check(`${tag}: the old device is never seated in the private room`, !carla2.session.channels.includes(filho))
+  if (comSalasPrivadas) check(`${tag}: the ${old.label} device gets the private room`, await until(() => carla2.session.channels.includes(filho), 120_000, 500))
+  else check(`${tag}: the old device is never seated in the private room`, !carla2.session.channels.includes(filho))
   if (process.env.E2E_DEPURAR) {
     const onde = (valor, caminho = "") => {
       if (typeof valor === "string") return valor.includes(filho) || valor.includes(`segredo ${tag}`) ? [caminho] : []
@@ -484,7 +511,9 @@ async function rondaDasSalasPrivadas(version) {
     }
     console.log("DEPURAR", JSON.stringify(onde(carla2.vault.contents).slice(0, 20)))
   }
-  check(`${tag}: the old device's vault holds nothing of the room`, !JSON.stringify(carla2.vault.contents).includes(filho) && !JSON.stringify(carla2.vault.contents).includes(`segredo ${tag}`))
+  if (!comSalasPrivadas) {
+    check(`${tag}: the old device's vault holds nothing of the room`, !JSON.stringify(carla2.vault.contents).includes(filho) && !JSON.stringify(carla2.vault.contents).includes(`segredo ${tag}`))
+  }
 
   // 4. Converting a restricted category.
   await ana.session.upsertCategory(pai, { category: "Staff", position: 500, roles: ["equipa"] })
@@ -726,8 +755,15 @@ async function salaPublicaNoServidorAntigo(dist, avisosDe) {
   check(`${tag}: they read each other`, await until(() => hears(bia, COMMON, `da Ana ${tag}`)))
   const id = await bia.session.openTicket(COMMON, "", `ticket ${tag}`)
   check(`${tag}: a ticket opens on the old server`, await until(() => ana.session.ticketsOf(COMMON, "").some((t) => t.id === id), 30_000))
-  await wait(8_000)
-  check(`${tag}: no request for names went out (the old server does not announce them)`, (bia.session.nomesPublicosAssinados?.size ?? 0) === 0)
+  // Names in the public room came with the 1.4.5 server: older servers do not announce them.
+  const versaoDoServidor = JSON.parse(readFileSync(join(resolve(raiz), "apps/server/package.json"), "utf8")).version
+  const [, menor, correcao] = versaoDoServidor.split(".").map(Number)
+  if (menor > 4 || (menor === 4 && correcao >= 5)) {
+    check(`${tag}: names travel on the old server (${versaoDoServidor} announces them)`, await until(() => (bia.session.nomesPublicosAssinados?.size ?? 0) > 0, 30_000))
+  } else {
+    await wait(8_000)
+    check(`${tag}: no request for names went out (the ${versaoDoServidor} server does not announce them)`, (bia.session.nomesPublicosAssinados?.size ?? 0) === 0)
+  }
   check(
     `${tag}: neither core reports an error`,
     ![...avisosDaAna, ...avisosDaBia].some((code) => code.startsWith("public-") || code === "frame-invalid" || code === "event-failed"),

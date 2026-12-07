@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ConnectionState, EnclaveBridge } from "./bridge.js"
+import type { ChatMessage } from "./types.js"
 import { App } from "./App.js"
 import { APRESENTADOS_KEY } from "./hooks/usePrefs.js"
 import { strings } from "./strings.js"
@@ -296,5 +297,188 @@ describe('"Entrar no canal oficial do Orwell", para quem está de fora (12/11/20
     await abrir(ponteCom([LAGAR]))
     await abrirEntrada()
     expect(screen.queryByRole("button", { name: strings.sidebar.entrarNoCanalOficial })).toBeNull()
+  })
+})
+
+/*
+  Older history in the public room (1.4.7, U2). The public room has no MLS
+  group, so "Load older" asked the members for nothing: a newcomer saw the
+  newest page and never the lines before it. Now the core pages back on the
+  room's own log, behind the same bridge call (`loadOlderFromMembers`).
+*/
+describe("public room: a newcomer loads older lines (1.4.7, U2)", () => {
+  const ANTES = Date.now() - 3_000_000
+  const linha = (seq: number) => ({
+    channel: COMUM,
+    seq,
+    sender: ANA,
+    payload: { t: "message", id: `linha-${seq}`, sentAt: ANTES + seq * 1_000, body: `linha ${seq}`, attachments: [], links: [], mentions: [] },
+  })
+
+  /**
+   * 260 lines in the room. The newcomer's device holds the newest page (61 to 260),
+   * with an edit and a reaction to line 5 in it: they came before their target.
+   */
+  function ponteDoRecemChegado(older: (aoVivo: (message: ChatMessage) => void) => Promise<{ outcome: string; lines: number }>): EnclaveBridge {
+    const base = ponte()
+    let aoVivo: (message: ChatMessage) => void = () => {}
+    const pagina = [
+      ...Array.from({ length: 200 }, (_, i) => linha(61 + i)),
+      { channel: COMUM, seq: 261, sender: ANA, payload: { t: "edit", id: "edicao-5", target: "linha-5", editedAt: ANTES + 261_000, body: "linha 5 editada" } },
+      { channel: COMUM, seq: 262, sender: EU, payload: { t: "reaction", target: "linha-5", emoji: "👍", remove: false } },
+    ]
+    let maisAntigas = true
+    base.channels.history = async (channel: string) => (channel === COMUM ? (pagina as unknown as Awaited<ReturnType<EnclaveBridge["channels"]["history"]>>) : [])
+    base.channels.hasOlderFromMembers = async (channel: string) => channel === COMUM && maisAntigas
+    base.channels.loadOlderFromMembers = async (channel: string) => {
+      if (channel !== COMUM) return { outcome: "end", lines: 0 }
+      const resultado = await older(aoVivo)
+      if (resultado.outcome === "end" || resultado.outcome === "loaded") maisAntigas = resultado.outcome === "loaded"
+      return resultado as never
+    }
+    base.on.message = (ouvir: (message: ChatMessage) => void) => {
+      aoVivo = ouvir
+      return () => {}
+    }
+    return base
+  }
+
+  async function abrirComum(bridge: EnclaveBridge): Promise<void> {
+    render(<App bridge={bridge} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await ligar()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await screen.findAllByText(/lagar/)
+    const canal = [...document.querySelectorAll(".channel-row")].find((row) => /orwell/i.test(row.textContent ?? ""))
+    if (!canal) throw new Error(`no public room row in: ${[...document.querySelectorAll(".channel-row")].map((row) => row.textContent).join(" | ")}`)
+    await act(async () => {
+      ;(canal.querySelector("button") as HTMLElement).click()
+      await new Promise((r) => setTimeout(r, 50))
+    })
+  }
+
+  /** jsdom does no layout: the reader scrolls to the top by hand, where the button is. */
+  function subirAteAoPrincipio(): void {
+    const el = document.querySelector(".timeline") as HTMLElement
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 800 })
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => 100_000 })
+    act(() => {
+      el.scrollTop = 99_200
+      fireEvent.scroll(el)
+    })
+    for (let volta = 0; volta < 20; volta++) {
+      act(() => {
+        el.scrollTop = 0
+        fireEvent.scroll(el)
+      })
+    }
+  }
+
+  async function carregarAntigas(): Promise<void> {
+    subirAteAoPrincipio()
+    const botao = screen.getByRole("button", { name: strings.chat.loadOlder })
+    await act(async () => {
+      botao.click()
+      await new Promise((r) => setTimeout(r, 100))
+    })
+  }
+
+  /** The "linha N" lines the room draws (the first line of a run also carries the name and the time). */
+  const corpos = (): Set<string> =>
+    new Set([...document.querySelectorAll(".timeline .message-body")].map((corpo) => /linha \d+( editada)?/.exec(corpo.textContent ?? "")?.[0] ?? ""))
+
+  it("260 lines: the newcomer taps Load older until the oldest line shows, edited, with its reaction", async () => {
+    const pedidos: number[] = []
+    await abrirComum(
+      ponteDoRecemChegado(async (aoVivo) => {
+        pedidos.push(1)
+        // The core pages back on the room's log: the 60 oldest lines arrive as messages.
+        for (let seq = 1; seq <= 60; seq++) aoVivo(linha(seq) as unknown as ChatMessage)
+        await new Promise((r) => setTimeout(r, 50))
+        return { outcome: "loaded", lines: 60 }
+      }),
+    )
+    // The seed is the newest 100 lines; the vault holds 100 more; then the room's log.
+    for (let toque = 0; toque < 4 && !corpos().has("linha 1"); toque++) await carregarAntigas()
+    expect(pedidos.length).toBeGreaterThan(0)
+    subirAteAoPrincipio()
+    const vistas = corpos()
+    expect(vistas.has("linha 1")).toBe(true)
+    expect(vistas.has("linha 60")).toBe(true)
+    expect(vistas.has("linha 260")).toBe(true)
+    // The edit and the reaction came before their target, and apply to it now.
+    expect(vistas.has("linha 5 editada")).toBe(true)
+    expect(vistas.has("linha 5")).toBe(false)
+    const cinco = [...document.querySelectorAll(".timeline .message")].find((m) => m.getAttribute("data-mensagem") === "linha-5")
+    expect([...(cinco?.querySelectorAll(".reaccao:not(.reaccao-mais)") ?? [])].map((ficha) => (ficha.textContent ?? "").replace(/\s+/g, ""))).toEqual(["👍1"])
+  })
+
+  it("a page back that fails says so with its code, and the button stays", async () => {
+    await abrirComum(ponteDoRecemChegado(async () => ({ outcome: "failed", lines: 0 })))
+    for (let toque = 0; toque < 3; toque++) await carregarAntigas()
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100))
+    })
+    expect(document.body.textContent).toContain("842")
+    expect(screen.getByRole("button", { name: strings.chat.loadOlder })).toBeTruthy()
+  })
+})
+
+/*
+  A member with no known name in the public room (1.4.7, addendum to step 8).
+  Nobody answered for them: they never chose a name, or their owner's app does
+  not answer. The screen never shows a blank or the long address: it shows the
+  first word of the address, with the neutral "From the address" mark, in the
+  member list, on their messages and in mentions. It does not say which of the
+  two cases it is.
+*/
+describe("public room: a member with no known name (1.4.7, step 8)", () => {
+  const DOLPOTOR = "@dolpotor-quelmo-faril-vintor:casa.pt"
+  const MILSINDA = "@milsinda-odreto-viddyvox-pofletum:casa.pt"
+
+  it("shows the first word of the address with the mark in the member list, the message and the mention; never the long address", async () => {
+    const base = ponte()
+    base.channels.members = async (channel: string) => (channel === COMUM ? [EU, DOLPOTOR, MILSINDA] : [EU, ANA])
+    const linha = {
+      channel: COMUM,
+      seq: 1,
+      sender: DOLPOTOR,
+      payload: { t: "message", id: "linha-1", sentAt: Date.now() - 60_000, body: `bom dia ${MILSINDA}`, attachments: [], links: [], mentions: [MILSINDA] },
+    }
+    base.channels.history = async (channel: string) => (channel === COMUM ? ([linha] as unknown as Awaited<ReturnType<EnclaveBridge["channels"]["history"]>>) : [])
+    render(<App bridge={base} />)
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await ligar()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await screen.findAllByText(/lagar/)
+    const canal = [...document.querySelectorAll(".channel-row")].find((row) => /orwell/i.test(row.textContent ?? ""))
+    await act(async () => {
+      ;(canal?.querySelector("button") as HTMLElement).click()
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    await screen.findByText(strings.members.openChannel)
+
+    const marcados = (raiz: ParentNode): string[] => [...raiz.querySelectorAll<HTMLElement>(".nome-do-endereco")].map((el) => el.textContent ?? "")
+    // Member list.
+    const lista = document.querySelector(".member-list") as HTMLElement | null
+    expect(lista).not.toBeNull()
+    expect(marcados(lista!)).toEqual(expect.arrayContaining(["Dolpotor", "Milsinda"]))
+    for (const el of lista!.querySelectorAll<HTMLElement>(".nome-do-endereco")) expect(el.getAttribute("title")).toBe(strings.profile.nomeDoEndereco)
+    // The message author.
+    const autor = document.querySelector<HTMLElement>(".timeline .author")
+    expect(autor?.textContent).toBe("Dolpotor")
+    expect(autor?.querySelector(".nome-do-endereco")?.textContent).toBe("Dolpotor")
+    // The mention.
+    const mencao = document.querySelector<HTMLElement>(".timeline .mention")
+    expect(mencao?.textContent).toBe("@Milsinda")
+    expect(mencao?.querySelector(".nome-do-endereco")?.textContent).toBe("Milsinda")
+    // Never blank, never the long address, and no "did not answer" of any kind.
+    expect(document.body.textContent).not.toContain(DOLPOTOR)
+    expect(document.body.textContent).not.toContain(MILSINDA)
+    expect(document.body.textContent).not.toContain("dolpotor-quelmo")
   })
 })

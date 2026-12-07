@@ -1231,12 +1231,14 @@ export function ChatScreen({
       {active && salaAfkAberta ? (
         /* The AFK room takes no text: no conversation, no
            input box, no files, no reactions. It is a voice room, so on a
-           wide screen the members column stays beside it (1.4.6), as in the others. */
+           wide screen the members column stays beside it (1.4.6), as in the others.
+           On a narrow screen the members button mounts the panel here too (1.4.7,
+           U22): it was drawn only on a wide screen, and the tap opened nothing. */
         <>
           <div className="sala-afk-vazia" role="status">
             {strings.salaAfk.semVozNemTexto}
           </div>
-          {ecraLargo && !soPalco && painelDeMembros}
+          {(ecraLargo || membersOpen) && !soPalco && painelDeMembros}
         </>
       ) : active && salaDeVozAberta ? (
         /* A voice room has no text. In the call, the call is the whole area;
@@ -1262,7 +1264,7 @@ export function ChatScreen({
               </Button>
             </div>
           )}
-          {ecraLargo && !soPalco && painelDeMembros}
+          {(ecraLargo || membersOpen) && !soPalco && painelDeMembros}
         </>
       ) : active ? (
         <>

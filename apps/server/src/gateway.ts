@@ -59,7 +59,7 @@ import {
 import { createHash, createHmac, randomUUID } from "node:crypto"
 import type { WebSocket } from "ws"
 import { ehCommit, ehCommitExterno, lerCabecalhoMls } from "./cabecalho-mls.js"
-import { ehSalaComum, eVersaoAntiga, tectosDoCofre, tectosDoSinal, type ServerConfig } from "./config.js"
+import { ehSalaComum, eVersaoAntiga, tectosDoCofre, tectosDoSinal, type ServerConfig, type TectosDoCofre } from "./config.js"
 import type { PortaDaSalaPublica, SalaPublicaDoServidor } from "./sala-publica.js"
 import { currentMinute, type StoredEvent } from "./db.js"
 import { endpointPermitido, type CarteiroDoPush } from "./push.js"
@@ -304,6 +304,24 @@ interface Connection {
  */
 export const MAX_FRAME_BYTES = 12 * 1024 * 1024
 
+/**
+ * The largest frame before `auth.ok` (1.4.7, U24).
+ *
+ * Before, a connection that never logs in could send 12 MiB frames, and the server
+ * buffered and parsed each one. The largest honest frame before login is a
+ * `pair.send` at its schema cap (`PAIR_PAYLOAD_MAX_CHARS`), about 8.3 KiB; a
+ * registration `auth.finish` with every optional field at its maximum is under
+ * 1 KiB. 64 KiB leaves room. Measured in `pre-auth-frame-cap.test.ts`.
+ *
+ * Enforced twice: the socket's own reader stops a larger frame from its header,
+ * before the bytes are buffered (`#tectoDaTrama`), and the message handler checks
+ * again. Both close with 1009 (message too big).
+ */
+export const PRE_AUTH_MAX_FRAME_BYTES = 64 * 1024
+
+/** WebSocket close code 1009: the message is too big to process (RFC 6455, 7.4.1). */
+const FECHO_TRAMA_GRANDE = 1009
+
 /** All media frames, so dispatch can handle them together. */
 type FrameSfu = Extract<ClientFrame, { t: `sfu.${string}` }>
 
@@ -513,6 +531,8 @@ export class Gateway {
             outra.lugaresTemporarios.delete(canal)
           }
         }
+        // And the live call (1.4.7, G4): a ban takes the account out of the voice room's SFU scope now.
+        void this.#largarChamadasEm(address, new Set(canais)).catch(() => {})
       },
       aoJuntar: (ligacao) => this.#presencaAoJuntar(ligacao),
       aoSair: (ligacao) => this.#presencaAoSair(ligacao),
@@ -890,6 +910,7 @@ export class Gateway {
     }
     this.#connections.add(connection)
     this.#porId.set(connection.id, connection)
+    this.#tectoDaTrama(connection, PRE_AUTH_MAX_FRAME_BYTES)
     this.#armarPrazoDoLogin(connection)
 
     connection.batimento = setInterval(() => {
@@ -917,15 +938,17 @@ export class Gateway {
       // Any frame proves the client is alive, even when its pong is late.
       connection.pingsSemPong = 0
       // Oversized frames are dropped before parsing: a JSON parser is an
-      // unbounded amount of work handed to an unauthenticated peer.
-      if (raw.length > MAX_FRAME_BYTES) {
+      // unbounded amount of work handed to an unauthenticated peer. Before login
+      // the cap is much lower (`PRE_AUTH_MAX_FRAME_BYTES`).
+      const tecto = connection.address === null ? PRE_AUTH_MAX_FRAME_BYTES : MAX_FRAME_BYTES
+      if (raw.length > tecto) {
         this.#send(connection, {
           t: "error",
           code: "frame-too-large",
-          message: `frame exceeds ${MAX_FRAME_BYTES} bytes`,
+          message: `frame exceeds ${tecto} bytes`,
           fatal: true,
         })
-        socket.close()
+        socket.close(FECHO_TRAMA_GRANDE)
         return
       }
       void this.#dispatch(connection, raw).catch(() => {
@@ -937,6 +960,19 @@ export class Gateway {
 
     socket.on("close", () => this.#drop(connection))
     socket.on("error", () => this.#drop(connection))
+  }
+
+  /**
+   * The largest frame the socket's reader accepts from this connection, checked on the
+   * frame header before its bytes are buffered (`ws` closes with 1009 past it). `ws` has
+   * no public per-connection setting, so this sets the reader's own field; the message
+   * handler checks the same cap again, so a `ws` without the field still refuses
+   * (only after buffering the frame). `pre-auth-frame-cap.test.ts` checks the close code
+   * and that the reader still has the field.
+   */
+  #tectoDaTrama(connection: Connection, bytes: number): void {
+    const leitor = (connection.socket as unknown as { _receiver?: { _maxPayload?: number } })._receiver
+    if (leitor && typeof leitor._maxPayload === "number") leitor._maxPayload = bytes
   }
 
   #armarPrazoDoLogin(connection: Connection): void {
@@ -2144,7 +2180,8 @@ export class Gateway {
         // validation by whoever uses it (the signature is checked against the
         // signer's leaf), but an OLD card, put back by a stranger over the good
         // one, would send every newcomer to a dead epoch.
-        if (!this.#isSeated(connection, frame.channel)) return
+        // Not seated, or banned from the public room (1.4.7, G4): a Welcome row is no way around a ban.
+        if (!this.#isSeated(connection, frame.channel) || this.#banidoDaSalaComum(connection, frame.channel)) return
         // An old connection does not publish a card, and is not told anything: its
         // `put` goes out by itself on every common room epoch. See `#confiavelParaCommits`.
         if (!this.#confiavelParaCommits(connection)) return
@@ -3079,9 +3116,17 @@ export class Gateway {
         recusar("cofre-sem-lugar", "not a device of the account yet")
         return
       }
-    } else if (!this.#mayReach(connection, escopo.slice("canal:".length))) {
-      recusar("cofre-sem-lugar", "this account has no seat in the channel")
-      return
+    } else {
+      const canal = escopo.slice("canal:".length)
+      // A banned account reaches nothing of the public room's voice groups (1.4.7, G4). Before
+      // `#mayReach`, which may claim a channel nobody used.
+      const lugar =
+        !this.#banidoDaSalaComum(connection, canal) &&
+        (frame.t === "cofre.get" ? this.#mayReach(connection, canal) : this.#lugarParaEscrever(connection, canal))
+      if (!lugar) {
+        recusar("cofre-sem-lugar", "this account has no seat in the channel")
+        return
+      }
     }
 
     const escrita = frame.t !== "cofre.get"
@@ -3103,6 +3148,7 @@ export class Gateway {
       entradaMaxBytes: tectos.entradaMaxBytes,
       entradas: tectos.entradasPorEscopo,
       bytes: deConta ? tectos.bytesPorEscopoDeConta : tectos.bytesPorEscopoDeCanal,
+      ...(frame.t === "cofre.put" ? { growthMaxBytes: this.#folgaDoCofre(escopo, deConta, address, tectos) } : {}),
     }
     const ref = frame.ref !== undefined ? { ref: frame.ref } : {}
 
@@ -3272,7 +3318,8 @@ export class Gateway {
         // usual `#mayReach`, the same one that guards the history and the live
         // ciphertext, decides whether there is a call. Nobody produces or consumes
         // in a scope it would not grant.
-        if (!this.#mayReach(connection, frame.channel)) {
+        // A ban in the public room keeps the account out of its voice rooms' calls (1.4.7, G4).
+        if (this.#banidoDaSalaComum(connection, frame.channel) || !this.#mayReach(connection, frame.channel)) {
           this.#recusarSfu(connection, "sem-lugar", "you have no seat in this channel", ref)
           return
         }
@@ -3320,7 +3367,7 @@ export class Gateway {
       }
 
       case "sfu.transport.create": {
-        if (!this.#mayReach(connection, frame.channel)) {
+        if (this.#banidoDaSalaComum(connection, frame.channel) || !this.#mayReach(connection, frame.channel)) {
           this.#recusarSfu(connection, "sem-lugar", "you have no seat in this channel", ref)
           return
         }
@@ -3620,6 +3667,30 @@ export class Gateway {
     }
   }
 
+  /**
+   * Take an account out of the calls of these channels, on every connection,
+   * and tell the others its producers closed (1.4.7, G4). For a ban in the
+   * public room: before this, the banned account kept producing and consuming
+   * until it disconnected. The banned connection is not told by an SFU frame
+   * (`sfu.scope.closed` has one reason, another device); it already got
+   * `pub.banned`, and its transports are gone.
+   */
+  async #largarChamadasEm(address: string, canais: ReadonlySet<string>): Promise<void> {
+    const motor = this.#motor
+    if (!motor) return
+    for (const ligacao of [...this.#connections]) {
+      if (ligacao.address !== address) continue
+      for (const [chave, par] of [...ligacao.sfu]) {
+        if (!canais.has(par.channel)) continue
+        ligacao.sfu.delete(chave)
+        const mortos = await motor.sairDoAmbito(ligacao.id, chave)
+        for (const produtor of mortos) {
+          this.#anunciarNoAmbito(chave, { t: "sfu.producer.closed", channel: par.channel, scope: par.scope, producer: produtor }, ligacao)
+        }
+      }
+    }
+  }
+
   // ------------------------------------------------------------------- auth
 
   /**
@@ -3847,6 +3918,7 @@ export class Gateway {
     this.store.registerDevice(pending.address, pending.signingKey, connection.contaComoUso)
 
     connection.address = pending.address
+    this.#tectoDaTrama(connection, MAX_FRAME_BYTES)
     if (connection.prazoDoLogin) {
       clearTimeout(connection.prazoDoLogin)
       connection.prazoDoLogin = null
@@ -4545,6 +4617,40 @@ export class Gateway {
     // because they claimed it first, and from then on through the subscription.
     if (this.store.isSubscribed(channel, address)) return true
     return this.store.hasWelcomeFor(channel, address)
+  }
+
+  /**
+   * A seat for writing or deleting in the channel vault (1.4.7, gateway audit G1).
+   *
+   * Narrower than `#mayReach`: the seat must be held NOW, by a subscription (or
+   * this connection's channels), or be the first use of a channel nobody used.
+   * A Welcome row alone is not enough: it stays until retention after the
+   * account left, and with it a member who left could erase or overwrite the
+   * vault. Every client subscribes right after it joins by a Welcome, before it
+   * writes, so an honest 1.4.5 or 1.4.6 client never meets this.
+   *
+   * What the server still cannot see: a member removed by an MLS commit keeps
+   * its subscription (see the note on removals below). The write key bound to
+   * the epoch (phase 3c, `chave-de-escrita`) is what closes that.
+   */
+  #lugarParaEscrever(connection: Connection, channel: string): boolean {
+    const address = connection.address
+    if (!address || connection.janela !== null) return false
+    if (connection.channels.has(channel) || this.store.isSubscribed(channel, address)) return true
+    if (this.store.hasWelcomeFor(channel, address)) return false
+    return this.#mayReach(connection, channel)
+  }
+
+  /**
+   * How many bytes a `cofre.put` may add (1.4.7, G2): what is left of the
+   * global budget, and of the budget of the account the scope counts against
+   * (the channel's claimant, or the account of a `conta:` scope).
+   */
+  #folgaDoCofre(escopo: string, deConta: boolean, address: string, tectos: TectosDoCofre): number {
+    const dono = deConta ? address : this.store.claimantOf(escopo.slice("canal:".length))
+    let folga = tectos.globalBudgetBytes - this.store.cofreBytesTotais()
+    if (dono !== undefined) folga = Math.min(folga, tectos.accountBudgetBytes - this.store.cofreBytesDoDono(dono))
+    return Math.max(0, folga)
   }
 
   /**

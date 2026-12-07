@@ -670,6 +670,9 @@ describe("TECTOS_DO_COFRE e ENCLAVE_COFRE_* no arranque", () => {
       escritasPorMinuto: 120,
       leiturasPorMinuto: 60,
       recusasAteFechar: 30,
+      // Budgets (1.4.7, G2): see cofre-bounds.test.ts.
+      accountBudgetBytes: 256 * 1024 * 1024,
+      globalBudgetBytes: 4 * 1024 * 1024 * 1024,
     })
     const config = com({})
     expect(config.cofre).toEqual(TECTOS_DO_COFRE)
@@ -679,6 +682,8 @@ describe("TECTOS_DO_COFRE e ENCLAVE_COFRE_* no arranque", () => {
     // Zero, said by the operator, still turns the sweep off.
     expect(com({ ENCLAVE_COFRE_GC_DIAS: "0" }).cofreGcDias).toBe(0)
     expect(com({ ENCLAVE_COFRE_ESCRITAS_POR_MINUTO: "30" }).cofre?.escritasPorMinuto).toBe(30)
+    expect(com({ ENCLAVE_COFRE_ACCOUNT_BUDGET_BYTES: "1048576" }).cofre?.accountBudgetBytes).toBe(1048576)
+    expect(com({ ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES: "8589934592" }).cofre?.globalBudgetBytes).toBe(8589934592)
   })
 
   it("lixo é erro no arranque, alto", () => {

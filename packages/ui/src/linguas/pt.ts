@@ -1389,6 +1389,18 @@ export const pt = {
     deleteLabel: "Apagar",
     deleteTitle: (role: string): string => `Apagar o cargo ${role}`,
     deleteNote: "Quem tinha este cargo perde os poderes dele. Ninguém é expulso.",
+    founderRow: "Fundador",
+    alwaysFirst: "Sempre primeiro",
+    alwaysLast: "Sempre último",
+    lockedTitle: "Este lugar não muda.",
+    keyboardHint: "No teclado, carrega em Alt+Seta acima ou Alt+Seta abaixo num cargo.",
+    manageBelow: "Um cargo só gere os cargos abaixo dele.",
+    reorder: "Ordenar",
+    reorderDone: "Feito",
+    reorderHint: "Move um cargo para cima ou para baixo. Um cargo só gere os cargos abaixo dele.",
+    autoSave: "As mudanças ficam guardadas sozinhas. Os membros vêem-nas logo.",
+    closeRole: "Voltar aos cargos",
+    positionOf: (lugar: number, total: number): string => `Lugar ${lugar} de ${total}`,
     powers: {
       expulsar: "expulsar",
       convidar: "convidar",
@@ -5620,6 +5632,12 @@ export const errosPt: Record<string, FraseDeErro> = {
   "could not join the voice room": "Não conseguiste entrar nesta sala de voz. Tenta outra vez.",
   "you may not ban this person here": "Não podes banir esta pessoa neste canal.",
   "this account is banned from this channel": "Esta pessoa está banida deste canal. Um moderador tem de tirar o ban primeiro.",
+  "the server records the founder of the public room": "O servidor regista quem fundou o canal do Orwell. Ninguém o pode reclamar.",
+  "the public room has no seats to repair": "O canal do Orwell não tem lugares para reparar.",
+  "the older messages did not load": "As mensagens antigas não carregaram. Tenta outra vez.",
+  "the public room has no posts or polls": "O canal do Orwell não tem publicações nem votações.",
+  "friend requests go in a direct conversation, not in the public room":
+    "Envia o pedido de amizade numa conversa directa. O canal do Orwell não o leva.",
   "this account file is from a device that left the account":
     "Este ficheiro já não abre a conta. Usa um mais recente.",
   "this account is full, so the file cannot add a device":

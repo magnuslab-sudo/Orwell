@@ -182,3 +182,65 @@ describe("Modal empilhado", () => {
     expect(aoFecharDeBaixo).toHaveBeenCalledTimes(1)
   })
 })
+
+/**
+ * The focus contract (1.4.7, U41). Initial focus goes to the element with
+ * `autoFocus`, or else to the first control in the body: never to the
+ * header's Close. On close, focus goes back to the control that opened the
+ * sheet, also when a child took focus with `autoFocus`.
+ */
+function Sheet({ autoFocus }: { autoFocus: boolean }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>open</button>
+      {open && (
+        <Modal className="sheet" labelledBy="sheet-title" onClose={() => setOpen(false)}>
+          <header className="sheet-header">
+            <h2 id="sheet-title">Invite</h2>
+            <button type="button" onClick={() => setOpen(false)}>
+              Close
+            </button>
+          </header>
+          <div className="sheet-body">
+            <button type="button">Address</button>
+            <input placeholder="address" autoFocus={autoFocus} />
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+describe("Modal: the focus contract (U41)", () => {
+  it("opens on the first control in the body, not on the header's Close", async () => {
+    const user = userEvent.setup()
+    render(<Sheet autoFocus={false} />)
+    await user.click(screen.getByText("open"))
+    expect(document.activeElement).toBe(screen.getByText("Address"))
+  })
+
+  it("keeps focus on the autoFocus element when it opens", async () => {
+    const user = userEvent.setup()
+    render(<Sheet autoFocus />)
+    await user.click(screen.getByText("open"))
+    expect(document.activeElement).toBe(screen.getByPlaceholderText("address"))
+  })
+
+  it("with autoFocus, Escape gives focus back to the opener", async () => {
+    const user = userEvent.setup()
+    render(<Sheet autoFocus />)
+    await user.click(screen.getByText("open"))
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(screen.getByText("open"))
+  })
+
+  it("with autoFocus, the Close button gives focus back to the opener", async () => {
+    const user = userEvent.setup()
+    render(<Sheet autoFocus />)
+    await user.click(screen.getByText("open"))
+    await user.click(screen.getByText("Close"))
+    expect(document.activeElement).toBe(screen.getByText("open"))
+  })
+})

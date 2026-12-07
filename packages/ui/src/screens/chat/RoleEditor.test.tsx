@@ -177,8 +177,8 @@ describe("RoleEditor — os separadores do cargo aberto", () => {
     await irPara(user, "Aparência")
     expect((screen.getByLabelText(strings.roles.nameLabel) as HTMLInputElement).value).toBe("Guarda")
 
-    await user.click(screen.getByText("Guardar"))
-    expect(onEditRole).toHaveBeenCalledWith("moderador", "Guarda", ["expulsar", "convidar", "renomear"], undefined)
+    // Changes save on their own (1.4.7): the switch saved the name typed before it too.
+    expect(onEditRole).toHaveBeenLastCalledWith("moderador", "Guarda", ["expulsar", "convidar", "renomear"], undefined)
   })
 
   it("aberto um cargo, a lista encolhe para o lado e marca o que está aberto", async () => {
@@ -686,7 +686,8 @@ describe("RoleEditor — editar um cargo", () => {
     const nome = screen.getByLabelText(strings.roles.nameLabel)
     await user.clear(nome)
     await user.type(nome, "Guarda")
-    await user.click(screen.getByText("Guardar"))
+    // The name saves when the field loses focus (1.4.7).
+    await user.click(screen.getByText(strings.roles.closeRole))
 
     expect(onEditRole).toHaveBeenCalledWith("moderador", "Guarda", ["expulsar", "renomear"], undefined)
     expect(onCreateRole).not.toHaveBeenCalled()
@@ -707,8 +708,8 @@ describe("RoleEditor — editar um cargo", () => {
     await user.clear(nome)
     await user.type(nome, "Guardiões")
     await user.click(screen.getByTitle("Cor Âmbar"))
-    await user.click(screen.getByText(strings.roles.save))
-    expect(onEditRole).toHaveBeenCalledWith("admin", "Guardiões", ["expulsar"], "ambar")
+    await user.click(screen.getByText(strings.roles.closeRole))
+    expect(onEditRole).toHaveBeenLastCalledWith("admin", "Guardiões", ["expulsar"], "ambar")
     expect(screen.queryAllByRole("tab")).toHaveLength(0)
   })
 
@@ -720,8 +721,9 @@ describe("RoleEditor — editar um cargo", () => {
     await user.click(screen.getByTitle(strings.roles.editTitle("Guarda")))
     expect(screen.getByTitle("Cor Menta").getAttribute("aria-pressed")).toBe("true")
 
-    await user.click(screen.getByText("Guardar"))
-    expect(onEditRole).toHaveBeenCalledWith("guarda", "Guarda", [], "menta")
+    await irPara(user, "Permissões")
+    await user.click(screen.getByRole("switch", { name: "convidar" }))
+    expect(onEditRole).toHaveBeenCalledWith("guarda", "Guarda", ["convidar"], "menta")
   })
 
   it("despintar um cargo é um gesto, e não a falta de um", async () => {
@@ -731,19 +733,18 @@ describe("RoleEditor — editar um cargo", () => {
 
     await user.click(screen.getByTitle(strings.roles.editTitle("Guarda")))
     await user.click(screen.getByText(strings.roles.colourNone))
-    await user.click(screen.getByText("Guardar"))
 
     expect(onEditRole).toHaveBeenCalledWith("guarda", "Guarda", [], undefined)
   })
 
-  it("cancelar fecha o cargo sem guardar nada", async () => {
+  it("voltar aos cargos fecha o cargo; abrir e fechar sem mudar nada não guarda nada (1.4.7)", async () => {
     const user = userEvent.setup()
     const onEditRole = vi.fn()
     render(editor({ roles: papeis, onEditRole }))
 
     await user.click(screen.getByTitle(strings.roles.editTitle("Moderador")))
-    await user.type(screen.getByLabelText(strings.roles.nameLabel), "x")
-    await user.click(screen.getByText(strings.prompts.cancel))
+    await user.click(screen.getByLabelText(strings.roles.nameLabel))
+    await user.click(screen.getByText(strings.roles.closeRole))
     expect(onEditRole).not.toHaveBeenCalled()
     expect(screen.queryAllByRole("tab")).toHaveLength(0)
   })

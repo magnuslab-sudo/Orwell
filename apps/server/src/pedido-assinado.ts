@@ -1,5 +1,6 @@
 import {
   accountIdFromSigningKey,
+  canonicalBase64,
   fromBase64,
   JANELA_DO_PEDIDO_MS,
   mensagemDoPedido,
@@ -153,8 +154,12 @@ export function verificarPedidoAssinado(
   const guardada = deps.store.signingKeyOf(pedido.endereco)
   if (guardada === undefined || !mesmosBytes(guardada, chaveDeConta)) return recusa("key-mismatch")
 
-  // Revocation.
-  if (deps.store.isDeviceRevoked(pedido.endereco, pedido.aparelho)) return recusa("device-revoked")
+  // Revocation, on the one spelling of the key (1.4.7, U15): the decoder reads
+  // other texts as the same key, and the revoked list holds the canonical one.
+  if (deps.store.isDeviceRevoked(pedido.endereco, canonicalBase64(pedido.aparelho))) return recusa("device-revoked")
+  // Any other spelling is refused: callers get the key as the one text. Honest
+  // clients (`toBase64`) always send it.
+  if (canonicalBase64(pedido.aparelho) !== pedido.aparelho) return recusa("malformed")
 
   // Device signature on the request.
   const { as, v: _v, ...assinado } = pedido

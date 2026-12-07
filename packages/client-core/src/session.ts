@@ -270,7 +270,11 @@ import {
   type ModoDeRegisto,
 } from "@enclave/protocol"
 // The probe of a new account says when the server refuses this app's version (21/11/2026).
-import { CODIGO_VERSAO_ANTIGA } from "@enclave/protocol"
+import { CODIGO_VERSAO_ANTIGA, nextStamp, ROLE_RANK_MAX } from "@enclave/protocol"
+import { banEntryWins } from "./banOrder.js"
+import { planRoleRanks } from "./roleRanks.js"
+import { isServerAccepted, markServerAccepted } from "./sessao/serverAccepted.js"
+import { loadOlderResultOf, oldestHeldLine } from "./sessao/publicRoomOlder.js"
 // The abuse brake, part 2 (1.3.26). A separate import, so it does not clash with another branch.
 import {
   CAPABILITY_ROOM_LIMIT,
@@ -318,6 +322,15 @@ import {
 import { AnfitriaoDeEmparelhamento, ConvidadoDeEmparelhamento, type CofreDeAparelho, type PairEvento } from "./emparelhar.js"
 import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, SALA_COMUM_FORA, querSalaComum } from "./salaComum.js"
 import { AVISO_SALA_PUBLICA_BANIDO, ERRO_SALA_PUBLICA_RECUSOU, SalaPublica } from "./salaPublica.js"
+import {
+  ERRO_FUNDADOR_DA_SALA_PUBLICA,
+  ERRO_SALA_PUBLICA_SEM_AMIZADE,
+  ERRO_SALA_PUBLICA_SEM_LUGARES,
+  ERRO_SALA_PUBLICA_SEM_PUBLICACOES,
+  membroDe,
+  naoMembro,
+  recusarNaSalaPublica,
+} from "./membroDe.js"
 import { NomesDaSalaPublica } from "./nomesPublicos.js"
 import { ePerguntaDePresenca, VozPublica } from "./vozPublica.js"
 import {
@@ -354,6 +367,7 @@ import {
   apagadoNoArquivo,
   edicaoNoArquivo,
   aplicarEstadoDeConta,
+  fundirNomesLeves,
   fundirPerfisDeOutros,
   perfilQueViaja,
   perfisParaOsIrmaos,
@@ -364,6 +378,7 @@ import {
   empateDepoisDe,
   seqDoEmpate,
   chaveConfirmada,
+  mensagemConfirmada,
   appendHistory,
   canaisComEntradas,
   confirmarSeq,
@@ -454,6 +469,7 @@ import { esquecerGrupo } from "./grupos/gruposNoCofre.js"
 import { igualProfundo, mesmoEstado } from "./sessao/igualdade.js"
 import { VOZ_REPETE_ATE_MS, MOVER_RECENTE_MS, VOZ_RETIDA_ATE_MS, repeteSeRecusado, eOrdemDeVoz, ERRO_ORDEM_DE_VOZ_SEM_LUGAR, EnvioRecusadoPorRitmo, EpocaVelhaNoServidor, type BaldeDeEnvio, type Enviado, type Reenviavel, type VezDeEnvio, VEZ_LIVRE, type BarreiraDoLote, type EmVoo } from "./sessao/tiposDoEnvio.js"
 import { Numeracao } from "./sessao/numeracao.js"
+import { AtualizacaoExigida, BuracoDeEpoca, CommitRecusado, marcarWelcomeResolvido, semChavesDoOutroLado, welcomesASaltar } from "./sessao/welcomesAndErrors.js"
 import { tirarDaFila } from "./sessao/filaDaRecuperacao.js"
 import { lacunasAMostrar, lacunasSaradas } from "./sessao/lacunas.js"
 import { DEAF_FAILURES, DEAF_WINDOW_MS, surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
@@ -591,68 +607,12 @@ const TENTATIVAS_POR_BURACO = 3
 /** How long a manifest read to decide an admission stays valid without going back to the server. See `#manifestoPara`. */
 const MANIFESTO_LEMBRADO_MS = 5 * 60_000
 
-/** The `skip` of `welcome.resync` holds at most this many Welcomes, the newest. The protocol allows 1000. */
-const WELCOMES_RESOLVIDOS_MAX = 1000
-
-/** Notes a Welcome as resolved (opened or dead), for the `skip` of `welcome.resync` (A-003). */
-function marcarWelcomeResolvido(contents: VaultContents, channel: string, seq: number): void {
-  if (seq < 0) return
-  const entrada = `${channel}|${seq}`
-  const lista = contents.welcomesResolvidos ?? []
-  if (lista.includes(entrada)) return
-  contents.welcomesResolvidos = [...lista, entrada].slice(-WELCOMES_RESOLVIDOS_MAX)
-}
-
-/** The `skip` of `welcome.resync`, read from `welcomesResolvidos`. */
-function welcomesASaltar(contents: VaultContents): { channel: string; seq: number }[] {
-  const saltar: { channel: string; seq: number }[] = []
-  for (const entrada of contents.welcomesResolvidos ?? []) {
-    const corte = entrada.lastIndexOf("|")
-    const channel = entrada.slice(0, corte)
-    const seq = Number(entrada.slice(corte + 1))
-    if (corte > 0 && channel.length <= 512 && Number.isInteger(seq) && seq >= 0) saltar.push({ channel, seq })
-  }
-  return saltar
-}
-
 /**
  * How long to wait for a `manifest.result` in an admission guard.
  *
  * The gateway goes silent above the bucket (60 per minute per account) instead of rejecting, and a silent wait is the only way to know. Ten seconds (the general timeout of `#await`) times each address above the bucket was a reconciliation of minutes; two is enough for a response that comes, and silence counts as "did not read", which is what it is.
  */
 const PRAZO_MANIFESTO_GUARDA_MS = 2_000
-
-/**
- * A frame from an epoch ahead of ours: the channel moved and we are missing the commit.
- *
- * `receive` does not throw for this, it returns `ignored`, like for junk, and so recovery took it as read and passed the anchor over it. It is the same recoverable rejection as an app that crashes, and that is how we treat it: the anchor stays before it and we go fetch what we need from there.
- */
-class BuracoDeEpoca extends Error {
-  constructor(
-    readonly epocaDoFrame: bigint,
-    readonly epocaDoGrupo: bigint,
-  ) {
-    super(`frame na epoch ${epocaDoFrame}, grupo na ${epocaDoGrupo}`)
-  }
-}
-
-/** The server rejected one of our commits: the epoch it was assembled on has passed. */
-class CommitRecusado extends Error {
-  constructor(
-    readonly base: bigint,
-    readonly epocaDoCanal: number | undefined,
-  ) {
-    super(`o servidor recusou o commit sobre a epoch ${base}: o canal já vai na ${epocaDoCanal ?? "?"}`)
-  }
-}
-
-/** The `stale-epoch` rejection reaches the one waiting for the receipt. See `#onFrame`. */
-/** The server rejected a commit or banner from us because we did not announce the capability. */
-class AtualizacaoExigida extends Error {
-  constructor() {
-    super("o servidor exige commit-after-echo a esta ligação")
-  }
-}
 
 /** The turn of someone not in slow mode: nothing to release. */
 /**
@@ -697,19 +657,6 @@ export type SeatOutcome = "invited" | "reseated" | "live" | "unproven"
  * the next pass past the cooldown tries again). Ver `repairInvite`.
  */
 export type RepairOutcome = SeatOutcome | "cooldown" | "device-unreachable"
-
-/**
- * The account is already in the tree and missing a device whose key package
- * the server does not have. Raised by `#invite` and caught by `repairInvite`,
- * which tells it apart from "the account has no keys" (transient, races with
- * pool publication) because this one is not transient: the missing device may
- * never connect again, and retrying on each connection, per friend, with three
- * attempts and three seconds' wait, was the cost of having it in the manifest.
- */
-/** "that person has no invite keys" for the whole account, not a device (`AparelhoSemChaves`). */
-function semChavesDoOutroLado(erro: unknown): boolean {
-  return !(erro instanceof AparelhoSemChaves) && erro instanceof Error && erro.message === "that person has no invite keys"
-}
 
 /**
  * How long each member waits its turn before answering a rejoin request.
@@ -4759,7 +4706,7 @@ What was left behind:
   async invite(channel: string, address: string, note?: string, extra: { sucessao?: string } = {}): Promise<void> {
     // A banned account is not admitted (A-015): said here, before any key is spent.
     if (this.banidoNoCanal(channel, address)) throw new Error("this account is banned from this channel", { cause: { channel, address } })
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (!this.may(channel, "convidar")) throw new Error("you may not invite in this channel", { cause: { channel } })
     const group = this.#guarda.grupoDe(channel)
     // Someone already there does not get invited, and whoever invites is always there, so
@@ -5548,7 +5495,8 @@ What was left behind:
     this.#recusarPelaContaNova(channel, payload)
     // A call in the public room: its voice group (plan 3.2). See `#enviarVozPublica`.
     if (this.#salaPublica.cobre(channel) && payload.t.startsWith("voice.")) return this.#enviarVozPublica(channel, payload)
-    // The public common room (1.4.0): signed and sent through `salaPublica.ts`.
+    // The public common room (1.4.0): signed and sent through `salaPublica.ts`. A person's message the room already has does not go again (P-01, 1.4.7 D9).
+    if (this.#salaPublica.cobre(channel) && opcoes.daPessoa === true && payload.t === "message" && mensagemConfirmada(this.vault.contents, channel, this.identity.address, payload.id)) return
     if (this.#salaPublica.cobre(channel)) return this.#salaPublica.enviar(this.#comMencoesConferidas(channel, this.identity.address, payload))
     if (this.#reterNoSurdo(channel, payload)) return
     await this.#sendPayload(channel, this.#comMencoesConferidas(channel, this.identity.address, payload), opcoes.daPessoa === true, opcoes.withSend)
@@ -7048,7 +6996,8 @@ What was left behind:
    */
   mayCreatePoll(channel: string, address: string = this.identity.address): boolean {
     if (this.#eDirecta(channel) || this.#eMural(channel) || channel === this.canalDaConta) return true
-    return this.permissoesEm(channel, address).includes("votacoes")
+    // No vote travels in the public room (`voteOnPoll`), so no poll is offered there.
+    return !this.#salaPublica.cobre(channel) && this.permissoesEm(channel, address).includes("votacoes")
   }
 
   /**
@@ -7409,7 +7358,7 @@ What was left behind:
     channel: string,
     next: { role: string; name: string; powers: Power[]; colour?: string; position?: number; rank?: number },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     // Before the generic one, so the person reads the right reason: not lack of
     // power, it's that there is no power here to have. See `SEM_ADMINISTRACAO_EM_CONVERSA`.
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
@@ -7441,7 +7390,7 @@ What was left behind:
       a new writer from an old one (see `fundirCargoAntigo`). Missing from the
       request, it stays as it was.
     */
-    const rank = Math.max(0, Math.floor(next.rank ?? antes?.rank ?? 0))
+    const rank = Math.min(ROLE_RANK_MAX, Math.max(0, Math.floor(next.rank ?? antes?.rank ?? 0)))
     this.#exigirGestaoDeCargos(channel, (estado) =>
       podeGerirCargo(estado, this.identity.address, id, { depois: { powers: poderes, rank: todos ? -1 : rank } }),
     )
@@ -7495,7 +7444,7 @@ What was left behind:
    * right: `powersOf` only counts roles that exist now.
    */
   async deleteRole(channel: string, role: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (role === ADMIN_ROLE) throw new Error("the admin role is built in")
     // The `@todos` also does not delete: it applies to everyone. It empties.
@@ -7526,7 +7475,7 @@ What was left behind:
    * client refusing what does not come from whoever commands.
    */
   async assignRoles(channel: string, subject: string, roles: string[]): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (subject === this.founderOf(channel)) throw new Error("the founder cannot lose the role", { cause: { channel } })
     const conhecidos = new Set([ADMIN_ROLE, ...this.rolesOf(channel).map((papel) => papel.role)])
@@ -7550,12 +7499,13 @@ What was left behind:
 
   /**
    * The order of roles, top to bottom (1.2): the hierarchy. The first in the
-   * list gets the highest `rank`. Only the role whose height or position changes
-   * is republished. Only the founder and `admin`: dragging the entire hierarchy
-   * changes roles above the one dragging, and delegation never reaches there.
+   * list gets the highest `rank`. Only the founder and `admin`: dragging the entire
+   * hierarchy changes roles above the one dragging, and delegation never reaches there.
+   * Since 1.4.7 ranks are sparse and only the roles whose rank must change are
+   * republished (`planRoleRanks`): the worst drag is one event, not N.
    */
   async reorderRoles(channel: string, ordem: string[]): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     if (!this.#permissoes.mandaEm(channel, this.identity.address)) throw new Error("only an administrator may manage roles", { cause: { channel } })
     const actuais = new Map(this.rolesOf(channel).map((papel) => [papel.role, papel]))
@@ -7564,12 +7514,11 @@ What was left behind:
     for (const papel of this.rolesOf(channel)) {
       if (!lista.includes(papel.role)) lista.push(papel.role)
     }
+    const ranks = planRoleRanks(lista.flatMap((role) => { const papel = actuais.get(role); return papel ? [{ role, rank: papel.rank }] : [] }))
     for (const [indice, role] of lista.entries()) {
       const papel = actuais.get(role)
-      if (!papel) continue
-      const rank = lista.length - indice
-      if (papel.rank === rank && papel.position === indice) continue
-      await this.defineRole(channel, { ...papel, rank, position: indice })
+      const rank = ranks.get(role)
+      if (papel && rank !== undefined) await this.defineRole(channel, { ...papel, rank, position: indice })
     }
   }
 
@@ -7581,7 +7530,7 @@ What was left behind:
    * and do not take any key from anyone.
    */
   async setSobreposicoes(channel: string, lugar: Lugar, perms: Sobreposicao[]): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     const lidas = Sobreposicao.array().max(16).parse(perms)
     const estado = this.#permissoes.estadoDePermissoes(channel)
@@ -7636,7 +7585,7 @@ What was left behind:
    * the timestamp says that. The receiver's clock does not enter.
    */
   #carimboSeguinte(guardado: number | undefined): number {
-    return Math.max(Date.now(), (guardado ?? 0) + 1)
+    return nextStamp(guardado)
   }
 
   /**
@@ -7664,8 +7613,7 @@ What was left behind:
    * and it is a choice that reverses with a nomination if that is not what you want.
    */
   async expel(channel: string, address: string): Promise<void> {
-    const group = this.#guarda.grupoDe(channel)
-    if (!group) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (address === this.identity.address) {
       throw new Error("to leave, forget the channel")
     }
@@ -7728,7 +7676,7 @@ What was left behind:
    * Empty `room` is the default room of the channel.
    */
   async moveVoice(channel: string, subject: string, room: string, de?: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (subject === this.identity.address) {
       throw new Error("to change room, join it")
     }
@@ -7774,7 +7722,7 @@ What was left behind:
    * See `voice.move` in the protocol.
    */
   async disconnectVoice(channel: string, subject: string, de?: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (subject === this.identity.address) throw new Error("to leave the call, leave it")
     if (!this.#podeMoverDe(channel, this.identity.address, { room: SALA_DA_PERGUNTA, de, desligar: true })) {
       throw new Error("you may not move people in this channel", { cause: { channel } })
@@ -7802,22 +7750,23 @@ What was left behind:
    * is ignored by everyone, because the first one counts.
    */
   async claimFounder(channel: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
+    if (this.#salaPublica.cobre(channel)) throw new Error(ERRO_FUNDADOR_DA_SALA_PUBLICA, { cause: { channel } })
     // The server's claimant decides (A-018): no claim over another account's channel.
     await this.#permissoes.perguntarDono(channel)
     const noServidor = this.#permissoes.donoNoServidor.get(channel)
     const dono = this.founderOf(channel) ?? (typeof noServidor === "string" && noServidor !== this.identity.address ? noServidor : null)
-    if (dono) {
-      throw new Error(
-        dono === this.identity.address ? "you already administer this channel" : "this channel already has an administrator",
-        { cause: { channel } },
-      )
-    }
+    if (dono) throw new Error(dono === this.identity.address ? "you already administer this channel" : "this channel already has an administrator", { cause: { channel } })
     await this.send(channel, {
       t: "room.created",
       name: channel.replace(/^!/, "").split(":")[0] ?? channel,
       createdAt: Date.now(),
     })
+  }
+
+  /** In `channel`: its MLS group, or the public room (1.4.7, U20). See `membroDe.ts`. */
+  #membroDe(channel: string): boolean {
+    return membroDe(channel, this.#guarda, this.#salaPublica)
   }
 
   /**
@@ -7855,6 +7804,8 @@ What was left behind:
    * and the channel offered itself to whoever arrived.
    */
   founderOf(channel: string): string | null {
+    // The public room: the server records its founder (the first to join), told at `pub.join` (1.4.7, step 14).
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.fundador ?? null
     return this.vault.contents.channelFounder[channel]?.address ?? null
   }
 
@@ -7913,7 +7864,7 @@ What was left behind:
    * marks the channel deaf, which triggers the repair that clears history.
    */
   async updateSpaceMeta(channel: string, next: { name: string; topic?: string; icon?: string; iconRef?: string }): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     // The guard lives here, not just in the interface: hiding a button does not
     // stop anyone from calling the bridge. What protects is to refuse to publish.
     if (!this.mayEditChannel(channel)) throw new Error("only an administrator may edit this channel", { cause: { channel } })
@@ -8221,7 +8172,7 @@ What was left behind:
       reordenar?: boolean
     },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     // `manage rooms` (1.2), which whoever has `rename` has (`IMPLICATIONS`): nobody loses anything.
     if (!this.may(channel, "gerirsalas")) throw new Error("only an administrator may edit this channel", { cause: { channel } })
     const nome = next.category.trim()
@@ -8274,7 +8225,7 @@ What was left behind:
       perms?: Sobreposicao[]
     },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     // `manage rooms` in THIS room (1.2): an overlap can remove it in just one room.
     if (!this.may(channel, "gerirsalas", next.room)) {
       throw new Error("only an administrator may edit this channel", { cause: { channel } })
@@ -8455,7 +8406,7 @@ What was left behind:
       thumbnail?: string
     },
   ): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     /**
      * Real refusal, not the hidden button.
      *
@@ -8491,7 +8442,7 @@ What was left behind:
 
   /** Remove a message from the top of the room. The other half of the same responsibility. */
   async unpinMessage(channel: string, room: string, id: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (!this.mayPin(channel)) throw new Error("you may not pin in this channel", { cause: { channel } })
 
     const fixadas = this.pinnedOf(channel, room)
@@ -8755,7 +8706,7 @@ What was left behind:
    * and the body says what happened in full, for whoever does not know the field.
    */
   async deleteTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (!this.mayModerate(channel)) throw new Error("you may not moderate in this channel", { cause: { channel } })
     const alvo = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)
     if (alvo?.state !== "closed") throw new Error("only a closed ticket can be deleted", { cause: { channel } })
@@ -8793,7 +8744,7 @@ What was left behind:
    * not know the `apelido` field.
    */
   async setNickname(channel: string, subject: string, nick: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (this.#eDirecta(channel) || this.#eMural(channel)) {
       throw new Error("a nickname belongs to a channel", { cause: { channel } })
     }
@@ -8838,7 +8789,7 @@ What was left behind:
    * is all that remains, and it must say what happened without any button to press.
    */
   async openTicket(channel: string, room: string, subject: string): Promise<string> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     const assunto = subject.trim()
     if (!assunto) throw new Error("the ticket needs a subject")
     const id = crypto.randomUUID()
@@ -8883,7 +8834,7 @@ What was left behind:
    * discount it on read.
    */
   async setTicketState(channel: string, room: string, ticket: string, state: TicketState): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (!TICKET_STATES.includes(state)) throw new Error("unknown ticket state", { cause: { state } })
     if (!this.mayDecideTicket(channel, room, ticket)) {
       throw new Error("only an attendant or the author may change the ticket", { cause: { channel } })
@@ -8917,7 +8868,7 @@ What was left behind:
    * another person's frame is another.
    */
   async takeTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (!this.may(channel, "atender")) throw new Error("you may not attend tickets in this channel", { cause: { channel } })
     const assunto = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)?.subject ?? ""
     const at = Date.now()
@@ -8942,7 +8893,7 @@ What was left behind:
    * whoever took a ticket by mistake could only get rid of it by closing it.
    */
   async releaseTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (!this.may(channel, "atender")) throw new Error("you may not attend tickets in this channel", { cause: { channel } })
     const assunto = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)?.subject ?? ""
     const at = Date.now()
@@ -8967,7 +8918,7 @@ What was left behind:
    * in sequence, which is what it is underneath.
    */
   async replyToTicket(channel: string, room: string, ticket: string, body: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     const texto = body.trim()
     if (!texto) throw new Error("the reply needs text")
     const at = Date.now()
@@ -9012,7 +8963,7 @@ What was left behind:
 
   async republishRooms(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
     // The public common room has no group (1.4.0): its founder republishes there too, signed.
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) return
+    if (!this.#membroDe(channel)) return
     if (!this.mayEditChannel(channel)) return
     await this.#enviarSalas(channel, opcoes)
   }
@@ -9444,7 +9395,7 @@ What was left behind:
 
   async republishAuthority(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
     // The public common room has no group (1.4.0): its founder republishes there too, signed.
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) return
+    if (!this.#membroDe(channel)) return
     // In pieces, a turn for the page between each part of the cascade. See `#enviarCascata`.
     const vez = async (): Promise<void> => {
       if (opcoes.emPedacos) await cederAVez()
@@ -10750,7 +10701,7 @@ What was left behind:
    * reading it.
    */
   async criarConvite(channel: string, policy: InvitePolicy = {}): Promise<{ longa: string; curta: string | null }> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     // Minting a link is inviting in the open, broader than naming someone, not
     // narrower, so it asks the same responsibility. See `invite`.
     if (!this.may(channel, "convidar")) throw new Error("you may not invite in this channel", { cause: { channel } })
@@ -10905,6 +10856,7 @@ What was left behind:
   }
 
   async listInvites(channel: string): Promise<StoredInvite[]> {
+    if (this.#salaPublica.cobre(channel)) return [] // No invites to the public room: everyone joins at sign-up.
     this.#send({ t: "invite.list", channel })
     const frame = await this.#await("invite.list.result")
     return frame.t === "invite.list.result" ? frame.invites : []
@@ -13317,7 +13269,7 @@ What was left behind:
    * and only loses the "is typing" line of an updated client.
    */
   async sinalizarEscrita(channel: string, room?: string, ate: number = Date.now() + TYPING_TTL_MS): Promise<void> {
-    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
     // Ephemeral: one that would wait for the connection is already stale. Before `auth.ok` it is dropped.
     if (this.#connection !== "online") return
     // No "is typing" line in a voice room (1.4.0): dropped without a word, like any lost signal.
@@ -13850,6 +13802,7 @@ What was left behind:
    * One message per action, and the most recent from each person is what counts. Switching thumbs means sending the other; removing the vote is `remove`. There is no counter here being incremented, because there is no one to trust with the sum, see `post.reaction` in the protocol.
    */
   async reactToPost(channel: string, target: string, emoji: string, remove = false): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_PUBLICACOES)
     // From the interface: waits for the channel's recovery like a message. See `#esperarPelaRecuperacao`.
     await this.send(
       channel,
@@ -13877,6 +13830,7 @@ What was left behind:
    * Switching option means sending another vote; the most recent from each person is what counts, by the timestamp of who sends it.
    */
   async voteOnPoll(channel: string, target: string, option: number, remove = false): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_PUBLICACOES)
     await this.send(channel, {
       t: "post.reaction",
       id: crypto.randomUUID(),
@@ -13890,6 +13844,7 @@ What was left behind:
 
   /** A comment, to the same group and for the same reason. */
   async commentOnPost(channel: string, target: string, body: string): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_PUBLICACOES)
     await this.send(
       channel,
       {
@@ -13921,6 +13876,7 @@ What was left behind:
    * The honest test is cryptographic: has anything this person sealed to this channel ever come out on this device? A silent reader still answers yes, because joining changes the epoch and every member republishes their profile into the channel when it does. Never having been heard from at all therefore means the seat really is dead, and re-seating costs nothing, there was nothing they could have read anyway.
    */
   async seat(channel: string, address: string): Promise<SeatOutcome> {
+    if (this.#salaPublica.cobre(channel)) throw new Error(ERRO_SALA_PUBLICA_SEM_LUGARES, { cause: { channel } })
     // A banned account is not admitted (A-015): said here, before any key is spent.
     if (this.banidoNoCanal(channel, address)) throw new Error("this account is banned from this channel", { cause: { channel, address } })
     // A block applies to personal channels: without this, reconciliation and `repairInvite` would seat again whoever blocked. See `block`.
@@ -15128,12 +15084,15 @@ What was left behind:
    */
   loadOlderFromMembers(channel: string, room?: string): Promise<LoadOlderResult> {
     if (!this.vault.unlocked || this.#identity === null) return Promise.resolve({ outcome: "offline", lines: 0 })
+    // The public room has no MLS group: its past comes from its own log (1.4.7, U2).
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.antes().then(loadOlderResultOf)
     return this.#historicoDosMembros.loadOlder(channel, room).catch((): LoadOlderResult => ({ outcome: "no-member", lines: 0 }))
   }
 
   /** Whether "Load older" may still bring past from the members (D2): see `HistoricoDosMembros.hasOlder`. */
   hasOlderFromMembers(channel: string): boolean {
     if (!this.vault.unlocked || this.#identity === null) return false
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.hasOlder
     return this.#portaDosMembros().canais().includes(channel) && this.#historicoDosMembros.hasOlder(channel)
   }
 
@@ -18188,6 +18147,7 @@ What was left behind:
   /** A friend request travels inside a channel the two already share — there
    * is deliberately no server-side mailbox to drop notes into. */
   async sendFriendRequest(channel: string, note?: string): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_AMIZADE)
     return this.#umaDeCadaVez(`friend|${channel}`, async () => {
       // A withdrawal on the same direct comes first: joining both in the same
       // promise (what `#umaDeCadaVez` does for the same key) would leave the
@@ -18276,6 +18236,7 @@ What was left behind:
    * an announced friendship is not announced again.
    */
   async acceptFriend(channel: string, address: string): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_AMIZADE)
     return this.#umaDeCadaVez(`friend|${channel}`, () => this.#acceptFriend(channel, address))
   }
 
@@ -18332,6 +18293,7 @@ What was left behind:
    * request again later, which an eternally pending request denied them.
    */
   async declineFriend(channel: string): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_AMIZADE)
     await this.send(channel, { t: "friend.decline", declinedAt: Date.now() })
   }
 
@@ -22097,7 +22059,7 @@ What was left behind:
       // A ban (A-015) rides on `role.assign` and is read apart from the roles. See `#aoBanimento`.
       if (payload.ban !== undefined) {
         this.#aoBanimento(channel, sender, payload.subject, payload.ban)
-      } else if (this.#autoridadeAceita(channel, sender, payload)) {
+      } else if (isServerAccepted(payload) || this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingAuthority.push({
           channel,
           kind: "roles",
@@ -22119,7 +22081,7 @@ What was left behind:
       // doesn't list it, so emptying or deleting it here changes nothing. See
       // `defineRole` and `adminRole`.
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
-      if (this.#autoridadeAceita(channel, sender, payload)) {
+      if (isServerAccepted(payload) || this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingRoleDefs.push({ channel, role: payload.role, at: payload.definedAt || Date.now(), seq, por: sender, payload })
       }
     } else if (payload.t === "channel.meta") {
@@ -22795,7 +22757,7 @@ What was left behind:
    */
   async backfillBefore(channel: string, beforeSeq?: number, limit = 100): Promise<number> {
     // The public common room pages back on its own log (1.4.0). Older than its first event is the MLS archive, already here.
-    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.antes(beforeSeq)
+    if (this.#salaPublica.cobre(channel)) return (await this.#salaPublica.antes(beforeSeq)).applied
     const group = this.#guarda.grupoDe(channel)
     const bound = beforeSeq ?? this.#oldestKnownSeq(channel)
     if (!group || bound === undefined || bound <= 0) return 0
@@ -23027,8 +22989,11 @@ What was left behind:
     enviar: (frame) => this.#send(frame),
     agora: () => Date.now(),
     aplicar: async (evento) => {
+      // A second copy of a message under another seq (a retried send before 1.4.7, D9): shown once.
+      if (evento.payload.t === "message" && mensagemConfirmada(this.vault.contents, evento.canal, evento.sender, evento.payload.id)) return
       // Someone this device has no name for wrote: ask for it (1.4.5).
       if (evento.sender !== this.identity.address && !this.#temNome(evento.sender)) this.#nomesPublicos.agendar()
+      markServerAccepted(evento.payload)
       return this.#aplicarPayloadAberto(
         evento.canal,
         {
@@ -23045,6 +23010,7 @@ What was left behind:
     },
     gravarAncora: (canal, seq, adiar) => this.#gravador.rememberSeq(canal, seq, adiar === true),
     ancora: (canal) => this.vault.contents.lastSeq[canal] ?? -1,
+    oldestHeld: (canal) => oldestHeldLine(this.vault.contents, canal),
     estadoAte: (canal) => (this.vault.contents.salaPublica?.canal === canal ? this.vault.contents.salaPublica.estadoAte : 0),
     gravarEstadoAte: (canal, seq) =>
       this.vault.update((contents) => {
@@ -23075,7 +23041,7 @@ What was left behind:
       this.#permissoes.donoNoServidor.set(canal, fundador ?? null)
     },
     // The server checked `banir` before it took the event: the list only records it.
-    banimento: (canal, alvo, banido, em, por) => this.#guardarBanimento(canal, alvo, { banned: banido, at: em }, por),
+    banimento: (canal, alvo, banido, em, por, seq) => this.#guardarBanimento(canal, alvo, { banned: banido, at: em, ...(seq !== undefined ? { seq } : {}) }, por),
   })
 
   /** Whether this device shows a name for `address`. */
@@ -23104,7 +23070,7 @@ What was left behind:
       // Into memory now (the mutation runs at once), on disk at the next write window.
       void this.vault
         .updateEmBreve((contents) => {
-          mudaram = fundirPerfisDeOutros(contents, this.identity.address, nomes)
+          mudaram = fundirNomesLeves(contents, this.identity.address, nomes)
         })
         .catch(() => {})
       if (mudaram.length > 0) this.emit("perfis", { enderecos: mudaram })
@@ -23370,13 +23336,12 @@ What was left behind:
     this.#guardarBanimento(channel, subject, ban, por)
   }
 
-  /** Newest stamp wins. The record the ban list reads, in MLS channels and the public room alike. */
-  #guardarBanimento(channel: string, subject: string, ban: { banned: boolean; at: number }, por: string): void {
+  /** The record the ban list reads, in MLS channels and the public room alike. Order: `banEntryWins` (server `seq` in the public room, 1.4.7). */
+  #guardarBanimento(channel: string, subject: string, ban: { banned: boolean; at: number; seq?: number }, por: string): void {
     if (!this.vault.unlocked) return
     const canal = (this.vault.contents.banimentos ??= {})[channel] ?? {}
-    const antes = canal[subject]
-    if (antes !== undefined && antes.at >= ban.at) return
-    canal[subject] = { banned: ban.banned, at: ban.at, por }
+    if (!banEntryWins(canal[subject], ban)) return
+    canal[subject] = { banned: ban.banned, at: ban.at, por, ...(ban.seq !== undefined ? { seq: ban.seq } : {}) }
     this.vault.contents.banimentos[channel] = canal
     this.#memoriaPorGravar = true
     this.#gravador.agendarGravacao()
@@ -23399,7 +23364,7 @@ What was left behind:
   /** Whether this account may see and lift the bans here: `banir`, with a known founder. */
   mayManageBans(channel: string): boolean {
     if (!this.vault.unlocked) return false
-    if (!this.#salaPublica.cobre(channel) && !this.#guarda.temGrupo(channel)) return false
+    if (!this.#membroDe(channel)) return false
     if (this.#eDirecta(channel) || channel === this.canalDaConta) return false
     if (this.#permissoes.estadoDePermissoes(channel).fundador === null) return false
     return this.powersOf(channel, this.identity.address).includes("banir")

@@ -38,9 +38,10 @@ import type { DatabaseSync, StatementSync } from "node:sqlite"
  *
  * ## Caps (R13: never a free file host)
  *
- * Quota per account over its live blobs, a ceiling per blob and per piece, a
- * ceiling on the whole disk, a cap on uploads in progress per account, and a
- * time to live from the last byte (24 h). The sweep removes what expired, and
+ * Quota per account over the bytes it really sent, a ceiling per blob and per piece, a
+ * ceiling on the whole disk (same count), a cap on uploads in progress per account, and a
+ * time to live from the last byte (24 h for a complete blob, 1 h for a partial
+ * upload, since 1.4.7). The sweep removes what expired, and
  * the file of a blob when no row names it any more.
  *
  * ## What the server learns
@@ -51,17 +52,26 @@ import type { DatabaseSync, StatementSync } from "node:sqlite"
  */
 
 export interface TectosDosBlobs {
-  /** Bytes of live blobs (complete and partial) one account may hold. */
+  /**
+   * Bytes of live blobs one account may hold: complete ones, and the bytes partial ones
+   * really received (1.4.7, U17). A new upload is admitted when its declared size fits
+   * on top of that.
+   */
   quotaPorContaBytes: number
   /** The largest blob. */
   blobMaxBytes: number
   /** The largest piece in one `PUT`. A client sends a big blob in pieces, and resumes from the last one. */
   pedacoMaxBytes: number
-  /** A blob lives this long after its last byte came, and a partial one this long after its first. */
+  /** A complete blob lives this long after its last byte came. */
   ttlMs: number
+  /**
+   * A partial upload lives this long after its last byte (1.4.7, U17). Short, so an
+   * upload that stopped sending does not hold its slot for a day; each piece starts it again.
+   */
+  parcialMs: number
   /** Uploads of one account running at the same time. */
   enviosEmCursoPorConta: number
-  /** Bytes of every live blob on this server. */
+  /** Bytes of every live blob on this server, counted as for the quota. */
   discoMaxBytes: number
   /** A token works this long. */
   tokenMs: number
@@ -74,6 +84,7 @@ export const TECTOS_DOS_BLOBS: TectosDosBlobs = {
   blobMaxBytes: 256 * 1024 * 1024,
   pedacoMaxBytes: 8 * 1024 * 1024,
   ttlMs: 24 * 3_600_000,
+  parcialMs: 60 * 60_000,
   enviosEmCursoPorConta: 4,
   discoMaxBytes: 20 * 1024 * 1024 * 1024,
   tokenMs: 15 * 60_000,
@@ -132,11 +143,13 @@ export class ArmazemDeBlobs {
       linha: db.prepare("SELECT * FROM blobs WHERE sha = ? AND dono = ? AND canal = ?"),
       linhaDoCanal: db.prepare("SELECT * FROM blobs WHERE sha = ? AND canal = ? AND recebidos = total AND expira > ? LIMIT 1"),
       criar: db.prepare("INSERT INTO blobs (sha, dono, canal, total, recebidos, expira) VALUES (?, ?, ?, ?, 0, ?)"),
-      avancar: db.prepare("UPDATE blobs SET recebidos = ? WHERE sha = ? AND dono = ? AND canal = ?"),
+      avancar: db.prepare("UPDATE blobs SET recebidos = ?, expira = ? WHERE sha = ? AND dono = ? AND canal = ?"),
       concluir: db.prepare("UPDATE blobs SET recebidos = total, expira = ? WHERE sha = ? AND dono = ? AND canal = ?"),
       apagar: db.prepare("DELETE FROM blobs WHERE sha = ? AND dono = ? AND canal = ?"),
-      usoDaConta: db.prepare("SELECT COALESCE(SUM(total), 0) AS bytes FROM blobs WHERE dono = ? AND expira > ?"),
-      usoTotal: db.prepare("SELECT COALESCE(SUM(total), 0) AS bytes FROM blobs WHERE expira > ?"),
+      // What the server holds, not what uploads declared (1.4.7, U17): an upload that
+      // declared 512 MiB and sent nothing used to hold 512 MiB for 24 h.
+      usoDaConta: db.prepare("SELECT COALESCE(SUM(recebidos), 0) AS bytes FROM blobs WHERE dono = ? AND expira > ?"),
+      usoTotal: db.prepare("SELECT COALESCE(SUM(recebidos), 0) AS bytes FROM blobs WHERE expira > ?"),
       expiradas: db.prepare("SELECT * FROM blobs WHERE expira <= ?"),
       apagarExpiradas: db.prepare("DELETE FROM blobs WHERE expira <= ?"),
       restam: db.prepare("SELECT 1 FROM blobs WHERE sha = ? AND recebidos = total LIMIT 1"),
@@ -236,19 +249,26 @@ export class ArmazemDeBlobs {
       if (usado + total > this.tectos.quotaPorContaBytes) return { estado: "recusado", codigo: 413, razao: "quota" }
       const disco = (this.#sql.usoTotal.get(agora) as { bytes: number }).bytes
       if (disco + total > this.tectos.discoMaxBytes) return { estado: "recusado", codigo: 507, razao: "disk-full" }
-      this.#sql.criar.run(sha, dono.conta, canal, total, agora + this.tectos.ttlMs)
+      this.#sql.criar.run(sha, dono.conta, canal, total, agora + this.tectos.parcialMs)
       rmSync(this.#parcial(sha, dono.conta, canal), { force: true })
     }
+
+    // Each piece checks again on received bytes: uploads running side by side (this
+    // account's, or other accounts') cannot together pass the caps.
+    const limite = Math.min(this.tectos.pedacoMaxBytes, total - recebidos)
+    const usadoAgora = (this.#sql.usoDaConta.get(dono.conta, agora) as { bytes: number }).bytes
+    if (usadoAgora + limite > this.tectos.quotaPorContaBytes) return { estado: "recusado", codigo: 413, razao: "quota", recebidos }
+    const discoAgora = (this.#sql.usoTotal.get(agora) as { bytes: number }).bytes
+    if (discoAgora + limite > this.tectos.discoMaxBytes) return { estado: "recusado", codigo: 507, razao: "disk-full", recebidos }
 
     emCurso.add(chave)
     this.#emCurso.set(dono.conta, emCurso)
     const parcial = this.#parcial(sha, dono.conta, canal)
     try {
-      const limite = Math.min(this.tectos.pedacoMaxBytes, total - recebidos)
       const cortado = await escrever(corpo, parcial, limite)
       // What is on disk is the truth, also after a cut in the middle of the piece.
       const tamanho = existsSync(parcial) ? statSync(parcial).size : 0
-      this.#sql.avancar.run(tamanho, sha, dono.conta, canal)
+      this.#sql.avancar.run(tamanho, this.#agora() + this.tectos.parcialMs, sha, dono.conta, canal)
       if (cortado) return { estado: "recusado", codigo: 413, razao: "piece-too-large", recebidos: tamanho }
       if (tamanho < total) return { estado: "parcial", recebidos: tamanho }
       if ((await hashDoFicheiro(parcial)) !== sha) {

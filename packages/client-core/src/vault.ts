@@ -520,7 +520,7 @@ export interface VaultContents {
    * `role.assign.ban` from someone with `banir` over the subject. A banned
    * account is not admitted here, and is removed again if someone admits it.
    */
-  banimentos?: Record<string, Record<string, { banned: boolean; at: number; por: string }>>
+  banimentos?: Record<string, Record<string, { banned: boolean; at: number; por: string; seq?: number }>>
   /**
    * Channels the ACCOUNT left or deleted on purpose, here or on a sibling device,
    * with the time (fix of 30/11/2026). See `canaisSaidos.ts`.
@@ -2599,6 +2599,22 @@ export function chaveConfirmada(contents: VaultContents, channel: string, chave:
   return false
 }
 
+/**
+ * Whether this author's message with this id is already stored with a server
+ * `seq` (1.4.7, D9). The public room's log can hold one message twice, under
+ * two seqs (a timed-out send sent again before 1.4.7): the second copy is not
+ * applied, so nobody sees the message twice. Newest first: a copy comes soon
+ * after the first.
+ */
+export function mensagemConfirmada(contents: VaultContents, channel: string, sender: string, id: string): boolean {
+  const lista = contents.history[channel] ?? []
+  for (let i = lista.length - 1; i >= 0; i -= 1) {
+    const guardada = lista[i] as StoredChatMessage
+    if (guardada.seq >= 0 && guardada.sender === sender && guardada.payload.t === "message" && (guardada.payload as { id?: unknown }).id === id) return true
+  }
+  return false
+}
+
 /** Forget everything a channel stores, in both lists. */
 export function esquecerEntradas(contents: VaultContents, channel: string): void {
   delete contents.history[channel]
@@ -2897,6 +2913,28 @@ export function fundirPerfisDeOutros(
     mudaram.push(address)
   }
   return mudaram
+}
+
+/**
+ * Light names from the public room's sealed relay (1.4.7, U5), in the directory.
+ * Same merge as `fundirPerfisDeOutros`, with one more rule: a light name never
+ * replaces the name of an end-to-end profile (an entry that came from the person,
+ * not marked `parcial`). It fills a gap, or updates a partial entry. The full
+ * profile of the person still replaces a light entry when it arrives
+ * (`upsertDirectory`). Returns the addresses that changed.
+ */
+export function fundirNomesLeves(
+  contents: VaultContents,
+  eu: string,
+  nomes: Readonly<Record<string, PerfilDeOutraQueViaja>>,
+): string[] {
+  const leves: Record<string, PerfilDeOutraQueViaja> = {}
+  for (const [address, nome] of Object.entries(nomes)) {
+    const actual = contents.directory[address]
+    if (actual && actual.parcial !== true) continue
+    leves[address] = nome
+  }
+  return fundirPerfisDeOutros(contents, eu, leves)
 }
 
 /** Same, for the presentation of a channel. See `spaceMeta`. */

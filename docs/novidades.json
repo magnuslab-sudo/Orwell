@@ -1,5 +1,56 @@
 [
   {
+    "versao": "1.4.7",
+    "nome": "Verbum",
+    "data": "2026-12-07",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Roles look new. The Founder role is always first and Everyone is always last; neither can move. Changes to a role save as you make them: colour and permissions at once, the name when you leave the field. The role editor shows the role's place in the order, and permissions show as cards. On a computer, Alt+Up and Alt+Down move the selected role. On a phone, tap \"Reorder\" to move roles with large up and down buttons."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Moving a role to a new place in the Orwell community now sends one change, not one per role, so a big reorder no longer waits on the server's rate limit."
+      },
+      {
+        "tipo": "fix",
+        "texto": "\"Load older\" now works in the Orwell community: it pages back through the community's history, also after a reload. If a page does not load, you see Error 842."
+      },
+      {
+        "tipo": "fix",
+        "texto": "In the Orwell community, a message sent again after a slow answer from the server now shows once for everyone, and your own message no longer stays as a second, pending copy."
+      },
+      {
+        "tipo": "fix",
+        "texto": "In the Orwell community, a catch-up that stopped half way now continues from where it stopped at the next connection, so no messages are skipped."
+      },
+      {
+        "tipo": "fix",
+        "texto": "In the Orwell community, reactions to posts, poll votes, comments and friend requests now give a clear message (Error 843 or 844) before anything is sent. The founder now shows as the founder."
+      },
+      {
+        "tipo": "fix",
+        "texto": "On a phone, the members button in voice rooms and in the AFK room opens the member list. A tap at the left edge of the screen reaches the back arrow. Dialogs put the focus on their first field, and return it when they close."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Roles and role assignments made by a moderator who was demoted later are kept after a server restart and on a new device."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Names in the Orwell community are taken only from its members, and a name from the community never replaces the name on someone's end-to-end encrypted profile."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Security: the server and the app refuse role, nickname and name changes dated far in the future, and device clocks that are off by an hour or two keep working. A revoked device is refused whatever way its key is written. Only current members who are not banned can write to a channel's shared storage, which now has limits per account and per server. A ban in the Orwell community also removes the person from its voice calls."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The server starts faster on a large database, refuses messages that are too big before sign-in, counts uploaded bytes rather than declared sizes, and stops with a clear message if its database comes from a newer version."
+      }
+    ]
+  },
+  {
     "versao": "1.4.6",
     "nome": "Verbum",
     "data": "2026-12-07",

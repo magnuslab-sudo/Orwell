@@ -1,5 +1,6 @@
 import {
   aparelhosSemORevogado,
+  canonicalKey,
   fromBase64,
   signDeviceManifest,
   signDeviceRevocation,
@@ -285,11 +286,13 @@ export const REVOGADOS_POR_CONTA = 64
  * Takes `object` not `VaultContents`: the field is not declared there (see
  * `CofreComRevogados`), and so it serves both the vault and a test object.
  */
-export function notarRevogado(cofre: object, address: string, aparelho: string): boolean {
+export function notarRevogado(cofre: object, address: string, chave: string): boolean {
+  // Stored and compared on the one spelling of the key (1.4.7, U15).
+  const aparelho = canonicalKey(chave)
   const contents = cofre as CofreComRevogados
   contents.revokedDevices ??= {}
   const lista = contents.revokedDevices[address] ?? []
-  if (lista.includes(aparelho)) return false
+  if (lista.some((guardada) => canonicalKey(guardada) === aparelho)) return false
   // The most recent account goes to the end, and the cut removes ones from the start.
   delete contents.revokedDevices[address]
   contents.revokedDevices[address] = [...lista, aparelho].slice(-REVOGADOS_POR_CONTA)
@@ -299,8 +302,18 @@ export function notarRevogado(cofre: object, address: string, aparelho: string):
   return true
 }
 
+/**
+ * Whether this vault knows the device was revoked. On the one spelling of the key
+ * (1.4.7, U15): the decoder reads other texts as the same key, so a revoked device
+ * that signs with another spelling is still revoked. Lists from older vaults are
+ * read the same way.
+ */
 export function estaRevogado(cofre: object, address: string, aparelho: string): boolean {
-  return (cofre as CofreComRevogados).revokedDevices?.[address]?.includes(aparelho) === true
+  const lista = (cofre as CofreComRevogados).revokedDevices?.[address]
+  if (lista === undefined) return false
+  if (lista.includes(aparelho)) return true
+  const chave = canonicalKey(aparelho)
+  return lista.some((guardada) => canonicalKey(guardada) === chave)
 }
 
 /**
@@ -310,8 +323,9 @@ export function estaRevogado(cofre: object, address: string, aparelho: string): 
 export function esquecerRevogado(cofre: object, address: string, aparelho: string): boolean {
   const revogados = (cofre as CofreComRevogados).revokedDevices
   const lista = revogados?.[address]
-  if (revogados === undefined || lista === undefined || !lista.includes(aparelho)) return false
-  const resto = lista.filter((chave) => chave !== aparelho)
+  const alvo = canonicalKey(aparelho)
+  if (revogados === undefined || lista === undefined || !lista.some((chave) => canonicalKey(chave) === alvo)) return false
+  const resto = lista.filter((chave) => canonicalKey(chave) !== alvo)
   if (resto.length > 0) revogados[address] = resto
   else delete revogados[address]
   return true

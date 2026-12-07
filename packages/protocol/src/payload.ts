@@ -82,6 +82,14 @@ const UserAddressText = z
   .max(320)
   .regex(/^@[^\s:@]+:[^\s@]+$/)
 
+/**
+ * The highest `rank` a declared role may hold (1.2; named in 1.4.7). Ranks run
+ * from 0 (the lowest declared role, just above Everyone at -1) to this cap,
+ * well below the built-in `admin` and the founder. The schema drops a rank
+ * outside it, and the shared fold refuses one (`roleRankWithinBounds`).
+ */
+export const ROLE_RANK_MAX = 1_000_000
+
 export const Attachment = z.object({
   /**
    * Where the blob sits. Content-addressed, so the store cannot tamper with it.
@@ -1775,7 +1783,7 @@ export const Payload = z.discriminatedUnion("t", [
      * the role with it. `position` stays "pure presentation" so its meaning
      * does not change for readers that already use it.
      */
-    rank: z.number().int().min(0).max(1_000_000).optional().catch(undefined),
+    rank: z.number().int().min(0).max(ROLE_RANK_MAX).optional().catch(undefined),
     removed: z.boolean().default(false),
     definedAt: Timestamp,
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */

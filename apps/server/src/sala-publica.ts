@@ -8,8 +8,9 @@ import {
   PermissoesDaSalaPublica,
   TIPOS_EFEMEROS_DA_SALA_PUBLICA,
   carimboDoEstado,
+  stateStampWithinBound,
   chaveDeEstado,
-  dobrarEstadoGuardado,
+  foldAcceptedState,
   moradaDaVozPublica,
   fromBase64,
   toBase64,
@@ -21,7 +22,7 @@ import {
   type EventoPublicoAssinado,
   type ServerFrame,
 } from "@enclave/protocol"
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -226,6 +227,16 @@ export const ESQUEMA_DA_SALA_PUBLICA = `
     ultimo     INTEGER NOT NULL,
     PRIMARY KEY (canal, device_key)
   );
+  -- One message id per author (1.4.7, D9): a retried send gets the first seq back.
+  -- \`chave\` is a keyed hash of author and id, so the table does not say who wrote when.
+  CREATE TABLE IF NOT EXISTS public_message_ids (
+    canal  TEXT NOT NULL,
+    chave  TEXT NOT NULL,
+    seq    INTEGER NOT NULL,
+    minuto INTEGER NOT NULL,
+    PRIMARY KEY (canal, chave)
+  );
+  CREATE INDEX IF NOT EXISTS public_message_ids_by_age ON public_message_ids (minuto);
 `
 
 /** Read the room key from the operator, or from the data directory, or make one. */
@@ -399,7 +410,20 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
          ON CONFLICT (channel) DO UPDATE SET seq_floor = MAX(COALESCE(seq_floor, 0), excluded.seq_floor)`,
       )
       .run(this.canal, this.canal, corte)
+    this.#db.prepare("DELETE FROM public_message_ids WHERE canal = ? AND minuto < ?").run(this.canal, corte)
     return Number(this.#db.prepare("DELETE FROM public_events WHERE canal = ? AND minuto < ?").run(this.canal, corte).changes)
+  }
+
+  /**
+   * The key of a message for `public_message_ids` (1.4.7, D9): a hash of the
+   * author and the message id under the room key. Null for anything that is
+   * not a message with an id.
+   */
+  #chaveDaMensagem(evento: EventoPublico): string | null {
+    if (evento.k !== "payload" || evento.p?.["t"] !== "message") return null
+    const id = evento.p["id"]
+    if (typeof id !== "string" || id === "") return null
+    return createHmac("sha256", this.#chave).update(`message-id\n${evento.autor}\n${id}`).digest("base64url")
   }
 
   /**
@@ -444,7 +468,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   /**
    * The fold of the room's state, rebuilt when the founder changes (the first
    * claim of the room) and at each start. Bans stay out: they change no power.
-   * Two passes to a fixed point, roles first (1.4.5): see `dobrarEstadoGuardado`.
+   * The rows were accepted when sent and are not judged again (1.4.7, U10): see `foldAcceptedState`.
    */
   #lerPermissoes(): PermissoesDaSalaPublica {
     const fundador = this.#porta.fundador() ?? null
@@ -453,7 +477,8 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     const linhas = this.#db
       .prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND chave NOT LIKE 'perfil:%' AND chave NOT LIKE 'ban:%' ORDER BY seq")
       .all(this.canal) as { seq: number; corpo: Uint8Array }[]
-    dobrarEstadoGuardado(
+    // Every stored row was accepted when it was sent: not re-judged against today's powers (1.4.7, U10).
+    foldAcceptedState(
       permissoes,
       linhas.map((linha) => JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico),
     )
@@ -736,6 +761,10 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     if (Math.abs(evento.em - agora) > this.#config.relogioMs) {
       return recusar({ code: "pub-relogio", message: "the event's time is too far from the server's clock" })
     }
+    // The state stamp (assignedAt, definedAt, updatedAt) is the author's clock too: bounded by `em` (1.4.7, U4).
+    if (!stateStampWithinBound(evento)) {
+      return recusar({ code: "pub-relogio", message: "the state stamp is too far ahead of the event's time" })
+    }
 
     if (efemero) {
       this.#difundir(ligacao, { ...evento })
@@ -751,6 +780,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     const carimbo = chave !== null ? carimboDoEstado(evento) : 0
     const minuto = Math.floor(agora / 60_000)
 
+    const chaveDaMensagem = this.#chaveDaMensagem(evento)
     let seq: number
     try {
       this.#db.exec("BEGIN IMMEDIATE")
@@ -762,12 +792,40 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
           this.#db.exec("ROLLBACK")
           return recusar({ code: "pub-repetido", message: "this counter was already used by this device", ultimo: ultimo.ultimo })
         }
+        /*
+          The same message again (1.4.7, D9): a send whose answer was lost, signed
+          again by the retry with a new counter. The first event stands: its seq
+          goes back as a normal ack (a 1.4.5 or 1.4.6 client takes it as sent), the
+          counter is used, and nothing is stored or relayed.
+        */
+        const jaGuardada =
+          chaveDaMensagem === null
+            ? undefined
+            : (this.#db.prepare("SELECT seq, minuto FROM public_message_ids WHERE canal = ? AND chave = ?").get(this.canal, chaveDaMensagem) as
+                | { seq: number; minuto: number }
+                | undefined)
+        if (jaGuardada !== undefined) {
+          this.#db
+            .prepare(
+              `INSERT INTO public_counters (canal, device_key, ultimo) VALUES (?, ?, ?)
+               ON CONFLICT (canal, device_key) DO UPDATE SET ultimo = excluded.ultimo`,
+            )
+            .run(this.canal, evento.ap, evento.n)
+          this.#db.exec("COMMIT")
+          this.#porta.enviar(ligacao, { t: "pub.sent", canal: this.canal, seq: jaGuardada.seq, minuto: jaGuardada.minuto, ...ref })
+          return
+        }
         seq = this.#proximoSeq()
         const guardado: EventoPublico = { ...evento, seq, minuto }
         const texto = JSON.stringify(guardado)
         this.#db
           .prepare("INSERT INTO public_events (canal, seq, minuto, bytes, corpo) VALUES (?, ?, ?, ?, ?)")
           .run(this.canal, seq, minuto, texto.length, this.#selar(seq, texto))
+        if (chaveDaMensagem !== null) {
+          this.#db
+            .prepare("INSERT INTO public_message_ids (canal, chave, seq, minuto) VALUES (?, ?, ?, ?)")
+            .run(this.canal, chaveDaMensagem, seq, minuto)
+        }
         if (chave !== null) {
           this.#db
             .prepare(

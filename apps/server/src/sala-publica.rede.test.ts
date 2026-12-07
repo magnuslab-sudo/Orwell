@@ -1,6 +1,7 @@
 import {
   CAPACIDADE_SALA_PUBLICA,
   assinarEventoPublico,
+  STAMP_AHEAD_MAX_MS,
   generateDeviceKey,
   generateIdentity,
   identityFromDeviceCert,
@@ -14,8 +15,10 @@ import {
   type ServerFrame,
 } from "@enclave/protocol"
 import { readFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { CONFIG_DA_SALA_PUBLICA_POR_OMISSAO, type ConfigDaSalaPublica, type LigacaoDaSalaPublica, type SalaPublicaDoServidor } from "./sala-publica.js"
+import { CONFIG_DA_SALA_PUBLICA_POR_OMISSAO, SalaPublicaDoServidor, chaveDaSalaPublica, type ConfigDaSalaPublica, type LigacaoDaSalaPublica } from "./sala-publica.js"
 import { COMMIT_DEPOIS_DO_ECO, Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 
 /**
@@ -344,6 +347,163 @@ describe("public room: the ban holds (A-015)", () => {
   })
 })
 
+describe("public room: author stamps are bounded at receipt (1.4.7, U4)", () => {
+  it("a far-future assignedAt, definedAt or updatedAt gets pub-relogio, and the founder's later change on the same key is taken", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const fundadora = generateIdentity(s.casa)
+    const mod = generateIdentity(s.casa)
+    const membro = generateIdentity(s.casa)
+    const f = await fundar(fundadora)
+    await entrar(f)
+    const m = await ligar(mod)
+    await entrar(m)
+    // The mod may manage roles and rename the room: the powers a freeze needs.
+    const papel = { t: "role.define", role: "mod", name: "Mod", powers: ["gerircargos", "renomear"], rank: 10, position: 0, removed: false, definedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, papel)))).t).toBe("pub.sent")
+    const ajuda = { t: "role.define", role: "ajuda", name: "Ajuda", powers: [], rank: 1, position: 1, removed: false, definedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, ajuda)))).t).toBe("pub.sent")
+    const aoMod = { t: "role.assign", subject: mod.address, roles: ["mod"], assignedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, aoMod)))).t).toBe("pub.sent")
+
+    // The mod tries to freeze the member's roles, a role and the room's name for ever.
+    const congelar = { t: "role.assign", subject: membro.address, roles: ["ajuda"], assignedAt: Number.MAX_SAFE_INTEGER }
+    expect(await enviar(m, assinarEventoPublico(mod, corpo(mod, congelar)))).toMatchObject({ code: "pub-relogio" })
+    const papelCongelado = { ...ajuda, name: "Frozen", definedAt: Number.MAX_SAFE_INTEGER }
+    expect(await enviar(m, assinarEventoPublico(mod, corpo(mod, papelCongelado)))).toMatchObject({ code: "pub-relogio" })
+    const nome = { t: "space.meta", name: "Frozen", updatedAt: Number.MAX_SAFE_INTEGER }
+    expect(await enviar(m, assinarEventoPublico(mod, corpo(mod, nome)))).toMatchObject({ code: "pub-relogio" })
+    // Just over the bound is refused too; an honest stamp passes.
+    const pouco = { t: "role.assign", subject: membro.address, roles: ["ajuda"], assignedAt: Date.now() + STAMP_AHEAD_MAX_MS + 60_000 }
+    expect(await enviar(m, assinarEventoPublico(mod, corpo(mod, pouco)))).toMatchObject({ code: "pub-relogio" })
+
+    // The founder's change on the same target is taken.
+    const daFundadora = { t: "role.assign", subject: membro.address, roles: [], assignedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, daFundadora)))).t).toBe("pub.sent")
+    const renomear = { t: "space.meta", name: "Casa", updatedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, renomear)))).t).toBe("pub.sent")
+    const redefinir = { ...ajuda, name: "Help", definedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, redefinir)))).t).toBe("pub.sent")
+    // An honest build two hours past em passes: a device one hour late writing over a stamp from a device one hour ahead.
+    const porCima = { t: "space.meta", name: "Casa nova", updatedAt: Date.now() + 2 * 60 * 60_000 }
+    expect((await enviar(m, assinarEventoPublico(mod, corpo(mod, porCima)))).t).toBe("pub.sent")
+  })
+})
+
+describe("public room: the role order keeps Founder and Everyone locked (1.4.7, roles redesign)", () => {
+  it("a changed client's rank below Everyone, above the cap, or at the sender's own role gets pub-sem-poder; an honest reorder passes", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const fundadora = generateIdentity(s.casa)
+    const admin = generateIdentity(s.casa)
+    const mod = generateIdentity(s.casa)
+    const f = await fundar(fundadora)
+    await entrar(f)
+    const a = await ligar(admin)
+    await entrar(a)
+    const m = await ligar(mod)
+    await entrar(m)
+    const definir = (role: string, rank: unknown, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+      t: "role.define",
+      role,
+      name: role,
+      powers: [],
+      rank,
+      position: 0,
+      removed: false,
+      definedAt: Date.now(),
+      ...extra,
+    })
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, definir("chefe", 5, { powers: ["gerircargos"] }))))).t).toBe("pub.sent")
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, definir("guia", 2))))).t).toBe("pub.sent")
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, { t: "role.assign", subject: admin.address, roles: ["admin"], assignedAt: Date.now() })))).t).toBe("pub.sent")
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, { t: "role.assign", subject: mod.address, roles: ["chefe"], assignedAt: Date.now() })))).t).toBe("pub.sent")
+
+    // Below Everyone, from the founder and from an admin.
+    expect(await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, definir("guia", -1))))).toMatchObject({ code: "pub-sem-poder" })
+    expect(await enviar(a, assinarEventoPublico(admin, corpo(admin, definir("guia", -3))))).toMatchObject({ code: "pub-sem-poder" })
+    // Into the founder's place: over the cap.
+    expect(await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, definir("guia", Number.MAX_SAFE_INTEGER))))).toMatchObject({ code: "pub-sem-poder" })
+    expect(await enviar(a, assinarEventoPublico(admin, corpo(admin, definir("guia", 1_000_001))))).toMatchObject({ code: "pub-sem-poder" })
+    // A delegated manager at their own role's rank.
+    expect(await enviar(m, assinarEventoPublico(mod, corpo(mod, definir("guia", 5))))).toMatchObject({ code: "pub-sem-poder" })
+
+    // Honest changes pass: the founder moves Guia to the top, the manager ranks below their role.
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, definir("guia", 6))))).t).toBe("pub.sent")
+    expect((await enviar(m, assinarEventoPublico(mod, corpo(mod, definir("ajuda", 4))))).t).toBe("pub.sent")
+    // An old writer with no rank still passes.
+    const { rank: _semRank, ...antigo } = definir("guia", 0)
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, antigo)))).t).toBe("pub.sent")
+  })
+})
+
+describe("public room: a restart keeps state by a later-demoted member (1.4.7, U10)", () => {
+  it("the rebuilt fold still holds the demoted moderator's rows: an older change loses, the demoted moderator writes nothing new", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const fundadora = generateIdentity(s.casa)
+    const mod = generateIdentity(s.casa)
+    const f = await fundar(fundadora)
+    await entrar(f)
+    const m = await ligar(mod)
+    await entrar(m)
+    const papel = { t: "role.define", role: "mod", name: "Mod", powers: ["gerircargos", "renomear"], rank: 10, position: 0, removed: false, definedAt: Date.now() }
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, papel)))).t).toBe("pub.sent")
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, { t: "role.assign", subject: mod.address, roles: ["mod"], assignedAt: Date.now() })))).t).toBe(
+      "pub.sent",
+    )
+    // The moderator makes a role and names the room.
+    const quando = Date.now()
+    const ajuda = { t: "role.define", role: "ajuda", name: "Ajuda", powers: [], rank: 1, position: 1, removed: false, definedAt: quando }
+    expect((await enviar(m, assinarEventoPublico(mod, corpo(mod, ajuda)))).t).toBe("pub.sent")
+    expect((await enviar(m, assinarEventoPublico(mod, corpo(mod, { t: "space.meta", name: "Casa", updatedAt: quando })))).t).toBe("pub.sent")
+    // The founder demotes the moderator.
+    expect((await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, { t: "role.assign", subject: mod.address, roles: [], assignedAt: Date.now() + 1 })))).t).toBe(
+      "pub.sent",
+    )
+
+    // A restart: a new module over the same database and key folds the stored state from scratch.
+    const frames: ServerFrame[] = []
+    const reiniciada = new SalaPublicaDoServidor<LigacaoDaSalaPublica>(
+      new DatabaseSync(s.baseDeDados),
+      {
+        canal: s.sala,
+        enviar: (_ligacao, frame) => void frames.push(frame),
+        enviarTexto: (_ligacao, texto) => void frames.push(JSON.parse(texto) as ServerFrame),
+        fundador: () => fundadora.address,
+        manifesto: () => null,
+        revogado: () => false,
+        registar: () => {},
+        largarCanais: () => {},
+      },
+      { ...CONFIG_DA_SALA_PUBLICA_POR_OMISSAO },
+      chaveDaSalaPublica({ ...CONFIG_DA_SALA_PUBLICA_POR_OMISSAO }, dirname(s.baseDeDados)),
+    )
+    const ligacao = (quem: Identity): LigacaoDaSalaPublica => ({ id: quem.address, address: quem.address, deviceKey: quem.deviceSigningPublicKey, salaPublica: true })
+    const lf = ligacao(fundadora)
+    const lm = ligacao(mod)
+    await reiniciada.trama(lf, { t: "pub.join", canal: s.sala })
+    await reiniciada.trama(lm, { t: "pub.join", canal: s.sala })
+    const ultimaResposta = async (l: LigacaoDaSalaPublica, evento: EventoPublicoAssinado): Promise<ServerFrame | undefined> => {
+      frames.length = 0
+      await reiniciada.trama(l, { t: "pub.send", canal: s.sala, evento })
+      return frames.find((frame) => frame.t === "pub.sent" || frame.t === "pub.rejected")
+    }
+    // The moderator's role and name are still held: a change stamped before them loses.
+    expect(await ultimaResposta(lf, assinarEventoPublico(fundadora, corpo(fundadora, { ...ajuda, name: "Velha", definedAt: quando - 1 })))).toMatchObject({ code: "pub-sem-poder" })
+    expect(await ultimaResposta(lf, assinarEventoPublico(fundadora, corpo(fundadora, { t: "space.meta", name: "Velha", updatedAt: quando - 1 })))).toMatchObject({
+      code: "pub-sem-poder",
+    })
+    // The demoted moderator writes nothing new; the founder's newer change is taken.
+    expect(await ultimaResposta(lm, assinarEventoPublico(mod, corpo(mod, { t: "space.meta", name: "Minha", updatedAt: Date.now() + 5 })))).toMatchObject({
+      code: "pub-sem-poder",
+    })
+    expect(await ultimaResposta(lf, assinarEventoPublico(fundadora, corpo(fundadora, { t: "space.meta", name: "Nova", updatedAt: Date.now() + 5 })))).toMatchObject({
+      t: "pub.sent",
+    })
+  })
+})
+
 describe("public room: pages and state under load", () => {
   it("1,000 events: pages backwards and forwards, cut by bytes, no gaps, no repeats", async () => {
     await subir({ enviosPorMinuto: 10_000, leiturasPorMinuto: 10_000, paginaBytes: 64 * 1024 })
@@ -416,6 +576,43 @@ describe("public room: retention", () => {
     expect((await f.proximoDe("pub.state.result")).eventos.map((evento) => evento.p?.t)).toEqual(["role.define"])
     const nova = await enviar(f, assinarEventoPublico(fundadora, corpo(fundadora, mensagem("nova"))))
     expect(nova.t === "pub.sent" && ultima.t === "pub.sent" && (nova.seq as number) > (ultima.seq as number)).toBe(true)
+  })
+})
+
+/**
+ * A timed-out pub.send sent again (1.4.7, D9). The server stored the first
+ * event and its answer was lost; the client signs the same message again, with
+ * a new counter. Before, that was a second event with the same message id and
+ * a new seq: every member saw the message twice. Now the server answers the
+ * second send with the first one's seq, as a normal ack (a 1.4.5 or 1.4.6
+ * client takes it as sent), stores nothing and relays nothing.
+ */
+describe("public room: one message id per author (1.4.7, D9)", () => {
+  it("a second event with the same author and message id gets the first seq back, and nobody gets a second copy", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const ana = generateIdentity(s.casa)
+    const bruno = generateIdentity(s.casa)
+    const a = await ligar(ana)
+    const b = await ligar(bruno)
+    await entrar(a)
+    await entrar(b)
+    const original = mensagem("only once")
+    const primeiro = await enviar(a, assinarEventoPublico(ana, corpo(ana, original)))
+    expect(primeiro.t).toBe("pub.sent")
+    expect((await b.proximoDe("pub.event")).evento.p?.["id"]).toBe(original["id"])
+    // Same message, signed again: a new counter and a new em, as a retry signs it.
+    const outraVez = await enviar(a, assinarEventoPublico(ana, corpo(ana, { ...original })))
+    expect(outraVez).toMatchObject({ t: "pub.sent", seq: primeiro.t === "pub.sent" ? primeiro.seq : -1 })
+    expect((await b.ateAoPong()).some((frame) => frame.t === "pub.event")).toBe(false)
+    b.enviar({ t: "pub.page", canal: s.sala })
+    const pagina = await b.proximoDe("pub.events")
+    expect(pagina.eventos.filter((evento) => evento.p?.["id"] === original["id"])).toHaveLength(1)
+    // The counter moved on: the next message is taken.
+    expect((await enviar(a, assinarEventoPublico(ana, corpo(ana, mensagem("next"))))).t).toBe("pub.sent")
+    // Another author may use the same id: it is a different message.
+    const deBruno = await enviar(b, assinarEventoPublico(bruno, corpo(bruno, { ...original, body: "mine" })))
+    expect(deBruno.t === "pub.sent" && primeiro.t === "pub.sent" && deBruno.seq !== primeiro.seq).toBe(true)
   })
 })
 

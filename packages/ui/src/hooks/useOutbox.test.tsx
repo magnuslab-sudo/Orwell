@@ -137,6 +137,24 @@ describe("useOutbox", () => {
     expect(result.current.entries).toHaveLength(1)
   })
 
+  /*
+    The public room (1.4.7, P-01 / D9 2.2): our own message comes back with the
+    server's real seq, not -1. A send that timed out left its entry as a bubble
+    beside the real message. The message id is the entry's id: it matches.
+  */
+  it("an own message with a real seq and the entry's id removes the entry, also after a failed send", async () => {
+    const send = vi.fn(() => Promise.reject(new Error("the server did not answer in time")))
+    const { result } = renderHook(() => useOutbox(bridgeWith(send), "online", vi.fn()))
+    await act(async () => {
+      result.current.send("!orwell:s", "olá")
+      await Promise.resolve()
+    })
+    const id = result.current.entries[0]!.id
+    expect(result.current.entries[0]?.state).toBe("failed")
+    act(() => result.current.noteOwnMessage({ channel: "!orwell:s", seq: 7, sender: "@me:s", payload: { t: "message", body: "olá", id, sentAt: 1 } }))
+    expect(result.current.entries).toHaveLength(0)
+  })
+
   it("voltar a estar online tenta de novo as entradas falhadas, uma vez", async () => {
     const send = vi
       .fn<(channel: string, body: string) => Promise<{ ok: boolean }>>()

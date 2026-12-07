@@ -1,4 +1,4 @@
-import { IRREVERSIBLE_POWERS, POWERS, type Power, type Sobreposicao } from "./payload.js"
+import { IRREVERSIBLE_POWERS, POWERS, ROLE_RANK_MAX, type Power, type Sobreposicao } from "./payload.js"
 
 /**
  * The permissions model (1.2), stateless.
@@ -474,6 +474,21 @@ function contido(a: Iterable<Power>, b: ReadonlySet<Power>): boolean {
 }
 
 /**
+ * Whether a declared role's `rank` keeps the locked places (1.4.7, roles
+ * redesign): a whole number from 0 to `ROLE_RANK_MAX`. Below 0 is Everyone's
+ * place (-1), and above the cap is the built-in `admin` and the founder: no
+ * role moves there, the founder's included. Absent passes: it is an old writer
+ * (1.0.x, 1.1.0), and the reader keeps the rank it knew (`fundirCargoAntigo`).
+ *
+ * The MLS payload schema already drops a rank outside this range. The public
+ * room's fold reads the raw payload, so without this rule the server took a
+ * rank every client read as absent: the two sides disagreed on the order.
+ */
+export function roleRankWithinBounds(rank: unknown): boolean {
+  return rank === undefined || (typeof rank === "number" && Number.isInteger(rank) && rank >= 0 && rank <= ROLE_RANK_MAX)
+}
+
+/**
  * Whether `actor` can create, change, or delete the role `role`, from `antes`
  * to `depois` (§4.3, `#podeGerirCargo`). `antes` is the role as it stands (absent
  * if it does not exist); `depois` is what it becomes (absent to just ask).
@@ -490,6 +505,8 @@ export function podeGerirCargo(
   role: string,
   mudanca: { antes?: CargoDefinido | undefined; depois?: CargoDefinido | undefined } = {},
 ): boolean {
+  // Founder on top and Everyone at the bottom are locked, for everyone (1.4.7).
+  if (mudanca.depois && role !== CARGO_TODOS && role !== CARGO_ADMIN && !roleRankWithinBounds(mudanca.depois.rank)) return false
   if (mandaNosCargos(estado, actor)) return true
   if (estado.fundador === null) return false
   if (role === CARGO_ADMIN) return false

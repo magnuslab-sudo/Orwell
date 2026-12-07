@@ -38,6 +38,11 @@ jobs:
         # vault.update sites only go down. scripts/tecto-da-sessao.json holds them.
         run: node scripts/tecto-da-sessao.mjs
 
+      - name: Lifted limits in network tests
+        # U9: a .rede test that lifts a production rate limit needs a twin at
+        # defaults or a written reason. The rule is in the script's header.
+        run: node scripts/verificar-limites-dos-testes.mjs
+
       - name: Typecheck
         # Also builds the packages' dist/, which the suites below import.
         run: npm run typecheck

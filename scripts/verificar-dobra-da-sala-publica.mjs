@@ -11,11 +11,17 @@
  * whether every role, assignment and room the 1.4.4 fold kept is still kept,
  * with the same content. Exit 1 when the 1.4.5 fold lost or changed anything
  * the 1.4.4 fold had: the release stops there.
+ *
+ * 1.4.7 (U4, U10): also the server's accepted-state fold (`foldAcceptedState`),
+ * which no longer re-judges stored rows against today's powers and refuses a
+ * stamp more than `STAMP_AHEAD_MAX_MS` past its `em`. It must take everything
+ * the 1.4.5 fold took, and leave no account with fewer powers; rows it drops
+ * for a far-future stamp are counted apart (they are the freeze U4 removes).
  */
 import { createDecipheriv } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
-import { PermissoesDaSalaPublica, dobrarEstadoGuardado, fromBase64 } from "@enclave/protocol"
+import { PermissoesDaSalaPublica, dobrarEstadoGuardado, foldAcceptedState, fromBase64, stateStampWithinBound } from "@enclave/protocol"
 
 const [base, ficheiroEnv] = process.argv.slice(2)
 if (!base || !ficheiroEnv) {
@@ -81,12 +87,30 @@ for (const sujeito of sujeitos) {
   else iguais += 1
 }
 
+// 1.4.7: the accepted-state fold, against the 1.4.5 one.
+const aceite = new PermissoesDaSalaPublica(fundador)
+const recusadosAceite = new Set(foldAcceptedState(aceite, eventos))
+const aceitesAceite = new Set(eventos.map((_, i) => i).filter((i) => !recusadosAceite.has(eventos[i])))
+const foraDoLimite = eventos.map((_, i) => i).filter((i) => !stateStampWithinBound(eventos[i]))
+const perdidosAceite = [...aceitesDepois].filter((i) => !aceitesAceite.has(i) && !foraDoLimite.includes(i))
+const ganhosAceite = [...aceitesAceite].filter((i) => !aceitesDepois.has(i))
+let pioresAceite = 0
+for (const sujeito of sujeitos) {
+  const d = new Set(depois.poderes(sujeito))
+  const a = new Set(aceite.poderes(sujeito))
+  if ([...d].some((poder) => !a.has(poder))) pioresAceite += 1
+}
+
 console.log(`founder known: ${fundador !== null}`)
 console.log(`state events (no bans): ${eventos.length}; bans in public_bans: ${bans} (bans are not folded: unchanged)`)
 console.log(`1.4.4 fold took: ${aceitesAntes.size} ${JSON.stringify(contar(aceitesAntes))}`)
 console.log(`1.4.5 fold took: ${aceitesDepois.size} ${JSON.stringify(contar(aceitesDepois))}`)
 console.log(`taken by 1.4.4 and not by 1.4.5: ${perdidos.length}; taken only by 1.4.5: ${ganhos.length} ${JSON.stringify(contar(ganhos))}`)
 console.log(`accounts with roles: ${sujeitos.size}; powers identical ${iguais}, better ${melhores}, worse ${piores}`)
-const ok = perdidos.length === 0 && piores === 0
+console.log(`1.4.7 fold took: ${aceitesAceite.size} ${JSON.stringify(contar(aceitesAceite))}`)
+console.log(`stamps past the bound (U4, dropped by 1.4.7): ${foraDoLimite.length} ${JSON.stringify(contar(foraDoLimite))}`)
+console.log(`taken by 1.4.5 and not by 1.4.7 (bound aside): ${perdidosAceite.length}; taken only by 1.4.7 (U10): ${ganhosAceite.length} ${JSON.stringify(contar(ganhosAceite))}`)
+console.log(`accounts with fewer powers under 1.4.7 than 1.4.5: ${pioresAceite}`)
+const ok = perdidos.length === 0 && piores === 0 && perdidosAceite.length === 0 && pioresAceite === 0
 console.log(ok ? "FOLD OK: identical or better" : "FOLD WORSE: stop the release")
 process.exit(ok ? 0 : 1)

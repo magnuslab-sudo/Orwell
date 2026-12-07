@@ -110,6 +110,34 @@ describe("public common room: sessions", () => {
     expect(new Set(todas).size).toBe(260)
   }, 120_000)
 
+  it("a newcomer's Load older pages back on the room's log until the start (1.4.7, U2)", async () => {
+    const s = await subir()
+    contas = await contasDeTeste(s, ["ana"])
+    const [ana] = contas as [ContaDeTeste]
+    await ate(() => ana.session.salaPublica.juntos, "Ana joined")
+    for (let i = 0; i < 260; i++) await ana.session.send(s.sala, mensagem(`antiga ${i}`))
+    const [carla] = await contasDeTeste(s, ["carla"])
+    contas.push(carla as ContaDeTeste)
+    const c = carla as ContaDeTeste
+    await ate(() => c.session.salaPublica.juntos, "Carla joined")
+    await ate(() => corpos(c, s.sala).includes("antiga 259"), "the newest page")
+    expect(corpos(c, s.sala)).not.toContain("antiga 0")
+    // No other member is online: the past comes from the room's log on the server, not from a member.
+    ana.session.disconnect()
+    // The interface's two calls: the button shows, and a tap brings the rest.
+    expect(c.session.hasOlderFromMembers(s.sala)).toBe(true)
+    const resultados: string[] = []
+    for (let toque = 0; toque < 5 && c.session.hasOlderFromMembers(s.sala); toque++) {
+      resultados.push((await c.session.loadOlderFromMembers(s.sala)).outcome)
+    }
+    expect(resultados).toEqual(["loaded"])
+    expect(c.session.hasOlderFromMembers(s.sala)).toBe(false)
+    expect(corpos(c, s.sala)).toContain("antiga 0")
+    expect(new Set(corpos(c, s.sala).filter((corpo) => corpo.startsWith("antiga"))).size).toBe(260)
+    // One more tap: the start.
+    expect((await c.session.loadOlderFromMembers(s.sala)).outcome).toBe("end")
+  }, 120_000)
+
   it("the founder bans: every session of that account is told, and the ban holds after a reconnect", async () => {
     const s = await subir()
     contas = await contasDeTeste(s, ["ana"])

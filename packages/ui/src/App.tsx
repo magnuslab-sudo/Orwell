@@ -5111,6 +5111,7 @@ function Shell({
         setOlderAvailable((current) => new Map(current).set(channel, true))
         if (outcome === "no-member") pushToast(traduzirErro(new Error("no member online has the older messages")), "error")
         else if (outcome === "offline") pushToast(traduzirErro(new Error("no connection to the server")), "error")
+        else if (outcome === "failed") pushToast(traduzirErro(new Error("the older messages did not load")), "error")
       }
       const doArquivo = async (): Promise<void> => {
         const ler = bridge.channels.conversaArquivada
