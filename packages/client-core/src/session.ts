@@ -15903,6 +15903,8 @@ What was left behind:
    * the next one, together with whatever else was asked for meanwhile.
    */
   pedirPerfisDe(channel: string, contas: readonly string[]): void {
+    // The public room has no MLS group: its names come by the sealed relay (1.4.6).
+    if (this.#salaPublica.cobre(channel) && this.vault.unlocked) this.#nomesPublicos.pedirDaInterface(contas)
     if (channel === this.canalDaConta || !this.vault.unlocked || !this.#guarda.temGrupo(channel)) return
     const eu = this.identity.address
     const membros = new Set(this.membersOf(channel).map(String))
@@ -24905,6 +24907,8 @@ None of this touches the deafness counter: whoever reads it is the next
       if (frame.online) this.#presentes.add(frame.address)
       else this.#presentes.delete(frame.address)
       if (frame.online) this.#aoVerOnline(frame.address)
+      // A member of the public room with no name here came online: it can answer now (1.4.6).
+      if (frame.online) this.#nomesPublicos.aoFicarOnline(frame.address)
       return
     }
 

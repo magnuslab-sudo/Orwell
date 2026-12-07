@@ -89,6 +89,8 @@ function ponte(): EnclaveBridge {
       rooms: () => [
         { room: "voz", name: "voz", category: "", kind: "voice", position: 0 },
         { room: "conversa", name: "conversa", category: "", kind: "text", position: 1 },
+        // The AFK room (1.4.6): a voice room marked AFK.
+        { room: "ausentes", name: "ausentes", category: "", kind: "voice", position: 2, afk: true },
       ],
     },
     invites: {
@@ -247,6 +249,31 @@ describe("the members column in a voice room", () => {
   it("narrow, out of the call: no members column in the voice room", async () => {
     await salaSemChamada()
     expect(screen.getByText(strings.chat.voiceRoomNoText)).toBeTruthy()
+    expect(coluna()).toBeNull()
+  })
+
+  it("wide, in the AFK room: the column stays, as in the other voice rooms (1.4.6)", async () => {
+    ecraLargo()
+    await comChamadaAberta()
+    await abrirSala(/ausentes/i)
+    expect(screen.getAllByText(strings.salaAfk.semVozNemTexto).length).toBeGreaterThan(0)
+    const aside = coluna()
+    expect(aside).toBeTruthy()
+    expect(aside?.querySelectorAll(".member-row").length).toBe(2)
+  })
+
+  it("wide, in the AFK room out of the call: the column stays (1.4.6)", async () => {
+    ecraLargo()
+    await salaSemChamada()
+    await abrirSala(/ausentes/i)
+    expect(screen.getAllByText(strings.salaAfk.semVozNemTexto).length).toBeGreaterThan(0)
+    expect(coluna()?.querySelectorAll(".member-row").length).toBe(2)
+  })
+
+  it("narrow, in the AFK room: no members column, as in the other voice rooms", async () => {
+    await comChamadaAberta()
+    await abrirSala(/ausentes/i)
+    expect(screen.getAllByText(strings.salaAfk.semVozNemTexto).length).toBeGreaterThan(0)
     expect(coluna()).toBeNull()
   })
 })

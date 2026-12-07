@@ -1230,10 +1230,14 @@ export function ChatScreen({
 
       {active && salaAfkAberta ? (
         /* The AFK room takes no text: no conversation, no
-           input box, no files, no reactions. */
-        <div className="sala-afk-vazia" role="status">
-          {strings.salaAfk.semVozNemTexto}
-        </div>
+           input box, no files, no reactions. It is a voice room, so on a
+           wide screen the members column stays beside it (1.4.6), as in the others. */
+        <>
+          <div className="sala-afk-vazia" role="status">
+            {strings.salaAfk.semVozNemTexto}
+          </div>
+          {ecraLargo && !soPalco && painelDeMembros}
+        </>
       ) : active && salaDeVozAberta ? (
         /* A voice room has no text. In the call, the call is the whole area;
            out of it, one line and the way in. On a wide screen the members

@@ -49,6 +49,8 @@ li:has(> .room-row.sala-afk) .room-voice-members {
 
 /* In the chat area, in the AFK room. */
 .sala-afk-vazia {
+  /* Where the conversation would be, so the members column keeps its own (1.4.6). */
+  grid-area: timeline;
   flex: 1;
   display: grid;
   place-items: center;

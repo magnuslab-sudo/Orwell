@@ -90,9 +90,19 @@ export function itensDoCanal(ctx: {
     novaCategoria: () => void
     sair: () => void
     eliminar: () => void
+    /**
+     * The person's own order of the communities (1.4.6). Absent at that end of
+     * the list, or where the order is not shown: the entry does not appear.
+     * On a phone this is the way to reorder; on a computer it is the same as
+     * dragging, or Alt+Up and Alt+Down.
+     */
+    subir?: (() => void) | undefined
+    descer?: (() => void) | undefined
   }
 }): MenuItem[] {
   const itens: MenuItem[] = [{ label: strings.menu.open, onSelect: ctx.accoes.abrir }]
+  if (ctx.accoes.subir) itens.push({ label: strings.menu.moverParaCima, onSelect: ctx.accoes.subir })
+  if (ctx.accoes.descer) itens.push({ label: strings.menu.moverParaBaixo, onSelect: ctx.accoes.descer })
   /*
     You enter a voice room channel by clicking it in the list. There is no
     "join call" here: that would open a call parallel to the rooms, invisible

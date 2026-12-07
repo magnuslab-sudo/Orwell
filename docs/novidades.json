@@ -1,5 +1,28 @@
 [
   {
+    "versao": "1.4.6",
+    "nome": "Verbum",
+    "data": "2026-12-07",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "In the Orwell community, the names of members who were offline when you joined now appear as soon as they come online."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Opening the member list or reading a message from someone with no name shown now asks for that name at once."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The member list stays on the right in the AFK room, as in the other voice rooms."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "You can put your communities in your own order: drag them in the list, or use \"Move up\" and \"Move down\" in the community menu (on a phone, touch and hold). On a computer, Alt+Up and Alt+Down also move the selected community. The order is kept in your account, end-to-end encrypted, and is the same on all your devices."
+      }
+    ]
+  },
+  {
     "versao": "1.4.5",
     "nome": "Verbum",
     "data": "2026-12-07",

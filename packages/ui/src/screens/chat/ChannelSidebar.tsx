@@ -51,7 +51,7 @@ const chave = {
  * The handle on each one is what separates them for whoever drags: you grab a category by its header, a room by its line, a person by their face. The header is a sibling of the room list, not its parent, so grabbing the first room in a category never grabs the category-unlike the person, who lives inside the room line and needs to stop the bubble by hand.
  */
 export interface Arrasto {
-  tipo: "pessoa" | "sala" | "categoria"
+  tipo: "pessoa" | "sala" | "categoria" | "comunidade"
   id: string
 }
 
@@ -426,6 +426,8 @@ function ChannelSidebarInteira({
   onMovePerson,
   onReorderRoom,
   onReorderCategory,
+  onReorderChannel,
+  onMoveChannel,
   closedRooms,
   onReopenRoom,
   onRemoveRoom,
@@ -589,6 +591,15 @@ function ChannelSidebarInteira({
    * the position would have nowhere to live.
    */
   onReorderCategory?: ((arrastada: string, alvo: string) => void) | undefined
+  /**
+   * The person's own order of the communities (1.4.6): drop a community line
+   * on another to put it in that one's place (after it going down, before it
+   * going up, as the categories). Stored in the account, so it is the
+   * same on every device. Missing: the lines do not drag.
+   */
+  onReorderChannel?: ((arrastado: string, alvo: string) => void) | undefined
+  /** The same from the keyboard: Alt+Up and Alt+Down on a community line move it one place. */
+  onMoveChannel?: ((canal: string, passo: -1 | 1) => void) | undefined
   /**
    * Delete a closed room, for good.
    *
@@ -938,6 +949,11 @@ function ChannelSidebarInteira({
                 */
               const porLer = channel === active && temArvore && arvoreAberta ? 0 : (unreads.get(channel) ?? 0)
 
+              /* A community line takes another community dragged onto it (1.4.6): the dragged one takes its place. */
+              const arrastaComunidade = !telemovel && onReorderChannel !== undefined && !isDirect(channel)
+              const recebeComunidade = arrastaComunidade && arrasto?.tipo === "comunidade" && arrasto.id !== channel
+              const alvoDaComunidade = `c:${channel}`
+
               return (
                 <li key={channel}>
                   <div
@@ -946,6 +962,8 @@ function ChannelSidebarInteira({
                       channel === active ? "current" : "",
                       porLer > 0 ? "unread" : "",
                       silenciado?.(channel) ? "silenciado" : "",
+                      arrasto?.tipo === "comunidade" && arrasto.id === channel ? "a-arrastar" : "",
+                      recebeComunidade && alvo === alvoDaComunidade ? (rooms.indexOf(arrasto.id) < rooms.indexOf(channel) ? "depois" : "antes") : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
@@ -958,6 +976,38 @@ function ChannelSidebarInteira({
                       if (!telemovel) onSelectChannel(channel)
                       onChannelMenu(channel, ponto)
                     })}
+                    draggable={arrastaComunidade}
+                    {...(arrastaComunidade
+                      ? {
+                          onDragStart: (event: React.DragEvent) => {
+                            // A room or a person dragged from the tree below does not start here: they stop at their own line.
+                            if (event.target !== event.currentTarget) return
+                            event.dataTransfer?.setData("text/plain", nome)
+                            setArrasto({ tipo: "comunidade", id: channel })
+                          },
+                          onDragEnd: () => {
+                            setArrasto(null)
+                            setAlvo(null)
+                          },
+                        }
+                      : {})}
+                    {...(recebeComunidade
+                      ? {
+                          title: strings.rooms.dropBefore(nome),
+                          onDragOver: (event: React.DragEvent) => {
+                            event.preventDefault()
+                            setAlvo(alvoDaComunidade)
+                          },
+                          onDragLeave: () => setAlvo(null),
+                          onDrop: (event: React.DragEvent) => {
+                            event.preventDefault()
+                            const largado = arrasto
+                            setAlvo(null)
+                            setArrasto(null)
+                            if (largado?.tipo === "comunidade") onReorderChannel?.(largado.id, channel)
+                          },
+                        }
+                      : {})}
                   >
                     {/*
                       Tapping the channel goes to the room where the call is,
@@ -985,6 +1035,16 @@ function ChannelSidebarInteira({
                         onSelectChannel(channel)
                         if (salaDaChamada !== null) mostrar(chave.canal(channel))
                       }}
+                      {...(onMoveChannel && !isDirect(channel)
+                        ? {
+                            "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown",
+                            onKeyDown: (event: React.KeyboardEvent) => {
+                              if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+                              event.preventDefault()
+                              onMoveChannel(channel, event.key === "ArrowUp" ? -1 : 1)
+                            },
+                          }
+                        : {})}
                     >
                       {/* The channel badge and, stuck to it, the status of the other end in a
                           direct conversation: the dot belongs to the person, not

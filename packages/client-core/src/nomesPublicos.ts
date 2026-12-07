@@ -63,8 +63,14 @@ interface PedidoEmCurso {
 const PRAZO_MS = 35_000
 /** Between two requests from this device: the server allows 12 a minute. */
 const ENTRE_PEDIDOS_MS = 6_000
-/** Before an address with no name is asked again. */
+/** Before an address with no name is asked again, after a request somebody was to answer. */
 const DE_NOVO_SEM_NOME_MS = 10 * 60_000
+/** Before the interface asks again for the same address with no name (1.4.6). */
+const DE_NOVO_DA_INTERFACE_MS = 60_000
+/** Requests a minute from this device, all kinds together: the server allows 12. */
+const PEDIDOS_POR_MINUTO = 10
+/** After a member comes online, before it is asked: its join to the room may still be on the way. */
+const DEPOIS_DE_ONLINE_MS = 3_000
 /** Before an address whose name is known, but not signed here, is asked again (to its owner only). */
 const DE_NOVO_COM_NOME_MS = 6 * 3_600_000
 /** The most signed names kept per room, newest first. */
@@ -76,8 +82,17 @@ export class NomesDaSalaPublica {
   /** Signed names, by address, newest `em`. Loaded from the vault at the first use per room. */
   #nomes: Map<string, NomePublico> | null = null
   #canalDosNomes: string | null = null
-  /** When each address was last asked for. Memory only. */
+  /**
+   * When each address was last asked for in a request that somebody was to
+   * answer (1.4.6: a request nobody could answer does not count). Memory only.
+   */
   readonly #perguntados = new Map<string, number>()
+  /** Addresses tried in the current pass of the queue, answered or not: one try each per pass. */
+  readonly #tentadosNestaPassagem = new Set<string>()
+  /** When the interface last asked for each address. Memory only. */
+  readonly #pedidosDaInterface = new Map<string, number>()
+  /** When the last requests left, to keep under the server's cap. */
+  #enviados: number[] = []
   #agendado: ReturnType<typeof setTimeout> | undefined
   #emCurso = false
   /** My own signature, reused while the name and version stay. */
@@ -101,6 +116,18 @@ export class NomesDaSalaPublica {
     }, ms)
   }
 
+  /**
+   * A member came online (presence, 1.4.6). With no name here, its earlier
+   * requests may have found nobody to answer: it is asked again, soon.
+   */
+  aoFicarOnline(address: string): void {
+    if (address === this.#porta.identidade().address || this.#porta.temNome(address)) return
+    if (!this.#porta.membros().includes(address)) return
+    this.#perguntados.delete(address)
+    this.#tentadosNestaPassagem.delete(address)
+    this.agendar(DEPOIS_DE_ONLINE_MS)
+  }
+
   /** The connection closed: requests in flight are dropped, their keys with them. */
   aoDesligar(): void {
     clearTimeout(this.#agendado)
@@ -122,11 +149,18 @@ export class NomesDaSalaPublica {
   async #pedirOQueFalta(): Promise<void> {
     if (this.#emCurso || !this.#porta.pronto()) return
     this.#emCurso = true
+    this.#tentadosNestaPassagem.clear()
     try {
       for (let rodadas = 0; rodadas < 50 && this.#porta.pronto(); rodadas++) {
         const lote = this.#proximoLote()
         if (lote === null) return
-        await this.#pedir(lote.quem, lote.soDonos)
+        const espera = this.#esperaPeloLimite()
+        if (espera > 0) await new Promise((resolve) => setTimeout(resolve, espera))
+        if (!this.#porta.pronto()) return
+        for (const address of lote.quem) this.#tentadosNestaPassagem.add(address)
+        const respondem = await this.#pedir(lote.quem, lote.soDonos)
+        // Only a request somebody was to answer starts the back-off (1.4.6).
+        if (respondem > 0) for (const address of lote.quem) this.#perguntados.set(address, Date.now())
         await new Promise((resolve) => setTimeout(resolve, ENTRE_PEDIDOS_MS))
       }
     } finally {
@@ -143,7 +177,7 @@ export class NomesDaSalaPublica {
     const semNome: string[] = []
     const semAssinatura: string[] = []
     for (const address of this.#porta.membros()) {
-      if (address === eu) continue
+      if (address === eu || this.#tentadosNestaPassagem.has(address)) continue
       const ultimo = this.#perguntados.get(address)
       if (!this.#porta.temNome(address)) {
         if (ultimo === undefined || agora - ultimo >= DE_NOVO_SEM_NOME_MS) semNome.push(address)
@@ -154,12 +188,12 @@ export class NomesDaSalaPublica {
     const lista = semNome.length > 0 ? semNome : semAssinatura
     if (lista.length === 0) return null
     const quem = lista.slice(0, NOMES_POR_PEDIDO)
-    for (const address of quem) this.#perguntados.set(address, agora)
     return { quem, soDonos: semNome.length === 0 }
   }
 
   /** Ask now for these addresses. Resolves when the server said how many will answer. */
   async #pedir(quem: readonly string[], soDonos: boolean): Promise<number> {
+    this.#enviados.push(Date.now())
     const par = novoParDoPedidoDeNomes()
     const resposta = await this.#porta.pedir(toBase64(par.publica), quem, soDonos)
     if (resposta.t !== "pub.names.pending") return 0
@@ -170,10 +204,52 @@ export class NomesDaSalaPublica {
     return resposta.respondem
   }
 
-  /** Ask for these addresses now, outside the queue (the interface, a test). */
+  /** Milliseconds until one more request fits under the cap; 0 when it fits now. */
+  #esperaPeloLimite(): number {
+    const agora = Date.now()
+    this.#enviados = this.#enviados.filter((em) => agora - em < 60_000)
+    return this.#enviados.length < PEDIDOS_POR_MINUTO ? 0 : 60_000 - (agora - (this.#enviados[0] ?? agora)) + 50
+  }
+
+  /**
+   * Ask for these addresses now, outside the queue (the interface, a test).
+   * Over the cap nothing is sent, and the queue takes them later.
+   */
   async pedirJa(quem: readonly string[]): Promise<number> {
     if (!this.#porta.pronto() || quem.length === 0) return 0
-    return this.#pedir(quem.slice(0, NOMES_POR_PEDIDO), false)
+    if (this.#esperaPeloLimite() > 0) {
+      this.agendar()
+      return 0
+    }
+    const lote = quem.slice(0, NOMES_POR_PEDIDO)
+    const respondem = await this.#pedir(lote, false)
+    if (respondem > 0) for (const address of lote) this.#perguntados.set(address, Date.now())
+    return respondem
+  }
+
+  /**
+   * The interface needs these names now (1.4.6): the member list opened, a
+   * message on screen. Members with no name here, not asked by the interface in
+   * the last minute, are asked at once; more than one request holds goes to the queue.
+   */
+  pedirDaInterface(contas: readonly string[]): void {
+    if (!this.#porta.pronto()) return
+    const eu = this.#porta.identidade().address
+    const membros = new Set(this.#porta.membros())
+    const agora = Date.now()
+    const faltam: string[] = []
+    for (const address of new Set(contas)) {
+      if (address === eu || !membros.has(address) || this.#porta.temNome(address)) continue
+      const ultimo = this.#pedidosDaInterface.get(address)
+      if (ultimo !== undefined && agora - ultimo < DE_NOVO_DA_INTERFACE_MS) continue
+      faltam.push(address)
+    }
+    if (faltam.length === 0) return
+    const jaEstes = faltam.slice(0, NOMES_POR_PEDIDO)
+    for (const address of jaEstes) this.#pedidosDaInterface.set(address, agora)
+    if (this.#pedidosDaInterface.size > 2_000) this.#pedidosDaInterface.clear()
+    void this.pedirJa(jaEstes).catch(() => {})
+    if (faltam.length > jaEstes.length) this.agendar()
   }
 
   #limpar(): void {

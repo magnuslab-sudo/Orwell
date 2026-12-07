@@ -118,6 +118,13 @@ import { nomeDoAparelho, type DescricaoDeAparelho } from "./lib/nomeDoAparelho.j
 const CHAMADA_NAO_TOMADA = "call-not-taken"
 import { citacaoDe as citacaoNoIndice, indiceDasCitacoes, type Citacao, type RespostaPendente } from "./lib/respostas.js"
 import { prefersReducedMotion } from "./lib/scroll.js"
+import {
+  PREFERENCIA_ORDEM_DAS_COMUNIDADES,
+  moverParaOLugarDe,
+  moverUmLugar,
+  ordenarComunidades,
+  valorDaOrdem,
+} from "./lib/ordemDasComunidades.js"
 import { cacheDeMedia } from "./lib/cacheDeMedia.js"
 import { closeDirect, directasQueContam, listDirects } from "./lib/directs.js"
 import {
@@ -7095,11 +7102,32 @@ function Shell({
    * draws what they are given, and the decision about what is a channel belongs
    * to whoever has the model in front.
    */
+  // The person's own order of the communities (1.4.6), kept in the account: the same on every device.
+  const ordemDasComunidades = useEstadoDaConta().preferencias[PREFERENCIA_ORDEM_DAS_COMUNIDADES]
   const rooms = useMemo(
     // A private room's own group is not a community of its own (1.4.0): it is drawn inside its community.
-    () => channels.filter((channel) => !isFeed(channel) && !isDirect(channel) && !bridge.channels.privadas?.paiDe(channel)),
+    () =>
+      ordenarComunidades(
+        channels.filter((channel) => !isFeed(channel) && !isDirect(channel) && !bridge.channels.privadas?.paiDe(channel)),
+        ordemDasComunidades,
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the bridge is stable
-    [channels],
+    [channels, ordemDasComunidades],
+  )
+  /** A new order of the communities, as shown: into the account (end-to-end encrypted, to the other devices). */
+  const guardarOrdemDasComunidades = useCallback((lista: readonly string[]) => {
+    definirPreferenciaDaConta(PREFERENCIA_ORDEM_DAS_COMUNIDADES, valorDaOrdem(lista))
+  }, [])
+  const arrastarComunidade = useCallback(
+    (canal: string, alvo: string) => guardarOrdemDasComunidades(moverParaOLugarDe(rooms, canal, alvo)),
+    [rooms, guardarOrdemDasComunidades],
+  )
+  const moverComunidade = useCallback(
+    (canal: string, passo: -1 | 1) => {
+      const lista = moverUmLugar(rooms, canal, passo)
+      if (lista.some((cada, indice) => cada !== rooms[indice])) guardarOrdemDasComunidades(lista)
+    },
+    [rooms, guardarOrdemDasComunidades],
   )
   // The cap on channels this account creates (1.3.26): the "+" goes, and a sentence says why.
   const { quota: channelQuota, podeCriar: canCreateChannel } = useCriarCanais(bridge.session.criarCanais, connection, rooms.length)
@@ -10069,6 +10097,8 @@ function Shell({
           mayMove={active ? (bridge.channels.mayMove?.(active) ?? false) : false}
           onMovePerson={barra.moverPessoa}
           onReorderRoom={editaOCanal ? barra.arrumarSala : undefined}
+          onReorderChannel={arrastarComunidade}
+          onMoveChannel={moverComunidade}
           onReorderCategory={
             // Also needs the bridge to declare categories: an older host does not bring
             // `setCategory`, and a handle that goes nowhere is worse than having no
@@ -10517,6 +10547,11 @@ function Shell({
                       convidar: () => setConvidar({ channel: menu.channel }),
                       sair: () => sairDoCanal(menu.channel),
                       eliminar: () => eliminarCanal(menu.channel),
+                      // The person's order of the communities (1.4.6): one place up or down, at either end nothing.
+                      ...(rooms.indexOf(menu.channel) > 0 ? { subir: () => moverComunidade(menu.channel, -1) } : {}),
+                      ...(rooms.includes(menu.channel) && rooms.indexOf(menu.channel) < rooms.length - 1
+                        ? { descer: () => moverComunidade(menu.channel, 1) }
+                        : {}),
                     },
                   })
             }

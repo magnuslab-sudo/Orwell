@@ -13475,3 +13475,39 @@ textarea.ligacao-inteira {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ------------------------------------- the person's order of the communities (1.4.6) */
+
+/*
+ * A community line dragged onto another takes its place: the line says where,
+ * before it going up and after it going down, as the categories do.
+ */
+.channel-row[draggable="true"] {
+  position: relative;
+  cursor: grab;
+}
+
+.channel-row.a-arrastar {
+  opacity: 0.4;
+}
+
+/* `::after` for both: `::before` is the bar of the open community. */
+.channel-row.antes::after,
+.channel-row.depois::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--accent-deep);
+  pointer-events: none;
+}
+
+.channel-row.antes::after {
+  top: -2px;
+}
+
+.channel-row.depois::after {
+  bottom: -2px;
+}
