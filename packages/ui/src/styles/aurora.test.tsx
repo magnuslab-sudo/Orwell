@@ -118,7 +118,7 @@ function comADica(folha: string): string {
   const regras: string[] = []
   hoje.walkRules((regra) => {
     if (regra.parent?.type !== "root") return
-    if (regra.selectors.some((s) => s === ".abertura-dica" || s === ".abertura-dica-titulo" || s === ".abertura-texto")) regras.push(regra.toString())
+    if (regra.selectors.some((s) => s === ".abertura-dica" || s === ".abertura-texto")) regras.push(regra.toString())
   })
   return `${folha}\n${regras.join("\n")}\n`
 }

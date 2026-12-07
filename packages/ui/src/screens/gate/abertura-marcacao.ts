@@ -19,20 +19,18 @@ export const LINHA_DA_TARJA: ReadonlyMap<string, number> = (() => {
   return new Map(MARCA_CHEIA.map((d) => [d, alturas.indexOf(alturaDe(d))]))
 })()
 
-/** The opening tip on one screen: the "Did you know?" heading and one tip. */
+/** The opening tip on one screen: one tip sentence, no heading (1.4.5). */
 export interface DicaDaAbertura {
-  readonly titulo: string
   readonly texto: string
 }
 
 /**
- * The heading and ALL the tips in one language, for the HTML that does not yet
- * know the language or the tip. `lingua-cedo.ts` picks both before the body
- * (`<html lang data-dica>`), and the sheet shows the one pair that matches.
+ * ALL the tips in one language, for the HTML that does not yet know the
+ * language or the tip. `lingua-cedo.ts` picks both before the body
+ * (`<html lang data-dica>`), and the sheet shows the one that matches.
  */
 export interface DicasNaLingua {
   readonly lingua: string
-  readonly titulo: string
   readonly dicas: readonly string[]
 }
 
@@ -52,9 +50,6 @@ export const LADO_DA_MARCA = 56
 export function aberturaEmHtml(dica: DicaDaAbertura | readonly DicasNaLingua[]): string {
   const tarjas = MARCA_CHEIA.map((d) => `<path d="${escapar(d)}" style="--linha:${LINHA_DA_TARJA.get(d) ?? 0}"></path>`).join("")
   const umaSo = !Array.isArray(dica)
-  const titulo = umaSo
-    ? escapar((dica as DicaDaAbertura).titulo)
-    : (dica as readonly DicasNaLingua[]).map((d) => `<span lang="${escapar(d.lingua)}">${escapar(d.titulo)}</span>`).join("")
   const texto = umaSo
     ? escapar((dica as DicaDaAbertura).texto)
     : (dica as readonly DicasNaLingua[])
@@ -69,7 +64,7 @@ export function aberturaEmHtml(dica: DicaDaAbertura | readonly DicasNaLingua[]):
     // fills the window (seven black bars). The sheet's width wins once it loads.
     `<svg class="abertura-marca" width="${LADO_DA_MARCA}" height="${LADO_DA_MARCA}" viewBox="0 0 24 24" fill="currentColor" focusable="false">${tarjas}</svg>` +
     "</div>" +
-    `<div class="abertura-dica"><p class="abertura-dica-titulo">${titulo}</p><p class="abertura-texto">${texto}</p></div>` +
+    `<div class="abertura-dica"><p class="abertura-texto">${texto}</p></div>` +
     "</div></div>"
   )
 }
@@ -80,11 +75,10 @@ export function aberturaEmHtml(dica: DicaDaAbertura | readonly DicasNaLingua[]):
  * tips per language.
  */
 export function folhaDasLinguas(linguas: readonly string[], total: number): string {
-  const titulos = linguas.map((l) => `html[lang="${l}"] .abertura-dica-titulo>[lang="${l}"]`)
   const dicas = linguas.flatMap((l) =>
     Array.from({ length: total }, (_, i) => `html[lang="${l}"][data-dica="${i}"] .abertura-texto>[lang="${l}"][data-dica="${i}"]`),
   )
-  return `.abertura-dica-titulo>[lang],.abertura-texto>[lang]{display:none}${[...titulos, ...dicas].join(",")}{display:inline}`
+  return `.abertura-texto>[lang]{display:none}${dicas.join(",")}{display:inline}`
 }
 
 function escapar(texto: string): string {

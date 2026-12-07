@@ -446,6 +446,38 @@ export class PermissoesDaSalaPublica {
   }
 }
 
+/** A state event about roles: a definition or an assignment. Folded first (`dobrarEstadoGuardado`). */
+export function eDeCargos(corpo: Pick<CorpoPublico, "k" | "p">): boolean {
+  return corpo.k === "payload" && (corpo.p?.t === "role.define" || corpo.p?.t === "role.assign")
+}
+
+/**
+ * Fold the STORED state of the room (the latest accepted event per key, in
+ * `seq` order) into `permissoes` (1.4.5, D2 of the audit). Returns the events
+ * that were not taken.
+ *
+ * The stored state is not the log: it keeps only the newest event per key, so
+ * the event that gave an author a power can sit at a higher `seq` than the
+ * change that power allowed (a role re-assigned later). Folded once in `seq`
+ * order, that change was refused, and a restart or a fresh device lost roles
+ * and rooms the server had taken. Every stored event was accepted when it was
+ * sent, so the fold takes what it can in passes until nothing more comes in:
+ * first roles and assignments (the powers), then the rest (rooms, categories,
+ * the banner), which are judged against those powers. Never a change the rules
+ * refuse: each event still passes `aplicar`.
+ */
+export function dobrarEstadoGuardado(permissoes: PermissoesDaSalaPublica, eventos: readonly CorpoPublico[]): CorpoPublico[] {
+  const ate = (lista: readonly CorpoPublico[]): CorpoPublico[] => {
+    let falta = [...lista]
+    for (;;) {
+      const antes = falta.length
+      falta = falta.filter((corpo) => !permissoes.aplicar(corpo))
+      if (falta.length === 0 || falta.length === antes) return falta
+    }
+  }
+  return [...ate(eventos.filter(eDeCargos)), ...ate(eventos.filter((corpo) => !eDeCargos(corpo)))]
+}
+
 function lerSobreposicoes(valor: unknown): Sobreposicao[] | undefined {
   if (valor === undefined) return undefined
   const lido = z.array(Sobreposicao).max(16).safeParse(valor)

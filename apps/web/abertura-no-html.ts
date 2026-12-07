@@ -37,7 +37,6 @@ export function aberturaNoHtml(): Plugin {
   // picks the language and the tip before the body; the sheet shows that one.
   const dicas = LINGUAS.map(({ codigo }) => ({
     lingua: codigo,
-    titulo: (codigo === "en" ? en.gate?.dicaTitulo : undefined) ?? pt.gate.dicaTitulo,
     dicas: (codigo === "en" ? en.gate?.dicas : undefined) ?? pt.gate.dicas,
   }))
   const numeroDeDicas = pt.gate.dicas.length

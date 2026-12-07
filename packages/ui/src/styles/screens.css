@@ -11128,6 +11128,22 @@ button.message-citacao:focus-visible {
   justify-content: flex-end;
 }
 
+/* An invite link shown whole (1.4.5): wrapped, never cut at the edge, selected at a tap. */
+textarea.ligacao-inteira {
+  width: 100%;
+  resize: none;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: text;
+}
+
+.convite-usos {
+  margin-top: 4px;
+}
+
 /* The request card inside a Pending or notification bell row: the row already
    has its frame, and the card does not add a second one. */
 .pedido-card.pedido-em-lista {

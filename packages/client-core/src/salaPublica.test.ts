@@ -1,6 +1,6 @@
 import { assinarEventoPublico, generateIdentity, parseServerName, toBase64, type ClientFrame, type CorpoPublico, type EventoPublico, type Identity } from "@enclave/protocol"
 import { describe, expect, it } from "vitest"
-import { AVISO_SALA_PUBLICA_BANIDO, AVISO_SALA_PUBLICA_EVENTO_INVALIDO, SalaPublica, type EventoAplicavel } from "./salaPublica.js"
+import { AVISO_SALA_PUBLICA_BANIDO, AVISO_SALA_PUBLICA_ENTRADA_FALHOU, AVISO_SALA_PUBLICA_EVENTO_INVALIDO, SalaPublica, type EventoAplicavel } from "./salaPublica.js"
 
 /**
  * The client never takes authorship from the server (1.4.0). A hostile or
@@ -170,3 +170,87 @@ describe("public room, client: what the server serves is checked", () => {
   })
 })
 
+
+/*
+  The join, robust (1.4.5, F6). A join right after many others met `pub-ritmo`
+  on its reads and stopped there, with nothing said: the room stayed half read
+  until the next reload (audit D5).
+*/
+describe("public room, client: the join waits out the rate and tries again", () => {
+  const eu = generateIdentity(CASA)
+
+  /** A server in a box: answers each request by its kind, from a script. */
+  function servidor(guiao: (frame: ClientFrame, vez: number) => Record<string, unknown> | null) {
+    const pedidos: ClientFrame[] = []
+    const avisos: string[] = []
+    let membros = 0
+    const sala: SalaPublica = new SalaPublica({
+      identidade: () => eu,
+      enviar: (frame) => {
+        pedidos.push(frame)
+        const vez = pedidos.filter((outro) => outro.t === frame.t).length
+        const resposta = guiao(frame, vez)
+        if (resposta) queueMicrotask(() => sala.aoFrame({ ...resposta, ref: (frame as { ref?: string }).ref } as never))
+      },
+      agora: () => Date.now(),
+      aplicar: async () => {},
+      gravarAncora: async () => {},
+      ancora: () => -1,
+      estadoAte: () => 0,
+      gravarEstadoAte: async () => {},
+      revogado: () => false,
+      aviso: (code) => void avisos.push(code),
+      membros: () => void (membros += 1),
+      fundador: () => {},
+      banimento: () => {},
+    })
+    sala.activar(SALA)
+    return { sala, pedidos, avisos, membrosLidos: () => membros }
+  }
+
+  const juntou = { t: "pub.joined", canal: SALA, cabeca: 5, estado: 3, membros: 2 }
+  const ritmo = { t: "pub.rejected", canal: SALA, code: "pub-ritmo", message: "slow down", retryAfterMs: 30 }
+
+  it("a state page, a log page and a member page refused for the rate are asked again after `retryAfterMs`", async () => {
+    const { sala, pedidos, membrosLidos } = servidor((frame, vez) => {
+      if (frame.t === "pub.join") return juntou
+      if (frame.t === "pub.state") return vez === 1 ? ritmo : { t: "pub.state.result", canal: SALA, eventos: [], ate: 3, mais: false }
+      if (frame.t === "pub.page") return vez === 1 ? ritmo : { t: "pub.events", canal: SALA, eventos: [], mais: false }
+      if (frame.t === "pub.members") return vez === 1 ? ritmo : { t: "pub.members.result", canal: SALA, membros: [eu.address], total: 1, mais: false }
+      return null
+    })
+    await sala.entrar()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(pedidos.filter((frame) => frame.t === "pub.state")).toHaveLength(2)
+    expect(pedidos.filter((frame) => frame.t === "pub.page")).toHaveLength(2)
+    expect(pedidos.filter((frame) => frame.t === "pub.members")).toHaveLength(2)
+    expect(sala.juntos).toBe(true)
+    expect(membrosLidos()).toBe(1)
+  })
+
+  it("a read that fails another way fails the join, says so once, and joins again by itself", async () => {
+    const { sala, pedidos, avisos } = servidor((frame, vez) => {
+      if (frame.t === "pub.join") return juntou
+      if (frame.t === "pub.state") return vez === 1 ? { t: "pub.rejected", canal: SALA, code: "pub-nao-membro", message: "x" } : { t: "pub.state.result", canal: SALA, eventos: [], ate: 3, mais: false }
+      if (frame.t === "pub.page") return { t: "pub.events", canal: SALA, eventos: [], mais: false }
+      if (frame.t === "pub.members") return { t: "pub.members.result", canal: SALA, membros: [], total: 0, mais: false }
+      return null
+    })
+    await expect(sala.entrar()).rejects.toThrow("could not be read")
+    expect(sala.juntos).toBe(false)
+    expect(avisos).toContain(AVISO_SALA_PUBLICA_ENTRADA_FALHOU)
+    // The first wait is 3 s.
+    await new Promise((resolve) => setTimeout(resolve, 3_300))
+    expect(pedidos.filter((frame) => frame.t === "pub.join").length).toBeGreaterThanOrEqual(2)
+    expect(sala.juntos).toBe(true)
+  })
+
+  it("a ban is not tried again", async () => {
+    const { sala, pedidos } = servidor((frame) =>
+      frame.t === "pub.join" ? { t: "pub.rejected", canal: SALA, code: "pub-banido", message: "banned" } : null,
+    )
+    await expect(sala.entrar()).rejects.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 3_300))
+    expect(pedidos.filter((frame) => frame.t === "pub.join")).toHaveLength(1)
+  })
+})

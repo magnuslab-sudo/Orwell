@@ -21,7 +21,7 @@ import {
 import { importDeviceKey, newImportSeed, type PendingImportKeys } from "./pendingImportKeys.js"
 import { notarRevogado } from "./revogacao.js"
 import { ERRO_APARELHO_ATRASADO, ERRO_COFRE_POR_SELAR, ERRO_NAO_E_A_PALAVRA_PASSE_DA_CONTA } from "./palavraPasseDaConta.js"
-import type { PalavraPasseDaConta } from "@enclave/protocol"
+import type { NomePublico, PalavraPasseDaConta } from "@enclave/protocol"
 import { chavesDeOrdem, chaveDoEvento, venceCarimbo } from "./dobras.js"
 import { comoNoEcra, lerVoto, votacaoGuardada, votacoesAbertasPresas, votosAGuardar } from "./votos.js"
 import { fixadasPresas } from "./fixadas.js"
@@ -508,6 +508,13 @@ export interface VaultContents {
    * as for any channel. See `salaPublica.ts`.
    */
   salaPublica?: { canal: string; estadoAte: number }
+  /**
+   * Names in the public common room (1.4.5): the signed light profiles this
+   * device holds (name and version only, signed by their owner), so it can
+   * answer a newcomer's sealed request. At most `NOMES_GUARDADOS_MAX`, newest
+   * first. See `nomesPublicos.ts`.
+   */
+  nomesPublicos?: { canal: string; nomes: Record<string, NomePublico> }
   /**
    * Bans in MLS channels (A-015, 1.4.0), by channel and account: the newest
    * `role.assign.ban` from someone with `banir` over the subject. A banned

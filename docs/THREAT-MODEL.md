@@ -1161,8 +1161,38 @@ and the group moves on, and that device has already dropped its keys.
 **Profiles.** A profile never goes to the public room (encryption rule,
 2026-12-01): the client does not send one there, and the server refuses the
 type (`pub-tipo`). Names and portraits of other members come, as before, from
-the groups people share; an author this device shares no group with shows by
-address.
+the groups people share.
+
+**Names in the public room, by sealed relay (from 1.4.5, option A).** A member
+with no group in common with someone still needs a name to show. So each
+client signs a LIGHT profile of its own for the room: its display name and its
+version, nothing else (no portrait, no bio, no status), under the domain
+`orwell:nome-publico:v1`, with its device key certified by the account key. A
+client that lacks names asks the server (`pub.names.ask`) with a one-time
+X25519 key and the addresses. The server passes the request on, never stored,
+to the owners of those names who are online and visible, each for its own
+name, and to up to two other members it draws from the longest joined. Each
+answers with the signed names it holds, sealed to the one-time key
+(X25519, HKDF-SHA256, XChaCha20-Poly1305, bound to the room;
+`packages/crypto/src/seloDeNomes.ts`). The server relays the ciphertext to the
+asker (`pub.names`) and keeps nothing. The asker checks every signature and
+device chain itself and keeps the newest version per person.
+- What the server learns: who asked for which addresses and when, which
+  connections it asked, and the size of each answer. Never a name, in memory,
+  in the database or in a log.
+- What a relaying member can do: answer with fewer names, an older version of
+  a name, or nothing. It cannot invent or change a name, nor move one to
+  another person or room: the owner's signature covers the name, the version,
+  the account, the device and the room.
+- What a member learns: the names of members of the room, which is what a
+  name in a public room is for. A member that holds signed names keeps up to
+  600 of them in its vault, to answer newcomers.
+- An invisible owner is never asked directly: an answer from it would say it
+  is online.
+- A device removed after it signed: a client that knows the removal drops the
+  name, as it drops that device's events.
+- Optional on both sides (`sala-publica-nomes` in `hello` and `hello.ok`); an
+  older client or server sees no new frame.
 
 **Rooms given to roles.** In the official community, a room assigned to roles
 is born private: it is its own MLS group, a child of the public room, with the
@@ -1449,7 +1479,9 @@ but the person confirms, and the guards above do not read the server.
 - **Post-quantum protection covers new sessions only**, not anything exchanged
   under the classical fallback suite.
 - **Live presence is relayed to channel-mates.** Memory only, no history, not
-  federated.
+  federated. From 1.4.5 the members joined to the public common room count as
+  channel-mates (offline when one leaves or is banned); invisible accounts are
+  never announced.
 - **Subscriptions are social-graph data.** Fixing that needs private information
   retrieval or blinded tokens.
 - **The browser keeps the identity key in the page.** The desktop app keeps it

@@ -5,6 +5,7 @@ import {
   TIPOS_EFEMEROS_DA_SALA_PUBLICA,
   assinarEventoPublico,
   chaveDeEstado,
+  eDeCargos,
   fromBase64,
   toBase64,
   verificarEventoPublico,
@@ -39,6 +40,11 @@ import {
 export const AVISO_SALA_PUBLICA_BANIDO = "public-room-banned"
 export const AVISO_SALA_PUBLICA_RECUSA = "public-room-refused"
 export const AVISO_SALA_PUBLICA_EVENTO_INVALIDO = "public-room-invalid-event"
+/** The join (or its catch-up) failed and is tried again (1.4.5). Never silent again. */
+export const AVISO_SALA_PUBLICA_ENTRADA_FALHOU = "public-room-join-failed"
+
+/** A read the join needs (state, log, member list) failed (1.4.5). `cause.que` says which, `cause.code` why. */
+export const ERRO_LEITURA_DA_SALA_PUBLICA = "the public room could not be read"
 
 /** The error a send throws when the server refused it. `cause.code` is the server's code. */
 export const ERRO_SALA_PUBLICA_RECUSOU = "the public room refused this send"
@@ -82,6 +88,17 @@ export interface PortaDaSalaPublica {
   fundador(canal: string, fundador: string | undefined): void
   /** A ban or its lifting, as the server took it (it checked `banir`). For the list moderators read. */
   banimento(canal: string, alvo: string, banido: boolean, em: number, por: string): void
+  /**
+   * Write what the pipeline queued (1.4.5), so the next pass of the state fold
+   * reads it. And whether a state event is what this device holds now.
+   * Both optional: without them the state is folded once, in `seq` order.
+   */
+  assentar?(): Promise<void>
+  estadoTem?(canal: string, evento: EventoPublico): boolean
+  /** A request for names (`pub.names.asked`) or an answer to ours (`pub.names`), 1.4.5. See `nomesPublicos.ts`. */
+  nomes?(frame: Extract<ServerFrame, { t: "pub.names.asked" | "pub.names" }>): void
+  /** Joined, state and catch-up done (1.4.5): the names can be asked for now. */
+  aposEntrar?(canal: string): void
 }
 
 interface Pedido {
@@ -108,6 +125,20 @@ const ESPERAS_DO_ESTADO = 30
 
 /** Seqs remembered as applied, so a live event and a catch-up page never apply the same event twice. */
 const APLICADOS_MAX = 4096
+
+/**
+ * How many rate refusals a read of the join (state, log page, members) waits
+ * out (1.4.5, F6). A join right after many others (a deploy, a reconnect storm)
+ * met `pub-ritmo` on its reads and stopped there, silently: the room was half
+ * read until the next reload.
+ */
+const ESPERAS_DA_LEITURA = 20
+
+/** The waits before joining again after a failed join, in ms (1.4.5, F6). The last one repeats. */
+const ENTRAR_DE_NOVO_MS = [3_000, 10_000, 30_000, 60_000]
+
+/** The most passes of the state fold, per group (1.4.5, D2). */
+const PASSAGENS_DO_ESTADO = 8
 
 export class SalaPublica {
   readonly #porta: PortaDaSalaPublica
@@ -196,6 +227,9 @@ export class SalaPublica {
     this.#juntos = false
     this.#entrada = null
     this.#retidos = null
+    clearTimeout(this.#deNovo)
+    this.#deNovo = undefined
+    this.#falhas = 0
     for (const [ref, pedido] of this.#pedidos) {
       clearTimeout(pedido.prazo)
       pedido.resolver({ t: "error", code: "disconnected", message: "the connection closed", fatal: false })
@@ -209,22 +243,55 @@ export class SalaPublica {
    */
   entrar(): Promise<void> {
     if (this.#canal === null) return Promise.resolve()
-    this.#entrada ??= this.#entrarAgora(this.#canal).catch((erro: unknown) => {
-      this.#entrada = null
-      throw erro
-    })
+    const canal = this.#canal
+    this.#entrada ??= this.#entrarAgora(canal).then(
+      () => {
+        this.#falhas = 0
+        clearTimeout(this.#deNovo)
+        this.#deNovo = undefined
+        this.#porta.aposEntrar?.(canal)
+      },
+      (erro: unknown) => {
+        this.#entrada = null
+        this.#juntos = false
+        this.#entrarDeNovo(canal, erro)
+        throw erro
+      },
+    )
     return this.#entrada
   }
 
+  /**
+   * A join that failed is tried again, with growing waits, while the
+   * connection lasts (1.4.5, F6). Not after a ban (the server keeps it), and not
+   * on a closed connection (the next one joins). Said once per run in the log.
+   */
+  #entrarDeNovo(canal: string, erro: unknown): void {
+    const codigo = (erro as { cause?: { code?: unknown } })?.cause?.code
+    if (codigo === "pub-banido" || codigo === "disconnected" || this.#canal !== canal || this.#deNovo !== undefined) return
+    const espera = ENTRAR_DE_NOVO_MS[Math.min(this.#falhas, ENTRAR_DE_NOVO_MS.length - 1)] as number
+    this.#falhas += 1
+    if (this.#falhas === 1) this.#porta.aviso(AVISO_SALA_PUBLICA_ENTRADA_FALHOU, `${canal}: ${(erro as Error)?.message ?? String(erro)}`, "error")
+    this.#deNovo = setTimeout(() => {
+      this.#deNovo = undefined
+      if (this.#canal === canal && !this.#juntos) void this.entrar().catch(() => {})
+    }, espera)
+  }
+  #deNovo: ReturnType<typeof setTimeout> | undefined
+  #falhas = 0
+
   async #entrarAgora(canal: string): Promise<void> {
     this.#retidos = []
-    const resposta = await this.#pedir({ t: "pub.join", canal })
+    const resposta = await this.#pedirComEspera({ t: "pub.join", canal })
     if (resposta.t === "pub.rejected") {
       this.#retidos = null
       if (resposta.code === "pub-banido") this.#banido(canal)
       throw new Error(ERRO_SALA_PUBLICA_RECUSOU, { cause: { channel: canal, code: resposta.code } })
     }
-    if (resposta.t !== "pub.joined") throw new Error("the server did not answer in time")
+    if (resposta.t !== "pub.joined") {
+      this.#retidos = null
+      throw new Error("the server did not answer in time", { cause: { channel: canal, code: resposta.t === "error" ? resposta.code : resposta.t } })
+    }
     this.#juntos = true
     this.#banidoAvisado = false
     this.#fundador = resposta.fundador
@@ -255,17 +322,72 @@ export class SalaPublica {
     this.#entrada = null
   }
 
+  /**
+   * The state since the last read: every page first, then one fold (1.4.5).
+   * A page refused for the rate is waited out; any other failure throws, and
+   * the join is tried again (`#entrarDeNovo`). The mark moves only after the
+   * fold, so a failed read is read again whole.
+   */
   async #lerEstado(canal: string): Promise<void> {
-    let desde = this.#porta.estadoAte(canal)
+    const desde = this.#porta.estadoAte(canal)
+    let ate = desde
+    const eventos: EventoPublico[] = []
     for (let paginas = 0; paginas < 1000; paginas++) {
-      const pagina = await this.#pedir({ t: "pub.state", canal, desde })
-      if (pagina.t !== "pub.state.result") return
-      for (const evento of pagina.eventos) await this.#receber(evento, false)
-      if (pagina.ate > desde) {
-        desde = pagina.ate
-        await this.#porta.gravarEstadoAte(canal, desde)
+      const pagina = await this.#pedirComEspera({ t: "pub.state", canal, desde: ate })
+      if (pagina.t !== "pub.state.result") throw this.#falhaDaLeitura(canal, "state", pagina)
+      eventos.push(...pagina.eventos)
+      if (pagina.ate > ate) ate = pagina.ate
+      if (!pagina.mais || pagina.eventos.length === 0) break
+    }
+    await this.#dobrarEstado(canal, eventos)
+    if (ate > desde) await this.#porta.gravarEstadoAte(canal, ate)
+  }
+
+  /**
+   * Fold state events (1.4.5, D2 of the audit). The server keeps the newest
+   * event per key, so the assignment that gave an author a power can come
+   * after the change that power allowed. Folded once in `seq` order, that change
+   * was refused, and a fresh device lost roles and rooms everyone else had.
+   * Roles and assignments first, again until nothing more is taken; then the
+   * rest, the same way. Each event still passes the session's rules.
+   */
+  async #dobrarEstado(canal: string, eventos: readonly EventoPublico[]): Promise<void> {
+    const porSeq = [...eventos].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    const assentar = this.#porta.assentar
+    const tem = this.#porta.estadoTem
+    for (const grupo of [porSeq.filter(eDeCargos), porSeq.filter((evento) => !eDeCargos(evento))]) {
+      for (const evento of grupo) await this.#receber(evento, false)
+      if (!assentar || !tem) continue
+      let falta = grupo
+      for (let passagem = 1; passagem < PASSAGENS_DO_ESTADO; passagem++) {
+        await assentar()
+        const antes = falta.length
+        falta = falta.filter((evento) => evento.k === "payload" && !tem(canal, evento))
+        if (falta.length === 0 || (passagem > 1 && falta.length === antes)) break
+        for (const evento of falta) {
+          if (evento.seq !== undefined) this.#aplicados.delete(evento.seq)
+          await this.#receber(evento, false)
+        }
       }
-      if (!pagina.mais) return
+    }
+  }
+
+  /** The error of a read the join needs: the server's code, or the wait's. */
+  #falhaDaLeitura(canal: string, que: string, resposta: ServerFrame): Error {
+    const code = resposta.t === "pub.rejected" ? resposta.code : resposta.t === "error" ? resposta.code : resposta.t
+    return new Error(ERRO_LEITURA_DA_SALA_PUBLICA, { cause: { channel: canal, code, que } })
+  }
+
+  /**
+   * A request that waits out rate refusals (1.4.5, F6): `pub-ritmo` says when
+   * the next window opens, and the join's reads wait for it instead of stopping.
+   */
+  async #pedirComEspera(frame: Extract<ClientFrame, { t: `pub.${string}` }>): Promise<ServerFrame> {
+    for (let esperas = 0; ; esperas++) {
+      const resposta = await this.#pedir(frame)
+      if (resposta.t !== "pub.rejected" || resposta.code !== "pub-ritmo" || esperas >= ESPERAS_DA_LEITURA) return resposta
+      await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(resposta.retryAfterMs ?? 1_000, 50), 60_000)))
+      if (this.#canal === null) return resposta
     }
   }
 
@@ -278,14 +400,15 @@ export class SalaPublica {
     let ancora = this.#porta.ancora(canal)
     if (ancora >= cabeca) return
     if (ancora < 0) {
-      const pagina = await this.#pedir({ t: "pub.page", canal })
-      if (pagina.t !== "pub.events") return
+      const pagina = await this.#pedirComEspera({ t: "pub.page", canal })
+      if (pagina.t !== "pub.events") throw this.#falhaDaLeitura(canal, "log", pagina)
       await this.#aplicarPagina(canal, pagina.eventos)
       return
     }
     for (let paginas = 0; paginas < 10_000; paginas++) {
-      const pagina = await this.#pedir({ t: "pub.page", canal, depois: ancora })
-      if (pagina.t !== "pub.events" || pagina.eventos.length === 0) return
+      const pagina = await this.#pedirComEspera({ t: "pub.page", canal, depois: ancora })
+      if (pagina.t !== "pub.events") throw this.#falhaDaLeitura(canal, "log", pagina)
+      if (pagina.eventos.length === 0) return
       await this.#aplicarPagina(canal, pagina.eventos)
       ancora = Math.max(ancora, ...pagina.eventos.map((evento) => evento.seq ?? 0))
       if (!pagina.mais) return
@@ -328,8 +451,8 @@ export class SalaPublica {
     const lidos = new Set<string>()
     let depois: string | undefined
     for (let paginas = 0; paginas < 1000; paginas++) {
-      const pagina = await this.#pedir({ t: "pub.members", canal, ...(depois !== undefined ? { depois } : {}) })
-      if (pagina.t !== "pub.members.result") return
+      const pagina = await this.#pedirComEspera({ t: "pub.members", canal, ...(depois !== undefined ? { depois } : {}) })
+      if (pagina.t !== "pub.members.result") throw this.#falhaDaLeitura(canal, "member list", pagina)
       for (const address of pagina.membros) lidos.add(address)
       this.#total = pagina.total
       if (!pagina.mais || pagina.membros.length === 0) break
@@ -441,6 +564,40 @@ export class SalaPublica {
     this.#porta.membros(canal)
   }
 
+  /**
+   * Ask for the names of these members (1.4.5), with a one-time key. Resolves
+   * with `pub.names.pending` (how many were asked), or the refusal. The
+   * answers come later, through `nomes` in the port.
+   */
+  async pedirNomes(chave: string, quem: readonly string[], soDonos: boolean): Promise<ServerFrame> {
+    const canal = this.#canal
+    if (canal === null || !this.#juntos) return { t: "error", code: "disconnected", message: "not in the public room", fatal: false }
+    return this.#pedir({ t: "pub.names.ask", canal, chave, quem: [...quem], ...(soDonos ? { soDonos: true } : {}) })
+  }
+
+  /** Answer a request for names (1.4.5). No reply. Throws when offline. */
+  responderNomes(pedido: string, selado: string): void {
+    const canal = this.#canal
+    if (canal === null) return
+    this.#porta.enviar({ t: "pub.names.answer", canal, pedido, selado })
+  }
+
+  /**
+   * "Is typing" in a room (1.4.5, F7): a signed `typing` the server relays and
+   * never stores. One every few seconds per room: the server's budget for these
+   * (10 a minute) is shared with voice presence. A refusal is a lost line, never
+   * an error.
+   */
+  async escrever(sala: string, ate: number): Promise<void> {
+    const agora = Date.now()
+    if (agora - (this.#escritas.get(sala) ?? 0) < SalaPublica.ENTRE_ESCRITAS_MS) return
+    this.#escritas.set(sala, agora)
+    await this.enviar({ t: "typing", ...(sala ? { room: sala } : {}), until: ate }).catch(() => {})
+  }
+  readonly #escritas = new Map<string, number>()
+  /** Between two "is typing" in one room of the public room. Static for tests. */
+  static ENTRE_ESCRITAS_MS = 8_000
+
   /** A counter that only grows: the time in ms, bumped past the last one used. */
   #proximoContador(): number {
     this.#contador = Math.max(this.#contador + 1, Date.now())
@@ -460,7 +617,9 @@ export class SalaPublica {
         return true
       }
     }
-    if (frame.t === "pub.event" && this.cobre(frame.canal)) {
+    if ((frame.t === "pub.names.asked" || frame.t === "pub.names") && this.cobre(frame.canal)) {
+      this.#porta.nomes?.(frame)
+    } else if (frame.t === "pub.event" && this.cobre(frame.canal)) {
       if (this.#retidos !== null) this.#retidos.push(frame.evento)
       else void this.#receberAoVivo(frame.evento)
     } else if (frame.t === "pub.member" && this.cobre(frame.canal)) {

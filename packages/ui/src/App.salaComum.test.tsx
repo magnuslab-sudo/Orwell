@@ -216,6 +216,8 @@ describe('"Entrar no canal oficial do Orwell", para quem está de fora (12/11/20
   function ponteCom(canais: string[], escolher?: (entrar: boolean) => Promise<{ ok: boolean }>): EnclaveBridge {
     const base = ponte()
     base.channels.list = async () => canais
+    // The person page (an invite to Orwell opens it, 1.4.5) reads these.
+    ;(base.social as unknown as Record<string, unknown>)["deafChannels"] ??= async () => []
     if (escolher) base.session.escolherSalaComum = escolher
     return base
   }
@@ -252,6 +254,42 @@ describe('"Entrar no canal oficial do Orwell", para quem está de fora (12/11/20
     await abrir(ponteCom([COMUM, LAGAR], vi.fn(async () => ({ ok: true }))))
     await abrirEntrada()
     expect(screen.queryByRole("button", { name: strings.sidebar.entrarNoCanalOficial })).toBeNull()
+  })
+
+  /*
+    The invite to Orwell (1.4.5, F4): the Orwell community's sheet gives a
+    friend link (`/a#id`), and the Join dialog said "That link is not valid".
+  */
+  async function colarNoDialogo(link: string): Promise<void> {
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText(strings.prompts.joinLabel), `${link}{Enter}`)
+  }
+
+  it("um convite para o Orwell, de fora da comunidade: pergunta, entra e abre a pessoa (1.4.5)", async () => {
+    const escolher = vi.fn(async () => ({ ok: true }))
+    await abrir(ponteCom([LAGAR], escolher))
+    await abrirEntrada()
+    await colarNoDialogo("https://casa.pt/a#ana")
+    expect(await screen.findByRole("heading", { name: strings.prompts.amigoEntrarTitulo })).toBeTruthy()
+    expect(screen.queryByText(strings.prompts.joinInvalid)).toBeNull()
+    await userEvent.setup().click(screen.getByRole("button", { name: strings.prompts.amigoEntrarSim }))
+    expect(escolher).toHaveBeenCalledWith(true)
+    expect(await screen.findAllByText(new RegExp(ANA.slice(1, 4)))).not.toHaveLength(0)
+    expect(screen.queryByRole("heading", { name: strings.prompts.joinTitle })).toBeNull()
+  })
+
+  it("um convite para o Orwell, já dentro: não pergunta, abre a pessoa; um convite de outro servidor diz porquê (1.4.5)", async () => {
+    const escolher = vi.fn(async () => ({ ok: true }))
+    await abrir(ponteCom([COMUM, LAGAR], escolher))
+    await abrirEntrada()
+    await colarNoDialogo("https://casa.pt/a#ana")
+    expect(screen.queryByRole("heading", { name: strings.prompts.amigoEntrarTitulo })).toBeNull()
+    expect(screen.queryByText(strings.prompts.joinInvalid)).toBeNull()
+    expect(escolher).not.toHaveBeenCalled()
+    expect(screen.queryByRole("heading", { name: strings.prompts.joinTitle })).toBeNull()
+    await abrirEntrada()
+    await colarNoDialogo("https://outro.pt/a#ana")
+    expect(await screen.findByText(strings.people.friendLinkOtherServer)).toBeTruthy()
   })
 
   it("um anfitrião sem a escolha não mostra o botão", async () => {

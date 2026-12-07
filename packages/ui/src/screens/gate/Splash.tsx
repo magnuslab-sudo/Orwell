@@ -22,7 +22,7 @@ import { reloadPage } from "../../lib/reloadPage.js"
 export const SAIDA_DE_EMERGENCIA_MS = 30_000
 
 /**
- * The opening screen: the mark, a spinning ring and a "Did you know?" tip.
+ * The opening screen: the mark, a spinning ring and one tip sentence (no heading since 1.4.5).
  *
  * A tip per start (`dicas.ts`), the same on every splash of the page. It
  * replaced "Opening..." in 1.3.40: the ring already says the app is working.
@@ -83,7 +83,6 @@ export function Splash({
           </svg>
         </div>
         <div className="abertura-dica">
-          <p className="abertura-dica-titulo">{strings.gate.dicaTitulo}</p>
           <p className="abertura-texto">{strings.gate.dicas[dicaDestaAbertura(strings.gate.dicas.length)] ?? ""}</p>
         </div>
         {passou && (

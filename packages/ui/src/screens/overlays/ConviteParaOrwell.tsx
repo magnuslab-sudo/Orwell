@@ -6,16 +6,21 @@ import { copiarTexto } from "../../lib/copiar.js"
 import { serverOf } from "../../lib/format.js"
 import { ligacaoCurtaDeAmigo } from "../../lib/ligacaoDeAmigo.js"
 import { strings } from "../../strings.js"
+import { LigacaoInteira } from "./InviteSheet.js"
 
 /**
  * The invite sheet of the Orwell community, when it is the server's public room (1.4.4).
  *
- * The public room has no MLS group: every account joins it at sign-up. So an
- * invite there is not a seat in a group, it is a way into Orwell. The link is
- * the account's friend link (`/a#<id>`): it opens the app, survives the
- * sign-up (`lerAmigoDeArranque` keeps the address in the tab), and then shows
- * the profile of whoever sent it. The new account is in the Orwell community
- * from the start.
+ * The public room has no MLS group: an invite there is not a seat in a group,
+ * it is a way into Orwell. The link is the account's friend link (`/a#<id>`):
+ * it opens the app, survives the sign-up (`lerAmigoDeArranque` keeps the
+ * address in the tab), and then shows the profile of whoever sent it. A
+ * sign-up that came from such a link has the "Join the Orwell community" box
+ * already ticked (1.4.5); the person can untick it. In the Join dialog the same
+ * link offers the community first, then the profile.
+ *
+ * Uses are not counted here: the address is in the link's fragment, which never
+ * reaches the server, so nobody can count who opened it (1.4.5).
  *
  * Same frame as `ConvidarSheet` (`.sheet.narrow.convidar`), so it reads as the
  * same sheet with one mode.
@@ -45,7 +50,7 @@ export function ConviteParaOrwell({ me, onClose }: { me: string; onClose: () => 
         <label className="field-note" htmlFor={campo}>
           {strings.convidar.orwellLigacao}
         </label>
-        <input id={campo} readOnly value={link} onFocus={(event) => event.currentTarget.select()} />
+        <LigacaoInteira id={campo} valor={link} />
       </div>
       <footer className="sheet-actions">
         <Button variant="primary" type="button" onClick={copiar}>

@@ -89,6 +89,17 @@
  *     (`update-required`, its log), the public room goes on, and the founder of
  *     the old room is the founder of the public one.
  *
+ * 1.4.5 adds to `--sala-publica`, for an old core of 1.4.x (`E2E_CORE_144`):
+ * presence between it and this core with no MLS channel in common (the server
+ * tells it to every joined member), and names: this core's newcomer gets the
+ * name of another 1.4.5 member by the sealed relay, and nothing new reaches
+ * the old core. With `E2E_SERVIDOR_ANTIGO=<worktree of 1.4.3, built>` one more
+ * round runs this core against that OLD server: it joins, reads and writes,
+ * asks for no names (the server does not announce them) and reports no error.
+ *
+ *   E2E_VERSOES=1.4.4 E2E_CORE_144=<worktree at 8c7c37d3> E2E_SERVIDOR_ANTIGO=<worktree at f48678a5> \
+ *     node scripts/e2e-mixed-versions.mjs --sala-publica
+ *
  * ALL LOCAL AND DISPOSABLE: `servidor-descartavel.mjs` (the web is not used),
  * ports 8768 and 8769 (`E2E_PORTA_DA_FRENTE`, `E2E_PORTA_DO_SERVIDOR`), one
  * server per round, 127.0.0.1 only.
@@ -538,6 +549,7 @@ async function salaPublica() {
     conta.session.on("status", (evento) => evento.code && avisos.push(evento.code))
     return avisos
   }
+  if (process.env.E2E_SERVIDOR_ANTIGO) await salaPublicaNoServidorAntigo(dist, avisosDe)
   for (const [version] of OLD) {
     if (Number(version.split(".")[1]) >= 4) {
       await salaPublicaEntrePublicas(version, dist, avisosDe)
@@ -639,6 +651,8 @@ async function salaPublicaEntrePublicas(version, dist, avisosDe) {
   const COMMON = `!orwell:${srv.NOME}`
   const velho = await account(old, "Velho", srv)
   const avisosDoVelho = avisosDe(velho)
+  const presencasDoVelho = new Map()
+  velho.session.on("presence", (evento) => presencasDoVelho.set(evento.address, evento.online))
   check(`${tag}: the ${version} account founds the public room`, await until(() => velho.session.salaPublica.juntos && velho.session.salaPublica.fundador === velho.address, 60_000))
   const nova = await account(cores.current, "Nova", srv)
   const avisosDaNova = avisosDe(nova)
@@ -648,10 +662,19 @@ async function salaPublicaEntrePublicas(version, dist, avisosDe) {
   check(`${tag}: ${THIS_VERSION} reads the ${version} founder`, await until(() => hears(nova, COMMON, `do fundador ${tag}`)))
   await nova.session.send(COMMON, line(`da Nova ${tag}`))
   check(`${tag}: ${version} reads ${THIS_VERSION}`, await until(() => hears(velho, COMMON, `da Nova ${tag}`)))
+  // 1.4.5: presence through the public room alone, to the old core too (the frame it always knew).
+  {
+    check(`${tag}: the ${version} core sees the ${THIS_VERSION} member online, with no channel in common`, await until(() => presencasDoVelho.get(nova.address) === true, 30_000))
+  }
 
   // A third account joins: 1.4.1 hears it live; 1.4.0 never gets the new frame, and reads the full list on its next read.
   const nuno = await account(cores.current, "Nuno", srv)
   check(`${tag}: ${THIS_VERSION} sees a new member live, with no reload`, await until(() => nova.session.membersOf(COMMON).includes(nuno.address), 30_000))
+  if (nuno.session.nomesPublicosAssinados !== undefined) {
+    const nomeDe = (conta, de) => conta.vault.contents.directory[de.address]?.payload?.displayName
+    check(`${tag}: two ${THIS_VERSION} members learn each other's name by the sealed relay`, await until(() => nomeDe(nuno, nova) === "Nova" && nomeDe(nova, nuno) === "Nuno", 60_000))
+    check(`${tag}: the ${version} founder stays an address to them (it signs no name), and nothing breaks`, nomeDe(nova, velho) === undefined || nomeDe(nova, velho) === "Velho")
+  }
   // 1.4.0 reads the list at each join: a reconnect reads it again.
   velho.session.disconnect()
   await velho.session.connect()
@@ -664,6 +687,52 @@ async function salaPublicaEntrePublicas(version, dist, avisosDe) {
   check(`${tag}: and ${THIS_VERSION} reads it after that`, await until(() => hears(nuno, COMMON, `depois de religar ${tag}`)))
   check(`${tag}: the ${version} core reports no error from the public room`, !avisosDoVelho.some((code) => code.startsWith("public-") || code === "frame-invalid"), avisosDoVelho.join(","))
   check(`${tag}: the ${THIS_VERSION} core reports none either`, !avisosDaNova.some((code) => code.startsWith("public-") || code === "frame-invalid"), avisosDaNova.join(","))
+  for (const s of open.splice(0)) s.disconnect()
+  srv.fechar()
+  srv = null
+  await wait(500)
+}
+
+/**
+ * This core against an OLD server (1.4.5): `E2E_SERVIDOR_ANTIGO` names a built
+ * worktree of 1.4.3. The server announces neither presence through the room
+ * nor names; this core must join, read, write, open a ticket, and say nothing
+ * went wrong.
+ */
+async function salaPublicaNoServidorAntigo(dist, avisosDe) {
+  const raiz = process.env.E2E_SERVIDOR_ANTIGO
+  const servidorJs = join(resolve(raiz), "apps/server/dist/main.js")
+  if (!existsSync(servidorJs)) {
+    check("E2E_SERVIDOR_ANTIGO names a built server", false, servidorJs)
+    return
+  }
+  const tag = `public room / old server`
+  console.log(`\n=== ${tag}: ${cores.current.label} on the server of ${raiz} ===`)
+  srv = await levantarServidor({
+    ...PORTS,
+    dist,
+    servidorJs,
+    etiqueta: "sala-publica-antigo",
+    env: { ENCLAVE_SALA_PUBLICA: "on", ENCLAVE_SALA_COMUM_MLS_ATE: String(Date.now() + 3_600_000), ENCLAVE_SALA_PUBLICA_ENVIOS_POR_MINUTO: "1000" },
+  })
+  const COMMON = `!orwell:${srv.NOME}`
+  const ana = await account(cores.current, "Ana", srv)
+  const avisosDaAna = avisosDe(ana)
+  check(`${tag}: ${THIS_VERSION} founds and joins the public room`, await until(() => ana.session.salaPublica.juntos && ana.session.salaPublica.fundador === ana.address, 60_000))
+  const bia = await account(cores.current, "Bia", srv)
+  const avisosDaBia = avisosDe(bia)
+  check(`${tag}: a second ${THIS_VERSION} account joins`, await until(() => bia.session.salaPublica.juntos, 60_000))
+  await ana.session.send(COMMON, line(`da Ana ${tag}`))
+  check(`${tag}: they read each other`, await until(() => hears(bia, COMMON, `da Ana ${tag}`)))
+  const id = await bia.session.openTicket(COMMON, "", `ticket ${tag}`)
+  check(`${tag}: a ticket opens on the old server`, await until(() => ana.session.ticketsOf(COMMON, "").some((t) => t.id === id), 30_000))
+  await wait(8_000)
+  check(`${tag}: no request for names went out (the old server does not announce them)`, (bia.session.nomesPublicosAssinados?.size ?? 0) === 0)
+  check(
+    `${tag}: neither core reports an error`,
+    ![...avisosDaAna, ...avisosDaBia].some((code) => code.startsWith("public-") || code === "frame-invalid" || code === "event-failed"),
+    [...avisosDaAna, ...avisosDaBia].join(","),
+  )
   for (const s of open.splice(0)) s.disconnect()
   srv.fechar()
   srv = null

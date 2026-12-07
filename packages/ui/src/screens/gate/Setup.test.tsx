@@ -235,6 +235,30 @@ describe("Criar conta: nome e palavra-passe num ecrã", () => {
     expect(registo.ordem.indexOf("sala:true")).toBeLessThan(registo.ordem.indexOf("connect"))
   })
 
+  it("vindo de um convite para o Orwell, a caixa vem marcada, vê-se, e pode desmarcar-se (1.4.5)", async () => {
+    const user = userEvent.setup()
+    montar(ponte(), { vemDeConviteParaOrwell: true })
+    await abrirCriarConta(user)
+    const caixa = screen.getByRole("checkbox", { name: strings.gate.canalOficial }) as HTMLInputElement
+    expect(caixa.checked).toBe(true)
+    await user.click(caixa)
+    expect(caixa.checked).toBe(false)
+    await preencherCriarConta(user)
+    enviarCriarConta()
+    await screen.findByRole("heading", { name: strings.entrada.guardarTitulo })
+    expect(registo.ordem).toContain("sala:false")
+  })
+
+  it("vindo de um convite para o Orwell e sem mexer, a conta entra na comunidade (1.4.5)", async () => {
+    const user = userEvent.setup()
+    montar(ponte(), { vemDeConviteParaOrwell: true })
+    await abrirCriarConta(user)
+    await preencherCriarConta(user)
+    enviarCriarConta()
+    await screen.findByRole("heading", { name: strings.entrada.guardarTitulo })
+    expect(registo.ordem.indexOf("sala:true")).toBeLessThan(registo.ordem.indexOf("connect"))
+  })
+
   it("o servidor continua nas opções avançadas", async () => {
     const user = userEvent.setup()
     montar(ponte())

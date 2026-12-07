@@ -477,6 +477,9 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   "this account is banned from this channel": 836,
   // The founder's device could not move the rooms into the public room (1.4.1). It tries again by itself.
   "public-room-migration-failed": 837,
+  // Joining the public room failed and is tried again by itself (1.4.5, F6).
+  "the public room could not be read": 838,
+  "public-room-join-failed": 839,
   // "Report a bug" (12/11/2026). 760 and up, so a code taken in another branch since 748 does not collide.
   "the bug report is not valid": 760,
   "too many bug reports sent": 761,

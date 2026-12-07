@@ -113,7 +113,7 @@ function splashComDica(): HTMLElement {
   const gate = document.createElement("div")
   gate.className = "gate"
   gate.innerHTML =
-    '<div class="abertura"><span class="abertura-anel"></span><div class="abertura-dica"><p class="abertura-dica-titulo">Sabias que…</p><p class="abertura-texto">Uma dica.</p></div></div>'
+    '<div class="abertura"><span class="abertura-anel"></span><div class="abertura-dica"><p class="abertura-texto">Uma dica.</p></div></div>'
   return gate
 }
 

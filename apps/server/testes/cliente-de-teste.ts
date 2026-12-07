@@ -142,6 +142,12 @@ export class Cliente {
     this.#socket.send(JSON.stringify(frame))
   }
 
+  /** Every frame that arrives within `ms`, without leaving a wait behind that would eat the next one. */
+  async recolher(ms: number): Promise<ServerFrame[]> {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return this.#fila.splice(0)
+  }
+
   proximo(): Promise<ServerFrame> {
     const pronto = this.#fila.shift()
     if (pronto) return Promise.resolve(pronto)
@@ -157,9 +163,15 @@ export class Cliente {
   }
 
   async proximoDe<K extends ServerFrame["t"]>(tipo: K): Promise<Extract<ServerFrame, { t: K }>> {
-    for (let i = 0; i < 20; i++) {
+    // Presence is unasked noise, and since 1.4.5 a public room join brings one frame per member online: it does not count.
+    for (let i = 0, presencas = 0; i < 20 && presencas < 100_000; i++) {
       const frame = await this.proximo()
       if (frame.t === tipo) return frame as Extract<ServerFrame, { t: K }>
+      if (frame.t === "presence" && tipo !== "presence") {
+        presencas += 1
+        i -= 1
+        continue
+      }
       if (frame.t === "error" && frame.code === "timeout") break
     }
     throw new Error(`nunca chegou um ${tipo}`)

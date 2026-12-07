@@ -81,6 +81,15 @@ export function eOServidorDeOmissao(servidor: string): boolean {
  */
 export const ENTRAR_NO_CANAL_OFICIAL_POR_OMISSAO = false
 
+/**
+ * A sign-up that came from an invite to Orwell (a friend link, `/a#…`) has the
+ * box ticked (1.4.5): the person was invited to the
+ * community. They see the box and can untick it. Everyone else: unchanged.
+ */
+export function entrarNoCanalOficialAoComecar(vemDeConviteParaOrwell: boolean): boolean {
+  return vemDeConviteParaOrwell || ENTRAR_NO_CANAL_OFICIAL_POR_OMISSAO
+}
+
 export const MINIMO_DA_PALAVRA_PASSE = 8
 
 type ModoDoServidor = "aberto" | "convite" | "fechado" | "versao-antiga" | null
@@ -108,6 +117,7 @@ export function Setup({
   onJoinInstead,
   telaInicial = "entrada",
   conviteInicial = "",
+  vemDeConviteParaOrwell = false,
 }: {
   onDone: (address: string) => void
   onUnlockInstead: () => void
@@ -116,6 +126,8 @@ export function Setup({
   telaInicial?: TelaDoSetup
   /** The invite link the page opened with (a community invite): the code field opens with it. */
   conviteInicial?: string
+  /** The page opened with an invite to Orwell (a friend link): the community box starts ticked (1.4.5). */
+  vemDeConviteParaOrwell?: boolean
 }): React.JSX.Element {
   const bridge = useBridge()
 
@@ -136,7 +148,7 @@ export function Setup({
   const [name, setName] = useState("")
   const [passphrase, setPassphrase] = useState("")
   const [confirm, setConfirm] = useState("")
-  const [entrarNoCanalOficial, setEntrarNoCanalOficial] = useState(ENTRAR_NO_CANAL_OFICIAL_POR_OMISSAO)
+  const [entrarNoCanalOficial, setEntrarNoCanalOficial] = useState(() => entrarNoCanalOficialAoComecar(vemDeConviteParaOrwell))
   const [vaultExists, setVaultExists] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)

@@ -279,7 +279,6 @@ export const pt = {
      * shuffle-bag order per device (`dicas.ts`). A plain array: adding a tip is
      * one line here and one in the other catalog, in the same place. The same order as `en.ts`.
      */
-    dicaTitulo: "Sabias que…",
     dicas: [
       "O servidor guarda as tuas mensagens cifradas e não as consegue ler.",
       "O servidor não guarda quem escreveu cada mensagem.",
@@ -3478,8 +3477,15 @@ export const pt = {
     revoked: "Convite revogado.",
     neverExpires: "nunca expira",
     expiresAt: (when: string): string => `expira a ${when}`,
+    /* Quantas vezes se usou o convite, como o servidor conta (1.4.5). */
     usesOf: (uses: number, maxUses: number | null): string =>
-      maxUses === null ? `${uses} utilizações · sem limite` : `${uses}/${maxUses} utilizações`,
+      uses === 0
+        ? maxUses === null
+          ? "Ainda não foi usado · sem limite"
+          : `Ainda não foi usado · 0 de ${maxUses} utilizações`
+        : maxUses === null
+          ? `Usado ${uses} ${uses === 1 ? "vez" : "vezes"} · sem limite`
+          : `${uses} de ${maxUses} utilizações`,
 
     /*
       The invite the page was opened with. It never joins by itself: a click on
@@ -3902,8 +3908,13 @@ export const pt = {
     joinTitle: "Entrar com um link",
     joinLabel: "Link do convite",
     joinPlaceholder: "https://orwell.pt/c#…",
-    joinHint: "Alguém do canal tem de estar online para te deixar entrar.",
+    joinHint:
+      "Um link de canal: alguém do canal tem de estar online para te deixar entrar. Um convite para o Orwell abre o perfil de quem o enviou.",
     joinInvalid: "Esse link não é válido.",
+    amigoEntrarTitulo: "Entrar no canal oficial do Orwell?",
+    amigoEntrarCorpo:
+      "Este link é um convite para o Orwell. Não estás no canal oficial do Orwell. Queres entrar agora? Depois abre-se o perfil de quem enviou o link.",
+    amigoEntrarSim: "Entrar",
     friendTitle: "Adicionar amigo",
     personLabel: "Endereço da pessoa",
     personPlaceholder: "@abc…:servidor",
@@ -3959,7 +3970,7 @@ export const pt = {
     /** The Orwell community (1.4.4): everyone joins it with a new account, so the invite is a link to Orwell. */
     orwellTitulo: "Convidar para o Orwell",
     orwellCorpo:
-      "Todas as pessoas entram na comunidade Orwell quando criam a conta. Envia este link a um amigo. O link abre o Orwell. O teu amigo cria a conta e depois vê o teu perfil.",
+      "Envia este link a um amigo. O link abre o Orwell. O teu amigo cria a conta e entra no canal oficial do Orwell. Depois vê o teu perfil.",
     orwellLigacao: "O teu link de convite",
   },
 
@@ -5592,6 +5603,8 @@ export const errosPt: Record<string, FraseDeErro> = {
   "pairing-unfinished": "Este aparelho não acabou de se juntar à conta. Entra outra vez.",
   "public-room-banned": "Um moderador tirou esta conta do canal do Orwell. Não podes ler nem escrever lá.",
   "public-room-migration-failed": "Algumas salas do canal do Orwell ainda não passaram. A app tenta outra vez daqui a pouco.",
+  "the public room could not be read": "Não foi possível ler o canal do Orwell agora. A app tenta outra vez sozinha.",
+  "public-room-join-failed": "A app não conseguiu entrar no canal do Orwell agora. Tenta outra vez sozinha.",
   "the public room refused this send": (detalhe) =>
     detalhe["code"] === "pub-banido"
       ? "Um moderador tirou esta conta do canal do Orwell. Não podes escrever lá."

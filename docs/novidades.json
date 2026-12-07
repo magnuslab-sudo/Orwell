@@ -1,5 +1,44 @@
 [
   {
+    "versao": "1.4.5",
+    "nome": "Verbum",
+    "data": "2026-12-07",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "In the Orwell community you now see who is online, also people you share no other community with. Going invisible is respected."
+      },
+      {
+        "tipo": "fix",
+        "texto": "New members of the Orwell community now see the names of the people there, and others see theirs. Names travel encrypted between members: the server relays them and cannot read them. Only the name is shared, never the picture or the bio."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Tickets and nicknames work in the Orwell community. Opening a ticket there failed with Error 301."
+      },
+      {
+        "tipo": "fix",
+        "texto": "\"Is typing\" now shows in the Orwell community."
+      },
+      {
+        "tipo": "fix",
+        "texto": "An invite to Orwell now works in \"Join with a link\": it offers to join the Orwell community, then opens the profile of the person who sent it. Creating an account from an invite link ticks \"Join the Orwell community\" for you; you can untick it."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Invite sheets show the whole link, never cut, and say how many times an invite link was used."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Roles and rooms of the Orwell community no longer go missing after a server restart or on a new device, and joining the community recovers by itself when the server is busy."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The opening screen shows only the tip, without the \"Did you know?\" heading."
+      }
+    ]
+  },
+  {
     "versao": "1.4.4",
     "nome": "Verbum",
     "data": "2026-12-03",

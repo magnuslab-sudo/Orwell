@@ -39,6 +39,7 @@ import {
   CAPACIDADE_ULTIMO_USO,
   CAPACIDADE_SALA_PUBLICA,
   CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
+  CAPACIDADE_NOMES_DA_SALA_PUBLICA,
   CAPACIDADE_SELO_DO_CONVITE,
   CAPACIDADE_SFU,
   CAPACIDADE_SFU_FOTOGRAMA_CHAVE,
@@ -262,6 +263,8 @@ interface Connection {
   salaPublica: boolean
   /** Announced `CAPACIDADE_MEMBROS_DA_SALA_PUBLICA`: hears `pub.member` (1.4.1). */
   membrosAoVivo: boolean
+  /** Announced `CAPACIDADE_NOMES_DA_SALA_PUBLICA`: asks for and answers names in the public room (1.4.5). */
+  nomesDaSalaPublica: boolean
   /**
    * The abuse brake (1.3.26). The connection's network as the per-network limit
    * sees it: HMAC keys, never the address. `null` when that limit is off.
@@ -511,9 +514,69 @@ export class Gateway {
           }
         }
       },
+      aoJuntar: (ligacao) => this.#presencaAoJuntar(ligacao),
+      aoSair: (ligacao) => this.#presencaAoSair(ligacao),
     })
     this.#salaPublica = sala
     return sala
+  }
+
+  /** The key in `presencaDada` for the public room: not a channel, so it never meets a real one. */
+  static readonly PRESENCA_DA_SALA_PUBLICA = "pub:sala-publica"
+
+  /**
+   * A connection joined the public room (1.4.5): its members share a channel,
+   * for presence, as the members of the old MLS common room did. Exchanged both
+   * ways, once per connection, as a `channel.subscribe` does. Not in
+   * `channels` nor in `subscriptions`: the room is not an MLS channel, and
+   * those decide routing, history and seats.
+   */
+  #presencaAoJuntar(connection: Connection): void {
+    // Only a live connection of this gateway (a test drives the room with bare objects too).
+    if (!this.#connections.has(connection)) return
+    if (connection.presencaDada.has(Gateway.PRESENCA_DA_SALA_PUBLICA)) return
+    connection.presencaDada.add(Gateway.PRESENCA_DA_SALA_PUBLICA)
+    this.#announcePresence(connection, true)
+    for (const peer of this.#onlinePeersOf(connection)) this.#send(connection, { t: "presence", address: peer, online: true })
+  }
+
+  /**
+   * A connection left the public room (`pub.leave`, or a ban) (1.4.5). Whoever
+   * shared nothing else with this account hears it go offline, and this
+   * connection hears the same of them. Invisible accounts were never announced,
+   * so they are not "un-announced" either.
+   */
+  #presencaAoSair(connection: Connection): void {
+    if (!this.#connections.has(connection)) return
+    connection.presencaDada.delete(Gateway.PRESENCA_DA_SALA_PUBLICA)
+    const address = connection.address
+    if (!address) return
+    const minhas = [...this.#connections].filter((outra) => outra.address === address)
+    const eVisivel = minhas.some((minha) => minha.visible)
+    const ditos = new Set<string>()
+    for (const other of this.#connections) {
+      if (!other.address || other.address === address || ditos.has(other.address)) continue
+      // Only the room's members shared it with this connection.
+      if (this.#salaPublica?.estaJunta(other) !== true) continue
+      // Still sharing something (another device of this account in the room, or an MLS channel): nothing changed.
+      if (minhas.some((minha) => this.#partilham(minha, other))) continue
+      ditos.add(other.address)
+      if (eVisivel) this.#send(other, { t: "presence", address, online: false })
+      if (other.visible) this.#send(connection, { t: "presence", address: other.address, online: false })
+    }
+  }
+
+  /** Two connections share an MLS channel. */
+  #partilhamCanal(a: Connection, b: Connection): boolean {
+    for (const channel of a.channels) if (b.channels.has(channel)) return true
+    return false
+  }
+
+  /** Two connections share a channel, for presence: an MLS channel, or both joined the public room (1.4.5). */
+  #partilham(a: Connection, b: Connection): boolean {
+    const sala = this.#salaPublica
+    if (sala !== undefined && sala.estaJunta(a) && sala.estaJunta(b)) return true
+    return this.#partilhamCanal(a, b)
   }
 
   /**
@@ -546,6 +609,8 @@ export class Gateway {
     return [
       // The common room is a public room this server keeps (1.4.0). See `attachSalaPublica`.
       ...(this.#salaPublica ? [CAPACIDADE_SALA_PUBLICA] : []),
+      // Names in the public room, by sealed relay (1.4.5). See `nomes-publicos.ts` in the protocol.
+      ...(this.#salaPublica ? [CAPACIDADE_NOMES_DA_SALA_PUBLICA] : []),
       "mls",
       "federation",
       "voice-sframe",
@@ -806,6 +871,7 @@ export class Gateway {
       cardMissing: false,
       salaPublica: false,
       membrosAoVivo: false,
+      nomesDaSalaPublica: false,
       rede: null,
       deLoopback: ip !== undefined && ehLoopback(ip) && this.config.travaoEmLoopback !== true,
       sabeProvaDeTrabalho: false,
@@ -911,7 +977,6 @@ export class Gateway {
     if (connection.avisoPorResponderEm !== 0) this.lugares.notar("avisosSemPublicacao")
     this.#connections.delete(connection)
     this.#porId.delete(connection.id)
-    this.#salaPublica?.aoFechar(connection)
     this.#baldesDoSinal.delete(`ligacao|${connection.id}`)
     this.#pairCodeAttempts.delete(`connection|${connection.id}`)
     // A pairing box with one side missing is useless, and leaving it open
@@ -936,6 +1001,8 @@ export class Gateway {
     if (connection.address && connection.visible && !this.#stillVisible(connection.address)) {
       this.#announcePresence(connection, false)
     }
+    // After the offline above: until here the connection still counts as in the public room, for presence (1.4.5).
+    this.#salaPublica?.aoFechar(connection)
   }
 
   /** Is any surviving connection of this account still announcing itself? */
@@ -952,7 +1019,8 @@ export class Gateway {
    * now learn from the server when you connect and disconnect. To keep the
    * cost at its floor, presence exists only in this process's memory (no
    * table, no history, no timestamps, no federation fan-out), and it is only
-   * ever told to people who already share a channel with you, who could
+   * ever told to people who already share a channel with you (the public
+   * common room counts, for those joined to it, since 1.4.5), who could
    * observe much of it anyway by watching your messages arrive.
    */
   #announcePresence(connection: Connection, online: boolean): void {
@@ -963,7 +1031,7 @@ export class Gateway {
     const told = new Set<string>()
     for (const other of this.#connections) {
       if (!other.address || other.address === connection.address || told.has(other.address)) continue
-      if (![...connection.channels].some((channel) => other.channels.has(channel))) continue
+      if (!this.#partilham(connection, other)) continue
       told.add(other.address)
       this.#send(other, { t: "presence", address: connection.address, online })
     }
@@ -1287,7 +1355,7 @@ export class Gateway {
     const peers = new Set<string>()
     for (const other of this.#connections) {
       if (!other.address || other.address === connection.address || !other.visible) continue
-      if ([...connection.channels].some((channel) => other.channels.has(channel))) peers.add(other.address)
+      if (this.#partilham(connection, other)) peers.add(other.address)
     }
     return peers
   }
@@ -1392,6 +1460,7 @@ export class Gateway {
         connection.cardMissing = frame.capabilities?.includes(CAPABILITY_CARD_MISSING) ?? false
         connection.salaPublica = frame.capabilities?.includes(CAPACIDADE_SALA_PUBLICA) ?? false
         connection.membrosAoVivo = frame.capabilities?.includes(CAPACIDADE_MEMBROS_DA_SALA_PUBLICA) ?? false
+        connection.nomesDaSalaPublica = frame.capabilities?.includes(CAPACIDADE_NOMES_DA_SALA_PUBLICA) ?? false
         connection.sabeProvaDeTrabalho = frame.capabilities?.includes(CAPACIDADE_PROVA_DE_TRABALHO) ?? false
         connection.sabeContaNova = frame.capabilities?.includes(CAPACIDADE_LIMITES_DE_CONTA_NOVA) ?? false
         connection.sabeLimiteDeCanais = frame.capabilities?.includes(CAPACIDADE_LIMITE_DE_CANAIS) ?? false
@@ -2537,6 +2606,8 @@ export class Gateway {
       case "pub.page":
       case "pub.state":
       case "pub.members":
+      case "pub.names.ask":
+      case "pub.names.answer":
         if (!this.#salaPublica) {
           this.#send(connection, { t: "pub.rejected", canal: frame.canal, code: "pub-sem-sala", message: "this server has no public room", ...(frame.ref !== undefined ? { ref: frame.ref } : {}) })
           return

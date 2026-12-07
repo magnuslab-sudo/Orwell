@@ -81,6 +81,33 @@ export function ActiveInvites({
 }
 
 /**
+ * A link shown whole (1.4.5): read-only, wrapped over lines, selected at a tap.
+ * An input cut the link at its edge, and the person could not see what they
+ * were about to send.
+ */
+export function LigacaoInteira({ valor, id }: { valor: string; id?: string | undefined }): React.JSX.Element {
+  return (
+    <textarea
+      id={id}
+      className="ligacao-inteira"
+      value={valor}
+      readOnly
+      rows={Math.min(4, Math.max(2, Math.ceil(valor.length / 34)))}
+      spellCheck={false}
+      onFocus={(event) => event.currentTarget.select()}
+    />
+  )
+}
+
+/** How many times the link just made was used, once the server's list has it (1.4.5). */
+function usosDoLink(link: string, invites: StoredInvite[] | null, antes: ReadonlySet<string> | null): React.JSX.Element | null {
+  if (!link || invites === null || antes === null) return null
+  const novos = invites.filter((invite) => !antes.has(invite.codeHash))
+  if (novos.length !== 1 || !novos[0]) return null
+  return <p className="field-note convite-usos">{strings.invite.usesOf(novos[0].uses, novos[0].maxUses)}</p>
+}
+
+/**
  * The "By link" mode of the invite sheet: create an invite link.
  *
  * The copy is blunt about what a link is, because the choice being made here is
@@ -102,6 +129,13 @@ export function ConviteDeLink({ channel }: { channel: string }): React.JSX.Eleme
   const [busy, setBusy] = useState(false)
   /** Null while the first list is still in flight. */
   const [invites, setInvites] = useState<StoredInvite[] | null>(null)
+  /*
+    The invite this sheet just made, by its hash (1.4.5): the one row of the
+    server's list that was not there before the link was made. The server
+    counts uses by hash and nothing else, so this is how the sheet says
+    "Not used yet" or "2 of 5 uses" next to the link.
+  */
+  const [antesDoLink, setAntesDoLink] = useState<ReadonlySet<string> | null>(null)
   /*
     `actualizacao` only exists where the renderer is a frozen copy inside an
     installed application (see `EnclaveBridge`), and that is exactly where an
@@ -130,6 +164,7 @@ export function ConviteDeLink({ channel }: { channel: string }): React.JSX.Eleme
 
   const create = (): void => {
     setBusy(true)
+    setAntesDoLink(invites !== null ? new Set(invites.map((invite) => invite.codeHash)) : null)
     void bridge.invites
       .create(channel, {
         ...(expiry !== undefined ? { expiresInSeconds: expiry } : {}),
@@ -195,8 +230,10 @@ export function ConviteDeLink({ channel }: { channel: string }): React.JSX.Eleme
       {link ? (
         <>
           <Field label={strings.invite.yourLink}>
-            <input value={link} readOnly onFocus={(event) => event.target.select()} />
+            {/* The whole link, wrapped, never cut at the edge (1.4.5): the person sees what they send. */}
+            <LigacaoInteira valor={link} />
           </Field>
+          {usosDoLink(link, invites, antesDoLink)}
           {/* The QR code for the same link you copy: the short one, when there is one,
               makes a smaller QR code that is easier to read from one screen to
               another. */}

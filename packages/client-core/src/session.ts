@@ -76,6 +76,7 @@ import {
   verifyDeviceChain,
   CAPACIDADE_SALA_PUBLICA,
   CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
+  CAPACIDADE_NOMES_DA_SALA_PUBLICA,
   ambitoDaChamada,
   podeBanirEm,
 } from "@enclave/protocol"
@@ -161,7 +162,7 @@ import {
   type Attachment,
   type Identity,
   type LinkCard,
-  type Payload,
+  Payload,
   type Poll,
   type ClientFrame,
   type ServerFrame,
@@ -317,6 +318,7 @@ import {
 import { AnfitriaoDeEmparelhamento, ConvidadoDeEmparelhamento, type CofreDeAparelho, type PairEvento } from "./emparelhar.js"
 import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, SALA_COMUM_FORA, querSalaComum } from "./salaComum.js"
 import { AVISO_SALA_PUBLICA_BANIDO, ERRO_SALA_PUBLICA_RECUSOU, SalaPublica } from "./salaPublica.js"
+import { NomesDaSalaPublica } from "./nomesPublicos.js"
 import { ePerguntaDePresenca, VozPublica } from "./vozPublica.js"
 import {
   comContaJuntada,
@@ -566,6 +568,8 @@ const GARANTIAS_DO_CLIENTE = [
   CAPACIDADE_SALA_PUBLICA,
   // 1.4.1: this client hears members come and go in the public room (`pub.member`).
   CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
+  // 1.4.5: this client asks for and answers names in the public room, sealed (`nomesPublicos.ts`).
+  CAPACIDADE_NOMES_DA_SALA_PUBLICA,
 ]
 
 /** Finds a nonce for a proof-of-work challenge. The hosts give one that runs in a worker. See `prova-worker.ts`. */
@@ -8751,7 +8755,7 @@ What was left behind:
    * and the body says what happened in full, for whoever does not know the field.
    */
   async deleteTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.mayModerate(channel)) throw new Error("you may not moderate in this channel", { cause: { channel } })
     const alvo = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)
     if (alvo?.state !== "closed") throw new Error("only a closed ticket can be deleted", { cause: { channel } })
@@ -8789,7 +8793,7 @@ What was left behind:
    * not know the `apelido` field.
    */
   async setNickname(channel: string, subject: string, nick: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (this.#eDirecta(channel) || this.#eMural(channel)) {
       throw new Error("a nickname belongs to a channel", { cause: { channel } })
     }
@@ -8834,7 +8838,7 @@ What was left behind:
    * is all that remains, and it must say what happened without any button to press.
    */
   async openTicket(channel: string, room: string, subject: string): Promise<string> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     const assunto = subject.trim()
     if (!assunto) throw new Error("the ticket needs a subject")
     const id = crypto.randomUUID()
@@ -8879,7 +8883,7 @@ What was left behind:
    * discount it on read.
    */
   async setTicketState(channel: string, room: string, ticket: string, state: TicketState): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!TICKET_STATES.includes(state)) throw new Error("unknown ticket state", { cause: { state } })
     if (!this.mayDecideTicket(channel, room, ticket)) {
       throw new Error("only an attendant or the author may change the ticket", { cause: { channel } })
@@ -8913,7 +8917,7 @@ What was left behind:
    * another person's frame is another.
    */
   async takeTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.may(channel, "atender")) throw new Error("you may not attend tickets in this channel", { cause: { channel } })
     const assunto = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)?.subject ?? ""
     const at = Date.now()
@@ -8938,7 +8942,7 @@ What was left behind:
    * whoever took a ticket by mistake could only get rid of it by closing it.
    */
   async releaseTicket(channel: string, room: string, ticket: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     if (!this.may(channel, "atender")) throw new Error("you may not attend tickets in this channel", { cause: { channel } })
     const assunto = this.ticketsOf(channel, room).find((entrada) => entrada.id === ticket)?.subject ?? ""
     const at = Date.now()
@@ -8963,7 +8967,7 @@ What was left behind:
    * in sequence, which is what it is underneath.
    */
   async replyToTicket(channel: string, room: string, ticket: string, body: string): Promise<void> {
-    if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
+    if (!this.#guarda.temGrupo(channel) && !this.#salaPublica.cobre(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     const texto = body.trim()
     if (!texto) throw new Error("the reply needs text")
     const at = Date.now()
@@ -13318,6 +13322,8 @@ What was left behind:
     if (this.#connection !== "online") return
     // No "is typing" line in a voice room (1.4.0): dropped without a word, like any lost signal.
     if (this.roomRefusal(channel, { t: "typing", ...(room ? { room } : {}), until: ate }) !== null) return
+    // The public room (1.4.5, F7): no MLS group, so the signal below never left. See `SalaPublica.escrever`.
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.escrever(room ?? "", ate)
     if (this.#serverCapabilities.includes(CAPACIDADE_SINAL_EFEMERO)) {
       // A refused or capped signal is a lost "is typing" line, never a reason to store one.
       await this.#anti.escrever(channel, room ?? "", ate)
@@ -23018,8 +23024,10 @@ What was left behind:
     identidade: () => this.identity,
     enviar: (frame) => this.#send(frame),
     agora: () => Date.now(),
-    aplicar: async (evento) =>
-      this.#aplicarPayloadAberto(
+    aplicar: async (evento) => {
+      // Someone this device has no name for wrote: ask for it (1.4.5).
+      if (evento.sender !== this.identity.address && !this.#temNome(evento.sender)) this.#nomesPublicos.agendar()
+      return this.#aplicarPayloadAberto(
         evento.canal,
         {
           sender: evento.sender as UserAddress,
@@ -23031,7 +23039,8 @@ What was left behind:
         evento.aoVivo,
         evento.minuto,
         0,
-      ),
+      )
+    },
     gravarAncora: (canal, seq, adiar) => this.#gravador.rememberSeq(canal, seq, adiar === true),
     ancora: (canal) => this.vault.contents.lastSeq[canal] ?? -1,
     estadoAte: (canal) => (this.vault.contents.salaPublica?.canal === canal ? this.vault.contents.salaPublica.estadoAte : 0),
@@ -23048,13 +23057,71 @@ What was left behind:
         route: code === AVISO_SALA_PUBLICA_BANIDO ? "toast" : "log",
         ...(this.#salaPublica.canal !== null ? { channel: this.#salaPublica.canal } : {}),
       }),
-    membros: (canal) => this.emit("members", { channel: canal }),
+    membros: (canal) => {
+      this.emit("members", { channel: canal })
+      this.#nomesPublicos.agendar()
+    },
+    // The state fold in passes (1.4.5, D2): what was queued is written, then compared.
+    assentar: () => this.flush(),
+    estadoTem: (canal, evento) => {
+      const payload = Payload.safeParse(evento.p)
+      return payload.success && this.#estadoRepetido(canal, evento.autor, payload.data)
+    },
+    nomes: (frame) => this.#nomesPublicos.aoFrame(frame),
+    aposEntrar: () => this.#nomesPublicos.agendar(),
     fundador: (canal, fundador) => {
       this.#permissoes.donoNoServidor.set(canal, fundador ?? null)
     },
     // The server checked `banir` before it took the event: the list only records it.
     banimento: (canal, alvo, banido, em, por) => this.#guardarBanimento(canal, alvo, { banned: banido, at: em }, por),
   })
+
+  /** Whether this device shows a name for `address`. */
+  #temNome(address: string): boolean {
+    const nome = this.vault.unlocked ? this.vault.contents.directory[address]?.payload["displayName"] : undefined
+    return typeof nome === "string" && nome.trim() !== ""
+  }
+
+  /** Names in the public common room, by sealed relay (1.4.5). See `nomesPublicos.ts`. */
+  readonly #nomesPublicos = new NomesDaSalaPublica({
+    identidade: () => this.identity,
+    canal: () => this.#salaPublica.canal,
+    pronto: () => this.#salaPublica.juntos && this.#serverCapabilities.includes(CAPACIDADE_NOMES_DA_SALA_PUBLICA) && this.vault.unlocked,
+    pedir: (chave, quem, soDonos) => this.#salaPublica.pedirNomes(chave, quem, soDonos),
+    responder: (pedido, selado) => this.#salaPublica.responderNomes(pedido, selado),
+    meuNome: () => {
+      const perfil = this.vault.unlocked ? this.vault.contents.profile : null
+      return perfil?.displayName ? { nome: perfil.displayName, em: perfil.updatedAt || 1 } : null
+    },
+    temNome: (address) => this.#temNome(address),
+    membros: () => this.#salaPublica.membros(),
+    revogado: (address, ap) => estaRevogado(this.vault.contents, address, ap),
+    aplicar: (nomes) => {
+      if (!this.vault.unlocked) return
+      let mudaram: string[] = []
+      // Into memory now (the mutation runs at once), on disk at the next write window.
+      void this.vault
+        .updateEmBreve((contents) => {
+          mudaram = fundirPerfisDeOutros(contents, this.identity.address, nomes)
+        })
+        .catch(() => {})
+      if (mudaram.length > 0) this.emit("perfis", { enderecos: mudaram })
+    },
+    guardados: (canal) => (this.vault.unlocked && this.vault.contents.nomesPublicos?.canal === canal ? this.vault.contents.nomesPublicos.nomes : {}),
+    guardar: (canal, nomes) => {
+      if (!this.vault.unlocked) return
+      void this.vault
+        .updateEmBreve((contents) => {
+          contents.nomesPublicos = { canal, nomes: { ...nomes } }
+        })
+        .catch(() => {})
+    },
+  })
+
+  /** Signed names this device holds for the public room (a test reads it). */
+  get nomesPublicosAssinados(): ReadonlyMap<string, unknown> {
+    return this.#nomesPublicos.nomesAssinados()
+  }
 
   /**
    * The voice rooms of the public common room (1.4.0, plan 3.2): one small MLS
@@ -26217,6 +26284,7 @@ None of this touches the deafness counter: whoever reads it is the next
    */
   #failPending(reason: string): void {
     this.#salaPublica.aoDesligar()
+    this.#nomesPublicos.aoDesligar()
     const queues = [...this.#pending.values()]
     this.#pending.clear()
     for (const queue of queues) {

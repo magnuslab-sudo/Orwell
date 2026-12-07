@@ -179,7 +179,6 @@ export const en: Traducao = {
      * shuffle-bag order per device (`dicas.ts`). A plain array: adding a tip is
      * one line here and one in the other catalog, in the same place. Each claim was checked against the code before it shipped.
      */
-    dicaTitulo: "Did you know?",
     dicas: [
       "The server stores your messages encrypted and cannot read them.",
       "The server does not store who wrote each message.",
@@ -1978,8 +1977,15 @@ export const en: Traducao = {
     revoked: "Invitation revoked.",
     neverExpires: "never expires",
     expiresAt: (when: string): string => `expires on ${when}`,
+    /* How many times an invite was used, as the server counts it (1.4.5). */
     usesOf: (uses: number, maxUses: number | null): string =>
-      maxUses === null ? `${uses} uses · no limit` : `${uses}/${maxUses} uses`,
+      uses === 0
+        ? maxUses === null
+          ? "Not used yet · no limit"
+          : `Not used yet · 0 of ${maxUses} uses`
+        : maxUses === null
+          ? `Used ${uses} ${uses === 1 ? "time" : "times"} · no limit`
+          : `${uses} of ${maxUses} uses`,
 
     /* The invitation the page was opened with. It never joins by itself. */
     gateWaiting: "You have an invitation waiting. Sign in or create an account to open it.",
@@ -2270,8 +2276,14 @@ export const en: Traducao = {
     joinTitle: "Join with a link",
     joinLabel: "Invitation link",
     joinPlaceholder: "https://orwell.pt/c#…",
-    joinHint: "Somebody from the channel has to be online to let you in.",
+    joinHint:
+      "A channel link: somebody from the channel has to be online to let you in. An invite to Orwell opens the profile of the person who sent it.",
     joinInvalid: "That link is not valid.",
+    /** A friend link (an invite to Orwell) pasted by somebody who is not in the Orwell community (1.4.5). */
+    amigoEntrarTitulo: "Join the Orwell community?",
+    amigoEntrarCorpo:
+      "This link is an invite to Orwell. You are not in the Orwell community. Join it now? Then the profile of the person who sent the link opens.",
+    amigoEntrarSim: "Join",
     friendTitle: "Add friend",
     personLabel: "The person's address",
     personPlaceholder: "@abc…:server",
@@ -2304,10 +2316,10 @@ export const en: Traducao = {
     meterSemAparelho:
       "The person is in the channel. One of their devices joins when it connects.",
     escolherCanal: "Invite to which channel?",
-    /** The Orwell community (1.4.4): everyone joins it with a new account, so the invite is a link to Orwell. */
+    /** The Orwell community (1.4.4): the invite is a link to Orwell, to the community and to your profile (1.4.5). */
     orwellTitulo: "Invite to Orwell",
     orwellCorpo:
-      "Everyone joins the Orwell community when they create an account. Send this link to a friend. The link opens Orwell. Your friend creates an account and then sees your profile.",
+      "Send this link to a friend. The link opens Orwell. Your friend creates an account and joins the Orwell community. Then your friend sees your profile.",
     orwellLigacao: "Your invite link",
   },
 
@@ -3586,6 +3598,8 @@ export const errosEn: Record<string, FraseDeErro> = {
   "pairing-unfinished": "This device did not finish joining the account. Sign in again.",
   "public-room-banned": "A moderator removed this account from the Orwell channel. You cannot read or write there.",
   "public-room-migration-failed": "Some rooms of the Orwell channel did not move yet. The app tries again soon.",
+  "the public room could not be read": "The Orwell channel could not be read now. The app tries again by itself.",
+  "public-room-join-failed": "The app could not join the Orwell channel now. It tries again by itself.",
   "the public room refused this send": (detalhe) =>
     detalhe["code"] === "pub-banido"
       ? "A moderator removed this account from the Orwell channel. You cannot write there."

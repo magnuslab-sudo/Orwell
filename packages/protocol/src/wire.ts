@@ -22,6 +22,7 @@ import {
 } from "./anti-abuso.js"
 import { SELO_DO_CONVITE_MAX_CARACTERES } from "./selo-do-convite.js"
 import { EventoPublico, EventoPublicoAssinado } from "./sala-publica-fio.js"
+import { NOMES_POR_PEDIDO, RESPOSTA_DE_NOMES_MAX_BYTES } from "./nomes-publicos.js"
 
 /**
  * The client <-> homeserver gateway.
@@ -2735,6 +2736,12 @@ export const CODIGOS_DE_RECUSA_DA_SALA_PUBLICA = [
 export type CodigoDeRecusaDaSalaPublica = (typeof CODIGOS_DE_RECUSA_DA_SALA_PUBLICA)[number]
 
 const RefPublica = z.string().max(64).optional()
+/** A one-time X25519 public key, base64url (32 bytes). */
+const ChaveDoPedidoDeNomes = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+/** The server's id of one request for names. */
+const PedidoDeNomes = z.string().min(1).max(64)
+/** A sealed answer, base64url, at most `RESPOSTA_DE_NOMES_MAX_BYTES` bytes. */
+const SeladoDeNomes = z.string().min(1).max(Math.ceil((RESPOSTA_DE_NOMES_MAX_BYTES * 4) / 3) + 4)
 const SeqPublico = z.number().int().nonnegative()
 const CanalPublico = z.string().min(1).max(255)
 
@@ -2767,6 +2774,25 @@ const TramasDaSalaPublicaDoCliente = [
   z.object({ t: z.literal("pub.state"), canal: CanalPublico, desde: SeqPublico, ref: RefPublica }),
   /** A page of the member list, by address after `depois`. Reply: `pub.members.result`. */
   z.object({ t: z.literal("pub.members"), canal: CanalPublico, depois: z.string().max(255).optional(), ref: RefPublica }),
+  /**
+   * Ask for the names of these members (1.4.5, `nomes-publicos.ts`), with a
+   * one-time X25519 key (base64url). Only with `CAPACIDADE_NOMES_DA_SALA_PUBLICA`
+   * on both sides. Reply: `pub.names.pending`, then one `pub.names` per answer.
+   */
+  z.object({
+    t: z.literal("pub.names.ask"),
+    canal: CanalPublico,
+    chave: ChaveDoPedidoDeNomes,
+    quem: z.array(z.string().min(1).max(255)).min(1).max(NOMES_POR_PEDIDO),
+    /**
+     * Only the owners of these names, no elected member: a request for names
+     * already known here, asked only to hold their signed copy for others.
+     */
+    soDonos: z.boolean().optional(),
+    ref: RefPublica,
+  }),
+  /** An answer to `pub.names.asked`: the signed names this device holds, sealed to the asker's key. No reply. */
+  z.object({ t: z.literal("pub.names.answer"), canal: CanalPublico, pedido: PedidoDeNomes, selado: SeladoDeNomes, ref: RefPublica }),
 ] as const
 
 const TramasDaSalaPublicaDoServidor = [
@@ -2831,6 +2857,22 @@ const TramasDaSalaPublicaDoServidor = [
   z.object({ t: z.literal("pub.member"), canal: z.string(), address: z.string(), entrou: z.boolean(), total: z.number().int().nonnegative() }),
   /** This account was banned: no more events, no more sends, until the ban is lifted. */
   z.object({ t: z.literal("pub.banned"), canal: z.string() }),
+  /**
+   * The request for names went to `respondem` members (1.4.5). `0`: nobody is
+   * online to answer now; ask again later. Only to a connection that announced
+   * `CAPACIDADE_NOMES_DA_SALA_PUBLICA`, as every frame of names.
+   */
+  z.object({ t: z.literal("pub.names.pending"), canal: z.string(), pedido: PedidoDeNomes, respondem: z.number().int().nonnegative(), ref: RefPublica }),
+  /** Someone asks for names: answer with the signed names held for `quem`, sealed to `chave`. Never stored. */
+  z.object({
+    t: z.literal("pub.names.asked"),
+    canal: z.string(),
+    pedido: PedidoDeNomes,
+    chave: ChaveDoPedidoDeNomes,
+    quem: z.array(z.string().min(1).max(255)).min(1).max(NOMES_POR_PEDIDO),
+  }),
+  /** One sealed answer to this connection's request. The server could not open it. */
+  z.object({ t: z.literal("pub.names"), canal: z.string(), pedido: PedidoDeNomes, selado: SeladoDeNomes }),
   /** A `pub.*` frame refused. Never fatal. See `CODIGOS_DE_RECUSA_DA_SALA_PUBLICA`. */
   z.object({
     t: z.literal("pub.rejected"),

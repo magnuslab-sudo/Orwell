@@ -91,6 +91,7 @@ import { listarVotacoes, rastosDeVotacoes, type VotacaoListada } from "./lib/lis
 import { useLigacaoDeMensagem } from "./hooks/useLigacaoDeMensagem.js"
 import { useLigacoesInternas } from "./hooks/useLigacoesInternas.js"
 import type { LigacaoInterna } from "./lib/ligacaoInterna.js"
+import { lerLigacaoDeAmigo } from "./lib/ligacaoDeAmigo.js"
 import { membrosDaSala } from "./lib/membrosDaSala.js"
 import {
   admiteAdministracao,
@@ -9251,6 +9252,7 @@ function Shell({
             key={telaDoSetup}
             telaInicial={telaDoSetup}
             conviteInicial={conviteParaOCampo}
+            vemDeConviteParaOrwell={amigoAEspera !== null && !amigoInvalido}
             onDone={(addr) => enter(addr)}
             onUnlockInstead={() => setStage("unlock")}
             onJoinInstead={() => setStage("emparelhar")}
@@ -10787,6 +10789,34 @@ function Shell({
                 // Another server is also a local mistake: it stays open, like the
                 // mistyped link, and nothing leaves this machine.
                 if (seguirConvite(parsed)) setPrompt(null)
+                return
+              }
+              /*
+                A friend link (1.4.5): the invite to Orwell from the Orwell
+                community's sheet (`ConviteParaOrwell`). It said "not valid"
+                here. Now it opens that person; whoever is not in the Orwell
+                community is asked first whether to join it.
+              */
+              const amigo = lerLigacaoDeAmigo(link)
+              if (amigo) {
+                if (!sameHomeserver(serverOf(amigo.address), serverOf(address))) {
+                  pushToast(strings.people.friendLinkOtherServer, "error")
+                  return
+                }
+                setPrompt(null)
+                const pessoa = amigo.address === address ? null : amigo.address
+                if (commonRoom && !channels.includes(commonRoom) && bridge.session.escolherSalaComum) {
+                  void confirmar({
+                    titulo: strings.prompts.amigoEntrarTitulo,
+                    corpo: strings.prompts.amigoEntrarCorpo,
+                    verbo: strings.prompts.amigoEntrarSim,
+                  }).then((sim) => {
+                    if (sim) entrarNoCanalOficial()
+                    if (pessoa) openProfile(pessoa, null)
+                  })
+                  return
+                }
+                if (pessoa) openProfile(pessoa, null)
                 return
               }
               /*

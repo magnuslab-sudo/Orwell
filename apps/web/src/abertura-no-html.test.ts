@@ -42,8 +42,8 @@ describe("o splash no index.html", () => {
     const { html } = await correr()
     expect(html).toContain(
       `<div id="root">${aberturaEmHtml([
-        { lingua: "pt", titulo: pt.gate.dicaTitulo, dicas: pt.gate.dicas },
-        { lingua: "en", titulo: en.gate!.dicaTitulo!, dicas: en.gate!.dicas! },
+        { lingua: "pt", dicas: pt.gate.dicas },
+        { lingua: "en", dicas: en.gate!.dicas! },
       ])}</div>`,
     )
   })
@@ -94,7 +94,7 @@ describe("o splash no index.html", () => {
     const folha = tags.find((t) => t.tag === "style")
     expect(folha?.injectTo).toBe("head")
     expect(folha?.children).toContain('html[lang="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"]')
-    expect(folha?.children).toContain('html[lang="en"] .abertura-dica-titulo>[lang="en"]')
+    expect(folha?.children).not.toContain("abertura-dica-titulo")
   })
 
   it("o guião marca a língua pela regra do arranque: o endereço, a escolha guardada, o sistema, e inglês", async () => {

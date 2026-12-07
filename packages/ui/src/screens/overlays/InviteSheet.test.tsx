@@ -36,9 +36,9 @@ describe("ActiveInvites", () => {
     )
 
     expect(screen.getByText("nunca expira")).toBeTruthy()
-    expect(screen.getByText("3 utilizações · sem limite", { exact: false })).toBeTruthy()
+    expect(screen.getByText("Usado 3 vezes · sem limite", { exact: false })).toBeTruthy()
     expect(screen.getByText(/^expira a /)).toBeTruthy()
-    expect(screen.getByText("2/5 utilizações", { exact: false })).toBeTruthy()
+    expect(screen.getByText("2 de 5 utilizações", { exact: false })).toBeTruthy()
   })
 
   it("revogar chama o callback com o hash certo, sem confirmação", async () => {
@@ -97,6 +97,51 @@ describe("ConviteDeLink: o link que se cria", () => {
     await user.click(screen.getByRole("button", { name: strings.invite.createLink }))
     expect(await screen.findByText(strings.invite.desktopNote)).toBeTruthy()
     expect(strings.invite.desktopNote).toContain(strings.sidebar.joinWithLink)
+  })
+})
+
+describe("ConviteDeLink: o link inteiro e quantas vezes se usou (1.4.5)", () => {
+  const LINK = formatInviteLink("orwell.pt", "!geral:orwell.pt", "AbCdEfGhIjKlMnOpQrStUvWxYz012345")
+
+  it("o link aparece inteiro, numa caixa que quebra linha, e diz que ainda não foi usado; depois, quantas vezes", async () => {
+    const user = userEvent.setup()
+    let lista: StoredInvite[] = [invite({ codeHash: "antigo", uses: 4 })]
+    const bridge = {
+      invites: {
+        create: vi.fn(async () => {
+          lista = [...lista, invite({ codeHash: "novo", maxUses: 5, uses: 0 })]
+          return LINK
+        }),
+        list: async () => lista,
+        revoke: async () => ({ ok: true }),
+        redeem: async () => ({ ok: true }),
+      },
+    } as unknown as EnclaveBridge
+    render(
+      <BridgeContext.Provider value={bridge}>
+        <ToastProvider>
+          <ConviteDeLink channel="!geral:orwell.pt" />
+        </ToastProvider>
+      </BridgeContext.Provider>,
+    )
+    await screen.findByText("Usado 4 vezes · sem limite", { exact: false })
+    await user.click(screen.getByRole("button", { name: strings.invite.createLink }))
+    const campo = (await screen.findByDisplayValue(LINK)) as HTMLTextAreaElement
+    expect(campo.tagName).toBe("TEXTAREA")
+    expect(campo.readOnly).toBe(true)
+    expect(campo.value).toBe(LINK)
+    expect((await screen.findByText("Ainda não foi usado · 0 de 5 utilizações", { selector: ".convite-usos" })).textContent).toBeTruthy()
+  })
+
+  it("as frases das utilizações, nas duas línguas", async () => {
+    const { en } = await import("../../linguas/en.js")
+    const usos = en.invite!.usesOf!
+    expect(usos(0, null)).toBe("Not used yet · no limit")
+    expect(usos(0, 3)).toBe("Not used yet · 0 of 3 uses")
+    expect(usos(1, null)).toBe("Used 1 time · no limit")
+    expect(usos(7, null)).toBe("Used 7 times · no limit")
+    expect(usos(2, 5)).toBe("2 of 5 uses")
+    expect(strings.invite.usesOf(1, null)).toBe("Usado 1 vez · sem limite")
   })
 })
 

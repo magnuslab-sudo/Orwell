@@ -1,4 +1,5 @@
 import {
+  CAPACIDADE_NOMES_DA_SALA_PUBLICA,
   CAPACIDADE_SALA_PUBLICA,
   EVENTO_PUBLICO_MAX_BYTES,
   MEMBROS_PUBLICOS_POR_PAGINA,
@@ -8,6 +9,7 @@ import {
   TIPOS_EFEMEROS_DA_SALA_PUBLICA,
   carimboDoEstado,
   chaveDeEstado,
+  dobrarEstadoGuardado,
   moradaDaVozPublica,
   fromBase64,
   toBase64,
@@ -102,7 +104,30 @@ export interface LigacaoDaSalaPublica {
   salaPublica: boolean
   /** The connection announced `CAPACIDADE_MEMBROS_DA_SALA_PUBLICA`: it reads `pub.member` (1.4.1). */
   membrosAoVivo?: boolean
+  /** The connection announced `CAPACIDADE_NOMES_DA_SALA_PUBLICA`: it asks for and answers names (1.4.5). */
+  nomesDaSalaPublica?: boolean
+  /** Shows itself online (`presence.set`). An invisible owner is not asked for its name. */
+  visible?: boolean
 }
+
+/** One request for names, in memory for `PRAZO_DO_PEDIDO_DE_NOMES_MS`: who asked, and who may answer, once each. */
+interface PedidoDeNomesEmCurso<L> {
+  quem: L
+  chamados: Set<L>
+  responderam: Set<L>
+  expira: number
+}
+
+/** How long the server relays answers to one request for names. */
+const PRAZO_DO_PEDIDO_DE_NOMES_MS = 30_000
+/** Requests for names held at once, on the whole server. */
+const PEDIDOS_DE_NOMES_MAX = 4096
+/** Members the server elects to answer a request, besides the owners of the names. */
+const ELEITOS_POR_PEDIDO = 2
+/** Among how many of the longest joined members the elected are drawn. */
+const ELEGIVEIS_POR_PEDIDO = 8
+/** Requests for names per account per minute. */
+const PEDIDOS_DE_NOMES_POR_MINUTO = 12
 
 /** What the module needs from the gateway and the store. */
 export interface PortaDaSalaPublica<L extends LigacaoDaSalaPublica> {
@@ -118,6 +143,14 @@ export interface PortaDaSalaPublica<L extends LigacaoDaSalaPublica> {
   registar(linha: string): void
   /** A banned account leaves these channels (the voice groups) on every connection, and its subscriptions go. */
   largarCanais(address: string, canais: readonly string[]): void
+  /**
+   * This connection joined the room (1.4.5): presence counts every two joined
+   * connections as sharing a channel, and this is the one moment to exchange it.
+   * Called on every good `pub.join`; the gateway exchanges once per connection.
+   */
+  aoJuntar?(ligacao: L): void
+  /** This connection left the room (`pub.leave`, or a ban): whoever shared only the room hears it go offline. */
+  aoSair?(ligacao: L): void
 }
 
 /**
@@ -243,6 +276,9 @@ export interface MetricasDaSalaPublica {
   paginas: number
   bytesServidos: number
   maiorTramaBytes: number
+  /** Requests for names passed on, and sealed answers relayed (1.4.5). Counts only. */
+  pedidosDeNomes: number
+  respostasDeNomes: number
 }
 
 /** What the rest of the server (and a test) reads of the room. */
@@ -265,7 +301,8 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   #permissoes: PermissoesDaSalaPublica | null = null
   /** The voice rooms of the room's state, by the address of their MLS group. `null`: not read yet. */
   #vozes: Map<string, string> | null = null
-  readonly #metricas: MetricasDaSalaPublica = { enviados: 0, recusados: {}, paginas: 0, bytesServidos: 0, maiorTramaBytes: 0 }
+  readonly #metricas: MetricasDaSalaPublica = { enviados: 0, recusados: {}, paginas: 0, bytesServidos: 0, maiorTramaBytes: 0, pedidosDeNomes: 0, respostasDeNomes: 0 }
+  readonly #pedidosDeNomes = new Map<string, PedidoDeNomesEmCurso<L>>()
 
   constructor(db: DatabaseSync, porta: PortaDaSalaPublica<L>, config: ConfigDaSalaPublica, chave: Uint8Array) {
     this.#db = db
@@ -339,9 +376,15 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     return this.#config.corteDaSalaAntigaEm === 0 || agora < this.#config.corteDaSalaAntigaEm
   }
 
+  /** Whether this connection joined the room now. Presence reads it (1.4.5). */
+  estaJunta(ligacao: L): boolean {
+    return this.#juntas.has(ligacao)
+  }
+
   /** The connection closed: no more live events to it. */
   aoFechar(ligacao: L): void {
     this.#juntas.delete(ligacao)
+    for (const [pedido, emCurso] of this.#pedidosDeNomes) if (emCurso.quem === ligacao) this.#pedidosDeNomes.delete(pedido)
   }
 
   /** Retention: the log ages out, the state does not. Returns the rows removed. */
@@ -400,8 +443,8 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
 
   /**
    * The fold of the room's state, rebuilt when the founder changes (the first
-   * claim of the room). Profiles stay out: their rule is one per author, newest
-   * stamp, checked against the stored stamp.
+   * claim of the room) and at each start. Bans stay out: they change no power.
+   * Two passes to a fixed point, roles first (1.4.5): see `dobrarEstadoGuardado`.
    */
   #lerPermissoes(): PermissoesDaSalaPublica {
     const fundador = this.#porta.fundador() ?? null
@@ -410,7 +453,10 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     const linhas = this.#db
       .prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND chave NOT LIKE 'perfil:%' AND chave NOT LIKE 'ban:%' ORDER BY seq")
       .all(this.canal) as { seq: number; corpo: Uint8Array }[]
-    for (const linha of linhas) permissoes.aplicar(JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico)
+    dobrarEstadoGuardado(
+      permissoes,
+      linhas.map((linha) => JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico),
+    )
     this.#permissoes = permissoes
     return permissoes
   }
@@ -460,13 +506,16 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
           ...(fundador !== undefined ? { fundador } : {}),
           ...ref,
         })
+        // Presence, exchanged once per connection (1.4.5). See `aoJuntar`.
+        this.#porta.aoJuntar?.(ligacao)
         return
       }
       case "pub.leave": {
-        this.#juntas.delete(ligacao)
+        const estava = this.#juntas.delete(ligacao)
         const saiu = this.#db.prepare("DELETE FROM public_members WHERE canal = ? AND address = ?").run(this.canal, quem).changes > 0
         this.#porta.enviar(ligacao, { t: "pub.left", canal: this.canal, ...ref })
         if (saiu) this.#difundirMembro(quem, false)
+        if (estava) this.#porta.aoSair?.(ligacao)
         return
       }
       case "pub.send":
@@ -487,6 +536,10 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
         this.#servir(ligacao, { t: "pub.state.result", canal: this.canal, eventos, ate, mais, ...ref })
         return
       }
+      case "pub.names.ask":
+        return this.#pedirNomes(ligacao, quem, frame, agora, recusar)
+      case "pub.names.answer":
+        return this.#responderNomes(ligacao, frame, agora)
       case "pub.members": {
         if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
         const espera = this.#ritmo.gastar(`ler|${quem}`, this.#config.leiturasPorMinuto, agora)
@@ -516,6 +569,90 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
         return
       }
     }
+  }
+
+  // ---------------------------------------------------------------- names (1.4.5)
+
+  /**
+   * A request for names (option A, `nomes-publicos.ts` in the protocol). Passed
+   * on to the owners of the names who are online, each for its own name, and to
+   * up to `ELEITOS_POR_PEDIDO` other members, the longest joined first, for all
+   * of them. Never stored, never logged: the server keeps who asked and who may
+   * answer, in memory, for `PRAZO_DO_PEDIDO_DE_NOMES_MS`.
+   */
+  #pedirNomes(
+    ligacao: L,
+    quem: string,
+    frame: Extract<TramaPublica, { t: "pub.names.ask" }>,
+    agora: number,
+    recusar: (recusa: Recusa) => void,
+  ): void {
+    if (ligacao.nomesDaSalaPublica !== true) return recusar({ code: "pub-nao-anunciado", message: `announce ${CAPACIDADE_NOMES_DA_SALA_PUBLICA} in hello` })
+    if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
+    const espera = this.#ritmo.gastar(`nomes|${quem}`, PEDIDOS_DE_NOMES_POR_MINUTO, agora)
+    if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many requests for names this minute", retryAfterMs: espera })
+    this.#limparPedidosDeNomes(agora)
+    const ref = frame.ref !== undefined ? { ref: frame.ref } : {}
+    const pedido = toBase64(new Uint8Array(randomBytes(12)))
+    if (this.#pedidosDeNomes.size >= PEDIDOS_DE_NOMES_MAX) {
+      this.#porta.enviar(ligacao, { t: "pub.names.pending", canal: this.canal, pedido, respondem: 0, ...ref })
+      return
+    }
+    const pedidos = [...new Set(frame.quem)].filter((address) => address !== quem)
+    const chamados = new Map<L, string[]>()
+    // The owners online, each for its own name: one connection each.
+    const pedidosSet = new Set(pedidos)
+    const donos = new Set<string>()
+    for (const outra of this.#juntas) {
+      const address = outra.address
+      // An invisible owner is not asked: an answer would tell the asker it is online.
+      if (outra.nomesDaSalaPublica !== true || outra.visible === false || address === null || !pedidosSet.has(address) || donos.has(address)) continue
+      donos.add(address)
+      chamados.set(outra, [address])
+    }
+    // The elected: other members, the longest joined first (insertion order), for every name.
+    const eleitos = new Set<string>()
+    if (frame.soDonos !== true && pedidos.some((address) => !donos.has(address))) {
+      // Two of the longest joined, at random: they are the likeliest to hold names, and the load is spread.
+      const candidatos: L[] = []
+      const vistos = new Set<string>([quem])
+      for (const outra of this.#juntas) {
+        if (candidatos.length >= ELEGIVEIS_POR_PEDIDO) break
+        const address = outra.address
+        if (outra.nomesDaSalaPublica !== true || address === null || vistos.has(address)) continue
+        vistos.add(address)
+        candidatos.push(outra)
+      }
+      while (eleitos.size < ELEITOS_POR_PEDIDO && candidatos.length > 0) {
+        const [outra] = candidatos.splice(randomBytes(1)[0]! % candidatos.length, 1) as [L]
+        eleitos.add(outra.address as string)
+        chamados.set(outra, pedidos)
+      }
+    }
+    if (pedidos.length > 0 && chamados.size > 0) {
+      this.#pedidosDeNomes.set(pedido, { quem: ligacao, chamados: new Set(chamados.keys()), responderam: new Set(), expira: agora + PRAZO_DO_PEDIDO_DE_NOMES_MS })
+      this.#metricas.pedidosDeNomes += 1
+    }
+    this.#porta.enviar(ligacao, { t: "pub.names.pending", canal: this.canal, pedido, respondem: pedidos.length > 0 ? chamados.size : 0, ...ref })
+    if (pedidos.length === 0) return
+    for (const [outra, nomes] of chamados) {
+      this.#porta.enviar(outra, { t: "pub.names.asked", canal: this.canal, pedido, chave: frame.chave, quem: nomes })
+    }
+  }
+
+  /** A sealed answer: relayed to the asker when this connection was asked and did not answer yet. Dropped otherwise, without a word. */
+  #responderNomes(ligacao: L, frame: Extract<TramaPublica, { t: "pub.names.answer" }>, agora: number): void {
+    const emCurso = this.#pedidosDeNomes.get(frame.pedido)
+    if (!emCurso || emCurso.expira < agora || !emCurso.chamados.has(ligacao) || emCurso.responderam.has(ligacao)) return
+    emCurso.responderam.add(ligacao)
+    if (emCurso.responderam.size >= emCurso.chamados.size) this.#pedidosDeNomes.delete(frame.pedido)
+    if (!this.#juntas.has(emCurso.quem)) return
+    this.#metricas.respostasDeNomes += 1
+    this.#porta.enviar(emCurso.quem, { t: "pub.names", canal: this.canal, pedido: frame.pedido, selado: frame.selado })
+  }
+
+  #limparPedidosDeNomes(agora: number): void {
+    for (const [pedido, emCurso] of this.#pedidosDeNomes) if (emCurso.expira < agora) this.#pedidosDeNomes.delete(pedido)
   }
 
   #orcamentoDaPagina(): number {
@@ -570,7 +707,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   ): Promise<void> {
     // The ban first, so a banned device hears why, whatever it did before. Checked on every send.
     if (this.estaBanido(quem)) {
-      this.#juntas.delete(ligacao)
+      if (this.#juntas.delete(ligacao)) this.#porta.aoSair?.(ligacao)
       return recusar({ code: "pub-banido", message: "this account is banned from this room" })
     }
     if (!this.#juntas.has(ligacao)) return recusar({ code: "pub-nao-membro", message: "send pub.join first" })
@@ -692,6 +829,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
       if (ligacao.address !== address) continue
       this.#juntas.delete(ligacao)
       this.#porta.enviar(ligacao, { t: "pub.banned", canal: this.canal })
+      this.#porta.aoSair?.(ligacao)
     }
   }
 
