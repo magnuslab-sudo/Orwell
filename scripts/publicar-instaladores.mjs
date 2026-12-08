@@ -109,7 +109,9 @@ if (!entradaDaVersao(lerNovidades(), versao)) {
  */
 const dist = join(RAIZ, "apps/site/dist/assets")
 const assets = await readdir(dist).catch(() => [])
-const folha = assets.find((nome) => nome.endsWith(".css"))
+// By name: since December 2026 the homepage has a stylesheet of its own (`main-<hash>.css`), and
+// the downloads page wears the one the other pages wear, `estilo-<hash>.css`.
+const folha = assets.find((nome) => /^estilo-[\w-]+\.css$/.test(nome))
 // The site script, for the same reason: it puts the visitor's system button first
 // (3 November 2026). Vite gives it the name `sistema-<hash>.js`.
 const guiao = assets.find((nome) => /^sistema-[\w-]+\.js$/.test(nome))

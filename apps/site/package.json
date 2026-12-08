@@ -5,6 +5,7 @@
   "type": "module",
   "description": "A página pública de orwell.pt. Separada da aplicação de propósito: quem vem ler não carrega o bundle de quem vem usar.",
   "scripts": {
+    "homepage": "node homepage/build.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",

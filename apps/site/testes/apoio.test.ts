@@ -163,14 +163,12 @@ describe("o pedido do site", () => {
 })
 
 describe("as páginas", () => {
-  it.each(ENTRADAS)("%s traz o lugar do medidor vazio e escondido, na secção Apoiar, depois do botão", (nome) => {
-    const apoio = /<section class="seccao seccao-apoio" id="apoiar">[\s\S]*?<\/section>/.exec(ler(nome))?.[0] ?? ""
-    // Hidden since November 9, 2026 (see `MEDIDOR_LIGADO`).
-    const medidor = /<div class="apoio-medidor" id="apoio-medidor" hidden>[\s\S]*?<\/p>\s*<\/div>/.exec(apoio)?.[0] ?? ""
-    expect(medidor).not.toBe("")
-    expect(apoio.indexOf("apoio-ligacao")).toBeLessThan(apoio.indexOf("apoio-medidor"))
-    expect(medidor).toContain('<p class="apoio-numeros" aria-live="polite"></p>')
-    expect(medidor).toContain('<div class="apoio-barra" aria-hidden="true"><div class="apoio-enchimento"></div></div>')
+  it.each(ENTRADAS)("%s não mostra medidor nenhum enquanto ele estiver desligado", (nome) => {
+    // December 2026: the homepage v2 has no meter and no goal (no numbers and no counters on the page).
+    // `src/apoio.ts` stays, tested and switched off; switching it on means adding its place back.
+    const html = ler(nome)
+    expect(html).not.toContain("apoio-medidor")
+    expect(html).not.toContain("apoio-numeros")
   })
 
   it.each(ENTRADAS)("%s só liga a esta origem", (nome) => {
@@ -198,27 +196,20 @@ describe("as páginas", () => {
 })
 
 /**
- * The top banner and Ko-fi (the requirement: "put it at the
- * start and end, I really need donations"). At the same time, new
- * locations link only to Ko-fi: GoFundMe leaves the banner and section, staying only in
- * the footer. The GoFundMe meter is turned off, pending confirmation.
+ * Ko-fi on the homepage (December 2026, homepage v2): the "Keep Orwell free and independent"
+ * section, the last one, and the footer. Ko-fi only, in a new window; GoFundMe is gone.
  */
-const KOFI = '<a class="botao-kofi" href="https://ko-fi.com/orwell_eu" target="_blank" rel="noopener noreferrer">'
-const SETA = ' <span aria-hidden="true">→</span></a>'
+const KOFI = 'href="https://ko-fi.com/orwell_eu" target="_blank" rel="noopener noreferrer"'
 const TEXTOS = {
   "index.html": {
-    frase: "I'm an independent solo developer. No ads, no investors: your support means I can keep building Orwell and other public-interest projects.",
-    doar: "Support me on Ko-fi",
-    botao: "Support me on Ko-fi",
-    paraQue: "Every euro goes to the server, the licences and the legal costs",
-    partilha: "If you can't donate, share Orwell.",
+    botao: "Buy Orwell a coffee on Ko\u2011fi",
+    paraQue: "Support pays for the servers and for the time to build new things.",
+    partilha: "Tell a friend about Orwell",
   },
   "pt/index.html": {
-    frase: "Sou um programador independente e trabalho sozinho. Sem anúncios nem investidores: o teu apoio permite-me continuar a desenvolver o Orwell e outros projectos de interesse público.",
-    doar: "Apoia-me no Ko-fi",
-    botao: "Apoia-me no Ko-fi",
-    paraQue: "Cada euro vai para o servidor, as licenças e as custas legais",
-    partilha: "Se não puderes doar, partilha o Orwell.",
+    botao: "Pagar um café ao Orwell no Ko\u2011fi",
+    paraQue: "O apoio paga os servidores e o tempo para construir coisas novas.",
+    partilha: "Falar do Orwell a um amigo",
   },
 } as const
 const textoDe = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
@@ -231,30 +222,20 @@ describe("o medidor desligado", () => {
 
 describe.each(ENTRADAS)("o topo (%s)", (nome) => {
   const html = ler(nome)
-  const topo = /<header class="topo">[\s\S]*?<\/header>/.exec(html)?.[0] ?? ""
 
   it("não tem faixa de apoio por baixo", () => {
     expect(html).not.toContain("faixa-apoio")
-  })
-
-  it("tem o badge do apoio ao lado do Entrar, a levar ao Ko-fi numa janela nova", () => {
-    const badge = /<a class="topo-apoio"[^>]*>([^<]*)<\/a>/.exec(topo)
-    expect(badge?.[1]).toBe(nome.startsWith("pt/") ? "Apoia-nos" : "Support us")
-    expect(badge?.[0]).toContain('href="https://ko-fi.com/orwell_eu"')
-    expect(badge?.[0]).toContain('target="_blank" rel="noopener noreferrer"')
-    expect(topo.indexOf('class="topo-apoio"')).toBeLessThan(topo.indexOf('class="topo-entrar"'))
   })
 })
 
 describe.each(ENTRADAS)("a secção Apoiar (%s)", (nome) => {
   const html = ler(nome)
-  const apoio = /<section class="seccao seccao-apoio" id="apoiar">[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
-  const ligacao = /<p class="apoio-ligacao">[\s\S]*?<\/p>/.exec(apoio)?.[0] ?? ""
+  const apoio = /<section class="sec sup-sec" id="support"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
+  const botao = /<a class="btn btn-kofi"[^>]*>[\s\S]*?<\/a>/.exec(apoio)?.[0] ?? ""
 
   it("o botão é o Ko-fi, numa janela nova, e o GoFundMe saiu", () => {
-    expect(ligacao).toContain(KOFI)
-    expect(ligacao).toContain(`${TEXTOS[nome].botao}</a>`)
-    expect(ligacao.match(/<a\b/g)).toHaveLength(1)
+    expect(botao).toContain(KOFI)
+    expect(textoDe(botao).trim()).toBe(TEXTOS[nome].botao)
     expect(apoio).not.toMatch(/gofund/i)
   })
 
@@ -264,7 +245,7 @@ describe.each(ENTRADAS)("a secção Apoiar (%s)", (nome) => {
   })
 
   it("continua a ser a última secção da página", () => {
-    expect(html.indexOf("</section>", html.indexOf('id="apoiar"'))).toBe(html.lastIndexOf("</section>"))
+    expect(html.indexOf("</section>", html.indexOf('id="support"'))).toBe(html.lastIndexOf("</section>"))
   })
 
   it("o rodapé não promete um medidor que está desligado", () => {

@@ -56,7 +56,14 @@ const DIST = join(SITE, "dist")
 // only read at 720 px width. At 1200 px and quality 50 it weighs 29.3 kB, and
 // the page runs close to 88 kB. This is the "large art piece" the clause above
 // foresaw, in a lower cap than the 150.
-const TECTO_KB = Number(process.argv.find((a) => a.startsWith("--tecto="))?.split("=")[1] ?? 100)
+// 250 not 100 as of December 2026: the homepage v2 carries a carousel of real app screenshots
+// (3 in English, 4 in Portuguese) and the profile and Marketplace shots in a dark and a light
+// version. This file adds every `src`, so it counts both versions and every slide; a visitor gets
+// one version (the other is `display: none`, and lazy images that are not shown are not fetched)
+// and the slides only when the carousel comes near the screen (`loading="lazy"`). What the first
+// screen needs (HTML, stylesheet, script, font, mark) is about 55 kB. Measured: 177 kB (en) and
+// 236.5 kB (pt) by this file's sum.
+const TECTO_KB = Number(process.argv.find((a) => a.startsWith("--tecto="))?.split("=")[1] ?? 250)
 
 /** The share card never loads: only link scrapers request it, and the browser
  *  of someone visiting the page does not download it. */

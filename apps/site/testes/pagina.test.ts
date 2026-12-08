@@ -51,56 +51,21 @@ const VERSOES = [
     lingua: "en",
     entrada: "index.html",
     embaixadores: "ambassadors.html",
-    esquema: "privacy.webp",
     transferencias: "/transferencias/",
     semJavaScript: "This page runs no JavaScript at all",
-    umGuiao: "This page runs a single script, from this origin",
-    hierarquia: { tem: [/\bchannels\b/i, /\bcategories\b/i, /\brooms\b/i], naoTem: /\bservers\b/i },
-    alternativa: "A European alternative to Discord and social media",
-    beneficio: "Everything is\n            end-to-end encrypted",
-    perguntaTecnica: "Want to know how?",
-    gavetaMovel: "Use it on your phone, no app store",
-    cifra: [
-      "Whoever leaves can no longer read what comes next.",
-      "Whoever joins cannot read the messages from before they joined.",
-      "They get the channel's board, posts, rooms and roles.",
-    ],
-    abrir: "Open in the browser",
-    windows: "Download for Windows",
-    macos: "Download for macOS",
-    movel: {
-      chrome: "in Chrome",
-      safari: "in Safari",
-      rotulos: [/"Add to Home screen"/i, 2],
-      limites: [
-        "No notifications while the app is closed.",
-        "You add your phone to your computer account from the computer.",
-        '"Add device"',
-        '"Yes, pair this device"',
-        "six words",
-        "does not have the account key",
-        // 1.3.26: importing the file adds a device and never removes one.
-        "it joins as a new device",
-        ".enclave",
-        "iOS 15.4",
-        "Lockdown Mode",
-      ],
-      promessas: /coming soon|soon|on the way|offline|without a connection/i,
+    umGuiao: "This page runs scripts from this origin only",
+    // December 2026 (homepage v2): the app's words are community and room. "Server" is never the
+    // name of a community, the way Discord uses it; "our server" (the machine) is fine.
+    hierarquia: {
+      tem: [/\bcommunit(?:y|ies)\b/i, /\brooms\b/i],
+      naoTem: /\b(?:join|create|your|my|a) (?:discord )?servers?\b|\bserver (?:list|invite)s?\b/i,
     },
+    titulo: "Your group deserves a place of its own.",
+    alternativa: "European alternative to Discord",
+    perguntaTecnica: "How does the post-quantum encryption work?",
+    abrir: "Open Orwell",
+    descarregar: "Download",
     emb: {
-      etiqueta: "Ambassadors",
-      titulo: "Bring your community.",
-      origens: ["Discord", "TeamSpeak", "Root", "your own server", "another app"],
-      recebe: [
-        "What the community gets",
-        "Direct contact with the people who make Orwell",
-        "A channel of your own",
-        "tribute section",
-        "ambassador badge",
-        "What we ask",
-        "for one month",
-        "without a filter",
-      ],
       candidatar: "Apply with my community",
       como: 'go to the Orwell channel and write "I want to be an ambassador"',
       responde: "We answer there.",
@@ -111,61 +76,19 @@ const VERSOES = [
     lingua: "pt",
     entrada: "pt/index.html",
     embaixadores: "pt/embaixadores.html",
-    esquema: "privacidade.webp",
     transferencias: "/pt/transferencias/",
     semJavaScript: "Esta página não corre JavaScript nenhum",
-    umGuiao: "Esta página corre um só guião, desta origem",
-    hierarquia: { tem: [/\bcanais\b/i, /\bcategorias\b/i, /\bsalas\b/i], naoTem: /\bservidores\b/i },
-    alternativa: "Alternativa europeia ao Discord e redes sociais",
-    beneficio: "Tudo vai\n            cifrado de ponta a ponta",
-    perguntaTecnica: "Queres saber como?",
-    gavetaMovel: "Usar no telemóvel, sem loja de apps",
-    cifra: [
-      "Quem sai deixa de ler o que vier a seguir.",
-      // October 21, 2026: the old phrase ("Whoever enters does not disenchant what
-      // was already said") now states only the true part.
-      "Quem entra não lê as mensagens de antes de entrar.",
-      "Recebe o mural, as publicações, as salas e os cargos do canal.",
-    ],
-    abrir: "Abrir no browser",
-    windows: "Descarregar para Windows",
-    macos: "Descarregar para macOS",
-    movel: {
-      chrome: "no Chrome",
-      safari: "no Safari",
-      rotulos: [/"Adicionar ao ecrã principal"/, 2],
-      limites: [
-        "Sem notificações com a aplicação fechada.",
-        "A conta do computador junta-se ao telemóvel a partir do computador.",
-        '"Acrescentar aparelho"',
-        // November 3, 2026: the app label (`outroAparelhoSim` in
-        // `packages/ui/src/linguas/pt.ts`). It used to say "Add this device to
-        // an account", which the app no longer shows.
-        '"Sim, emparelhar este aparelho"',
-        "seis palavras",
-        "não tem a chave da conta",
-        // 1.3.26: importing the file adds a device and never removes one.
-        "como um aparelho novo",
-        ".enclave",
-        "iOS 15.4",
-        "Modo de Segurança Extrema",
-      ],
-      promessas: /em breve|brevemente|está a chegar|para breve|\boffline\b|sem ligação/i,
+    umGuiao: "Esta página só corre guiões desta origem",
+    hierarquia: {
+      tem: [/\bcomunidades?\b/i, /\bsalas\b/i],
+      naoTem: /\b(?:entra(?:r)? n[ou]m?|cria(?:r)? um|o teu|um) servidor(?:es)?\b/i,
     },
+    titulo: "O teu grupo merece um sítio só dele.",
+    alternativa: "alternativa europeia ao Discord",
+    perguntaTecnica: "Como funciona a cifra pós-quântica?",
+    abrir: "Abrir o Orwell",
+    descarregar: "Descarregar",
     emb: {
-      etiqueta: "Embaixadores",
-      titulo: "Traz a tua comunidade.",
-      origens: ["Discord", "TeamSpeak", "Root", "servidor próprio", "noutra app"],
-      recebe: [
-        "O que a comunidade recebe",
-        "Contacto directo com quem faz o Orwell",
-        "Um canal próprio",
-        "zona de tributo",
-        "distintivo de embaixador",
-        "O que pedimos",
-        "durante um mês",
-        "sem filtro",
-      ],
       candidatar: "Candidatar a minha comunidade",
       como: 'entra no canal Orwell e escreve "quero ser embaixador"',
       responde: "Respondemos lá.",
@@ -173,6 +96,19 @@ const VERSOES = [
     },
   },
 ] as const
+
+/**
+ * The two encryption promises the site made about history, pinned to the letter (see the test
+ * "não promete sobre o histórico..."). The homepage v2 (December 2026) no longer states them; if
+ * a sentence about who joins and what they read before comes back, it must be one of these.
+ */
+const PROMESSAS_DE_CIFRA = {
+  en: [
+    "Whoever leaves can no longer read what comes next.",
+    "Whoever joins cannot read the messages from before they joined.",
+  ],
+  pt: ["Quem sai deixa de ler o que vier a seguir.", "Quem entra não lê as mensagens de antes de entrar."],
+} as const
 
 const textoDe = (markup: string): string => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
 
@@ -227,19 +163,24 @@ describe("todas as páginas", () => {
     expect(pagina).toContain(versao.semJavaScript)
   })
 
-  it.each(VERSOES)("a de entrada ($lingua) tem um só guião, desta origem, e nada em linha", (versao) => {
+  it.each(VERSOES)("a de entrada ($lingua) só tem guiões desta origem, em ficheiros, e nada em linha", (versao) => {
     /*
-      The main button matches the
-      visitor's system (Windows, macOS, mobile). It is the only thing that needs
-      JavaScript, and it enters with a minimum: one file from this origin
-      (`src/sistema.ts`), no `<script>` with content, no `on…=`.
+      December 2026 (homepage v2): two files from this origin. `/scripting.js` marks the page as
+      having JavaScript before the first paint (one line, in public/), and `homepage/main.js` runs
+      the demos. No `<script>` with a body, no `on…=`.
     */
     const html = ler(versao.entrada)
     const guioes = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
-    expect(guioes.map((m) => m[0])).toEqual(['<script type="module" src="/src/sistema.ts"></script>'])
+    const prefixo = versao.lingua === "pt" ? "../" : ""
+    expect(guioes.map((m) => m[0])).toEqual([
+      '<script src="/scripting.js"></script>',
+      `<script type="module" src="${prefixo}homepage/main.js"></script>`,
+    ])
     expect(html).not.toMatch(/\son[a-z]+\s*=/i)
     expect(html).toContain(versao.umGuiao)
     expect(html).not.toContain(versao.semJavaScript)
+    const cedo = readFileSync(fileURLToPath(new URL("../public/scripting.js", import.meta.url)), "utf8").replace(/\/\/.*$/gm, "").trim()
+    expect(cedo).toBe('document.documentElement.classList.add("js")')
   })
 
   it.each(paginas)("%s não tem estilo em linha, que a política também recusa", (_nome, pagina) => {
@@ -268,13 +209,17 @@ describe("todas as páginas", () => {
     expect(politica).not.toMatch(/https?:\/\//)
   })
 
-  it.each(paginas)("%s só aponta para o GitHub no link do código-fonte", (_nome, pagina) => {
+  it.each(paginas)("%s só aponta para o GitHub no link do código-fonte", (nome, pagina) => {
     // The repository went private on August 14, 2026. On November 9, 2026
     // Orwell switched to AGPL-3.0 and code is public: the footer links to the
-    // repository (section 13), and it is the only place GitHub appears.
-    const semCodigoFonte = pagina.replace(/<a href="https:\/\/github\.com\/magnuslab-sudo\/orwell" target="_blank" rel="noopener noreferrer">(Source code|Código-fonte)<\/a>/g, "")
+    // repository (section 13). December 2026: the homepage v2 also links the repository and its
+    // issues from the "Open source" and "Other ways to help" blocks. Only those two addresses.
+    let semCodigoFonte = pagina.replace(/<a href="https:\/\/github\.com\/magnuslab-sudo\/orwell" target="_blank" rel="noopener noreferrer">(Source code|Código-fonte)<\/a>/g, "")
+    if (nome.endsWith("index.html")) {
+      semCodigoFonte = semCodigoFonte.replace(/href="https:\/\/github\.com\/magnuslab-sudo\/orwell(?:\/issues)?" target="_blank" rel="noopener noreferrer"/g, "")
+    }
     expect(semCodigoFonte).not.toMatch(/github\.com/i)
-    expect(semCodigoFonte).not.toMatch(/\bno GitHub\b|\bon GitHub\b/i)
+    if (!nome.endsWith("index.html")) expect(semCodigoFonte).not.toMatch(/\bno GitHub\b|\bon GitHub\b/i)
   })
 
   // The digests stay in the private copy: the public tree does not hold the words.
@@ -290,7 +235,7 @@ describe("todas as páginas", () => {
     // other exception.
     const semResponsavel = pagina
       .replace(/O responsável pelo tratamento dos teus dados é Duarte Bivar\.|The controller of your data is Duarte Bivar\./g, "")
-      .replace(/href="https:\/\/github\.com\/magnuslab-sudo\/orwell"/g, "")
+      .replace(/href="https:\/\/github\.com\/magnuslab-sudo\/orwell(?:\/issues)?"/g, "")
     for (const cadeia of [/duarte/i, /bivar/i, /\+351/, /\bPT50\b/, /lucky 13/i]) {
       expect(semResponsavel).not.toMatch(cadeia)
     }
@@ -344,62 +289,67 @@ describe("a versão", () => {
 
 describe.each(VERSOES)("a homepage ($lingua)", (versao) => {
   const html = ler(versao.entrada)
+  const corpo = /<body[^>]*>[\s\S]*<\/body>/.exec(html)?.[0] ?? ""
+  const main = /<main[\s\S]*?<\/main>/.exec(html)?.[0] ?? ""
 
-  it('acaba no "Apoiar", sem os quatro pontos e sem a frase de fecho', () => {
-    // The last section is support.
-    const main = /<main[\s\S]*?<\/main>/.exec(html)?.[0] ?? ""
+  it('acaba no "Apoiar" (a secção do Ko-fi)', () => {
     const seccoes = [...main.matchAll(/<section\b[^>]*>/g)].map((m) => m[0])
-    expect(seccoes.at(-1)).toContain('id="apoiar"')
-    expect(html).not.toContain('<ol class="pontos">')
-    expect(html).not.toContain('class="fecho"')
+    expect(seccoes.at(-1)).toContain('id="support"')
   })
 
-  it("diz canal, categoria e sala, a hierarquia que a aplicação usa", () => {
-    // The terminology is the same as in the app. A homepage that calls
-    // "server" what the app calls a channel teaches the wrong word to whoever opens the app.
+  it("diz comunidade e sala, as palavras da aplicação, e nunca chama servidor a uma comunidade", () => {
+    // The terminology is the same as in the app. A homepage that calls a community a
+    // "server" teaches the wrong word to whoever opens the app.
     for (const palavra of versao.hierarquia.tem) expect(html).toMatch(palavra)
-    expect(html).not.toMatch(versao.hierarquia.naoTem)
+    expect(textoDe(corpo)).not.toMatch(versao.hierarquia.naoTem)
   })
 
-  it("abre com a alternativa europeia e não com criptografia", () => {
+  it("abre com as pessoas, depois a alternativa europeia, e só depois a criptografia", () => {
     /*
-      Benefit on top, technology below. What
-      is checked is the POSITION: MLS and ML-KEM stay on the page, they just
-      cannot go back to being the first thing someone reads.
+      Benefit on top, technology below. What is checked is the POSITION: the protocols stay on
+      the page, they just cannot be the first thing someone reads.
     */
-    const alternativa = html.indexOf(versao.alternativa)
-    const beneficio = html.indexOf(versao.beneficio)
-    const tecnologia = html.indexOf("RFC 9420")
-
-    expect(alternativa).toBeGreaterThan(-1)
-    expect(beneficio).toBeGreaterThan(alternativa)
-    expect(tecnologia).toBeGreaterThan(beneficio)
+    const titulo = corpo.indexOf(versao.titulo)
+    const alternativa = corpo.indexOf(versao.alternativa)
+    const tecnologia = corpo.search(/X25519|ML-KEM|RFC 9420|\bMLS\b/)
+    expect(titulo).toBeGreaterThan(-1)
+    expect(alternativa).toBeGreaterThan(titulo)
+    expect(tecnologia).toBeGreaterThan(alternativa)
   })
 
   it("esconde a camada técnica atrás de uma pergunta, e sem JavaScript", () => {
-    expect(html).toMatch(/<details\b/)
-    expect(html).toContain(versao.perguntaTecnica)
+    const pergunta = /<details class="qa" id="faq-pq">[\s\S]*?<\/details>/.exec(html)?.[0] ?? ""
+    expect(pergunta).toContain(versao.perguntaTecnica)
+    expect(pergunta).toMatch(/X25519/)
+    expect(pergunta).toMatch(/ML-KEM-768/)
+    // Outside the question, the algorithms are not named.
+    expect(textoDe(corpo.replace(pergunta, ""))).not.toMatch(/X25519|ML-KEM/)
   })
 
   /**
-   * The site's two encryption promises, pinned to the letter, in both
-   * languages.
+   * The site's encryption promises about history, pinned to the letter.
    *
-   * **The second sentence has an expiration date.** Multi-device with epoch
-   * key sharing (`docs/PLANO_MULTIDISPOSITIVO.md`, §3) makes a new device open
-   * exactly what it says nobody opens. **When that work lands, this test FAILS,
-   * and it is meant to fail.** Update the site's phrase (in both languages) and
-   * this test at the same time; do not delete the test.
+   * **The second sentence has an expiration date.** Multi-device with epoch key sharing
+   * (`docs/PLANO_MULTIDISPOSITIVO.md`, §3) makes a new device open exactly what it says nobody
+   * opens. The homepage v2 does not state them; any sentence about who joins or leaves and what
+   * they read must be one of the pinned ones. Do not delete this test.
    */
-  it("as duas promessas de cifra estão lá, à letra", () => {
-    const semQuebras = html.replace(/\s+/g, " ")
-    for (const frase of versao.cifra) expect(semQuebras).toContain(frase)
-    expect(semQuebras).not.toContain("desencanta")
+  it("não promete sobre o histórico de quem entra mais do que as frases fixadas", () => {
+    const frases = textoDe(corpo).split(/(?<=[.!?])\s+/)
+    const sobreOHistorico = frases.filter((f) =>
+      versao.lingua === "en"
+        ? /\b(joins|joined|leaves)\b/i.test(f) && /\b(before|next|history|older)\b/i.test(f)
+        : /\b(entra|entrou|sai)\b/i.test(f) && /\b(antes|seguir|histórico|antigas)\b/i.test(f),
+    )
+    for (const frase of sobreOHistorico) expect(PROMESSAS_DE_CIFRA[versao.lingua]).toContain(frase.trim())
+    expect(textoDe(corpo)).not.toContain("desencanta")
   })
 
-  it("compara com o Discord pelo nome, e sem lhe usar o logótipo", () => {
-    expect(html).toContain("Orwell vs Discord")
+  it("nomeia o Discord, sem lhe usar o logótipo, com a nota da marca no rodapé", () => {
+    expect(html).toContain(versao.alternativa)
     expect(html).not.toMatch(/discord[^"]*\.(svg|png|webp|jpg)/i)
+    const rodape = /<footer class="rodape">[\s\S]*?<\/footer>/.exec(html)?.[0] ?? ""
+    expect(textoDe(rodape)).toMatch(/Discord Inc/)
   })
 
   it("as capturas têm texto alternativo e dimensões", () => {
@@ -412,64 +362,17 @@ describe.each(VERSOES)("a homepage ($lingua)", (versao) => {
     }
   })
 
-  // This section links to Ko-fi, not GoFundMe.
-  it("leva ao Ko-fi, com a primeira meta", () => {
-    const apoio = /<section class="seccao seccao-apoio" id="apoiar">[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
-    expect(apoio).toContain('href="https://ko-fi.com/orwell_eu"')
-    expect(textoDe(apoio)).toMatch(versao.lingua === "en" ? /€2,200/ : /2 200 €/)
-  })
-})
-
-/**
- * Mobile section: what it promises, pricing, in both languages.
- *
- * No app store. Users access it through the browser app pinned to the home
- * screen, and this section explains the steps and limitations before install.
- * It is a drawer, like the other two.
- */
-describe.each(VERSOES)("a secção do telemóvel ($lingua)", (versao) => {
-  const html = ler(versao.entrada)
-  const seccao = /<details id="telemovel"[\s\S]*?<\/details>/.exec(html)?.[0] ?? ""
-  // The comment explaining it comes right before and counts toward the dash rule.
-  const comentario = /<!--(?:(?!-->)[\s\S])*?-->\s*<details id="telemovel"/.exec(html)?.[0] ?? ""
-  const texto = textoDe(seccao)
-
-  it("existe, e leva à aplicação", () => {
-    expect(seccao).not.toBe("")
-    expect(seccao).toMatch(/<a\b[^>]*href="\/app\/"/)
+  it("leva ao Ko-fi numa janela nova, sem metas nem números", () => {
+    // Homepage v2: no numbers, no goals, no counters, no guilt.
+    const apoio = /<section class="sec sup-sec" id="support"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
+    expect(apoio).toContain('href="https://ko-fi.com/orwell_eu" target="_blank" rel="noopener noreferrer"')
+    expect(textoDe(apoio)).not.toMatch(/€|\d/)
   })
 
-  it("é uma gaveta como as outras duas, fechada, com o título novo", () => {
-    expect(seccao).toMatch(new RegExp(`^<details id="telemovel" class="mais">\\s*<summary>${versao.gavetaMovel}</summary>\\s*<div class="mais-corpo">`))
-    // Closed by default, in the same section as the other two, first.
-    expect(seccao).not.toMatch(/^<details[^>]*\bopen\b/)
-    const mais = /<section class="seccao seccao-mais">[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
-    const gavetas = [...mais.matchAll(/<details\b[^>]*>\s*<summary>([^<]+)<\/summary>/g)].map((m) => m[1])
-    expect(gavetas).toEqual([versao.gavetaMovel, expect.stringContaining("Orwell vs Discord"), versao.perguntaTecnica])
-    expect(html).not.toContain('<section id="telemovel"')
-  })
-
-  it("tem os dois sistemas à vista, cada um com os seus passos", () => {
-    expect(seccao.match(/<ol class="movel-passos">/g)).toHaveLength(2)
-    expect(texto).toContain(versao.movel.chrome)
-    expect(texto).toContain(versao.movel.safari)
-    const [rotulo, vezes] = versao.movel.rotulos
-    expect(texto.match(new RegExp(rotulo.source, "gi"))?.length).toBeGreaterThanOrEqual(vezes)
-  })
-
-  it("chega-se a ela pelo herói, e o link abre-a", () => {
-    const heroi = /<section class="heroi">[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
-    expect(heroi).toContain('href="#telemovel"')
-    // The `id` is the drawer's, and there is only one.
-    expect(html.replace(/<!--[\s\S]*?-->/g, "").match(/\bid="telemovel"/g)).toHaveLength(1)
-    // Opening it calls `src/gaveta.ts`, which lives inside the only script.
-    expect(readFileSync(fileURLToPath(new URL("../src/sistema.ts", import.meta.url)), "utf8")).toContain('import "./gaveta.js"')
-  })
-
-  it("não tem travessões, nem no texto nem no comentário que a explica", () => {
-    expect(comentario).not.toBe("")
-    expect(seccao).not.toMatch(/[—–]/)
-    expect(comentario).not.toMatch(/[—–]/)
+  it("o herói leva à aplicação e às transferências na mesma língua", () => {
+    const heroi = /<section class="hero"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
+    expect(heroi).toContain(`<a class="btn btn-p" href="/app/">${versao.abrir}</a>`)
+    expect(heroi).toContain(`<a class="btn btn-s" href="${versao.transferencias}">${versao.descarregar}</a>`)
   })
 
   it("não aponta para loja nenhuma, nem lhes usa o nome como destino", () => {
@@ -478,13 +381,8 @@ describe.each(VERSOES)("a secção do telemóvel ($lingua)", (versao) => {
     expect(html).not.toMatch(/<symbol id="i-(apple|android|google|chrome|safari)\b/i)
   })
 
-  it("diz os limites antes de a pessoa instalar", () => {
-    expect(seccao).toContain('class="aviso')
-    for (const frase of versao.movel.limites) expect(texto).toContain(frase)
-  })
-
-  it("não promete o que não existe", () => {
-    expect(texto).not.toMatch(versao.movel.promessas)
+  it("não tem travessões, nem no texto nem nos comentários", () => {
+    expect(html).not.toMatch(/[—–]/)
   })
 
   it("e a política de segurança ficou exactamente como estava", () => {
@@ -526,18 +424,9 @@ describe("o botão principal", () => {
     expect(reconhecerSistema(pistas)).toBe(esperado)
   })
 
-  it.each(VERSOES)("sem o guião ($lingua), o principal é abrir no browser e os outros caminhos ficam por baixo", (versao) => {
-    const html = ler(versao.entrada)
-    for (const seccao of ["heroi"]) {
-      const markup = new RegExp(`<section class="${seccao}">[\\s\\S]*?<\\/section>`).exec(html)?.[0] ?? ""
-      expect(markup, seccao).toContain(`<a class="para-browser" href="/app/">${versao.abrir}`)
-      // The downloads page in the same language (Portuguese since November 3, 2026,
-      // at /pt/transferencias/).
-      expect(markup, seccao).toContain(`<a class="para-windows" href="${versao.transferencias}">${versao.windows}`)
-      expect(markup, seccao).toContain(`<a class="para-macos" href="${versao.transferencias}">${versao.macos}`)
-      expect(markup, seccao).toContain(`<a class="outro-macos" href="${versao.transferencias}">`)
-      expect(markup, seccao).toContain(`<a class="outro-windows" href="${versao.transferencias}">`)
-    }
+  it("o guião do sistema continua a ser construído, para a página de transferências", () => {
+    // No page here loads it since the homepage v2; the downloads page does (`sistema-<hash>.js`).
+    expect(configVite).toContain('sistema: resolve(__dirname, "src/sistema.ts")')
   })
 
   it("o que se esconde por omissão é só o que duplicava o principal", () => {
@@ -639,55 +528,35 @@ describe.each(VERSOES)("os embaixadores ($lingua)", (versao) => {
   const html = ler(versao.entrada)
   const embaixadores = ler(versao.embaixadores)
   const prefixo = versao.lingua === "pt" ? "/pt/" : "/"
-  const seccao = /<section id="embaixadores"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
-  const comentario = /<!--(?:(?!-->)[\s\S])*?-->\s*<section id="embaixadores"/.exec(html)?.[0] ?? ""
-  const texto = textoDe(seccao)
   const textoDaPagina = textoDe(embaixadores.replace(/<!--[\s\S]*?-->/g, ""))
   const nomeDaPagina = versao.embaixadores.replace(/^pt\//, "")
 
-  it("a secção existe na página de entrada, num bloco próprio, com a âncora", () => {
-    expect(seccao).not.toBe("")
-    expect(texto).toContain(versao.emb.etiqueta)
-    expect(texto).toContain(versao.emb.titulo)
-    expect(html.indexOf('<section id="embaixadores"')).toBeGreaterThan(html.indexOf('<section class="heroi">'))
-    expect(html.indexOf('<section id="embaixadores"')).toBeLessThan(html.indexOf('id="apoiar"'))
-  })
-
-  it("os nomes entram na página de entrada numa linha", () => {
-    expect(seccao).toContain("%TRIBUTO_LINHA%")
-  })
-
-  it("diz de onde vem a comunidade, o que recebe e o que pedimos", () => {
-    for (const origem of versao.emb.origens) expect(texto).toContain(origem)
-    for (const frase of versao.emb.recebe) expect(texto).toContain(frase)
+  it("a página de entrada leva à página dos embaixadores", () => {
+    // December 2026: the homepage v2 has no ambassadors section; the programme and the tribute
+    // live on their own page, linked from the footer of every page.
+    expect(html).toContain(`href="${prefixo}${nomeDaPagina}"`)
   })
 
   it("a candidatura faz-se na app, no canal Orwell, e não por email", () => {
-    for (const [onde, markup, corrido] of [
-      ["a secção", seccao, texto],
-      ["a página", /<main>[\s\S]*?<\/main>/.exec(embaixadores)?.[0] ?? "", textoDaPagina],
-    ] as const) {
-      const botao = new RegExp(`<a\\b[^>]*href="([^"]+)"[^>]*>${versao.emb.candidatar}<\\/a>`).exec(markup)
-      expect(botao?.[1], onde).toBe("/app/")
-      expect(corrido, onde).toContain(versao.emb.como)
-      expect(corrido, onde).toContain(versao.emb.responde)
-      expect(markup, onde).not.toMatch(/mailto:|embaixadores@|ambassadors@/)
-    }
+    const markup = /<main>[\s\S]*?<\/main>/.exec(embaixadores)?.[0] ?? ""
+    const botao = new RegExp(`<a\\b[^>]*href="([^"]+)"[^>]*>${versao.emb.candidatar}<\\/a>`).exec(markup)
+    expect(botao?.[1]).toBe("/app/")
+    expect(textoDaPagina).toContain(versao.emb.como)
+    expect(textoDaPagina).toContain(versao.emb.responde)
+    expect(markup).not.toMatch(/mailto:|embaixadores@|ambassadors@/)
   })
 
   it("diz a versão pelo marcador, e diz que ainda falta coisa", () => {
-    for (const markup of [seccao, embaixadores]) expect(textoDe(markup)).toContain(versao.emb.versao)
+    expect(textoDe(embaixadores)).toContain(versao.emb.versao)
   })
 
   it("a página própria tem a zona de tributo, escrita no build", () => {
     expect(embaixadores).toMatch(/<section id="tributo"[\s\S]*%TRIBUTO%[\s\S]*?<\/section>/)
-    expect(seccao).toContain(`href="${prefixo}${nomeDaPagina}"`)
     expect(configVite).toContain("injectarTributo()")
   })
 
   it("não tem travessões, nem no texto nem nos comentários", () => {
-    expect(comentario).not.toBe("")
-    for (const markup of [seccao, comentario, embaixadores]) expect(markup).not.toMatch(/[—–]/)
+    expect(embaixadores).not.toMatch(/[—–]/)
   })
 
   it("está no rodapé de todas as páginas da mesma língua", () => {

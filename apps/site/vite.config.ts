@@ -85,6 +85,14 @@ export default defineConfig({
         pt_privacidade: resolve(__dirname, "pt/privacidade.html"),
         pt_termos: resolve(__dirname, "pt/termos.html"),
         pt_embaixadores: resolve(__dirname, "pt/embaixadores.html"),
+        /**
+         * The downloads page (`scripts/publicar-instaladores.mjs`) loads `assets/sistema-<hash>.js`
+         * and the stylesheet of this build. Since December 2026 no page here loads `sistema.ts`
+         * (the homepage has its own script), so it is built as an entry of its own: without this
+         * line it disappears from `dist`, and the downloads page on the server would ask for a
+         * script that is no longer there.
+         */
+        sistema: resolve(__dirname, "src/sistema.ts"),
       },
     },
     target: "es2023",

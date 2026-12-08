@@ -75,11 +75,22 @@ describe.each(PAGINAS)("$ficheiro", (pagina) => {
   it('tem o selector "EN · PT" só no rodapé, a levar à mesma página na outra língua', () => {
     // The selector leaves the header and
     // stays only in the footer. The header is the brand and "Sign in".
-    const topo = /<header class="topo">[\s\S]*?<\/header>/.exec(html)?.[0] ?? ""
+    // December 2026: the homepage v2 header (`class="top"`) also has a link to the same page in the
+    // other language (the approved design); it goes to the pair and says its language.
+    const topo = /<header class="topo?">[\s\S]*?<\/header>/.exec(html)?.[0] ?? ""
     const rodape = /<footer class="rodape">[\s\S]*?<\/footer>/.exec(html)?.[0] ?? ""
     expect(topo).not.toBe("")
     expect(topo).not.toContain('class="linguas"')
-    expect(topo).not.toMatch(/hreflang=/)
+    if (pagina.aqui === "/" || pagina.aqui === "/pt/") {
+      const outraLingua = pagina.lingua === "en" ? "pt" : "en"
+      const trocas = [...topo.matchAll(/<a\b[^>]*\bhreflang="([^"]+)"[^>]*>/g)]
+      expect(trocas.length).toBeGreaterThan(0)
+      for (const [a, lingua] of trocas) {
+        expect(lingua).toBe(outraLingua)
+        expect(a).toContain(`href="${pagina.outra}"`)
+        expect(a).toContain(`lang="${outraLingua}"`)
+      }
+    } else expect(topo).not.toMatch(/hreflang=/)
     expect(html.match(/<nav class="linguas"/g)).toHaveLength(1)
     const selector = /<nav class="linguas"[\s\S]*?<\/nav>/.exec(rodape)?.[0] ?? ""
     expect(selector).not.toBe("")
@@ -104,6 +115,8 @@ describe.each(PAGINAS)("$ficheiro", (pagina) => {
       */
     const semSelector = html
       .replace(/<nav class="linguas"[\s\S]*?<\/nav>/g, "")
+      // The homepage header's language link (December 2026): it declares hreflang, an intentional switch.
+      .replace(/<a\b[^>]*\bhreflang="[^"]*"[^>]*>/g, "")
       .replace(/<p class="legal-lingua">[\s\S]*?<\/p>/g, "")
       .replace(/<!--[\s\S]*?-->/g, "")
     const links = [...semSelector.matchAll(/<a\b[^>]*\bhref="(\/[^"]*)"/g)]
