@@ -48,6 +48,8 @@
 /* The video player: after `base.css`, for its reduced-motion block. */
 @import "./styles/leitorDeVideo.css";
 @import "./styles/textoRico.css";
+/* The Marketplace destination (official bots, 12/2026). */
+@import "./styles/marketplaceScreen.css";
 /* The "Aurora" theme (the 1.3.19 skin) is NOT here: it is its own sheet,
    `styles-aurora.css`, in the document only for whoever chose it
    (`folha-da-aurora.ts`). */

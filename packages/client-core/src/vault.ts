@@ -891,6 +891,14 @@ export interface VaultContents {
    * `armazem/referencias.ts`. Absent in an older vault: nothing absorbed.
    */
   media?: Record<string, RefDeMedia>
+  /**
+   * The official bots that run on this device (12/2026, `apps/official-bots`,
+   * `LocalBotsManager`): per bot, its configuration, the password of its own
+   * vault (kept on this device by the host) and its plugin state. Here, so the
+   * bot's keys are as safe as this account's and never leave the device. This
+   * vault is per device, so the list is too. Opaque to the core.
+   */
+  localBots?: unknown[]
   /** Latest profile payload seen per address, so names survive a reload. */
   directory: Record<string, StoredPeerProfile>
   /**

@@ -157,6 +157,12 @@ describe("terminologia — o carril nomeia o sítio, o vocabulário nomeia a coi
       // The same sense (1.4.1): the header of the Orwell common room says the people
       // there, and what they write in its text rooms, are public.
       .filter(({ caminho }) => caminho !== "members.publicCommunity")
+      // The Marketplace tab of community templates (12/2026): the owner's own label.
+      .filter(({ caminho }) => caminho !== "marketplace.sections.community")
+      // The hint of "Host on our servers" (12/2026): the owner's text, which names the official community, like `gate.canalOficial`.
+      .filter(({ caminho }) => caminho !== "marketplace.form.hostedTip")
+      // The text the owner fixed for the wait of the name (1.4.8, decision D6: "comunidade" is the top-level noun): "A carregar o nome da comunidade…".
+      .filter(({ caminho }) => caminho !== "sidebar.nomeDaComunidadeACarregar")
       .filter(({ frase }) => /\bcomunidades?\b/i.test(frase))
       .map(({ caminho, frase }) => `${caminho}: ${frase.slice(0, 70)}`)
     expect(

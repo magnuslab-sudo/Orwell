@@ -51,8 +51,14 @@ export class Cascata {
    *   more recent change, and doesn't bring back anything someone deleted;
    * - pinned rooms only go from whoever has `fixar`, as in `republishRooms`, and whoever
    *   receives throws away those from people who don't have it;
-   * - the foundation, roles, and banner DO NOT go: those are `republishAuthority`, and
-   *   signing someone else's foundation would be taking their channel.
+   * - the foundation and roles DO NOT go: those are `republishAuthority`, and
+   *   signing someone else's foundation would be taking their channel;
+   * - the banner (`space.meta`, the community name) DOES go, since 1.4.7, after the
+   *   rooms. The receiver never asked who sent it, as with `channel.meta`, and it
+   *   goes with its original timestamp. Without it, a newcomer admitted by a member
+   *   without a role saw the rooms and, in the list and the header, the channel
+   *   address in place of the name, when the stored banner had no authorship the
+   *   Welcome snapshot could carry (a name given long before authorship existed).
    *
    * And it doesn't repeat what someone else already said. Waits a random time within
    * `REVEZAMENTO_DAS_SALAS_MS`; if in that time they heard rooms or categories from
@@ -63,7 +69,7 @@ export class Cascata {
     if (!this.#p.temGrupo(channel) || this.#p.mayEditChannel(channel) || this.#p.eVoz(channel)) return
     if (channel === this.#p.canalDaConta() || this.#p.eDirecta(channel) || this.#p.eMural(channel)) return
     if (this.#revezamentos.has(channel)) return
-    if (this.#p.roomsOf(channel).length === 0 && this.#p.categoriesOf(channel).length === 0) return
+    if (this.#p.roomsOf(channel).length === 0 && this.#p.categoriesOf(channel).length === 0 && !this.#p.temLetreiro(channel)) return
     const ouvidasAntes = this.salasOuvidas.get(channel) ?? 0
     const arrumacaoAntes = this.arrumacaoOuvida.get(channel) ?? 0
     // A cascade claim (`ar`) also means an admin is about to speak: its cascade starts after
@@ -98,6 +104,9 @@ export class Cascata {
           void this.#p.enviarCategorias(channel)
             .catch(() => {})
             .then(() => this.#p.enviarSalas(channel))
+            .catch(() => {})
+            // The banner last, as in `republishAuthority`: it carries the icon, the only one that can exceed a send.
+            .then(() => this.#p.enviarLetreiro(channel))
             .catch(() => {})
         }, ms),
       )

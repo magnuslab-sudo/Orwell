@@ -1,5 +1,6 @@
 import { AvisosDoCarril, descricaoDoCarril } from "../../components/AvisosDoCarril.js"
-import { FeedIcon, GearIcon, PersonIcon } from "../../icons.js"
+import { CoffeeIcon, FeedIcon, GearIcon, PersonIcon } from "../../icons.js"
+import { SUPPORT_LINK } from "../../lib/support.js"
 import { strings } from "../../strings.js"
 
 /** The screens the "Tu" tab pushes: the desktop rail's Profile, Feed and Settings. */
@@ -18,12 +19,15 @@ export function MenuDoTu({
   cartao,
   comentarios,
   onAbrir,
+  onSupport,
 }: {
   /** The account card, mounted by the shell (`cartaoDaConta` in `App`). */
   cartao: React.ReactNode
   /** Comments on my posts that wait for me: the Feed's pastille on the rail. */
   comentarios: number
   onAbrir: (ecra: EcraDoTu) => void
+  /** The host opens the support page itself (the desktop). Absent: the link opens a new tab. */
+  onSupport?: () => void
 }): React.JSX.Element {
   const avisosDoMural = { id: "tu-mural", quantas: comentarios }
   const entradas: { ecra: EcraDoTu; nome: string; icone: React.JSX.Element; avisos?: typeof avisosDoMural }[] = [
@@ -52,6 +56,24 @@ export function MenuDoTu({
             </button>
           </li>
         ))}
+        {/* "Support Orwell on Ko-fi": a link out of the app, the last of the list. */}
+        <li>
+          <a
+            {...SUPPORT_LINK}
+            className="menu-do-tu-entrada"
+            aria-label={strings.rail.support}
+            onClick={(event) => {
+              if (!onSupport) return
+              event.preventDefault()
+              onSupport()
+            }}
+          >
+            <span className="menu-do-tu-icone" aria-hidden="true">
+              <CoffeeIcon size={20} />
+            </span>
+            <span>{strings.rail.support}</span>
+          </a>
+        </li>
       </ul>
       <div className="menu-do-tu-cartao">{cartao}</div>
     </section>

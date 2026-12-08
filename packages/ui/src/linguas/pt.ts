@@ -307,6 +307,7 @@ export const pt = {
       "O Orwell funciona no browser e como app para Windows e Mac.",
       "Podes mudar a língua da app em Definições.",
       "Encontraste um erro? Reporta-o na app ou no GitHub.",
+      "O Orwell não tem anúncios. Vive de quem o apoia.",
     ],
     server: "Servidor",
     serverInvalid: "Este endereço de servidor não é válido.",
@@ -623,6 +624,8 @@ export const pt = {
     social: "Feed",
     people: "Amigos",
     settings: "Configurações",
+    marketplace: "Marketplace",
+    support: "Apoiar o Orwell no Ko-fi",
     menu: "Abrir o painel lateral",
     /**
      * The badge in words, for whoever cannot see the screen.
@@ -666,11 +669,12 @@ export const pt = {
    * back to the list. STE100: short words, one word for each thing.
    */
   telemovel: {
-    /** The name of the bar with the four tabs, for screen readers. */
+    /** The name of the bar of tabs, for screen readers. */
     separadores: "Secções principais",
     comunidades: "Comunidades",
     mensagens: "Mensagens",
     amigos: "Amigos",
+    marketplace: "Marketplace",
     tu: "Tu",
     /** The arrow at the left of a pushed screen, and the label of its button. */
     voltar: "Voltar",
@@ -712,6 +716,11 @@ export const pt = {
      * The address is not a name.
      */
     canalDoConvite: "Canal do convite",
+    /**
+     * The name of a community we are in while its name has not arrived (1.4.7).
+     * The address is not a name: the list, the header and the call dock show this.
+     */
+    nomeDaComunidadeACarregar: "A carregar o nome da comunidade…",
     esperaCancelada: "Deixaste de esperar. Se alguém do canal te deixar entrar depois, o canal aparece aqui.",
     headerChat: "Comunidades",
     headerSocial: "Feed",
@@ -5098,6 +5107,150 @@ export const pt = {
     semAviso: "Não foi possível ler o aviso. Tenta outra vez mais tarde.",
     tentarOutraVez: "Tentar outra vez",
   },
+
+  /* O Marketplace (bots oficiais, 12/2026). Ver `screens/marketplace/`. */
+  marketplace: {
+    title: "Marketplace",
+    lead: "Junta ferramentas aos teus canais. Um bot é um membro do canal, como uma pessoa. Só lê o que um membro lê.",
+    sectionsLabel: "Secções do Marketplace",
+    sections: { featured: "Em destaque", bots: "Bots", themes: "Temas", emojis: "Emojis", community: "Comunidade" },
+    comingSoon: "Em breve",
+    soon: {
+      themes: "Temas e cores para a tua conta.",
+      emojis: "Pacotes de emojis e stickers para canais.",
+      community: "Modelos de canal prontos a usar.",
+    },
+    official: "Oficial",
+    bots: {
+      rss: { name: "Feeds RSS", what: "Publica numa sala os itens novos de feeds RSS e Atom." },
+      github: { name: "GitHub", what: "Publica as versões, issues e pull requests novos de repositórios do GitHub." },
+      uptime: { name: "Disponibilidade", what: "Verifica endereços web. Publica quando um site cai e quando volta." },
+      welcome: { name: "Boas-vindas e regras", what: "Dá as boas-vindas a quem entra. Dá um cargo a quem aceita as regras." },
+    },
+    manifest: {
+      label: "Permissões",
+      reads: "Lê",
+      sends: "Envia",
+      connects: "Liga-se a",
+      needs: "Precisa de",
+      read: {
+        nothing: "Nada no canal",
+        "member-joins": "Quem entra no canal",
+        "reactions-on-own-message": "As reacções à sua mensagem de regras",
+      },
+      send: {
+        messages: "Mensagens nas salas que escolheres",
+        mentions: "Uma menção a cada membro novo",
+        "role-assignments": "Um cargo, a quem aceita as regras",
+      },
+      network: {
+        "feed-urls": "Os endereços de feed que deres",
+        "github-api": "A API do GitHub",
+        "github-webhooks": "Webhooks do GitHub, numa porta do teu computador",
+        "checked-urls": "Os endereços web que deres",
+      },
+      networkNone: "Nada fora do Orwell",
+      runs: "Funciona",
+      runsLocal: "No teu aparelho, enquanto a app estiver aberta",
+      runsHosted: "No servidor de bots do Orwell, um serviço pago (em breve). Um bot alojado é um membro com as chaves nesse servidor.",
+      write: "O direito de escrever nas suas salas",
+      power: { gerircargos: "O direito de gerir cargos" } as Record<string, string>,
+      rate: (n: number): string => `No máximo ${n} mensagens por minuto`,
+    },
+    add: "Juntar a um canal",
+    needsDesktop: "Este bot lê a web, e o browser não o deixa. Para o juntar, usa a app do Orwell para Windows ou macOS.",
+    readOnly: "Só quem fundou ou um administrador que pode convidar pessoas pode juntar um bot.",
+    form: {
+      runtime: "Onde o bot funciona",
+      local: "Funcionar neste aparelho",
+      localHint: "O bot funciona localmente: se fechares a app, o bot deixa de funcionar.",
+      localUptime: "Os alertas de disponibilidade param enquanto a app estiver fechada.",
+      hosted: "Alojar nos nossos servidores",
+      hostedHint: "Fica online a tempo inteiro.",
+      hostedTip: "Para saber mais, escreve à equipa do Orwell na comunidade oficial.",
+      paid: "Serviço pago",
+      photo: "Foto de perfil",
+      photoHint: "Os membros vêem esta foto ao lado do nome do bot.",
+      choosePhoto: "Escolher uma foto",
+      removePhoto: "Tirar a foto",
+      community: "Canal",
+      room: "Sala",
+      defaultRoom: "A sala principal",
+      name: "Nome do bot",
+      nameHint: "12 caracteres ou menos. Os membros vêem-no ao lado das mensagens do bot.",
+      defaultName: { rss: "Notícias", github: "GitHub", uptime: "Estado", welcome: "Boas-vindas" },
+      roomFor: { rss: "Sala das notícias", github: "Sala das novidades", uptime: "Sala dos alertas", welcome: "Sala das boas-vindas e das regras" },
+      feeds: "Feeds",
+      feedUrl: (n: number): string => `Endereço do feed ${n}`,
+      feedInterval: (n: number): string => `Com que frequência ler o feed ${n}`,
+      addFeed: "Acrescentar um feed",
+      removeFeed: (n: number): string => `Tirar o feed ${n}`,
+      preview: "Um item novo fica assim",
+      previewTitle: "O título de um item novo",
+      repos: "Repositórios",
+      repo: (n: number): string => `Repositório ${n} (dono/nome)`,
+      addRepo: "Acrescentar um repositório",
+      removeRepo: (n: number): string => `Tirar o repositório ${n}`,
+      githubInterval: "Com que frequência ler o GitHub",
+      githubLocal: "Neste aparelho, o bot lê o GitHub de tempos a tempos. O GitHub não consegue enviar webhooks para este aparelho.",
+      events: "Eventos",
+      eventNames: { releases: "Versões", issues: "Issues", pulls: "Pull requests" },
+      sites: "Endereços web a verificar",
+      site: (n: number): string => `Endereço ${n}`,
+      addSite: "Acrescentar um endereço",
+      removeSite: (n: number): string => `Tirar o endereço ${n}`,
+      checkInterval: "Com que frequência verificar",
+      failures: "Verificações falhadas antes do alerta",
+      failuresOption: (n: number): string => (n === 1 ? "1 verificação falhada" : `${n} verificações falhadas seguidas`),
+      everyMinutes: (n: number): string =>
+        n === 1440 ? "Uma vez por dia" : n % 60 === 0 ? (n === 60 ? "A cada hora" : `A cada ${n / 60} horas`) : n === 1 ? "A cada minuto" : `A cada ${n} minutos`,
+      everySeconds: (n: number): string =>
+        n % 3600 === 0 ? (n === 3600 ? "A cada hora" : `A cada ${n / 3600} horas`) : n % 60 === 0 ? (n === 60 ? "A cada minuto" : `A cada ${n / 60} minutos`) : `A cada ${n} segundos`,
+      welcomeText: "Mensagem de boas-vindas",
+      welcomeTextHint: "Escreve {member} onde vai a menção a quem entrou.",
+      welcomeDefault: "Bem-vindo, {member}!",
+      rulesText: "Regras. Deixa vazio para não ter regras.",
+      emoji: "Emoji para aceitar as regras",
+      role: "Cargo depois de aceitar as regras",
+      noRole: "Nenhum cargo",
+      roleHint: "Dá ao cargo do bot o direito de gerir cargos, acima deste cargo.",
+      noRoles: "Não podes dar cargos neste canal. O bot não dá cargos.",
+      welcomePreview: "Pré-visualização",
+      sampleMember: "Ana",
+      cancel: "Cancelar",
+      make: "Juntar o bot",
+      making: "A juntar o bot…",
+      editTitle: (bot: string): string => `Editar ${bot}`,
+      save: "Guardar",
+      saving: "A guardar…",
+    },
+    problems: {
+      channel: "Escolhe um canal.",
+      rooms: "Escolhe uma sala.",
+      name: "Escreve um nome com 12 caracteres ou menos.",
+      feeds: "Escreve um endereço web que comece por https:// ou http://.",
+      feedInterval: "Escolhe com que frequência ler este feed.",
+      repos: "Escreve o repositório como dono/nome, por exemplo torvalds/linux.",
+      sites: "Escreve um endereço web que comece por https:// ou http://.",
+      interval: "Escolhe com que frequência.",
+      failures: "Escolhe um número de 1 a 10.",
+      role: "Não podes dar este cargo. Escolhe outro cargo.",
+      events: "Escolhe um evento ou mais.",
+      port: "Escreve uma porta de 1 a 65535.",
+      welcomeText: "Escreve uma mensagem de boas-vindas.",
+      rulesText: "Escreve as regras, ou escolhe nenhum cargo.",
+      emoji: "Escreve um emoji.",
+    } as Record<string, string>,
+    installed: {
+      title: "Neste aparelho",
+      lead: "Estes bots funcionam nesta app enquanto estiver aberta. As contas e as chaves deles ficam neste aparelho.",
+      status: { starting: "A arrancar", waiting: "À espera de que um membro o deixe entrar", running: "A funcionar", stopped: "Parado", off: "Desligado", error: "Erro" },
+      switchLabel: "Bot ligado",
+      edit: "Editar",
+      remove: "Remover bot",
+      removing: "A remover…",
+    },
+  },
 } as const
 
 /**
@@ -5667,6 +5820,10 @@ export const errosPt: Record<string, FraseDeErro> = {
     "O macOS não deixa o Orwell usar o microfone. Abre Definições do Sistema › Privacidade e segurança › Microfone, liga o Orwell e abre a app outra vez.",
   "the system does not allow the camera":
     "O macOS não deixa o Orwell usar a câmara. Abre Definições do Sistema › Privacidade e segurança › Câmara, liga o Orwell e abre a app outra vez.",
+  "you may not add a bot to this community": "Só quem fundou ou um administrador que pode convidar pessoas pode juntar um bot. Pede-lhe que o junte.",
+  "the bot could not be removed": "A app não conseguiu remover o bot. Tenta outra vez.",
+  "a bot does not run in the public community": "Um bot não funciona na comunidade pública do Orwell. Escolhe outro canal.",
+  "this bot needs the desktop app": "Este bot lê a web. No browser não consegue. Usa a app do Orwell para Windows ou macOS.",
 }
 
 /**

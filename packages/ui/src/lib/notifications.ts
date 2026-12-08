@@ -720,7 +720,8 @@ export function textoDoCargoAtribuido(cargos: readonly { nome: string }[], comun
  * `!q7x…` reads as broken encryption. `conhecidos` is memory only.
  */
 export function rotuloParaAviso(canal: string, rotuloAgora: string, conhecidos: Map<string, string>): string | null {
-  if (rotuloAgora && rotuloAgora !== canal && rotuloAgora !== shortName(canal)) {
+  // "Loading the community name…" (1.4.7) is not a name either.
+  if (rotuloAgora && rotuloAgora !== canal && rotuloAgora !== shortName(canal) && rotuloAgora !== strings.sidebar.nomeDaComunidadeACarregar) {
     conhecidos.set(canal, rotuloAgora)
     return rotuloAgora
   }

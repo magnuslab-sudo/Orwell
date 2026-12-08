@@ -1,11 +1,11 @@
 import { AvisosDoCarril, descricaoDoCarril, type AvisosDoCarrilProps } from "../../components/AvisosDoCarril.js"
-import { ChatIcon, EnvelopeIcon, FriendsIcon, PersonIcon } from "../../icons.js"
+import { ChatIcon, EnvelopeIcon, FriendsIcon, MarketplaceIcon, PersonIcon } from "../../icons.js"
 import { strings } from "../../strings.js"
 
-/** The four tabs of the phone layout (option B, 20/11/2026). */
-export type Separador = "comunidades" | "mensagens" | "amigos" | "tu"
+/** The tabs of the phone layout (option B, 20/11/2026; Marketplace, 12/2026). */
+export type Separador = "comunidades" | "mensagens" | "amigos" | "marketplace" | "tu"
 
-export const SEPARADORES: readonly Separador[] = ["comunidades", "mensagens", "amigos", "tu"]
+export const SEPARADORES: readonly Separador[] = ["comunidades", "marketplace", "mensagens", "amigos", "tu"]
 
 /** The notices of one tab, without the id, which this bar gives. */
 export type AvisosDoSeparador = Omit<AvisosDoCarrilProps, "id" | "activo">
@@ -14,6 +14,7 @@ const ICONES: Record<Separador, (props: { size?: number }) => React.JSX.Element>
   comunidades: ChatIcon,
   mensagens: EnvelopeIcon,
   amigos: FriendsIcon,
+  marketplace: MarketplaceIcon,
   tu: PersonIcon,
 }
 

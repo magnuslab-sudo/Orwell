@@ -92,6 +92,9 @@ expect. None of them is meant to run against production.
   Portuguese (Portugal) and in English, in `packages/ui/src/linguas/pt.ts` and
   `packages/ui/src/linguas/en.ts`. A test fails when one is missing. The same
   goes for the site in `apps/site/`.
+- **English copy is British English (en-GB); Portuguese is European
+  Portuguese (pt-PT).** `packages/ui/src/linguas/variantes.test.ts` fails on a
+  form of the other variant, and the page says `lang="en-GB"` or `lang="pt-PT"`.
 - **Straight quotes** ("like this") in any text a person sees, never angle
   quotes. A test checks this too.
 - **Release notes in English**, in `docs/novidades.json`. After you edit it, run

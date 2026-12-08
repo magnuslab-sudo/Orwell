@@ -13,13 +13,14 @@
  * separately, in an IIFE, by `apps/web/abertura-no-html.ts`.
  */
 import { detectarLingua } from "../../../packages/ui/src/escolha-da-lingua.js"
+import { documentLanguage } from "../../../packages/ui/src/documentLanguage.js"
 import { aplicarTemaCedo } from "../../../packages/ui/src/tema-cedo.js"
 import { dicaDestaAbertura } from "../../../packages/ui/src/screens/gate/dicas.js"
 
 /** Written by the build (`abertura-no-html.ts`): how many tips the catalogs have. */
 declare const __NUMERO_DE_DICAS__: number
 
-document.documentElement.lang = detectarLingua()
+document.documentElement.lang = documentLanguage(detectarLingua())
 // The "Did you know?" tip of this start, on `<html data-dica>`: the splash in
 // `index.html` shows it from the first frame, and React draws the same one.
 dicaDestaAbertura(__NUMERO_DE_DICAS__)

@@ -1,6 +1,6 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { App, aplicarTemaCedo, arrancarLingua, folhaDaAuroraPronta } from "@enclave/ui"
+import { App, aplicarTemaCedo, arrancarLingua, folhaDaAuroraPronta, keepDocumentLanguage } from "@enclave/ui"
 import "@enclave/ui/styles.css"
 import { createDesktopBridge } from "./bridge.js"
 import { relatarAtributoAoAnfitriao, relatarTemaAoAnfitriao } from "./tema.js"
@@ -12,7 +12,9 @@ if (!root) throw new Error("missing #root")
 // The person's choice, else the system: Portuguese only for a Portuguese
 // system, English for the rest (20/11/2026). The main process knows the OS
 // list (`app.getPreferredSystemLanguages`); the renderer only the Chromium locale.
-document.documentElement.lang = arrancarLingua({ sistema: window.enclaveHost?.lingua?.doSistema?.() })
+arrancarLingua({ sistema: window.enclaveHost?.lingua?.doSistema?.() })
+// en-GB or pt-PT, and again on each language switch (see `documentLanguage.ts`).
+keepDocumentLanguage(document.documentElement)
 // And in the right colour theme: `applyPrefs` only runs after mount.
 aplicarTemaCedo()
 // The main process opens the windows before any page runs, so it learns the

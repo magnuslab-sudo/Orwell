@@ -209,6 +209,7 @@ import {
   criadaEmAtestada,
   CAPACIDADE_BUNDLE,
   CAPACIDADE_WEB_PUSH,
+  CAPABILITY_WEB_PUSH_AWAY,
   CAPACIDADE_EMPARELHAMENTO,
   CAPABILITY_PAIRING_PAKE,
   normalizePairingCode,
@@ -274,6 +275,8 @@ import { CODIGO_VERSAO_ANTIGA, nextStamp, ROLE_RANK_MAX } from "@enclave/protoco
 import { banEntryWins } from "./banOrder.js"
 import { planRoleRanks } from "./roleRanks.js"
 import { isServerAccepted, markServerAccepted } from "./sessao/serverAccepted.js"
+import { PushAway } from "./sessao/pushAway.js"
+import { categoryTombstoneCounts, keepCategoryAuthority, keepRoomCategory, roomCategoryMove, roomTombstoneCounts } from "./sessao/categoryAuthority.js"
 import { loadOlderResultOf, oldestHeldLine } from "./sessao/publicRoomOlder.js"
 // The abuse brake, part 2 (1.3.26). A separate import, so it does not clash with another branch.
 import {
@@ -2255,6 +2258,7 @@ export class Session extends Emitter<SessionEvents> {
     // The seat requests that could not leave while offline (P3). See `adiantar`.
     this.#pedidosDeLugar.adiantar()
     marcarArranque("auth-ok")
+    this.#push.reset() // the server starts every connection awake
     this.#renovarPush()
 
     const { restored, failed } = await this.restore()
@@ -2822,6 +2826,8 @@ export class Session extends Emitter<SessionEvents> {
     if (this.#pausa.ativa) return true
     const socket = this.#socket
     if (this.#deliberateClose || !this.#escreve || this.#connection !== "online" || !this.#autenticado || !socket || socket.readyState !== 1) return false
+    // Before the pause, which sends nothing: the socket stays open, but this page sleeps.
+    this.setPushAway(true)
     this.#pausa.comecar()
     if (this.#reconnectTimer) {
       clearTimeout(this.#reconnectTimer)
@@ -2865,6 +2871,7 @@ export class Session extends Emitter<SessionEvents> {
       this.#largarERelegar(socket)
       return "religar"
     }
+    this.setPushAway(false)
     for (const dados of tramas) this.#aoReceberTrama(socket, dados)
     const feito = this.retomar({ escondidaMs: pausadaMs, suspende: true })
     return feito === "ligar" ? "religar" : feito
@@ -7972,17 +7979,13 @@ What was left behind:
       .map(([room]) => room)
   }
 
-  /**
-   * A room tombstone that counts: `removed: true`, written by someone who may
-   * manage rooms in this channel (`gerirsalas`, the founder included), by the
-   * role chain as this device knows it now. Read again on each use, so a
-   * tombstone heard before the roles (a member joining by the card) counts once
-   * the roles arrive.
-   */
+  /** A room tombstone that counts: see `roomTombstoneCounts` (`sessao/categoryAuthority.ts`). */
+  #gereSalasEm(channel: string, autor: string, categoria: string, payload?: object): boolean {
+    return (payload !== undefined && isServerAccepted(payload)) || this.permissoesEm(channel, autor, { categoria }).includes("gerirsalas") // 1.4.8, `sessao/categoryAuthority.ts`
+  }
+
   #lapideValida(channel: string, entrada: { payload: unknown; por?: string | undefined }): boolean {
-    const bruto = entrada.payload as { t?: unknown; removed?: unknown } | undefined
-    if (bruto?.t !== "channel.meta" || bruto.removed !== true) return false
-    return entrada.por !== undefined && this.powersOf(channel, entrada.por).includes("gerirsalas")
+    return roomTombstoneCounts(entrada, (autor) => this.powersOf(channel, autor).includes("gerirsalas"))
   }
 
   /**
@@ -8002,7 +8005,7 @@ What was left behind:
   #categoriaDaSala(channel: string, categoria: unknown, carimboDaSala: number): string {
     if (typeof categoria !== "string" || categoria === "") return ""
     const declarada = this.vault.contents.channelCategories?.[channel]?.[categoria]
-    const lapide = (declarada?.payload as { t?: unknown; removed?: unknown } | undefined)?.removed === true
+    const lapide = categoryTombstoneCounts(declarada, (autor) => this.#gereSalasEm(channel, autor, categoria))
     if (lapide && declarada && declarada.at > carimboDaSala) return ""
     return categoria
   }
@@ -8132,8 +8135,7 @@ What was left behind:
     const guardadas = this.vault.contents.channelCategories?.[channel] ?? {}
     const lapides: { category: string; position: number; roles: string[]; updatedAt: number; removed: true }[] = []
     for (const [category, entrada] of Object.entries(guardadas)) {
-      const bruto = entrada.payload as { t: string; removed?: unknown }
-      if (bruto.t === "channel.category" && bruto.removed === true) {
+      if (categoryTombstoneCounts(entrada, (autor) => this.#gereSalasEm(channel, autor, category))) {
         lapides.push({ category, position: 0, roles: [], updatedAt: entrada.at, removed: true })
       }
     }
@@ -8163,6 +8165,7 @@ What was left behind:
       position?: number
       roles?: string[]
       removed?: boolean
+      perms?: Sobreposicao[] // the overrides, sent again by a rename: the new name keeps them (1.4.8)
       /**
        * The gesture is just reordering (drag in the sidebar). A tombstoned
        * category that no live room names is not republished: the new declaration
@@ -8199,6 +8202,7 @@ What was left behind:
        */
       roles: next.roles ?? [],
       removed: next.removed ?? false,
+      ...(next.perms && next.perms.length > 0 ? { perms: next.perms } : {}),
       updatedAt: this.#carimboSeguinte(this.vault.contents.channelCategories?.[channel]?.[nome]?.at),
     })
   }
@@ -9522,46 +9526,58 @@ What was left behind:
       // failure here can't pull along what still had to be published.
       await vez()
       await this.#enviarCategorias(channel, opcoes)
+      await vez()
+      await this.#enviarLetreiro(channel)
+    }
+  }
 
-      const meta = this.spaceMeta(channel)
-      /*
-        An icon in the store (1.3.15): `spaceMeta` gives `iconRef`, not `icon`. The
-        stored attachment goes with its `{ ref }`, and the output to the network
-        inflates it (`#paraOFio`), as in `updateSpaceMeta`. Without this the banner
-        went out with no icon and the same `updatedAt`, and every receiver,
-        this device included, replaced its copy: the icon died for everyone.
-      */
-      const guardado = (this.vault.contents.spaceMeta[channel]?.payload as { icon?: { ref?: unknown } } | undefined)?.icon
-      const iconeGuardado = meta?.iconRef && guardado?.ref === meta.iconRef ? (guardado as unknown as Attachment) : null
-      if (meta) {
-        await vez()
-        await this.#enviarDeEstado(channel, {
-          t: "space.meta",
-          name: meta.name,
-          ...(meta.topic ? { topic: meta.topic } : {}),
-          // The icon travels `inline`, in the same form that `updateSpaceMeta`
-          // gives it and for the same reason: `url` is capped at 2048 in the schema, and
-          // a payload that doesn't validate is discarded ENTIRELY by whoever receives.
-          ...(meta.icon
-            ? {
-                icon: {
-                  url: "",
-                  inline: meta.icon,
-                  key: "",
-                  nonce: "",
-                  digest: "",
-                  kind: "image" as const,
-                  name: "icone",
-                  mediaType: meta.icon.slice(5, meta.icon.indexOf(";")) || "image/png",
-                  byteLength: meta.icon.length,
-                },
-              }
-            : iconeGuardado
-              ? { icon: iconeGuardado }
-              : {}),
-          updatedAt: this.vault.contents.spaceMeta[channel]?.at ?? 1,
-        })
-      }
+  /**
+   * The banner (`space.meta`: the community name, description and icon), said
+   * again as the vault keeps it, with its ORIGINAL timestamp.
+   *
+   * From whoever arranges the channel (`republishAuthority`) and, since 1.4.7,
+   * also from a member without a role in the turn-taking (`revezarSalas`, see
+   * `comunidade/cascata.ts`). The original timestamp loses to any newer banner,
+   * so a resend never undoes a rename.
+   */
+  async #enviarLetreiro(channel: string): Promise<void> {
+    const meta = this.spaceMeta(channel)
+    /*
+      An icon in the store (1.3.15): `spaceMeta` gives `iconRef`, not `icon`. The
+      stored attachment goes with its `{ ref }`, and the output to the network
+      inflates it (`#paraOFio`), as in `updateSpaceMeta`. Without this the banner
+      went out with no icon and the same `updatedAt`, and every receiver,
+      this device included, replaced its copy: the icon died for everyone.
+    */
+    const guardado = (this.vault.contents.spaceMeta[channel]?.payload as { icon?: { ref?: unknown } } | undefined)?.icon
+    const iconeGuardado = meta?.iconRef && guardado?.ref === meta.iconRef ? (guardado as unknown as Attachment) : null
+    if (meta) {
+      await this.#enviarDeEstado(channel, {
+        t: "space.meta",
+        name: meta.name,
+        ...(meta.topic ? { topic: meta.topic } : {}),
+        // The icon travels `inline`, in the same form that `updateSpaceMeta`
+        // gives it and for the same reason: `url` is capped at 2048 in the schema, and
+        // a payload that doesn't validate is discarded ENTIRELY by whoever receives.
+        ...(meta.icon
+          ? {
+              icon: {
+                url: "",
+                inline: meta.icon,
+                key: "",
+                nonce: "",
+                digest: "",
+                kind: "image" as const,
+                name: "icone",
+                mediaType: meta.icon.slice(5, meta.icon.indexOf(";")) || "image/png",
+                byteLength: meta.icon.length,
+              },
+            }
+          : iconeGuardado
+            ? { icon: iconeGuardado }
+            : {}),
+        updatedAt: this.vault.contents.spaceMeta[channel]?.at ?? 1,
+      })
     }
   }
 
@@ -9876,6 +9892,7 @@ What was left behind:
       eMural: (canal) => this.#eMural(canal),
       enviarCategorias: (canal, opcoes) => this.#enviarCategorias(canal, opcoes),
       enviarSalas: (canal, opcoes) => this.#enviarSalas(canal, opcoes),
+      enviarLetreiro: (canal) => this.#enviarLetreiro(canal),
       fundadorConhecido: (canal) => this.#permissoes.fundadorConhecido(canal),
       perfilPorReenviar: (canal) => this.#perfilPorReenviar(canal),
       reenviarDoProprio: (canal, soOsCondicionados) => this.#reenviarDoProprio(canal, soOsCondicionados),
@@ -9889,6 +9906,7 @@ What was left behind:
       republishAuthority: (canal, opcoes) => this.republishAuthority(canal, opcoes),
       republishRooms: (canal, opcoes) => this.republishRooms(canal, opcoes),
       roomsOf: (canal) => this.roomsOf(canal),
+      temLetreiro: (canal) => this.spaceMeta(canal) !== null,
       regras: () => Session,
     }
   }
@@ -11860,12 +11878,11 @@ What was left behind:
     return this.#serverCapabilities.includes(CAPACIDADE_WEB_PUSH)
   }
 
-  /**
-   * The last subscription this device sent and the server took. Resent on every
-   * connect (`#renovarPush`): that is the renewal, and it is how the server
-   * keeps the row alive. Memory only: the page sends it again when it opens.
-   */
-  #subscricaoDoPush: DadosDoPush | null = null
+  /** The last subscription the server took (resent on every connect, `#renovarPush`) and `push.away` (1.4.8): `sessao/pushAway.ts`. */
+  readonly #push = new PushAway<DadosDoPush>({
+    canSend: () => this.#serverCapabilities.includes(CAPABILITY_WEB_PUSH_AWAY) && !this.#pausa.ativa && this.#autenticado && this.#socket?.readyState === 1,
+    send: (away) => this.#send({ t: "push.away", away }),
+  })
 
   /** The server's VAPID public key, base64url. Throws 790 without push (`ERRO_PUSH_SEM_SERVIDOR`). */
   async chaveDoPush(): Promise<string> {
@@ -11888,7 +11905,7 @@ What was left behind:
     const resposta = await this.#await("push.subscribed")
     if (resposta.t !== "push.subscribed") throw new Error("the server refused the notification subscription")
     if (!resposta.ok) throw new Error("the server refused the notification subscription", { cause: { reason: resposta.reason } })
-    this.#subscricaoDoPush = dados
+    this.#push.subscription = dados
   }
 
   /**
@@ -11897,15 +11914,18 @@ What was left behind:
    * server cannot be reached now.
    */
   async cancelarPush(): Promise<void> {
-    this.#subscricaoDoPush = null
+    this.#push.subscription = null
     if (!this.suportaPush) return
     this.#send({ t: "push.unsubscribe" })
     await this.#await("push.unsubscribed")
   }
 
+  /** Tell the server that this page sleeps (`true`) or is awake again (`false`), with a subscription on this device only. Never throws. */
+  setPushAway(away: boolean): void { this.#push.set(away) }
+
   /** On each connect: the last subscription again. A failure waits for the next connect. */
   #renovarPush(): void {
-    const dados = this.#subscricaoDoPush
+    const dados = this.#push.subscription
     if (!dados || !this.suportaPush) return
     void this.subscreverPush(dados).catch(() => {})
   }
@@ -21896,6 +21916,7 @@ What was left behind:
     fixadas?: PropostaDeFixadas
     /** Whether the `perms` that arrives can be written (1.2). See `#podeSobreporDe`. */
     podeSobrepor: boolean
+    podeMover: boolean // a change of `category`: `gerirsalas` in the old and the new one (1.4.8)
   }[] = []
   /** Pins whose message was deleted, waiting for the drain. See `fixadasApagadas`. */
   #pendingApagadas: { channel: string; id: string; at: number }[] = []
@@ -22107,6 +22128,7 @@ What was left behind:
         payload,
         podeFixar,
         ...this.#fixadasPropostas(channel, sender, seq, at, payload, podeFixar),
+        podeMover: [roomCategoryMove(this.vault.contents.channelRooms[channel]?.[payload.room]?.payload, payload)].every((m) => !m || (this.#gereSalasEm(channel, sender, m.from, payload) && this.#gereSalasEm(channel, sender, m.to, payload))),
         podeSobrepor:
           payload.perms !== undefined &&
           this.#podeSobreporDe(
@@ -22394,7 +22416,7 @@ What was left behind:
       }
     }
     this.#pendingSpaceMeta = []
-    for (const { channel, room, at, seq, por, payload, fixadas: proposta, podeSobrepor } of this.#pendingRooms) {
+    for (const { channel, room, at, seq, por, payload, fixadas: proposta, podeSobrepor, podeMover } of this.#pendingRooms) {
       const doCanal = contents.channelRooms[channel] ?? {}
       const actual = doCanal[room]
       /*
@@ -22463,6 +22485,7 @@ What was left behind:
         const proximo = structuredClone(this.#absorver(contents, payload)) as Record<string, unknown>
         // The kind changes only by someone who may manage rooms (1.4.0): a forged statement cannot flip a room.
         proximo["kind"] = this.#roomKinds.kindToStore(channel, actual, payload, por)
+        keepRoomCategory(proximo, actual?.payload, podeMover) // a move only by `gerirsalas` in both categories (1.4.8)
         if (fixadas) proximo["pinned"] = structuredClone(fixadas)
         else delete proximo["pinned"]
         // The overlays (1.2), by the same rule: absent keeps what is there, from someone who cannot drops it.
@@ -22485,6 +22508,7 @@ What was left behind:
       if (venceCarimbo(actual, { at, seq })) {
         // The overlays (1.2): absent keeps what is there, from someone who cannot drops it. See rooms, above.
         const proximo = structuredClone(payload) as Record<string, unknown>
+        keepCategoryAuthority(proximo, actual?.payload, this.#gereSalasEm(channel, por, category, payload)) // `roles` and `removed` by `gerirsalas` there (1.4.8)
         const perms = sobreposicoesAGuardar(sobreposicoesDe(actual?.payload), sobreposicoesDe(payload), podeSobrepor)
         if (perms) proximo["perms"] = structuredClone(perms)
         else delete proximo["perms"]

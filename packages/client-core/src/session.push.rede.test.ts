@@ -66,6 +66,17 @@ function tramasDoPush(): () => string[] {
   return () => vistas
 }
 
+/** The `away` of every `push.away` a session writes to its socket. */
+function tramasDeAusencia(): () => boolean[] {
+  const vistas: boolean[] = []
+  const original = WebSocket.prototype.send
+  vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, dados) {
+    if (typeof dados === "string" && dados.includes('"t":"push.away"')) vistas.push((JSON.parse(dados) as { away: boolean }).away)
+    return original.call(this, dados)
+  })
+  return () => vistas
+}
+
 describe("a sessão e o Web Push", () => {
   it("lê a capacidade e a chave do servidor", async () => {
     const [ana] = await contasDeTeste(comPush, ["Ana"])
@@ -123,6 +134,59 @@ describe("a sessão e o Web Push", () => {
     expect(comPush.enclave.store.pushSubscriptionsDaConta(ana!.address)).toHaveLength(0)
   })
 
+  it("a pause tells the server the page sleeps, and the return says it is awake (push.away)", async () => {
+    const [ana] = await contasDeTeste(comPush, ["Ana"])
+    abertas.push(ana!)
+    await ana!.session.subscreverPush(dados())
+    const vistas = tramasDeAusencia()
+    expect(ana!.session.pausar()).toBe(true)
+    expect(vistas()).toEqual([true])
+    // Paused, nothing more goes out: a second sleep says nothing.
+    ana!.session.setPushAway(true)
+    expect(ana!.session.sairDaPausa()).not.toBe("religar")
+    expect(vistas()).toEqual([true, false])
+    // Awake already: no repeat.
+    ana!.session.setPushAway(false)
+    expect(vistas()).toEqual([true, false])
+  })
+
+  it("a frozen page (Chrome) says it sleeps and wakes, once per change", async () => {
+    const [ana] = await contasDeTeste(comPush, ["Ana"])
+    abertas.push(ana!)
+    await ana!.session.subscreverPush(dados())
+    const vistas = tramasDeAusencia()
+    ana!.session.setPushAway(true)
+    ana!.session.setPushAway(true)
+    ana!.session.setPushAway(false)
+    expect(vistas()).toEqual([true, false])
+  })
+
+  it("without a push subscription a pause says nothing to the server", async () => {
+    const [ana] = await contasDeTeste(comPush, ["Ana"])
+    abertas.push(ana!)
+    const vistas = tramasDeAusencia()
+    expect(ana!.session.pausar()).toBe(true)
+    ana!.session.sairDaPausa()
+    ana!.session.setPushAway(true)
+    expect(vistas()).toEqual([])
+  })
+
+  it("a new connection starts awake: an asleep state is not carried over", async () => {
+    const [ana] = await contasDeTeste(comPush, ["Ana"])
+    abertas.push(ana!)
+    await ana!.session.subscreverPush(dados())
+    const vistas = tramasDeAusencia()
+    ana!.session.setPushAway(true)
+    ana!.session.disconnect()
+    await ana!.session.connect()
+    await ana!.session.chaveDoPush()
+    // The server also starts the new connection awake, so "awake" needs no frame,
+    // and a second sleep is sent again.
+    ana!.session.setPushAway(false)
+    ana!.session.setPushAway(true)
+    expect(vistas()).toEqual([true, true])
+  })
+
   it("contra um servidor sem a capacidade não sai trama push.* nenhuma", async () => {
     const vistas = tramasDoPush()
     const [rui] = await contasDeTeste(semPush, ["Rui"])
@@ -132,6 +196,7 @@ describe("a sessão e o Web Push", () => {
     await expect(rui!.session.subscreverPush(dados())).rejects.toThrow(ERRO_PUSH_SEM_SERVIDOR)
     // Cancelling is quiet: there is nothing on this server to cancel.
     await rui!.session.cancelarPush()
+    rui!.session.setPushAway(true)
     rui!.session.disconnect()
     await rui!.session.connect()
     expect(vistas()).toEqual([])

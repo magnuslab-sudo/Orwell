@@ -1,5 +1,52 @@
 [
   {
+    "versao": "1.4.8",
+    "nome": "Verbum",
+    "data": "2026-12-08",
+    "itens": [
+      {
+        "tipo": "nova",
+        "texto": "Marketplace: a new place, on the rail and as a phone tab, to find tools for your communities. Featured and Bots are open now; Themes, Emojis and Community templates are coming. Each card shows what the tool reads, sends and connects to before you add it."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Four official bots: RSS feeds, GitHub (releases, issues and pull requests), Uptime (says when a site goes down and when it is up again) and Welcome and rules (greets new members and gives a role to members who accept the rules). A bot is a member of the community with its own account, name and photo, and it reads only what a member reads."
+      },
+      {
+        "tipo": "nova",
+        "texto": "The bots run on your device, inside the app, while it is open. Their keys stay on your device. You can switch each bot on or off, edit it or remove it. Only the tab that holds your vault runs them. In a browser, only Welcome and rules can run: RSS, GitHub and Uptime read the web, and a browser page may only talk to its own server, so they need the Orwell app for Windows or macOS (Error 873). Bots work in your own communities, never in the Orwell community (Error 872)."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Each bot has its own form. RSS: a list of feeds, each with its own interval, and a preview of a new item. GitHub: repositories as owner/name, the events, and how often to read. Uptime: the addresses, how often to check, how many failed checks before an alert, and the room for the alerts. Welcome: the text with {member} and a preview, the rules, one emoji, and only the roles you may give."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Support Orwell on Ko-fi: a cup on the computer rail, above \"Report a bug\", and the last line of You on a phone. A tip on the opening screen says why: Orwell has no ads."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "English text is now British English (en-GB) and Portuguese text is European Portuguese (pt-PT)."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Phones: a notification now arrives when the page sleeps with its connection still open. Before, the server thought the open connection would bring the message, and nobody saw it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Whoever joins a community now gets its name, also when the member who lets them in has no role and the administrator is away. Until the name arrives, the list and the header say \"Loading the community name…\", never the community's long address."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Security: in your communities, only someone who may manage rooms in a category can now move a room into or out of it, change who sees the category, or delete it. Such changes from anyone else are ignored on your device."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Renaming a category keeps its permissions, and a private category keeps its private group under the new name."
+      }
+    ]
+  },
+  {
     "versao": "1.4.7",
     "nome": "Verbum",
     "data": "2026-12-07",

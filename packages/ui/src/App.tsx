@@ -19,6 +19,7 @@ import {
 } from "@enclave/client-core"
 import {
   canalAEsperaParaMostrar,
+  nomeDaComunidadeParaMostrar,
   canalParaMostrar,
   destinoDoConvite,
   nomeDoSelo,
@@ -31,9 +32,9 @@ import type { StartupPairing } from "./lib/emparelhamentoDeArranque.js"
 import { ConviteChegado } from "./screens/overlays/ConviteChegado.js"
 import { CARGO_TODOS, comSoLeitura, eMoradaOpaca, moradaDeSala, parseServerName, podeVotar as podeVotarPelaIdade, soLeituraDe, type AvisoDeSuspensao, type Power } from "@enclave/protocol"
 import { candidatoDeCargo, candidatoDeSala } from "./lib/etiquetas.js"
-import type { Activity, ChannelRoom, ConnectionState, EnclaveBridge, Profile, StartupFriend } from "./bridge.js"
+import type { Activity, ChannelRoom, ConnectionState, EnclaveBridge, LocalBotStatus, Profile, StartupFriend } from "./bridge.js"
 import type { ChatMessage, MessageExtras, SocialDraft, Stage, View } from "./types.js"
-import { BugIcon, ChatIcon, FeedIcon, FriendsIcon, GearIcon, MenuIcon, OrwellMark, PersonIcon } from "./icons.js"
+import { BugIcon, ChatIcon, CoffeeIcon, FeedIcon, FriendsIcon, GearIcon, MarketplaceIcon, MenuIcon, OrwellMark, PersonIcon } from "./icons.js"
 import { AvisosDoCarril, classeDoBotaoDoCarril, descricaoDoCarril, GlifoSemLigacao } from "./components/AvisosDoCarril.js"
 import { useAmizade, estadoDaAmizade } from "./hooks/useAmizade.js"
 import { useLacosDeAmizade } from "./hooks/useLacosDeAmizade.js"
@@ -197,6 +198,11 @@ import { activeAccountId, forgetAccountName, rememberAccountName } from "./lib/a
 import { CartaoDeAparelhoNovo } from "./components/CartaoDeAparelhoNovo.js"
 import { APARELHOS_MUDARAM, FICHEIRO_GUARDADO, ficheiroPorTratar, marcarFicheiroTratado } from "./lib/ficheiroDaConta.js"
 import { Social } from "./screens/social/Social.js"
+import { Marketplace } from "./screens/marketplace/Marketplace.js"
+import { SUPPORT_LINK } from "./lib/support.js"
+import type { MarketplaceCommunity } from "./screens/marketplace/AddBotDialog.js"
+import { assignableRoles } from "./screens/marketplace/botSetup.js"
+import type { OfficialBotEntry } from "@enclave/protocol"
 import { PeopleScreen } from "./screens/people/PeopleScreen.js"
 import { PeopleDestination } from "./screens/people/PeopleDestination.js"
 import { CartaoDaConta } from "./screens/profile/CartaoDaConta.js"
@@ -1396,7 +1402,8 @@ function Shell({
       if (origem === "separador") return
       if (vista === "chat") setConversaNoTelemovel(true)
       else if (vista === "pessoas") setSeparadorEscolhido("amigos")
-      else setTuAberto(true)
+      // The Marketplace is a list of its own: nothing to push over it.
+      else if (vista !== "marketplace") setTuAberto(true)
     },
     [fecharPessoa],
   )
@@ -1421,7 +1428,9 @@ function Shell({
   const separador: Separador =
     view === "chat"
       ? "comunidades"
-      : view === "pessoas"
+      : view === "marketplace"
+        ? "marketplace"
+        : view === "pessoas"
         ? directa !== null || separadorEscolhido === "mensagens"
           ? "mensagens"
           : "amigos"
@@ -1965,6 +1974,12 @@ function Shell({
    */
   const nomeDaEntrada = useRef<string | null>(null)
   const [nomeDaEntradaAEspera, setNomeDaEntradaAEspera] = useState<string | null>(null)
+  /**
+   * The name the invite seal gave, kept per channel AFTER the join (1.4.7). The
+   * published name (`space.meta`) can arrive after the channel: until then the
+   * list and the header say this name, and never the opaque address. Memory only.
+   */
+  const [nomesDoConvite, setNomesDoConvite] = useState<ReadonlyMap<string, string>>(new Map())
   /**
    * The published name of a channel (`space.meta`), for the channel listener, which
    * is registered once and does not see the current `spaceMeta`. It is filled where
@@ -3934,6 +3949,8 @@ function Shell({
         // The name before dropping the wait, which takes it with it. An opaque
         // address (1.0) is not a name: with no seal or published name, the phrase goes without a name.
         const nome = canalAEsperaParaMostrar(awaited, nomeDaEntrada.current, nomePublicado.current(awaited))
+        const doSelo = nomeDaEntrada.current
+        if (doSelo) setNomesDoConvite((antes) => (antes.get(awaited) === doSelo ? antes : new Map(antes).set(awaited, doSelo)))
         esperarEntrada(null)
         setCanal(awaited)
         setView("chat")
@@ -6336,7 +6353,8 @@ function Shell({
    */
   const reescreverCategoria = (publicacoes: ChannelRoom[], aoConseguir: () => void): void => {
     if (!active || publicacoes.length === 0) return
-    void Promise.allSettled(publicacoes.map((sala) => bridge.channels.setRoom(active, sala))).then((resultados) => {
+    // A room of a private category lives in its own group (1.4.0): it is written there, never in the community.
+    void Promise.allSettled(publicacoes.map((sala) => bridge.channels.setRoom(sala.privada ?? active, sala))).then((resultados) => {
       refreshRooms()
       const paraTras = osQueFicaramParaTras(publicacoes, resultados)
       if (paraTras.length === 0) aoConseguir()
@@ -6404,6 +6422,10 @@ function Shell({
 
     const mover = (): void =>
       reescreverCategoria(publicacoes, () => {
+        // A private category's group follows the name (1.4.8), so it stays that category's group.
+        if (publicacoes.some((sala) => sala.privada)) {
+          void bridge.channels.privadas?.renomearCategoria?.(canal, categoria, nome).catch((error: Error) => pushToast(traduzirErro(error), "error"))
+        }
         pushToast(strings.rooms.categoryRenamed(categoria, nome))
         // The tombstone of the old one, only after all rooms have left it: without it
         // stays in the list a declared group, empty and with the name of a category no
@@ -6422,7 +6444,9 @@ function Shell({
     // do not touch the rooms, retrying the gesture is better than losing the
     // restriction.
     if (antiga && declarar && !destinoDeclarado) {
-      void declarar(canal, { category: nome, position: antiga.position, roles: antiga.roles })
+      // The overrides go with the name (1.4.8): a renamed category keeps who may do what in it.
+      const perms = bridge.channels.permissoes?.sobreposicoes(canal, { categoria }) ?? []
+      void declarar(canal, { category: nome, position: antiga.position, roles: antiga.roles, ...(perms.length > 0 ? { perms } : {}) })
         .then(mover)
         .catch((error: Error) => pushToast(traduzirErro(error), "error"))
     } else mover()
@@ -7325,6 +7349,14 @@ function Shell({
    * a label, it is who enters which channel.
    */
   const convites = useMemo(() => convitesDe(messages, address), [messages, address])
+  /** The channel name each friend invite we received carried, by channel. See `labelFor`. */
+  const nomesDosConvitesDeAmigo = useMesmoValor(
+    useMemo(() => {
+      const nomes = new Map<string, string>()
+      for (const tie of convites.ties.values()) if (!tie.mine && tie.name) nomes.set(tie.target, tie.name)
+      return nomes
+    }, [convites]),
+  )
 
   /**
    * The channels we have been to, with the last time we saw them: ones from this
@@ -7922,10 +7954,94 @@ function Shell({
       if (ehCanalOficial(channel, commonRoom)) {
         return spaceMeta.get(channel)?.name || NOME_CANAL_OFICIAL
       }
-      return spaceMeta.get(channel)?.name || shortName(channel)
+      /*
+        Never the opaque address (1.4.7, "the community name shows encoded"): a
+        newcomer can have the channel before its `space.meta`. Until it arrives, the
+        name the invite gave, or "Loading the community name…".
+      */
+      const doConvite = nomesDoConvite.get(channel) ?? nomesDosConvitesDeAmigo.get(channel)
+      return nomeDaComunidadeParaMostrar(channel, spaceMeta.get(channel)?.name, doConvite) ?? strings.sidebar.nomeDaComunidadeACarregar
     },
-    [address, nameFor, spaceMeta, commonRoom],
+    [address, nameFor, spaceMeta, commonRoom, nomesDoConvite, nomesDosConvitesDeAmigo],
   )
+
+  /**
+   * The communities as the Marketplace reads them (12/2026): name, whether this
+   * account may add a bot (it may invite people), the text rooms outside private
+   * groups, and the roles. Read only while the Marketplace is on screen: these
+   * are reads of the core, cheap, and fresh on each render.
+   */
+  const marketplaceCommunities: MarketplaceCommunity[] =
+    view !== "marketplace"
+      ? []
+      : // Never the public Orwell community (1.4.8): a bot runs only in MLS communities.
+        rooms.filter((channel) => !ehCanalOficial(channel, commonRoom)).map((channel) => ({
+          channel,
+          name: labelFor(channel),
+          canAdd: bridge.channels.mayInvite?.(channel) ?? false,
+          rooms: bridge.channels
+            .rooms(channel)
+            .filter((room) => room.kind === "text" && room.privada === undefined && room.room !== "")
+            .map((room) => ({ room: room.room, name: room.name })),
+          // Only the roles this person may give (the 1.4.7 hierarchy). `?.`: a host without roles (a test double) shows none.
+          roles: assignableRoles(
+            bridge.channels.roles?.(channel) ?? [],
+            (role) => bridge.channels.mayManageRoles(channel) && (bridge.channels.permissoes?.mayManageRole(channel, role) ?? true),
+          ).map((role) => ({ role: role.role, name: role.name })),
+        }))
+
+  /**
+   * The official bots on this device (12/2026). The host starts them once the
+   * app is open (it refuses in a tab that does not own the vault), and the
+   * screen follows their status.
+   */
+  const [localBotStatuses, setLocalBotStatuses] = useState<LocalBotStatus[]>([])
+  useEffect(() => {
+    const port = bridge.localBots
+    if (stage !== "ready" || !port) return
+    let live = true
+    const off = port.on((statuses) => {
+      if (live) setLocalBotStatuses(statuses)
+    })
+    void port
+      .start()
+      .then(() => port.list())
+      .then((statuses) => {
+        if (live) setLocalBotStatuses(statuses)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+      off()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the bridge is stable
+  }, [stage])
+  const marketplaceLocalBots = bridge.localBots
+    ? {
+        // A browser: bots that read the web need the desktop app (the page's CSP and CORS).
+        network: bridge.localBots.network !== false,
+        statuses: localBotStatuses,
+        install: async (entry: OfficialBotEntry, profile: { avatarDataUrl?: string }): Promise<void> => {
+          const port = bridge.localBots!
+          // One use, one hour: the bot redeems it at once, on this device.
+          const invite = await bridge.invites.create(entry.channel, { maxUses: 1, expiresInSeconds: 3600 })
+          await port.install(entry, invite, profile)
+        },
+        // The host gives back what the bot schema wrote: the same shape.
+        details: async (id: string) => (await bridge.localBots!.details(id)) as { entry: OfficialBotEntry; avatarDataUrl?: string } | null,
+        update: async (id: string, entry: OfficialBotEntry, profile: { avatarDataUrl?: string }): Promise<void> => {
+          const done = await bridge.localBots!.update(id, entry, profile)
+          if (!done.ok) throw new Error("you may not add a bot to this community")
+        },
+        setEnabled: async (id: string, on: boolean): Promise<void> => {
+          await bridge.localBots!.setEnabled(id, on)
+        },
+        remove: async (id: string): Promise<void> => {
+          const done = await bridge.localBots!.remove(id)
+          if (!done.ok) throw new Error("the bot could not be removed")
+        },
+      }
+    : undefined
 
   // The mirror of the system notification, complete only from here on: a channel
   // label needs the directory and published names, which are born above.
@@ -9799,6 +9915,7 @@ function Shell({
     }
     setSeparadorEscolhido(seguinte)
     if (seguinte === "comunidades") setView("chat", "separador")
+    else if (seguinte === "marketplace") setView("marketplace", "separador")
     else if (seguinte === "tu") setView(ecraDoTu, "separador")
     else {
       setView("pessoas", "separador")
@@ -9980,6 +10097,17 @@ function Shell({
           >
             <PersonIcon />
           </button>
+          {/* The Marketplace (12/2026): between Me and Communities. */}
+          <button
+            className={view === "marketplace" ? "rail-btn active" : "rail-btn"}
+            data-tip={strings.rail.marketplace}
+            data-tip-side="right"
+            aria-label={strings.rail.marketplace}
+            aria-current={view === "marketplace" ? "page" : undefined}
+            onClick={() => setView("marketplace")}
+          >
+            <MarketplaceIcon />
+          </button>
           {/* The notices of each destination: the pill for unread, the number for
               what waits for you, the glyph for a nudge, the green seal for a
               call. See `components/AvisosDoCarril.tsx`. */}
@@ -10020,6 +10148,21 @@ function Shell({
             <AvisosDoCarril {...avisosDosAmigos} />
           </button>
           <div className="rail-spacer" />
+          {/* "Support Orwell on Ko-fi" (12/2026): for everyone, directly above "Report a bug". */}
+          <a
+            {...SUPPORT_LINK}
+            className="rail-btn"
+            data-tip={strings.rail.support}
+            data-tip-side="right"
+            aria-label={strings.rail.support}
+            onClick={(event) => {
+              if (!bridge.openSupport) return
+              event.preventDefault()
+              void bridge.openSupport().catch(() => {})
+            }}
+          >
+            <CoffeeIcon />
+          </a>
           {podeComunicarErro && (
             <button
               className="rail-btn rail-comunicar-erro"
@@ -10078,7 +10221,12 @@ function Shell({
         )}
         {/* The phone: the list of "Tu", under the screen it pushes. */}
         {telemovel && separador === "tu" && (
-          <MenuDoTu cartao={cartaoDaConta} comentarios={comentariosNoMural} onAbrir={(ecra) => setView(ecra)} />
+          <MenuDoTu
+            cartao={cartaoDaConta}
+            comentarios={comentariosNoMural}
+            onAbrir={(ecra) => setView(ecra)}
+            {...(bridge.openSupport ? { onSupport: () => void bridge.openSupport!().catch(() => {}) } : {})}
+          />
         )}
         {view !== "pessoas" && (!telemovel || view === "chat") && (
         <ChannelSidebar
@@ -10195,6 +10343,8 @@ function Shell({
               setView("chat")
             }}
           />)
+        ) : view === "marketplace" ? (
+          <Marketplace communities={marketplaceCommunities} {...(marketplaceLocalBots ? { localBots: marketplaceLocalBots } : {})} />
         ) : view === "config" ? (
           noTu(
           <SettingsScreen

@@ -2,7 +2,7 @@ import { mostrarFaixa } from "./faixa.js"
 import { definirPerfilDeMemoria, marcarArranque } from "@enclave/client-core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { App, arrancarLingua, CONSULTA_DO_TELEMOVEL, ErrorBoundary, folhaDaAuroraPronta, noteStart, onReloadLoop, OutroSeparador, ReloadLoopCard, reloadPage, Splash, strings, TextoDeErro, tocarSomDeActualizacao, translateError } from "@enclave/ui"
+import { App, arrancarLingua, keepDocumentLanguage, CONSULTA_DO_TELEMOVEL, ErrorBoundary, folhaDaAuroraPronta, noteStart, onReloadLoop, OutroSeparador, ReloadLoopCard, reloadPage, Splash, strings, TextoDeErro, tocarSomDeActualizacao, translateError } from "@enclave/ui"
 import "@enclave/ui/styles.css"
 import { createBrowserBridge, ouvirBloqueios, type PonteDoBrowser } from "./bridge.js"
 import { armazenamentoDoSeparador, lerAmigoDeArranque, lerConviteDeArranque, lerEmparelhamentoDeArranque } from "./convite-arranque.js"
@@ -71,7 +71,9 @@ if (!root) throw new Error("missing #root")
   chooses its voice, and it tells the browser what language the page it offered
   to translate is in.
 */
-document.documentElement.lang = arrancarLingua()
+arrancarLingua()
+// en-GB or pt-PT, and again on each language switch (see `documentLanguage.ts`).
+keepDocumentLanguage(document.documentElement)
 
 /*
   The bridge is born only in the tab that owns the account.

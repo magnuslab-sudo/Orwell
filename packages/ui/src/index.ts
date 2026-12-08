@@ -79,6 +79,8 @@ export { TextoDeErro } from "./components/TextoDeErro.js"
 // The synchronous reads of a host, each one guarded (UX-6).
 export { guardChannelReads } from "./lib/guardedRead.js"
 export type { Lingua, PreferenciaDeLingua } from "./strings.js"
+export { documentLanguage } from "./documentLanguage.js"
+export { keepDocumentLanguage } from "./keepDocumentLanguage.js"
 // Every reload of the page, with its reason and the loop breaker (`lib/reloadPage.ts`), and the start-up loop check.
 export { onReloadLoop, reloadLoopBlocked, reloadPage } from "./lib/reloadPage.js"
 export { noteStart, type ReloadReason } from "./lib/crashSignal.js"

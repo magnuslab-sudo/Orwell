@@ -168,6 +168,12 @@ function capacidades(objecto: unknown, prefixo = "", nivel = 0): string[] {
  */
 const SO_NA_SECRETARIA: Record<string, string> = {
   /*
+    "Support Orwell on Ko-fi" (12/2026): the desktop opens its one fixed address
+    from the main process, behind an allowlist. The browser has no such door: the
+    link opens a new tab by itself (\`rel="noopener noreferrer"\`).
+  */
+  openSupport: "só o Electron abre a página de apoio pelo processo principal; no browser, a ligação abre um separador novo",
+  /*
     The proof of work of a new account (1.3.26): the session lives in the main
     process, and the window solves the challenge in its own Web Worker, so these
     two carry the challenge out and the proof back. The browser solves it next to
@@ -272,6 +278,8 @@ const SO_NO_BROWSER: Record<string, string> = {
   "session.suspensa":
     "a stop for a suspend (iOS back-forward cache, `posse-do-separador.ts`): only the browser suspends a tab and resumes it; in the installed app every stop is for good, which is what an absent `suspensa` means",
   "push.ligar": "idem",
+  "localBots.network":
+    "bots that read the web (1.4.8): a browser page reaches only its own server (CSP `connect-src`, CORS), so the web port says false; the installed app runs bots in the main process with the network, which is what an absent `network` means",
   "push.renovar": "idem",
   "push.desligar": "idem",
   "push.fecharAvisos": "idem",

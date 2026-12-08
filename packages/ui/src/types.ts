@@ -189,7 +189,7 @@ export interface VideoNoRascunho {
   poster: string
 }
 
-export type View = "perfil" | "chat" | "social" | "pessoas" | "config"
+export type View = "perfil" | "chat" | "social" | "pessoas" | "config" | "marketplace"
 /**
  * `"saiu-de-beta"`: this device's vault is from 0.9.x (without the `orwv2`
  * header). 1.0 never reads it; the gate shows `SaiuDeBeta` instead of `Unlock`.

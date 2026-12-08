@@ -42,10 +42,10 @@ describe("a língua por omissão", () => {
     expect(LINGUA_BASE).toBe("en")
   })
 
-  it("o `lang` fixo das páginas é inglês", () => {
+  it("o `lang` fixo das páginas é inglês britânico (en-GB)", () => {
     for (const pagina of ["../../../apps/web/index.html", "../../../apps/client/src/renderer/index.html"]) {
       const html = readFileSync(join(AQUI, pagina), "utf8")
-      expect(html, pagina).toMatch(/<html lang="en"/)
+      expect(html, pagina).toMatch(/<html lang="en-GB"/)
     }
   })
 })

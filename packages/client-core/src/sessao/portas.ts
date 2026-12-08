@@ -307,6 +307,8 @@ export interface PortaDaCascata {
   eMural(canal: string): boolean
   enviarCategorias(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
   enviarSalas(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
+  /** The banner (`space.meta`) as the vault keeps it, with its original timestamp. */
+  enviarLetreiro(canal: string): Promise<void>
   fundadorConhecido(canal: string): string | null
   perfilPorReenviar(canal: string): boolean
   reenviarDoProprio(canal: string, soOsCondicionados?: boolean): Promise<void>
@@ -320,6 +322,8 @@ export interface PortaDaCascata {
   republishAuthority(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
   republishRooms(canal: string, opcoes?: OpcoesDaCascata): Promise<void>
   roomsOf(canal: string): readonly unknown[]
+  /** Whether the vault keeps a banner (`space.meta`) for this channel. */
+  temLetreiro(canal: string): boolean
   regras(): RegrasDaCascata
 }
 

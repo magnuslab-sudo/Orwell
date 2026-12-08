@@ -305,6 +305,14 @@ and no table growth, and Apple and Google stay out of the path.
   never does. The server POSTs only to `https` on port 443 of a host on the push
   service list (`ENCLAVE_PUSH_SERVICOS` extends it), through the same name guard
   as link previews.
+- **A page asleep with its socket open (1.4.8).** iOS keeps the socket of a
+  locked phone, and Chrome answers the control pings of a frozen tab by itself.
+  The socket was live, so the server sent no push, and the sleeping page showed
+  nothing. Now a device with a push subscription says `push.away` when its page
+  goes to sleep and again when it wakes; an asleep connection does not hold the
+  push back. **What the server learns in addition:** for those devices only, the
+  moments the page sleeps and wakes, about when the screen locks or the app goes
+  to the background. Nothing is stored: the flag lives on the connection.
 - **The VAPID key** (`push.key.json`, mode 0600, next to `server.key.json`) only
   identifies the server to the push services. It reads nothing. It is created
   on the first start with push on, in the data volume, and belongs in the

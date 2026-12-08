@@ -110,8 +110,8 @@ describe("o splash", () => {
     )
     expect(folhaDasLinguas(["pt", "en"], 2)).toBe(
       ".abertura-texto>[lang]{display:none}" +
-        'html[lang="pt"][data-dica="0"] .abertura-texto>[lang="pt"][data-dica="0"],html[lang="pt"][data-dica="1"] .abertura-texto>[lang="pt"][data-dica="1"],' +
-        'html[lang="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"],html[lang="en"][data-dica="1"] .abertura-texto>[lang="en"][data-dica="1"]{display:inline}',
+        'html[lang|="pt"][data-dica="0"] .abertura-texto>[lang="pt"][data-dica="0"],html[lang|="pt"][data-dica="1"] .abertura-texto>[lang="pt"][data-dica="1"],' +
+        'html[lang|="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"],html[lang|="en"][data-dica="1"] .abertura-texto>[lang="en"][data-dica="1"]{display:inline}',
     )
   })
 })

@@ -101,10 +101,21 @@ describe("a dica desta abertura", () => {
 describe("as dicas nos catálogos", () => {
   it("inglês e português têm o mesmo número de dicas, todas com texto, e nenhum título (1.4.5)", () => {
     expect(en.gate.dicas.length).toBe(pt.gate.dicas.length)
-    expect(pt.gate.dicas.length).toBe(27)
+    // 28 since 12/2026: the support tip.
+    expect(pt.gate.dicas.length).toBe(28)
     for (const dica of [...en.gate.dicas, ...pt.gate.dicas]) expect(dica.trim().length).toBeGreaterThan(10)
     expect("dicaTitulo" in enParcial.gate!).toBe(false)
     expect("dicaTitulo" in pt.gate).toBe(false)
+  })
+
+  it("the support tip (12/2026) is one tip like the others: once in each language, at the same place, plain text", () => {
+    const EN = "Orwell has no ads. It runs on the people who support it."
+    const PT = "O Orwell não tem anúncios. Vive de quem o apoia."
+    expect(en.gate.dicas.filter((d) => d === EN)).toHaveLength(1)
+    expect(pt.gate.dicas.filter((d) => d === PT)).toHaveLength(1)
+    expect(en.gate.dicas.indexOf(EN)).toBe(pt.gate.dicas.indexOf(PT))
+    // No link and no button on the splash: the tip is text only.
+    for (const d of [EN, PT]) expect(d).not.toMatch(/https?:|ko-fi|<|\[/i)
   })
 
   it("aspas direitas, sem travessões", () => {

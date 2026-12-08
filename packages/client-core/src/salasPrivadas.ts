@@ -507,6 +507,34 @@ export class SalasPrivadas {
     await this.reconciliar(filho)
   }
 
+  /**
+   * A private category renamed in its community (1.4.8): its child group goes
+   * with the name, so it stays the group of that category. The same `filho.meta`
+   * with the new `category` and a newer stamp: 1.4.5 to 1.4.7 receivers take it
+   * by `acessoAGuardar` (the access does not change). Returns the child, or null
+   * when the category has no private group.
+   */
+  async renomearCategoria(pai: string, de: string, para: string): Promise<string | null> {
+    const filho = this.#filhoDaCategoria(pai, de)
+    if (filho === null || de === para) return filho
+    const pendente = this.#porNascer(filho)
+    if (pendente) {
+      pendente.category = para
+      this.#h.gravarEmBreve()
+      return filho
+    }
+    const g = this.#guardado(filho)!
+    const eu = this.#h.eu()
+    if (!podeDefinirAcesso(this.#h.estadoProprio(pai), eu, g.meta.access, g.meta.access, this.#h.membrosDe(pai).includes(eu))) {
+      throw new Error("you may not manage this private room", { cause: { channel: filho } })
+    }
+    const meta: FilhoMeta = { ...g.meta, category: para, updatedAt: nextStamp(g.meta.updatedAt) }
+    delete (meta as { autoria?: unknown }).autoria
+    this.#guardar(filho, { meta, autor: eu, seq: -1 })
+    await this.#h.enviar(filho, meta)
+    return filho
+  }
+
   #guardar(filho: string, g: FilhoGuardado): void {
     const conteudo = this.#h.conteudo()
     conteudo.filhos = { ...(conteudo.filhos ?? {}), [filho]: g }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { moradaDeSala, parseServerName } from "@enclave/protocol"
-import { canalAEsperaParaMostrar, nomeDoSelo } from "./conviteDeArranque.js"
+import { canalAEsperaParaMostrar, nomeDaComunidadeParaMostrar, nomeDoSelo } from "./conviteDeArranque.js"
+import { en } from "../linguas/en.js"
+import { pt } from "../linguas/pt.js"
 
 /**
  * The name of a pending channel (bugs A and B from the 1.0 live test): an opaque
@@ -29,5 +31,29 @@ describe("canalAEsperaParaMostrar", () => {
     expect(nomeDoSelo({ canal: "\u202EClube" })).toBe("Clube")
     expect(nomeDoSelo({ canal: "" })).toBeNull()
     expect(nomeDoSelo(null)).toBeNull()
+  })
+})
+
+/** The community name in the list and the header (1.4.7): never the opaque address. */
+describe("nomeDaComunidadeParaMostrar", () => {
+  const OPACA = moradaDeSala(parseServerName("casa.pt"))
+
+  it("o nome publicado ganha a tudo", () => {
+    expect(nomeDaComunidadeParaMostrar(OPACA, "Clube", "Do convite")).toBe("Clube")
+  })
+
+  it("uma morada opaca sem nome publicado: o nome do convite, limpo; sem ele, nada (nunca a morada)", () => {
+    expect(nomeDaComunidadeParaMostrar(OPACA, undefined, "Clube\u202e")).toBe("Clube")
+    expect(nomeDaComunidadeParaMostrar(OPACA, undefined, undefined)).toBeNull()
+    expect(nomeDaComunidadeParaMostrar(OPACA, "", "")).toBeNull()
+  })
+
+  it("uma morada com nome (antes da 1.0) diz o seu nome, como sempre", () => {
+    expect(nomeDaComunidadeParaMostrar("!geral:orwell.pt", undefined, undefined)).toBe("geral")
+  })
+
+  it("o texto de espera, nas duas línguas", () => {
+    expect(en.sidebar?.nomeDaComunidadeACarregar).toBe("Loading the community name…")
+    expect(pt.sidebar.nomeDaComunidadeACarregar).toBe("A carregar o nome da comunidade…")
   })
 })

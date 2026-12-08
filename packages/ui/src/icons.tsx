@@ -931,3 +931,27 @@ export function OlhoFechadoIcon(props: IconProps): React.JSX.Element {
     </Svg>
   )
 }
+
+/** The Marketplace: a shop front with an awning. */
+export function MarketplaceIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M4 9.5 5.5 4.5h13L20 9.5" />
+      <path d="M4 9.5a2.67 2.67 0 0 0 5.33 0 2.67 2.67 0 0 0 5.34 0 2.67 2.67 0 0 0 5.33 0" />
+      <path d="M5.5 11.5v8h13v-8" />
+      <path d="M10 19.5v-4.5h4v4.5" />
+    </Svg>
+  )
+}
+
+/** Support on Ko-fi: a cup of coffee, with its handle and two wisps of steam. */
+export function CoffeeIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 10h12v4.5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z" />
+      <path d="M16.5 11.5h1.25a2.25 2.25 0 0 1 0 4.5H16" />
+      <path d="M9 3.5c-.8.9-.8 2.1 0 3" />
+      <path d="M13 3.5c-.8.9-.8 2.1 0 3" />
+    </Svg>
+  )
+}

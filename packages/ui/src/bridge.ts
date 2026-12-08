@@ -164,6 +164,22 @@ export type LugarDaSobreposicao = { sala: string } | { categoria: string }
 export type { PinnedMessage }
 
 /** A room inside a channel. The `room` identifies it and is never shown. */
+/**
+ * One official bot that runs on this device (12/2026), as the app shows it.
+ * The same shape as `LocalBotStatus` in `apps/official-bots/src/localManager.ts`.
+ */
+export interface LocalBotStatus {
+  id: string
+  bot: "rss" | "github" | "uptime" | "welcome"
+  name: string
+  channel: string
+  status: "starting" | "waiting" | "running" | "stopped" | "off" | "error"
+  /** The On/Off switch. Off is kept in the account state, on every device. */
+  enabled: boolean
+  /** With `error`: the core's message; the app shows it with its code. */
+  error?: string
+}
+
 export interface ChannelRoom {
   /**
    * The private room's own group, when this room lives in one (1.4.0). The sidebar
@@ -1164,7 +1180,7 @@ export interface EnclaveBridge {
      */
     setCategory?: (
       channel: string,
-      next: { category: string; position?: number; roles?: string[]; removed?: boolean; reordenar?: boolean },
+      next: { category: string; position?: number; roles?: string[]; removed?: boolean; reordenar?: boolean; perms?: SobreposicaoDaSala[] },
     ) => Promise<{ ok: boolean }>
     /**
      * Create or modify a room. Only for whoever administers the channel.
@@ -1206,6 +1222,8 @@ export interface EnclaveBridge {
       porActualizar: (filho: string) => number
       /** Make a category private (D6). Returns the private group's address. */
       tornarPrivada: (channel: string, categoria: string) => Promise<string>
+      /** A renamed private category: its child group follows the name (1.4.8). Optional: an older host does not have it. */
+      renomearCategoria?: (channel: string, de: string, para: string) => Promise<string | null>
       /** Open a private room to everyone (D2). */
       abrir: (filho: string) => Promise<void>
     }
@@ -1604,6 +1622,34 @@ export interface EnclaveBridge {
      * of the middle.
      */
     safetyNumber: (channel: string, address: string) => Promise<string | null>
+  }
+  /**
+   * "Support Orwell on Ko-fi" (12/2026): the desktop opens its one fixed
+   * address from the main process. Absent (the web): the link opens in a new
+   * tab, `rel="noopener noreferrer"`.
+   */
+  openSupport?: () => Promise<void>
+  /**
+   * The official bots that run on this device (12/2026, "Run on this device").
+   * Each bot is an account of its own, made and kept on this device; its keys
+   * live in this account's encrypted vault. The host starts them when the app
+   * opens (`start`, only in the tab that owns the vault) and stops them when it
+   * closes. Optional: a host without it shows the Marketplace read only.
+   */
+  localBots?: {
+    /** False in a browser: bots that read the web need the desktop app. Absent: true. */
+    network?: boolean
+    list: () => Promise<LocalBotStatus[]>
+    start: () => Promise<{ ok: boolean }>
+    /** `entry` is checked by the host with the bot schema. `invite` is a one-use invite to its channel. */
+    install: (entry: unknown, invite: string, profile?: { avatarDataUrl?: string }) => Promise<{ ok: boolean; id?: string }>
+    /** What the edit form needs: the bot's configuration (the bot schema's shape) and its photo. */
+    details: (id: string) => Promise<{ entry: unknown; avatarDataUrl?: string } | null>
+    /** Edit the name, photo and settings. The channel stays. */
+    update: (id: string, entry: unknown, profile?: { avatarDataUrl?: string }) => Promise<{ ok: boolean }>
+    setEnabled: (id: string, on: boolean) => Promise<{ ok: boolean }>
+    remove: (id: string) => Promise<{ ok: boolean }>
+    on: (handler: (statuses: LocalBotStatus[]) => void) => () => void
   }
   invites: {
     /**

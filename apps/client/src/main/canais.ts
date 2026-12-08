@@ -245,7 +245,7 @@ export interface SessaoDeCanais {
   ): Promise<void>
   upsertCategory(
     channel: string,
-    next: { category: string; position?: number; roles?: string[]; removed?: boolean; reordenar?: boolean },
+    next: { category: string; position?: number; roles?: string[]; removed?: boolean; reordenar?: boolean; perms?: Sobreposicao[] },
   ): Promise<void>
   pinMessage(
     channel: string,
@@ -445,7 +445,7 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasD
 
   registarPedido(
     CANAIS_DE_CANAL.criarCategoria,
-    async (channel: string, next: { category: string; position?: number; roles?: string[]; removed?: boolean; reordenar?: boolean }) => {
+    async (channel: string, next: { category: string; position?: number; roles?: string[]; removed?: boolean; reordenar?: boolean; perms?: Sobreposicao[] }) => {
       await sessao.upsertCategory(channel, next)
       return { ok: true }
     },

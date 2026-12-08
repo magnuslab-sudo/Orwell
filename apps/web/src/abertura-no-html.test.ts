@@ -93,11 +93,11 @@ describe("o splash no index.html", () => {
     const { tags } = await correr()
     const folha = tags.find((t) => t.tag === "style")
     expect(folha?.injectTo).toBe("head")
-    expect(folha?.children).toContain('html[lang="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"]')
+    expect(folha?.children).toContain('html[lang|="en"][data-dica="0"] .abertura-texto>[lang="en"][data-dica="0"]')
     expect(folha?.children).not.toContain("abertura-dica-titulo")
   })
 
-  it("o guião marca a língua pela regra do arranque: o endereço, a escolha guardada, o sistema, e inglês", async () => {
+  it("o guião marca a língua pela regra do arranque: o endereço, a escolha guardada, o sistema, e inglês (en-GB, pt-PT)", async () => {
     const { guiao } = await correr()
     const marcar = (o: { href: string; guardada?: string; sistema: string[] }): string => {
       const html = { lang: "pt", dataset: {} as Record<string, string> }
@@ -110,16 +110,16 @@ describe("o splash no index.html", () => {
       )
       return html.lang
     }
-    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["en-GB", "pt"] })).toBe("en")
-    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["fr-FR"] })).toBe("en")
-    expect(marcar({ href: "https://orwell.pt/app/", sistema: [] })).toBe("en")
+    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["en-GB", "pt"] })).toBe("en-GB")
+    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["fr-FR"] })).toBe("en-GB")
+    expect(marcar({ href: "https://orwell.pt/app/", sistema: [] })).toBe("en-GB")
     // 20/11/2026: Portuguese only when the FIRST browser language is Portuguese.
-    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["pt-PT"] })).toBe("pt")
-    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["pt-BR", "en"] })).toBe("pt")
-    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["de-DE", "pt-PT"] })).toBe("en")
-    expect(marcar({ href: "https://orwell.pt/app/", guardada: "en", sistema: ["pt-PT"] })).toBe("en")
-    expect(marcar({ href: "https://orwell.pt/app/", guardada: "pt", sistema: ["en-US"] })).toBe("pt")
-    expect(marcar({ href: "https://orwell.pt/app/?lingua=en", guardada: "pt", sistema: ["pt-PT"] })).toBe("en")
+    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["pt-PT"] })).toBe("pt-PT")
+    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["pt-BR", "en"] })).toBe("pt-PT")
+    expect(marcar({ href: "https://orwell.pt/app/", sistema: ["de-DE", "pt-PT"] })).toBe("en-GB")
+    expect(marcar({ href: "https://orwell.pt/app/", guardada: "en", sistema: ["pt-PT"] })).toBe("en-GB")
+    expect(marcar({ href: "https://orwell.pt/app/", guardada: "pt", sistema: ["en-US"] })).toBe("pt-PT")
+    expect(marcar({ href: "https://orwell.pt/app/?lingua=en", guardada: "pt", sistema: ["pt-PT"] })).toBe("en-GB")
   })
 
   it("o guião põe também o tema guardado na raiz, antes do primeiro frame (1.4)", async () => {

@@ -36,6 +36,9 @@ const FICAM = new Set([
   "movel.css :root",
   // Behind a parent class with `>`: Blink checks the parent at once.
   "screens.css .rail > *",
+  // The Marketplace column and its add dialog (1.4.8): children keep their height in a scrolling flex column.
+  "marketplaceScreen.css .marketplace > *",
+  "marketplaceScreen.css .marketplace-dialog .sheet-body > *",
   "screens.css .post-images > *",
   "screens.css .pessoa-corpo > *",
   "screens.css .topbar.topbar-conversa > :not(h1, .topbar-espaco)",

@@ -117,6 +117,8 @@ interface Envio {
   canal: string
   sala?: string
   texto: string
+  /** Addresses the text mentions (`@address` in the text). Only from code, never from the HTTP port. */
+  mencoes: string[]
   em: number
 }
 
@@ -157,7 +159,7 @@ export async function abrirBot(opcoes: OpcoesDoBot): Promise<Bot> {
         sentAt: envio.em,
         body: envio.texto,
         attachments: [],
-        mentions: [],
+        mentions: envio.mencoes,
         links: [],
         ...(envio.sala === undefined ? {} : { room: envio.sala }),
       }
@@ -194,7 +196,7 @@ export async function abrirBot(opcoes: OpcoesDoBot): Promise<Bot> {
         throw new ErroDoBot(403, "not-allowed", "The bot may not write there. Give its role the right to write in that room.")
       }
       const id = randomUUID()
-      fila.por(id, { id, canal: destino.canal, ...(destino.sala === undefined ? {} : { sala: destino.sala }), texto: pedido.text, em: Date.now() })
+      fila.por(id, { id, canal: destino.canal, ...(destino.sala === undefined ? {} : { sala: destino.sala }), texto: pedido.text, mencoes: pedido.mentions ?? [], em: Date.now() })
       return { id }
     },
     async fechar() {

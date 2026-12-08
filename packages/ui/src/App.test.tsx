@@ -1300,6 +1300,8 @@ describe("Shell — renomear uma categoria não lhe perde a restrição", () => 
     salas: ChannelRoom[] = [
       { room: "avisos", name: "avisos", category: "Antiga", kind: "text", position: 1 },
     ],
+    sobreposicoes?: (lugar: { sala: string } | { categoria: string }) => { role: string; allow: string[]; deny: string[] }[],
+    ajustar?: (bridge: ReturnType<typeof makeBridge>) => void,
   ): {
     setCategory: ReturnType<typeof vi.fn>
     setRoom: ReturnType<typeof vi.fn>
@@ -1318,6 +1320,18 @@ describe("Shell — renomear uma categoria não lhe perde a restrição", () => 
     bridge.channels.mayEdit = () => true
     bridge.channels.setCategory = setCategory
     bridge.channels.setRoom = setRoom
+    if (sobreposicoes) {
+      bridge.channels.permissoes = {
+        todos: () => ({ powers: [], definido: false }),
+        em: () => [],
+        mayManageRole: () => true,
+        delegacao: () => false,
+        sobreposicoes: (_canal, lugar) => sobreposicoes(lugar),
+        maySetSobreposicoes: () => true,
+        setSobreposicoes: async () => ({ ok: true }),
+      }
+    }
+    ajustar?.(bridge)
     render(<App bridge={bridge} />)
     return { setCategory, setRoom, canais: (payload) => channelsRef.current?.(payload) }
   }
@@ -1346,6 +1360,42 @@ describe("Shell — renomear uma categoria não lhe perde a restrição", () => 
     await user.type(campo, nome)
     await user.click(screen.getByRole("button", { name: strings.prompts.confirm }))
   }
+
+  it("a renamed private category (1.4.8): its rooms are written in their group, and the group follows the name", async () => {
+    const renomearCategoria = vi.fn().mockResolvedValue("!filho:casa.pt")
+    const { setRoom, canais } = montarComCategorias(
+      [{ category: "Antiga", position: 7, roles: ["mod"] }],
+      [{ room: "avisos", name: "avisos", category: "Antiga", kind: "text", position: 1, privada: "!filho:casa.pt" }],
+      undefined,
+      (bridge) => {
+        bridge.channels.privadas = {
+          nascePrivada: () => false,
+          salas: () => [],
+          paiDe: () => null,
+          acesso: () => null,
+          porActualizar: () => 0,
+          criarSala: vi.fn(),
+          definirAcesso: vi.fn(),
+          tornarPrivada: vi.fn(),
+          abrir: vi.fn(),
+          renomearCategoria,
+        }
+      },
+    )
+    await menuDaCategoria(canais)
+    await waitFor(() => expect(setRoom).toHaveBeenCalledWith("!filho:casa.pt", expect.objectContaining({ room: "avisos", category: "Nova" })))
+    expect(setRoom).not.toHaveBeenCalledWith(CANAL, expect.anything())
+    await waitFor(() => expect(renomearCategoria).toHaveBeenCalledWith(CANAL, "Antiga", "Nova"))
+  })
+
+  it("a renamed category keeps its overrides (1.4.8): the new declaration carries the old perms", async () => {
+    const perms = [{ role: "@todos", allow: [], deny: ["escrever"] }, { role: "mod", allow: ["escrever"], deny: [] }]
+    const { setCategory, canais } = montarComCategorias([{ category: "Antiga", position: 7, roles: ["mod"] }], undefined, (lugar) =>
+      "categoria" in lugar && lugar.categoria === "Antiga" ? perms : [],
+    )
+    await menuDaCategoria(canais)
+    expect(setCategory).toHaveBeenCalledWith(CANAL, { category: "Nova", position: 7, roles: ["mod"], perms })
+  })
 
   it("publica a categoria nova com os papéis e a posição da antiga", async () => {
     const { setCategory, setRoom, canais } = montarComCategorias([{ category: "Antiga", position: 7, roles: ["mod"] }])

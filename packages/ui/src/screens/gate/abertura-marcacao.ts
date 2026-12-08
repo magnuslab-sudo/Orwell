@@ -76,7 +76,8 @@ export function aberturaEmHtml(dica: DicaDaAbertura | readonly DicasNaLingua[]):
  */
 export function folhaDasLinguas(linguas: readonly string[], total: number): string {
   const dicas = linguas.flatMap((l) =>
-    Array.from({ length: total }, (_, i) => `html[lang="${l}"][data-dica="${i}"] .abertura-texto>[lang="${l}"][data-dica="${i}"]`),
+    // `|=`: the page says the variant ("en-GB", "pt-PT"); the spans say the language.
+    Array.from({ length: total }, (_, i) => `html[lang|="${l}"][data-dica="${i}"] .abertura-texto>[lang="${l}"][data-dica="${i}"]`),
   )
   return `.abertura-texto>[lang]{display:none}${dicas.join(",")}{display:inline}`
 }

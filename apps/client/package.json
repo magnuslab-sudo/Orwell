@@ -1,6 +1,6 @@
 {
   "name": "@enclave/client",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "private": true,
   "description": "End-to-end encrypted group chat. The server reads nothing.",
   "author": "Duarte Bivar",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@enclave/client-core": "*",
     "@enclave/crypto": "*",
+    "@enclave/official-bots": "*",
     "@enclave/protocol": "*",
     "@enclave/ui": "*",
     "@noble/ciphers": "2.1.1",

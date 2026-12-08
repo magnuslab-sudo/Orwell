@@ -1,6 +1,6 @@
 {
   "name": "@enclave/web",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
   "dependencies": {
     "@enclave/client-core": "*",
     "@enclave/crypto": "*",
+    "@enclave/official-bots": "*",
     "@enclave/protocol": "*",
     "@enclave/ui": "*",
     "mediasoup-client": "^3.22.0",

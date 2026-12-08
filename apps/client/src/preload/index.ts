@@ -423,6 +423,7 @@ this channel.
       criarSala: (channel: string, sala: unknown, privada: boolean) => ipcRenderer.invoke("channel:private:create", channel, sala, privada),
       definirAcesso: (filho: string, acesso: unknown) => ipcRenderer.invoke("channel:private:set-access", filho, acesso),
       tornarPrivada: (channel: string, categoria: string) => ipcRenderer.invoke("channel:private:make-private", channel, categoria),
+      renomearCategoria: (channel: string, de: string, para: string) => ipcRenderer.invoke("channel:private:rename-category", channel, de, para),
       abrir: (filho: string) => ipcRenderer.invoke("channel:private:open", filho),
     },
     ban: (channel: string, address: string, banned: boolean) => ipcRenderer.invoke("channel:ban", channel, address, banned),
@@ -449,6 +450,19 @@ this channel.
     leave: (channel: string) => ipcRenderer.invoke("channel:leave", channel),
     safetyNumber: (channel: string, address: string) =>
       ipcRenderer.invoke("channel:safety-number", channel, address),
+  },
+  /** "Support Orwell on Ko-fi": the main process opens its one fixed address. */
+  openSupport: () => ipcRenderer.invoke("support:open"),
+  /** The official bots of this device (12/2026): they run in the main process. */
+  localBots: {
+    list: () => ipcRenderer.invoke("local-bots:list"),
+    start: () => ipcRenderer.invoke("local-bots:start"),
+    install: (entry: unknown, invite: string, profile?: unknown) => ipcRenderer.invoke("local-bots:install", entry, invite, profile),
+    details: (id: string) => ipcRenderer.invoke("local-bots:details", id),
+    update: (id: string, entry: unknown, profile?: unknown) => ipcRenderer.invoke("local-bots:update", id, entry, profile),
+    setEnabled: (id: string, on: boolean) => ipcRenderer.invoke("local-bots:set-enabled", id, on),
+    remove: (id: string) => ipcRenderer.invoke("local-bots:remove", id),
+    on: (handler: (payload: unknown) => void) => subscribe("event:local-bots", handler),
   },
   invites: {
     create: (channel: string, policy: unknown) => ipcRenderer.invoke("invite:create", channel, policy),

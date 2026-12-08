@@ -30,6 +30,11 @@ export interface PedidoDePublicacao {
   channel: string
   room?: string
   text: string
+  /**
+   * Addresses the text mentions. Only the official bots set it, from code; the
+   * HTTP port never reads it, so a script cannot make the bot ping people.
+   */
+  mentions?: string[]
 }
 
 export interface CanalListado {

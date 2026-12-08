@@ -42,6 +42,7 @@ import { BrowserVaultBackend, type MotivoDaPerda } from "./vault-backend.js"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
 import { miniaturistaDaWeb } from "./miniaturista.js"
 import { derivarNoWorker } from "./kdf.js"
+import { localBotsOfThePage } from "./local-bots.js"
 import {
   ambienteDoBrowser,
   cancelarNoBrowser,
@@ -315,6 +316,11 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     See `pararDeEscrever` below.
   */
   let escritaParada = false
+  /*
+    The official bots of this device (12/2026). Only the tab that owns the vault
+    runs them: the one that still writes, with the vault open.
+  */
+  const localBots = localBotsOfThePage(vault, session, pacote.version, () => !escritaParada && vault.unlocked)
   /**
    * The stop is a suspend (an iOS screen lock or app switch) and the page will try
    * to resume: the interface keeps waiting messages waiting (A-093). Any stop that
@@ -342,6 +348,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   window.addEventListener("pagehide", () => {
     // Stopped is stopped: the vault is now another tab's, or this tab is stale.
     if (escritaParada) return
+    // The bots stop with the page; their state goes with the batch below.
+    void localBots.manager.stopAll().catch(() => {})
     // The transaction must be born in this handler: no seal in the Worker now, and none in flight waits.
     vault.semFundo = true
     /*
@@ -352,6 +360,15 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     if (session.perfilPorPublicar) void session.publicarPerfilPendente().catch(() => {})
     void session.flush().catch(() => {})
   })
+  /*
+    Chrome freezes a hidden tab (Android, after some minutes in the background)
+    and keeps its socket: the browser answers the server's control pings by
+    itself, and the server skipped the push. The frozen page shows nothing, so
+    it says it sleeps, and the server sends the push (1.4.8). The iOS suspend
+    says the same from `Session.pausar`. Safari has no `freeze`.
+  */
+  document.addEventListener("freeze", () => session.setPushAway(true))
+  document.addEventListener("resume", () => session.setPushAway(false))
   // Back from the back-forward cache: batched writes seal in the Worker again.
   window.addEventListener("pageshow", () => {
     if (!escritaParada) vault.semFundo = false
@@ -803,6 +820,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
           session.publicarPerfilPendente().catch(() => {}),
           new Promise<void>((resolve) => setTimeout(resolve, ESPERA_DO_PERFIL_AO_TRANCAR_MS)),
         ])
+        // The bots stop before the vault that holds their keys locks.
+        await localBots.manager.stopAll().catch(() => {})
         session.disconnect()
         session.reset()
         // The blobs in the queue reach the disk before locking: once locked, the queue no longer touches it.
@@ -1171,7 +1190,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // `createSpace`, not `createSpaceChannel`: a people channel is born with the rooms that define it.
         // See `SALAS_INICIAIS`.
         // The rooms are named in the language on screen (`<html lang>`), English by default.
-        await session.createSpace(channel, Session.salasIniciais(document.documentElement.lang), nome)
+        await session.createSpace(channel, Session.salasIniciais(document.documentElement.lang.split("-")[0]), nome)
         return { ok: true }
       },
       meta: (channel) => session.spaceMeta(channel),
@@ -1229,6 +1248,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         definirAcesso: (filho, acesso) => session.salasPrivadas.definirAcesso(filho, acesso),
         porActualizar: (filho) => session.salasPrivadas.porActualizar(filho).length,
         tornarPrivada: (channel, categoria) => session.converterCategoriaEmPrivada(channel, categoria),
+        renomearCategoria: (channel, de, para) => session.salasPrivadas.renomearCategoria(channel, de, para),
         abrir: async (filho) => {
           await session.salasPrivadas.abrirSala(filho)
         },
@@ -1417,6 +1437,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       safetyNumber: async (channel, address) => session.safetyNumberFor(channel, address),
     }),
 
+    localBots: localBots.port,
     invites: {
       // The short one when the server gave a short code; otherwise the long one (1.0 "Arca", 5b-2).
       create: async (channel, policy) => {
@@ -1725,6 +1746,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       }
       escritaSuspensa = modo.suspender === true
       escritaParada = true
+      // Another tab owns the vault now (or the page sleeps): its bots stop here.
+      void localBots.manager.stopAll().catch(() => {})
       // From here every write is synchronous to the disk, and a seal still in the Worker never lands.
       vault.semFundo = true
       if (!modo.gravar) {
@@ -1799,6 +1822,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       escritaParada = false
       escritaSuspensa = false
       vault.semFundo = false
+      // This tab owns the vault again: its bots start again (the screen asked once already).
+      if (vault.unlocked) void localBots.port.start().catch(() => {})
       // Paused (A-046): the held frames are applied, then a check only (or a new connection after a long silence).
       if (session.emPausa()) session.sairDaPausa()
       // The new connection recovers every channel from the stored cursor, and the history resumes its plan.

@@ -2548,6 +2548,19 @@ const TramasDoCofreDoServidor = [
  */
 export const CAPACIDADE_WEB_PUSH = "web-push"
 
+/**
+ * The capability that says "this server takes `push.away`" (1.4.8).
+ *
+ * A phone page that the system suspends (an iOS screen lock or app switch, a
+ * frozen Chrome tab) can keep its socket open: the browser answers the
+ * server's control pings by itself. The server read that socket as "this
+ * device is awake, the socket brings the message", and sent no push. But the
+ * page was asleep and showed nothing. With this capability the client says
+ * when its page sleeps and wakes, and a sleeping connection does not hold the
+ * push back. Announced together with `CAPACIDADE_WEB_PUSH`.
+ */
+export const CAPABILITY_WEB_PUSH_AWAY = "web-push-away"
+
 /** `calarAte` for "until I say otherwise" (the Busy state). */
 export const CALAR_PARA_SEMPRE = Number.MAX_SAFE_INTEGER
 
@@ -2609,6 +2622,15 @@ const TramasDoPushDoCliente = [
 
   /** Remove this device's subscription. Reply: `push.unsubscribed`. */
   z.object({ t: z.literal("push.unsubscribe") }),
+
+  /**
+   * This connection's page is asleep (`away: true`: suspended or frozen by the
+   * system) or awake again (`away: false`). No reply. Sent only by a device
+   * with a push subscription, after `CAPABILITY_WEB_PUSH_AWAY`. An asleep
+   * connection does not stop the push to its device (`Gateway.acordarAparelhos`).
+   * A new connection starts awake.
+   */
+  z.object({ t: z.literal("push.away"), away: z.boolean() }),
 ] as const
 
 const TramasDoPushDoServidor = [

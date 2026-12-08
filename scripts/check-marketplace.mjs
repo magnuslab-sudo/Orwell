@@ -1,0 +1,230 @@
+/**
+ * The Marketplace in real engines (1.4.8): Chromium at 1280 x 800 and at
+ * 390 x 844, WebKit (iPhone 13) at 390 x 844.
+ *
+ * - Computer: the Ko-fi cup is on the rail, visible, directly above the
+ *   "Report a bug" button. Phone: it is the last line of You, visible.
+ * - The Marketplace opens (rail button, phone tab) and shows the four bots.
+ * - Each bot's form has only its own fields, nothing leaves the screen.
+ * - "Host on our servers" is greyed out and never chosen; its hint shows on
+ *   hover (computer), on focus and on tap.
+ * - The public Orwell community is never offered to a bot.
+ *
+ * jsdom has no layout and no stylesheet. This mounts the real `App` with a
+ * stub bridge and the real stylesheet. No server, no account.
+ *
+ *   node scripts/check-marketplace.mjs [output folder]
+ */
+import { build } from "esbuild"
+import * as pw from "playwright"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const BUILD = join(HERE, ".saida-marketplace-148")
+const OUT = process.argv[2] ? resolve(process.argv[2]) : BUILD
+const ROOT = join(HERE, "..")
+const UI = (path) => JSON.stringify(join(ROOT, "packages/ui/src", path))
+mkdirSync(BUILD, { recursive: true })
+mkdirSync(OUT, { recursive: true })
+
+const ENTRY = join(BUILD, "entrada.tsx")
+writeFileSync(
+  ENTRY,
+  `
+import { createRoot } from "react-dom/client"
+import { App } from ${UI("App.js")}
+import { definirLingua } from ${UI("strings.js")}
+import ${UI("styles.css")}
+
+const EU = "@eu:casa.test"
+const ANA = "@ana:casa.test"
+const LAGAR = "!lagar:casa.test"
+const PUBLICA = "!orwell:casa.test"
+const ROOMS = [
+  { room: "", name: "geral", category: "", kind: "text", position: 0 },
+  { room: "noticias", name: "noticias", category: "", kind: "text", position: 1 },
+]
+const ROLES = [
+  { role: "membro", name: "Membro", powers: [], rank: 10 },
+  { role: "ajudantes", name: "Ajudantes", powers: ["gerircargos"], rank: 20 },
+]
+const ok = async () => ({ ok: true })
+const nada = () => () => {}
+const bridge = {
+  vault: { status: async () => ({ exists: true, supportsOsProtection: true }), unlock: ok, create: ok, lock: ok, destroy: ok },
+  identity: { load: async () => ({ address: EU, accountId: "eu" }), create: async () => ({ address: EU, accountId: "eu" }) },
+  session: { connect: ok, capabilities: async () => ["mls"], setVisible: ok, commonRoom: async () => PUBLICA },
+  channels: {
+    list: async () => [LAGAR, PUBLICA], create: ok, invite: ok, channelInvites: async () => [], acceptChannelInvite: ok,
+    declineChannelInvite: ok, send: ok, typing: ok, buzz: ok, members: async () => [EU, ANA], history: async () => [],
+    forget: ok, safetyNumber: async () => null, rooms: (c) => (c === LAGAR ? ROOMS : []), closedRooms: () => [],
+    categories: () => [], mayEdit: () => true, rolesFor: () => [], setRoom: ok, mayInvite: () => true,
+    roles: (c) => (c === LAGAR ? ROLES : []), mayManageRoles: () => true,
+  },
+  invites: { create: async () => "enclave://join/x/y#z", redeem: ok, list: async () => [], revoke: ok },
+  social: {
+    post: ok, acceptFollower: ok, acceptFriend: ok, declineFriend: ok, unfriend: ok,
+    repairInvite: async () => ({ invited: true }), deadWelcomes: async () => [], feedChannel: async () => "@mural:casa.test",
+  },
+  profile: { get: async () => ({ displayName: "Vera", donations: [] }), set: ok, directory: async () => ({}) },
+  notifications: { list: async () => [], save: ok },
+  bugs: { suportado: async () => true, enviar: ok },
+  localBots: { list: async () => [], start: ok, install: async () => ({ ok: true, id: "b1" }), details: async () => null, update: ok, setEnabled: ok, remove: ok, on: nada },
+  on: {
+    message: nada, epoch: nada, status: nada, channels: nada, presence: nada, typing: nada, buzz: nada, callActivity: nada,
+    connection: (h) => { setTimeout(() => h({ state: "online" }), 50); return () => {} },
+  },
+  call: { on: nada, setMuted: () => {} },
+}
+try { localStorage.setItem("enclave.apresentados", JSON.stringify([LAGAR, PUBLICA])) } catch {}
+definirLingua("pt")
+createRoot(document.getElementById("raiz")).render(<App bridge={bridge} />)
+`,
+  "utf8",
+)
+
+await build({
+  entryPoints: [ENTRY],
+  bundle: true,
+  outfile: join(BUILD, "pagina.js"),
+  jsx: "automatic",
+  loader: { ".css": "css", ".tsx": "tsx", ".ts": "ts", ".json": "json", ".woff2": "file", ".png": "file", ".svg": "file", ".mp3": "file", ".ogg": "file", ".wasm": "file" },
+  external: ["@sapphi-red/*"],
+  define: { "process.env.NODE_ENV": '"production"' },
+  format: "iife",
+  logLevel: "error",
+})
+writeFileSync(
+  join(BUILD, "index.html"),
+  `<!doctype html><html lang="pt-PT"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="pagina.css"><body><div id="raiz"></div><script src="pagina.js"></script></body></html>`,
+  "utf8",
+)
+
+let failed = 0
+const check = (label, ok, detail = "") => {
+  if (!ok) failed += 1
+  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${detail ? ` - ${detail}` : ""}`)
+}
+const settle = (page) =>
+  page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"), null, { timeout: 5_000 }).catch(() => {})
+
+/** Nothing wider than the screen: the page and the open dialog. */
+const noOverflow = (page) =>
+  page.evaluate(() => {
+    const doc = document.documentElement
+    const sheet = document.querySelector(".marketplace-dialog .sheet-body") ?? document.querySelector(".marketplace-dialog")
+    const wide = [...document.querySelectorAll(".marketplace-dialog *")].filter((el) => el.getBoundingClientRect().right > innerWidth + 0.5).map((el) => el.tagName + "." + String(el.className).split(" ")[0])
+    return { ok: doc.scrollWidth <= innerWidth + 0.5 && (!sheet || sheet.scrollWidth <= sheet.clientWidth + 0.5) && wide.length === 0, wide: wide.slice(0, 4) }
+  })
+
+const BOTS = [
+  { card: "Feeds RSS", only: ["Endereço do feed 1"], not: ["Repositório 1 (dono/nome)", "Endereço 1"], room: "Sala das notícias" },
+  { card: "GitHub", only: ["Repositório 1 (dono/nome)", "Com que frequência ler o GitHub"], not: ["Endereço do feed 1", "Endereço 1"], room: "Sala das novidades" },
+  { card: "Disponibilidade", only: ["Endereço 1", "Com que frequência verificar", "Verificações falhadas antes do alerta"], not: ["Endereço do feed 1", "Repositório 1 (dono/nome)"], room: "Sala dos alertas" },
+  { card: "Boas-vindas e regras", only: ["Emoji para aceitar as regras", "Cargo depois de aceitar as regras"], not: ["Endereço do feed 1", "Endereço 1"], room: "Sala das boas-vindas e das regras" },
+]
+
+const RUNS = [
+  { name: "chromium-1280", engine: "chromium", context: { viewport: { width: 1280, height: 800 } }, phone: false },
+  { name: "chromium-390", engine: "chromium", context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }, phone: true },
+  { name: "webkit-390", engine: "webkit", context: { ...pw.devices["iPhone 13"], viewport: { width: 390, height: 844 } }, phone: true },
+]
+
+for (const run of RUNS) {
+  const browser = await pw[run.engine].launch({ headless: true })
+  const ctx = await browser.newContext({ ...run.context, locale: "pt-PT" })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  await page.goto(`file://${join(BUILD, "index.html")}`)
+  await page.waitForSelector(run.phone ? ".app.telemovel" : ".app", { timeout: 15_000 })
+  await settle(page)
+  const tap = (locator, options = {}) => (run.phone ? locator.tap(options) : locator.click(options))
+
+  // Ko-fi.
+  if (!run.phone) {
+    const cup = page.getByRole("link", { name: "Apoiar o Orwell no Ko-fi" })
+    const bug = page.locator(".rail-comunicar-erro")
+    await bug.waitFor({ timeout: 10_000 })
+    const [c, b] = [await cup.boundingBox(), await bug.boundingBox()]
+    check(`${run.name}: the Ko-fi cup is on screen`, c !== null && c.y >= 0 && c.y + c.height <= 800 && (await cup.isVisible()), JSON.stringify(c))
+    check(`${run.name}: the cup is directly above "Report a bug"`, c !== null && b !== null && c.y + c.height <= b.y + 1 && b.y - (c.y + c.height) < 24 && Math.abs(c.x - b.x) < 2, JSON.stringify({ c, b }))
+    check(`${run.name}: the cup opens ko-fi.com/orwell_eu in a new tab, no opener, no referrer`,
+      (await cup.getAttribute("href")) === "https://ko-fi.com/orwell_eu" && (await cup.getAttribute("target")) === "_blank" && (await cup.getAttribute("rel")) === "noopener noreferrer")
+    await page.screenshot({ path: join(OUT, `${run.name}-rail.png`) })
+  } else {
+    await tap(page.locator("nav.separadores").getByRole("button", { name: /^Tu/ }))
+    await settle(page)
+    const items = page.locator(".menu-do-tu-lista > li")
+    const last = items.last().getByRole("link", { name: "Apoiar o Orwell no Ko-fi" })
+    await last.scrollIntoViewIfNeeded().catch(() => {})
+    check(`${run.name}: Ko-fi is the last line of You, visible`, (await last.count()) === 1 && (await last.isVisible()))
+    await page.screenshot({ path: join(OUT, `${run.name}-you.png`) })
+  }
+
+  // The Marketplace.
+  if (run.phone) await tap(page.locator("nav.separadores").getByRole("button", { name: /^Marketplace/ }))
+  else await tap(page.getByRole("button", { name: "Marketplace" }).first())
+  await settle(page)
+  await tap(page.getByRole("tab", { name: "Bots" }).first())
+  await settle(page)
+  const cards = page.getByRole("article")
+  check(`${run.name}: the Marketplace shows the four bots`, (await cards.count()) === 4, String(await cards.count()))
+  await page.screenshot({ path: join(OUT, `${run.name}-marketplace.png`), fullPage: true })
+  const pageFits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 0.5)
+  check(`${run.name}: the Marketplace fits the width`, pageFits)
+
+  for (const bot of BOTS) {
+    await tap(page.getByRole("article", { name: bot.card }).getByRole("button", { name: "Juntar a um canal" }))
+    const dialog = page.getByRole("dialog")
+    await dialog.waitFor({ timeout: 5_000 })
+    await settle(page)
+    const has = async (label) => (await dialog.getByLabel(label, { exact: true }).count()) > 0
+    const own = (await Promise.all(bot.only.map(has))).every(Boolean)
+    const others = (await Promise.all(bot.not.map(has))).some(Boolean)
+    check(`${run.name}: ${bot.card}: its own fields and no other bot's`, own && !others && (await has(bot.room)))
+    const communities = await dialog.getByLabel("Canal", { exact: true }).evaluate((s) => [...s.options].map((o) => o.textContent))
+    check(`${run.name}: ${bot.card}: the public Orwell community is not offered`, communities.length === 1 && !communities.some((n) => /Orwell/i.test(n ?? "")), JSON.stringify(communities))
+    const fit = await noOverflow(page)
+    check(`${run.name}: ${bot.card}: nothing leaves the screen`, fit.ok, JSON.stringify(fit.wide))
+    await page.screenshot({ path: join(OUT, `${run.name}-${bot.card.split(" ")[0].toLowerCase()}.png`), fullPage: true })
+
+    if (bot.card === "Feeds RSS") {
+      // Host on our servers: greyed out, its hint on hover, focus and tap; never chosen.
+      const hosted = dialog.getByRole("radio", { name: /Alojar nos nossos servidores/ })
+      const card = page.locator(".marketplace-runtime.unavailable")
+      const tip = card.locator(".marketplace-runtime-tip")
+      const shown = () => tip.evaluate((el) => getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility !== "hidden" && el.getBoundingClientRect().height > 0)
+      const opacity = await card.evaluate((el) => Number(getComputedStyle(el).opacity))
+      check(`${run.name}: hosted is greyed out (aria-disabled, dimmed)`, (await hosted.getAttribute("aria-disabled")) === "true" && opacity < 1, `opacity ${opacity}`)
+      check(`${run.name}: the hint is hidden at first`, !(await shown()))
+      if (!run.phone) {
+        await card.hover()
+        await page.waitForTimeout(250)
+        check(`${run.name}: the hint shows on hover`, await shown())
+        await page.mouse.move(0, 0)
+        await page.waitForTimeout(250)
+      }
+      await hosted.focus()
+      check(`${run.name}: the hint shows on focus`, await shown())
+      await dialog.getByLabel("Nome do bot", { exact: true }).focus()
+      await page.waitForTimeout(250)
+      // aria-disabled reads as "not enabled" to Playwright: a person can still tap it, so force the tap.
+      await tap(card, { force: true })
+      await page.waitForTimeout(250)
+      check(`${run.name}: the hint shows on tap`, await shown())
+      check(`${run.name}: hosted is never chosen`, !(await hosted.isChecked()) && (await dialog.getByRole("radio", { name: /Funcionar neste aparelho/ }).isChecked()))
+      await page.screenshot({ path: join(OUT, `${run.name}-hosted-hint.png`) })
+    }
+    await tap(dialog.getByRole("button", { name: "Cancelar" }))
+    await settle(page)
+  }
+
+  check(`${run.name}: no page errors`, errors.length === 0, errors[0] ?? "")
+  await browser.close()
+}
+
+console.log(failed === 0 ? "ALL PASS" : `${failed} FAILED`)
+process.exit(failed === 0 ? 0 : 1)

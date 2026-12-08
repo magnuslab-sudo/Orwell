@@ -1,5 +1,6 @@
 import {
   CALAR_PARA_SEMPRE,
+  CAPABILITY_WEB_PUSH_AWAY,
   CAPACIDADE_WEB_PUSH,
   fromBase64,
   generateIdentity,
@@ -397,6 +398,70 @@ describe("private conversations only", () => {
     await mensagem(a, segunda)
     expect(servico.quantos(doTelemovel)).toBe(1)
     a.fechar()
+  })
+})
+
+describe("a page that sleeps with its socket open (push.away)", () => {
+  it("hello.ok announces web-push-away together with web-push", async () => {
+    const b = await Cliente.ligar(servidor.url, generateIdentity(servidor.casa))
+    b.enviar({ t: "hello", version: PROTOCOL_VERSION })
+    const ok = await b.proximoDe("hello.ok")
+    expect(ok.capabilities).toContain(CAPACIDADE_WEB_PUSH)
+    expect(ok.capabilities).toContain(CAPABILITY_WEB_PUSH_AWAY)
+    b.fechar()
+  })
+
+  it("a phone whose socket stays open but whose page sleeps is woken; awake again, it is not", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    const aparelho = servico.novoAparelho()
+    const telemovel = await entrar(b)
+    expect(await subscrever(telemovel, aparelho, { privados: [canal] })).toMatchObject({ ok: true })
+
+    // Awake with the socket open: the socket brings the message, no push.
+    await mensagem(a, canal)
+    expect(servico.quantos(aparelho)).toBe(0)
+
+    // The screen locks: the page sleeps, the socket stays open.
+    telemovel.enviar({ t: "push.away", away: true })
+    await telemovel.ateAoPong()
+    await mensagem(a, canal)
+    expect(servico.quantos(aparelho)).toBe(1)
+
+    // Unlocked: awake again. Past the 2-minute window, still no push.
+    telemovel.enviar({ t: "push.away", away: false })
+    await telemovel.ateAoPong()
+    servidor.enclave.store.marcarPush(b.address, b.deviceSigningPublicKey, currentMinute() - 10)
+    await mensagem(a, canal)
+    expect(servico.quantos(aparelho)).toBe(1)
+    a.fechar()
+    telemovel.fechar()
+  })
+
+  it("away on one device does not wake the other, awake device of the same account", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const { computador, telemovel } = conta()
+    const canal = canalNovo()
+    sentar(canal, ia, computador)
+    const doComputador = servico.novoAparelho()
+    const doTelemovel = servico.novoAparelho()
+    const pc = await entrar(computador)
+    expect(await subscrever(pc, doComputador, { privados: [canal] })).toMatchObject({ ok: true })
+    const tel = await entrar(telemovel)
+    expect(await subscrever(tel, doTelemovel, { privados: [canal] })).toMatchObject({ ok: true })
+    tel.enviar({ t: "push.away", away: true })
+    await tel.ateAoPong()
+
+    await mensagem(a, canal)
+    expect(servico.quantos(doTelemovel)).toBe(1)
+    expect(servico.quantos(doComputador)).toBe(0)
+    a.fechar()
+    pc.fechar()
+    tel.fechar()
   })
 })
 

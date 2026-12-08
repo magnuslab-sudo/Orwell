@@ -46,6 +46,7 @@ import {
   CAPACIDADE_SINAL_EFEMERO,
   CAPACIDADE_SINAL_PARA,
   CAPACIDADE_WEB_PUSH,
+  CAPABILITY_WEB_PUSH_AWAY,
   CODIGO_COFRE_ABUSO,
   CODIGO_VERSAO_ANTIGA,
   PROTOCOL_VERSION,
@@ -118,6 +119,12 @@ interface Connection {
   batimento: ReturnType<typeof setInterval> | null
   /** Control pings counted as missed since the last pong or frame. See `PINGS_SEM_PONG_MAXIMOS`. */
   pingsSemPong: number
+  /**
+   * The page behind this socket said it sleeps (`push.away`): the system
+   * suspended or froze it, and it shows nothing. It does not hold the push to
+   * its device back. See `acordarAparelhos`.
+   */
+  pushAway: boolean
   /** Closes the connection that has not logged in in time. See `PRAZO_DO_LOGIN_MS`. */
   prazoDoLogin: ReturnType<typeof setTimeout> | null
   /**
@@ -727,7 +734,8 @@ export class Gateway {
       // Wakes closed apps with an empty Web Push, only while a sender is
       // attached (`ENCLAVE_PUSH` not `off`). See `CAPACIDADE_WEB_PUSH` and
       // `acordarAparelhos`.
-      ...(this.#push ? [CAPACIDADE_WEB_PUSH] : []),
+      // And takes `push.away` from a page that sleeps with its socket open (1.4.8).
+      ...(this.#push ? [CAPACIDADE_WEB_PUSH, CAPABILITY_WEB_PUSH_AWAY] : []),
       // Keeps sealed blobs over HTTP, behind a token from `blob.token` (A-058).
       // See `CAPACIDADE_BLOB` and `blobs.ts`.
       ...(this.#blobs ? [CAPACIDADE_BLOB] : []),
@@ -860,6 +868,7 @@ export class Gateway {
       id: randomUUID(),
       batimento: null,
       pingsSemPong: 0,
+      pushAway: false,
       prazoDoLogin: null,
       janela: null,
       address: null,
@@ -2658,6 +2667,11 @@ export class Gateway {
         this.#tramaDoPush(connection, frame)
         return
 
+      case "push.away":
+        // No reply: the page may be going to sleep right now.
+        connection.pushAway = frame.away
+        return
+
       case "blob.token":
         this.#tokenDoBlob(connection, frame)
         return
@@ -2781,7 +2795,7 @@ export class Gateway {
    * sender's own account is not woken (`remetente`; `null` from federation).
    *
    * Per DEVICE, not per account: a device with an open, authenticated socket
-   * gets the message over the socket, and the other devices of the same
+   * whose page is awake (no `push.away`) gets the message over the socket, and the other devices of the same
    * account get a push. First the channel must be on that device's
    * `privados`. Then, in order: the channel muted on that device, the
    * pause or Busy, the 2-minute window, the daily cap, and the server cap. The
@@ -2797,6 +2811,13 @@ export class Gateway {
     if (linhas.length === 0) return 0
     const ligados = new Set<string>()
     for (const outra of this.#connections) {
+      /*
+        A page asleep with its socket open (1.4.8): iOS keeps the socket of a
+        locked phone, and Chrome answers the control pings of a frozen tab by
+        itself. The socket is live, but nobody shows the message. Such a
+        connection does not count as connected here.
+      */
+      if (outra.pushAway) continue
       if (outra.address && outra.deviceKey) ligados.add(`${outra.address}|${toBase64(outra.deviceKey)}`)
     }
     const agora = currentMinute()

@@ -11,7 +11,7 @@ export default defineConfig({
     // relying on `require(esm)` interop, and keeps the shipped surface to code
     // that is actually reachable.
     plugins: [
-      externalizeDepsPlugin({ exclude: ["@enclave/client-core", "@enclave/crypto", "@enclave/protocol"] }),
+      externalizeDepsPlugin({ exclude: ["@enclave/client-core", "@enclave/crypto", "@enclave/protocol", "@enclave/official-bots"] }),
     ],
     build: {
       outDir: resolve("out/main"),

@@ -5,10 +5,10 @@ import { Separadores } from "./Separadores.js"
 afterEach(cleanup)
 
 describe("Separadores", () => {
-  it("draws the four tabs in order, and marks the open one", () => {
+  it("draws the tabs in order, and marks the open one", () => {
     render(<Separadores actual="mensagens" avisos={{}} onEscolher={() => {}} />)
     const botoes = screen.getAllByRole("button")
-    expect(botoes.map((botao) => botao.getAttribute("aria-label"))).toEqual(["Comunidades", "Mensagens", "Amigos", "Tu"])
+    expect(botoes.map((botao) => botao.getAttribute("aria-label"))).toEqual(["Comunidades", "Marketplace", "Mensagens", "Amigos", "Tu"])
     expect(screen.getByRole("button", { name: "Mensagens" }).getAttribute("aria-current")).toBe("page")
     expect(screen.getByRole("navigation", { name: "Secções principais" })).toBeTruthy()
   })

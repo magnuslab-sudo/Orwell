@@ -117,6 +117,8 @@ import { miniaturistaDaSecretaria } from "./miniaturista.js"
 import { CANAIS_DA_MINIATURA, PedidosDeMiniatura } from "./miniaturas-pela-janela.js"
 import { permissaoConcedida } from "./permissoes.js"
 import { quitAfterDrain } from "./quit-after-drain.js"
+import { localBotsOfTheMainProcess } from "./local-bots.js"
+import { openSupport } from "./support.js"
 
 /**
  * Main process: window lifecycle, hardening, and the IPC surface.
@@ -370,6 +372,8 @@ const session = new Session(vault, {
 })
 // The persistent outbox (1.3.42, P-01): the person's messages on disk before they are encrypted. See `caixaDeSaida.ts`.
 const caixa = caixaDoAnfitriao(session, vault, armazemDoCofre.caixa)
+// The official bots of this device (12/2026), in this process: see `local-bots.ts`.
+const localBots = localBotsOfTheMainProcess(vault, session, app.getVersion(), () => join(app.getPath("userData"), "local-bots", contas.activa))
 
 /**
  * The blobs still in the store queue reach the disk. Before locking (sign out,
@@ -1096,9 +1100,11 @@ function registerIpc(window: BrowserWindow): void {
     if (trocaEmCurso) return trocaEmCurso
     if (!mudancaDeContaPendente) return Promise.resolve()
     mudancaDeContaPendente = false
-    session.disconnect()
-    session.reset()
     trocaEmCurso = (async () => {
+      // The bots of the account that leaves stop first: they never run for the next one.
+      await localBots.manager.stopAll().catch(() => {})
+      session.disconnect()
+      session.reset()
       // This account's blobs reach its folder before the folder changes.
       await drenarArmazem()
       vault.lock()
@@ -1178,8 +1184,10 @@ function registerIpc(window: BrowserWindow): void {
     The language, reported by the renderer like the theme (`renderer/tema.ts`).
     Only "pt" and "en" pass; the file serves the update question at the next start.
   */
-  ipcMain.on("lingua:definir", (evento, valor: unknown) => {
+  ipcMain.on("lingua:definir", (evento, bruto: unknown) => {
     if (evento.sender !== window.webContents) return
+    // The page reports its `<html lang>`: "en-GB" or "pt-PT". The language is the first part.
+    const valor = typeof bruto === "string" ? bruto.split("-")[0] : bruto
     if (valor !== "pt" && valor !== "en") return
     if (valor === linguaGuardada) return
     linguaGuardada = valor
@@ -1280,6 +1288,8 @@ function registerIpc(window: BrowserWindow): void {
     await vault.esquecerSessao().catch(() => {})
     // A profile edit still waiting goes out now, while the socket is open (1.3.26).
     await publicarPerfilPendente()
+    // The bots stop before the vault that holds their keys locks.
+    await localBots.manager.stopAll().catch(() => {})
     session.disconnect()
     session.reset()
     await drenarArmazem()
@@ -1289,6 +1299,32 @@ function registerIpc(window: BrowserWindow): void {
     // screen how many conversations happened while away.
     bandeja?.aoTrancar()
     return { ok: true }
+  })
+
+  // "Support Orwell on Ko-fi": no address crosses the IPC; see `support.ts`.
+  tratar("support:open", async () => {
+    // `openSupport` hands over only `SUPPORT_URL`, after `supportUrlAllowed`: the checked destination.
+    await openSupport((destino) => shell.openExternal(destino))
+    return { ok: true }
+  })
+  tratar("local-bots:list", async () => localBots.port.list())
+  tratar("local-bots:start", async () => localBots.port.start())
+  tratar("local-bots:install", async (_event, entry: unknown, invite: unknown, profile: unknown) => {
+    if (typeof invite !== "string") throw new Error("that is not a valid invite link")
+    return localBots.port.install(entry, invite, profile as never)
+  })
+  tratar("local-bots:details", async (_event, id: unknown) => (typeof id === "string" ? localBots.port.details(id) : null))
+  tratar("local-bots:update", async (_event, id: unknown, entry: unknown, profile: unknown) => {
+    if (typeof id !== "string") return { ok: false }
+    return localBots.port.update(id, entry, profile as never)
+  })
+  tratar("local-bots:set-enabled", async (_event, id: unknown, on: unknown) => {
+    if (typeof id !== "string") return { ok: false }
+    return localBots.port.setEnabled(id, on === true)
+  })
+  tratar("local-bots:remove", async (_event, id: unknown) => {
+    if (typeof id !== "string") return { ok: false }
+    return localBots.port.remove(id)
   })
 
   tratar("contas:listar", async () => ({ contas: await contas.listar(nomeDaContaAberta()) }))
@@ -2190,6 +2226,7 @@ function registerIpc(window: BrowserWindow): void {
     await session.salasPrivadas.definirAcesso(filho, acesso)
   })
   tratar("channel:private:make-private", (_event, channel: string, categoria: string) => session.converterCategoriaEmPrivada(channel, categoria))
+  tratar("channel:private:rename-category", (_event, channel: string, de: string, para: string) => session.salasPrivadas.renomearCategoria(channel, de, para))
   tratar("channel:private:open", async (_event, filho: string) => {
     await session.salasPrivadas.abrirSala(filho)
   })
@@ -2313,6 +2350,9 @@ function registerIpc(window: BrowserWindow): void {
   session.on("channels", (channels) => window.webContents.send("event:channels", channels))
   session.on("voice", (event) => window.webContents.send("event:voice", event))
   session.on("presence", (event) => window.webContents.send("event:presence", event))
+  localBots.manager.onChange((statuses) => {
+    if (!window.isDestroyed()) window.webContents.send("event:local-bots", statuses)
+  })
   session.on("pair", (event) => window.webContents.send("event:pair", event))
   session.on("lidas", ({ lidas }) => window.webContents.send("event:lidas", { lidas: { ...lidas } }))
   session.on("arquivo", ({ arquivo }) => window.webContents.send("event:arquivo", { arquivo: { ...arquivo } }))
@@ -2447,7 +2487,11 @@ app.on("before-quit", (event) => {
     event.preventDefault()
     // And a profile edit still waiting (1.3.26), under the same two seconds: both run side by side,
     // each capped at 2 s, and what does not make it goes on the next opening.
-    void quitAfterDrain(() => Promise.all([drenarArmazem(), publicarPerfilPendente()]).then(() => {}), () => app.quit())
+    // The bots stop too, so their state reaches the vault that `shutdown` writes.
+    void quitAfterDrain(
+      () => Promise.all([drenarArmazem(), publicarPerfilPendente(), localBots.manager.stopAll().catch(() => {})]).then(() => {}),
+      () => app.quit(),
+    )
     return
   }
   // From here on a `close` is a real close, not hiding the window.

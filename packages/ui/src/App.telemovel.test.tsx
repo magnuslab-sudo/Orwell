@@ -189,7 +189,7 @@ async function abrirSala(user: ReturnType<typeof userEvent.setup>, nome: string)
 }
 
 describe("telemóvel, opção B: a lista de Comunidades", () => {
-  it("opens on the Communities list: the rail, the channels and the four tabs; no conversation and no drawer button", async () => {
+  it("opens on the Communities list: the rail, the channels and the five tabs; no conversation and no drawer button", async () => {
     telemovel()
     await abrir()
     expect(app().classList.contains("telemovel")).toBe(true)
@@ -199,7 +199,7 @@ describe("telemóvel, opção B: a lista de Comunidades", () => {
       .getAllByRole("button")
       .map((botao) => botao.getAttribute("aria-label"))
     expect(nomes).toEqual(["lagar", "adega", strings.telemovel.novaComunidade])
-    expect(within(separadores() as HTMLElement).getAllByRole("button")).toHaveLength(4)
+    expect(within(separadores() as HTMLElement).getAllByRole("button")).toHaveLength(5)
     expect(empurrado()).toBeNull()
     // The two old doors to the channel column are not drawn on the phone.
     expect(document.querySelector(".drawer-scrim")).toBeNull()
@@ -618,6 +618,126 @@ describe("telemóvel, opção B: os outros separadores", () => {
   })
 })
 
+describe("the Marketplace (12/2026)", () => {
+  it("phone: the Marketplace tab is second, after Communities, and opens Featured with the official bots", async () => {
+    telemovel()
+    const user = await abrir()
+    const nomes = within(separadores() as HTMLElement)
+      .getAllByRole("button")
+      .map((botao) => botao.getAttribute("aria-label"))
+    expect(nomes).toEqual([strings.telemovel.comunidades, strings.telemovel.marketplace, strings.telemovel.mensagens, strings.telemovel.amigos, strings.telemovel.tu])
+    await user.click(within(separadores() as HTMLElement).getByRole("button", { name: strings.telemovel.marketplace }))
+    expect(app().dataset.separador).toBe("marketplace")
+    expect(screen.getByRole("heading", { level: 1, name: strings.marketplace.title })).toBeTruthy()
+    expect(screen.getByRole("tab", { name: strings.marketplace.sections.featured }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getAllByRole("article")).toHaveLength(4)
+    // This double says nothing about invites: read only.
+    expect(screen.queryAllByRole("button", { name: strings.marketplace.add })).toHaveLength(0)
+    // The tab bar stays: the Marketplace is a list, not a pushed screen.
+    expect(separadores()).not.toBeNull()
+    expect(app().dataset.profundidade).toBe("0")
+  })
+
+  it("computer: the rail button between Me and Communities opens the Marketplace; who may invite gets Add, with the rooms of the channel", async () => {
+    const user = await abrir((bridge) => {
+      bridge.channels.mayInvite = (canal) => canal === LAGAR
+      bridge.localBots = portaDosBots().porta
+    })
+    const rail = document.querySelector(".rail") as HTMLElement
+    const nomes = within(rail)
+      .getAllByRole("button")
+      .map((botao) => botao.getAttribute("aria-label"))
+    const eu = nomes.indexOf(strings.rail.profile)
+    expect(nomes.slice(eu, eu + 5)).toEqual([strings.rail.profile, strings.rail.marketplace, strings.rail.chat, strings.rail.social, strings.rail.people])
+    const botao = within(rail).getByRole("button", { name: strings.rail.marketplace })
+    await user.click(botao)
+    expect(botao.getAttribute("aria-current")).toBe("page")
+    const adicionar = screen.getAllByRole("button", { name: strings.marketplace.add })
+    expect(adicionar).toHaveLength(4)
+    await user.click(adicionar[0]!)
+    const dialogo = screen.getByRole("dialog")
+    const canal = within(dialogo).getByLabelText(strings.marketplace.form.community) as HTMLSelectElement
+    expect([...canal.options].map((o) => o.value)).toEqual([LAGAR])
+    // The default room first; the others are offered.
+    const sala = within(dialogo).getByLabelText(strings.marketplace.form.roomFor.rss) as HTMLSelectElement
+    expect([...sala.options].map((o) => o.textContent)).toEqual([strings.marketplace.form.defaultRoom, "prensa"])
+  })
+})
+
+describe("the bots on this device, through the bridge", () => {
+  it("the app starts them when it opens; install makes an invite and installs; the status follows; Remove removes", async () => {
+    const bots = portaDosBots()
+    const convites: unknown[] = []
+    const user = await abrir((bridge) => {
+      bridge.channels.mayInvite = () => true
+      bridge.localBots = bots.porta
+      bridge.invites.create = async (canal, politica) => {
+        convites.push([canal, politica])
+        return "https://casa.pt/app/convite#bot"
+      }
+    })
+    await waitFor(() => expect(bots.porta.start).toHaveBeenCalled())
+    await user.click(within(document.querySelector(".rail") as HTMLElement).getByRole("button", { name: strings.rail.marketplace }))
+    await user.click(within(screen.getByRole("article", { name: strings.marketplace.bots.uptime.name })).getByRole("button", { name: strings.marketplace.add }))
+    const dialogo = screen.getByRole("dialog")
+    await user.type(within(dialogo).getByLabelText(strings.marketplace.form.site(1)), "https://casa.pt/saude")
+    await user.click(within(dialogo).getByRole("button", { name: strings.marketplace.form.make }))
+    await waitFor(() => expect(bots.porta.install).toHaveBeenCalled())
+    expect(convites).toEqual([[LAGAR, { maxUses: 1, expiresInSeconds: 3600 }]])
+    expect(bots.porta.install.mock.calls[0]![1]).toBe("https://casa.pt/app/convite#bot")
+    expect(bots.porta.install.mock.calls[0]![2]).toEqual({})
+    const lista = await screen.findByRole("region", { name: strings.marketplace.installed.title })
+    expect(within(lista).getByRole("status").textContent).toBe(strings.marketplace.installed.status.starting)
+    act(() => bots.emitir("running"))
+    expect(within(lista).getByRole("status").textContent).toBe(strings.marketplace.installed.status.running)
+    // Off through the bridge: the switch and the words follow.
+    const interruptor = within(lista).getByRole("switch", { name: strings.marketplace.installed.switchLabel })
+    await user.click(interruptor)
+    expect(bots.porta.setEnabled).toHaveBeenCalledWith("b1", false)
+    await waitFor(() => expect(interruptor.getAttribute("aria-checked")).toBe("false"))
+    expect(within(lista).getByRole("status").textContent).toBe(strings.marketplace.installed.status.off)
+    await user.click(within(lista).getByRole("button", { name: strings.marketplace.installed.remove }))
+    await waitFor(() => expect(screen.queryByRole("region", { name: strings.marketplace.installed.title })).toBeNull())
+    expect(bots.porta.remove).toHaveBeenCalledWith("b1")
+  })
+})
+
+describe("Support Orwell on Ko-fi (12/2026)", () => {
+  it("computer: the Ko-fi link sits directly above Report a bug, for everyone; it opens the exact address outside the app", async () => {
+    const abrir_ = vi.fn(async () => {})
+    const user = await abrir((bridge) => {
+      bridge.bugs = { suportado: async () => true } as never
+      bridge.openSupport = abrir_
+    })
+    const rail = document.querySelector(".rail") as HTMLElement
+    await waitFor(() => expect(within(rail).getByRole("button", { name: strings.comunicarErro.botao })).toBeTruthy())
+    const kofi = within(rail).getByRole("link", { name: strings.rail.support })
+    expect(kofi.getAttribute("href")).toBe("https://ko-fi.com/orwell_eu")
+    expect(kofi.getAttribute("target")).toBe("_blank")
+    expect(kofi.getAttribute("rel")).toBe("noopener noreferrer")
+    expect(kofi.getAttribute("data-tip")).toBe(strings.rail.support)
+    expect(kofi.nextElementSibling?.getAttribute("aria-label")).toBe(strings.comunicarErro.botao)
+    await user.click(kofi)
+    expect(abrir_).toHaveBeenCalledTimes(1)
+  })
+
+  it("computer without the bug button: the Ko-fi link still shows", async () => {
+    await abrir()
+    expect(within(document.querySelector(".rail") as HTMLElement).getByRole("link", { name: strings.rail.support })).toBeTruthy()
+  })
+
+  it("phone: the Ko-fi item is in the list of Tu, not in the tab bar", async () => {
+    telemovel()
+    const user = await abrir()
+    expect(within(separadores() as HTMLElement).queryByRole("link", { name: strings.rail.support })).toBeNull()
+    await user.click(within(separadores() as HTMLElement).getByRole("button", { name: strings.telemovel.tu }))
+    const lista = document.querySelector(".menu-do-tu-lista") as HTMLElement
+    const kofi = within(lista).getByRole("link", { name: strings.rail.support })
+    expect(kofi.getAttribute("href")).toBe("https://ko-fi.com/orwell_eu")
+    expect(kofi.getAttribute("rel")).toBe("noopener noreferrer")
+  })
+})
+
 describe("no computador nada muda", () => {
   it("without the phone media query: the rail, the column, no tabs and no community rail", async () => {
     await abrir()
@@ -666,3 +786,44 @@ describe("telemóvel: one way back per level of the settings", () => {
     expect(app().dataset.profundidade).toBe("0")
   })
 })
+
+/** A fake of `bridge.localBots`: one list, and the handlers the app listens with. */
+function portaDosBots() {
+  type Estado = "starting" | "waiting" | "running" | "stopped" | "off" | "error"
+  let lista: { id: string; bot: "uptime"; name: string; channel: string; status: Estado; enabled: boolean }[] = []
+  const ouvintes = new Set<(estados: typeof lista) => void>()
+  const avisar = (): void => ouvintes.forEach((ouvinte) => ouvinte(lista.map((b) => ({ ...b }))))
+  const porta = {
+    list: vi.fn(async () => lista),
+    start: vi.fn(async () => ({ ok: true })),
+    install: vi.fn(async (entrada: unknown, _convite: string, _perfil?: unknown) => {
+      const e = entrada as { name: string; channel: string }
+      lista = [...lista, { id: `b${lista.length + 1}`, bot: "uptime", name: e.name, channel: e.channel, status: "starting", enabled: true }]
+      avisar()
+      return { ok: true, id: lista.at(-1)!.id }
+    }),
+    details: vi.fn(async () => null),
+    update: vi.fn(async () => ({ ok: true })),
+    setEnabled: vi.fn(async (id: string, on: boolean) => {
+      lista = lista.map((b) => (b.id === id ? { ...b, enabled: on, status: on ? "starting" : "off" } : b))
+      avisar()
+      return { ok: true }
+    }),
+    remove: vi.fn(async (id: string) => {
+      lista = lista.filter((b) => b.id !== id)
+      avisar()
+      return { ok: true }
+    }),
+    on: (ouvinte: (estados: typeof lista) => void) => {
+      ouvintes.add(ouvinte)
+      return () => void ouvintes.delete(ouvinte)
+    },
+  }
+  return {
+    porta,
+    emitir: (estado: Estado) => {
+      lista = lista.map((b) => ({ ...b, status: estado }))
+      avisar()
+    },
+  }
+}

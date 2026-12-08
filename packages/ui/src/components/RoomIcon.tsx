@@ -13,6 +13,7 @@
  */
 
 import { OrwellMark } from "../icons.js"
+import { strings } from "../strings.js"
 
 /** Deterministic hue from the channel id. Stable across devices by being math. */
 export function roomHue(channel: string): number {
@@ -94,7 +95,8 @@ export function RoomIcon({
         ...(round ? { borderRadius: "50%" } : {}),
       }}
     >
-      {label[0]?.toUpperCase() ?? "#"}
+      {/* No initial from "Loading the community name…" (1.4.7): it is not the name. */}
+      {label === strings.sidebar.nomeDaComunidadeACarregar ? "#" : (label[0]?.toUpperCase() ?? "#")}
     </span>
   )
 }

@@ -130,6 +130,13 @@ describe("a cascata da sala comum no login de um administrador", () => {
     await ate(() => eva!.session.spaceMeta(comum)?.name === "Praça", "a Eva vê o nome", 30_000)
     await ate(() => eva!.session.roomsOf(comum).length === ana!.session.roomsOf(comum).length, "a Eva vê as salas", 30_000)
     await ate(() => eva!.session.rolesOf(comum).some((papel) => papel.role === "guarda"), "a Eva conhece o cargo", 30_000)
+    /*
+      Since 1.4.7 Bruno, without a role, also says the banner in his turn
+      (`revezarSalas`): Eva can have the name before Ana's cascade starts. The
+      measure is of that cascade, so it waits for it to go out whole.
+    */
+    await ate(() => cascata.reduce((soma, envio) => soma + envio.frames, 0) > Session.PEDACO_DA_CASCATA, "a cascata da Ana sai", 40_000)
+    await esperar(1_000)
     const fim = Date.now()
     const piorAtraso = sonda.parar()
 

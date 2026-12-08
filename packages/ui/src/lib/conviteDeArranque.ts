@@ -137,3 +137,19 @@ export function canalAEsperaParaMostrar(canal: string, doSelo: string | null, pu
   if (!eMoradaOpaca(canal)) return canalParaMostrar(canal)
   return doSelo ?? nomeDoSeloParaMostrar(publicado)
 }
+
+/**
+ * The name of a community on the screen (list, header, call dock), or `null`
+ * while it is not known (1.4.7).
+ *
+ * In order: the published name (`space.meta`); an address with a name (before
+ * 1.0) states its name, as always; for an opaque address, the name the invite
+ * gave (seal or friend invite), until the published one arrives. The opaque
+ * address itself never: `s29fvyw6tsktd877sa…` reads as broken encryption.
+ * With `null`, the caller shows "Loading the community name…".
+ */
+export function nomeDaComunidadeParaMostrar(canal: string, publicado: string | undefined, doConvite: string | undefined): string | null {
+  if (publicado) return publicado
+  if (!eMoradaOpaca(canal)) return shortName(canal)
+  return nomeDoSeloParaMostrar(doConvite)
+}

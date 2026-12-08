@@ -1,0 +1,35 @@
+{
+  "name": "@enclave/official-bots",
+  "version": "1.4.8",
+  "private": true,
+  "type": "module",
+  "description": "The official Orwell bots (RSS, GitHub, uptime, welcome and rules), as plugins of orwell-bot. Owner-hosted members of a community, encrypted like any client.",
+  "main": "./dist/index.js",
+  "bin": {
+    "orwell-official-bots": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@enclave/bot": "*",
+    "@enclave/client-core": "*",
+    "@enclave/protocol": "*"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "AGPL-3.0-only",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "types": "./dist/index.d.ts"
+}

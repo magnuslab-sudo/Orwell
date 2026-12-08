@@ -1,0 +1,540 @@
+/* The Marketplace destination (official bots, 12/2026). See
+   `screens/marketplace/Marketplace.tsx`. Tokens only: it follows the skin. */
+
+.marketplace {
+  grid-area: timeline;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-6) var(--space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* The column scrolls; the tab row and the panels keep their height instead of shrinking to fit. */
+.marketplace > * {
+  flex-shrink: 0;
+}
+
+.marketplace-lead {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--text-dim);
+}
+
+/* The sub-menu: one horizontal row that scrolls on a narrow screen, never wraps. */
+.marketplace-tabs {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--line);
+}
+
+.marketplace-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.marketplace-tab {
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.marketplace-tab:hover {
+  color: var(--text);
+}
+
+.marketplace-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.marketplace-tab:focus-visible,
+.marketplace-panel:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.marketplace-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-4);
+}
+
+.marketplace-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.marketplace-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.marketplace-card-header h3 {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.marketplace-badge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.marketplace-card-what {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.marketplace-manifest dl {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.marketplace-manifest-row {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+}
+
+.marketplace-manifest dt {
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
+.marketplace-manifest dd,
+.marketplace-manifest ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.marketplace-card-actions {
+  margin-top: auto;
+}
+
+.marketplace-card-actions .primary {
+  min-height: 44px;
+}
+
+.marketplace-soon {
+  padding: var(--space-6) 0;
+  color: var(--text-dim);
+}
+
+.marketplace-soon h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-lg);
+  color: var(--text);
+}
+
+/* The add flow. */
+.marketplace-dialog .sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The body scrolls; its fields keep their height instead of shrinking to fit. */
+.marketplace-dialog .sheet-body > * {
+  flex-shrink: 0;
+}
+
+.marketplace-dialog fieldset {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.marketplace-dialog legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.marketplace-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+}
+
+.marketplace-steps {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.marketplace-setup-block textarea {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--font-sm);
+}
+
+.marketplace-setup-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+@media (max-width: 640px) {
+  .marketplace {
+    padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+
+  .marketplace-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .marketplace-manifest-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+/* Where the bot runs: radio cards. */
+.marketplace-runtimes {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.marketplace-runtime {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.marketplace-runtime:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.marketplace-runtime:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.marketplace-runtime.unavailable {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.marketplace-runtime input {
+  margin-top: 3px;
+}
+
+.marketplace-runtime-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.marketplace-runtime-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.marketplace-warning {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+/* The global `label` is a field caption (a column, in capitals). A radio card
+   and a check line are a control with its words beside it: a row, as written. */
+.marketplace-dialog .marketplace-runtime,
+.marketplace-dialog .marketplace-check {
+  flex-direction: row;
+  justify-content: flex-start;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: var(--font-base);
+  color: var(--text);
+}
+
+.marketplace-dialog .marketplace-runtime .hint {
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.marketplace-dialog input[type="checkbox"],
+.marketplace-dialog input[type="radio"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* On this device: the installed bots, with their status in words. */
+.marketplace-installed {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.marketplace-installed h2 {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.marketplace-installed ul {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.marketplace-installed-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+}
+
+.marketplace-installed-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.marketplace-status {
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.marketplace-status-running {
+  color: var(--ok);
+}
+
+.marketplace-status-error {
+  display: block;
+  font-weight: 400;
+}
+
+.marketplace-status-error,
+.marketplace-status-waiting,
+.marketplace-status-error .texto-de-erro {
+  color: var(--warning);
+}
+
+@media (max-width: 640px) {
+  .marketplace-installed-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .marketplace-installed-row .marketplace-status {
+    grid-column: 1;
+  }
+}
+
+/* The On/Off switch of an installed bot: 44 px to touch, the state in the knob's place and colour. */
+.marketplace-switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-forte);
+  background: var(--bg-hover);
+  cursor: pointer;
+}
+
+.marketplace-switch.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.marketplace-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.marketplace-switch.on .marketplace-switch-knob {
+  transform: translateX(18px);
+  background: var(--on-accent);
+}
+
+.marketplace-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.marketplace-installed-row {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+
+.marketplace-installed-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.marketplace-status-off {
+  color: var(--text-dim);
+}
+
+/* The bot's photo in the form. */
+.marketplace-photo-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.marketplace-photo-preview {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--bg-hover);
+  flex: none;
+}
+
+.marketplace-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .marketplace-installed-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .marketplace-installed-actions {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The hint of an option that cannot be chosen: in the page for screen readers
+   always; on screen on hover, on focus, and after a tap (`.visible`). */
+.marketplace-runtime-tip {
+  display: none;
+  font-size: var(--font-sm);
+  color: var(--text);
+}
+
+.marketplace-runtime.unavailable:hover .marketplace-runtime-tip,
+.marketplace-runtime.unavailable:focus-within .marketplace-runtime-tip,
+.marketplace-runtime-tip.visible {
+  display: block;
+}
+
+/* "Support Orwell on Ko-fi" is a link that looks like its neighbours: the rail
+   button and the line in the list of Tu. No underline, the same colour. */
+a.rail-btn,
+a.menu-do-tu-entrada {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* The lists of each bot's form (1.4.8): feeds, repositories, addresses. One row per entry. */
+.marketplace-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.marketplace-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The address takes the room left; on a phone the interval wraps under it. */
+.marketplace-row > input {
+  flex: 1 1 14em;
+  min-width: 0;
+}
+
+.marketplace-row > .error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.marketplace-row-remove {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: var(--font-lg);
+  line-height: 1;
+}
+
+.marketplace-row-add {
+  align-self: flex-start;
+  margin-top: var(--space-2);
+}
+
+.marketplace-list > .marketplace-row-add {
+  display: block;
+}
+
+/* How a post looks in the room: the item, the welcome. */
+.marketplace-preview {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.marketplace-preview figcaption {
+  margin-bottom: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--font-sm);
+}
+
+.marketplace-preview pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.marketplace-emoji {
+  max-width: 8em;
+}

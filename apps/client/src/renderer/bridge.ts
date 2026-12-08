@@ -170,6 +170,7 @@ interface CanaisDoAnfitriao {
     criarSala: PrivadasDaInterface["criarSala"]
     definirAcesso: PrivadasDaInterface["definirAcesso"]
     tornarPrivada: PrivadasDaInterface["tornarPrivada"]
+    renomearCategoria?: NonNullable<PrivadasDaInterface["renomearCategoria"]>
     abrir: PrivadasDaInterface["abrir"]
   }
   pins?: (channel: string, room: string) => Resposta<Fixadas>
@@ -274,6 +275,10 @@ interface HostApi {
     show: (notice: SystemNotice) => Promise<{ shown: boolean; reason?: string }>
   }
   invites: EnclaveBridge["invites"]
+  /** "Support Orwell on Ko-fi". Optional: an older preload lacks it. */
+  openSupport?: () => Promise<unknown>
+  /** The official bots of this device (12/2026). Optional: an older preload lacks it. */
+  localBots?: EnclaveBridge["localBots"]
   profile: EnclaveBridge["profile"]
   voice: {
     signal: (channel: string, payload: Payload) => Promise<{ ok: boolean }>
@@ -678,6 +683,7 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
             criarSala: pedido("privadas.criarSala", privadas.criarSala),
             definirAcesso: pedido("privadas.definirAcesso", privadas.definirAcesso),
             tornarPrivada: pedido("privadas.tornarPrivada", privadas.tornarPrivada),
+            ...(privadas.renomearCategoria ? { renomearCategoria: pedido("privadas.renomearCategoria", privadas.renomearCategoria) } : {}),
             abrir: pedido("privadas.abrir", privadas.abrir),
           }))(canais.privadas),
         }
@@ -1356,6 +1362,8 @@ export function createDesktopBridge(): EnclaveBridge {
     votacoes: host.votacoes,
     notifications: host.notifications,
     invites: host.invites,
+    ...(host.localBots ? { localBots: host.localBots } : {}),
+    ...(host.openSupport ? { openSupport: async () => void (await host.openSupport!()) } : {}),
     profile: host.profile,
     on: {
       message: host.on.message,

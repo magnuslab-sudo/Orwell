@@ -46,6 +46,21 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Verbum 1.4</p>
   <section class="versao">
+    <h2><span class="numero">1.4.8</span> <time class="data" datetime="2026-12-08">December 8, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Marketplace: a new place, on the rail and as a phone tab, to find tools for your communities. Featured and Bots are open now; Themes, Emojis and Community templates are coming. Each card shows what the tool reads, sends and connects to before you add it.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Four official bots: RSS feeds, GitHub (releases, issues and pull requests), Uptime (says when a site goes down and when it is up again) and Welcome and rules (greets new members and gives a role to members who accept the rules). A bot is a member of the community with its own account, name and photo, and it reads only what a member reads.</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">The bots run on your device, inside the app, while it is open. Their keys stay on your device. You can switch each bot on or off, edit it or remove it. Only the tab that holds your vault runs them. In a browser, only Welcome and rules can run: RSS, GitHub and Uptime read the web, and a browser page may only talk to its own server, so they need the Orwell app for Windows or macOS (Error 873). Bots work in your own communities, never in the Orwell community (Error 872).</span></li>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">Support Orwell on Ko-fi: a cup on the computer rail, above &quot;Report a bug&quot;, and the last line of You on a phone. A tip on the opening screen says why: Orwell has no ads.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Each bot has its own form. RSS: a list of feeds, each with its own interval, and a preview of a new item. GitHub: repositories as owner/name, the events, and how often to read. Uptime: the addresses, how often to check, how many failed checks before an alert, and the room for the alerts. Welcome: the text with {member} and a preview, the rules, one emoji, and only the roles you may give.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">English text is now British English (en-GB) and Portuguese text is European Portuguese (pt-PT).</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Security: in your communities, only someone who may manage rooms in a category can now move a room into or out of it, change who sees the category, or delete it. Such changes from anyone else are ignored on your device.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Phones: a notification now arrives when the page sleeps with its connection still open. Before, the server thought the open connection would bring the message, and nobody saw it.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Whoever joins a community now gets its name, also when the member who lets them in has no role and the administrator is away. Until the name arrives, the list and the header say &quot;Loading the community name…&quot;, never the community's long address.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Renaming a category keeps its permissions, and a private category keeps its private group under the new name.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.4.7</span> <time class="data" datetime="2026-12-07">December 7, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Roles look new. The Founder role is always first and Everyone is always last; neither can move. Changes to a role save as you make them: colour and permissions at once, the name when you leave the field. The role editor shows the role's place in the order, and permissions show as cards. On a computer, Alt+Up and Alt+Down move the selected role. On a phone, tap &quot;Reorder&quot; to move roles with large up and down buttons.</span></li>

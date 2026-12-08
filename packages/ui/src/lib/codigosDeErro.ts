@@ -520,6 +520,14 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // Acts the public room cannot carry (1.4.7, step 14, `client-core/src/membroDe.ts`): refused before the send.
   "the public room has no posts or polls": 843,
   "friend requests go in a direct conversation, not in the public room": 844,
+  // The Marketplace (official bots, 12/2026): "Add to community" in
+  // `screens/marketplace/AddBotDialog.tsx`. Block 870-879.
+  "you may not add a bot to this community": 870,
+  "the bot could not be removed": 871,
+  // A bot never runs in the public Orwell community (1.4.8, `OFFICIAL_BOT_PUBLIC_COMMUNITY_REFUSED`).
+  "a bot does not run in the public community": 872,
+  // In a browser a bot that reads the web cannot reach it (1.4.8, `OFFICIAL_BOT_NEEDS_DESKTOP`): CSP and CORS.
+  "this bot needs the desktop app": 873,
 }
 
 /**
