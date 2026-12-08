@@ -56,6 +56,21 @@ const MENSAGENS = Number(argumento("--mensagens", 40))
 /** Messages EACH Node account writes in the common room while the phone is closed (production: ~10 000 events in 12 h). */
 const NA_SALA_DEPOIS = Number(argumento("--sala-comum-depois", 0))
 const FRASE = "frase-de-verificacao-2026"
+/**
+ * The phone opens again: the app, or the unlock screen first. Since 21/11/2026 "Manter sessão
+ * iniciada" is off unless the person turns it on, so a reopened page asks for the passphrase,
+ * as on a real phone. The timing includes the unlock, which a person also does.
+ */
+async function abrirDeNovo(page, timeout) {
+  const campo = page.locator('.gate-card input[type="password"]').first()
+  const app = page.getByRole("button", { name: "Configurações", exact: true }).first().or(page.locator(".separadores"))
+  await campo.or(app).first().waitFor({ timeout })
+  if (await campo.isVisible().catch(() => false)) {
+    await campo.fill(FRASE)
+    await page.getByRole("button", { name: "Entrar", exact: true }).click()
+  }
+  await appAberta(page, timeout)
+}
 
 const resultados = []
 function check(nome, ok, detalhe = "") {
@@ -251,11 +266,26 @@ try {
     the end of the transfer: what it said, and whether it closed by itself.
   */
   const avisoNoPc = { visto: "", fechou: false, parar: false }
+  /*
+    Watched in the page itself (a MutationObserver), not by polling from here: a
+    short transfer shows the notice for less than a polling round trip, and a poll
+    every 100 ms missed it in Chromium (1.4.9). The page keeps the first full text
+    it showed and whether it went away after.
+  */
+  await pc.evaluate(() => {
+    const w = window
+    w.__envio = { visto: "", fechou: false }
+    const ver = () => {
+      const el = document.querySelector(".barra-envio")
+      if (el && /Enviado: \d+ de \d+/.test(el.textContent ?? "") && !w.__envio.visto) w.__envio.visto = el.innerText
+      if (!el && w.__envio.visto) w.__envio.fechou = true
+    }
+    new MutationObserver(ver).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
   const vigiaDoPc = (async () => {
     while (!avisoNoPc.parar) {
-      const textos = await pc.locator(".barra-envio").allInnerTexts().catch(() => [])
-      if (textos.length > 0) avisoNoPc.visto = textos[0]
-      else if (avisoNoPc.visto) avisoNoPc.fechou = true
+      const lido = await pc.evaluate(() => window.__envio).catch(() => null)
+      if (lido) Object.assign(avisoNoPc, { visto: lido.visto, fechou: lido.fechou })
       await wait(100)
     }
   })()
@@ -279,7 +309,7 @@ try {
   check(
     'o computador mostrou "Deixa este aparelho ligado" com o progresso, durante a passagem',
     avisoNoPc.visto.includes("Deixa este aparelho ligado") && /Enviado: \d+ de \d+ mensagens/.test(avisoNoPc.visto),
-    avisoNoPc.visto.replace(/\n/g, " | ").slice(0, 200),
+    avisoNoPc.visto ? avisoNoPc.visto.replace(/\n/g, " | ").slice(0, 200) : `nunca visto; o computador mostra: ${(await pc.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`,
   )
   check("e o aviso fecha sozinho quando o telemóvel tem tudo", (await ate(async () => avisoNoPc.fechou, 180_000, 500)) >= 0)
   avisoNoPc.parar = true
@@ -315,7 +345,7 @@ try {
   if (MOTOR === "webkit") await ctxTel.addInitScript(SONDA_DE_LAG)
   const tAbre = Date.now()
   await tel.goto(APP, { waitUntil: "commit" })
-  await appAberta(tel, 120_000)
+  await abrirDeNovo(tel, 120_000)
   const msApp = Date.now() - tAbre
   const msVelho = await ate(() => abrirEVer(tel, "canal 1", "1 antes no 1"), 60_000, 500)
   check("sem o computador, o telemóvel abre e mostra o histórico antigo", msVelho >= 0, `app em ${msApp} ms, histórico em ${msApp + Math.max(0, msVelho)} ms`)
@@ -340,7 +370,7 @@ try {
   // 5. Reload: still the same.
   // ---------------------------------------------------------------------------
   await tel.reload({ waitUntil: "commit" })
-  await appAberta(tel, 120_000)
+  await abrirDeNovo(tel, 120_000)
   check("depois de recarregar, o histórico antigo continua", (await ate(() => abrirEVer(tel, "canal 1", "1 antes no 1"), 60_000, 500)) >= 0)
   check("e o que o telemóvel enviou também", (await ate(() => abrirEVer(tel, "canal 1", doTel), 60_000, 500)) >= 0)
   check("e a directa com a resposta do Bruno", (await ate(() => abrirDirectaEVer(tel, resposta), 60_000, 500)) >= 0)

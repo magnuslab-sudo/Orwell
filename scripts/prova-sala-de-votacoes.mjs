@@ -8,8 +8,8 @@
  * Ana (founder, Chromium, mouse) organises. Bruno (WebKit, 390 px, touch) reads.
  * Carla runs the OLD web on the same origin, so the proof also says what an
  * old client sees after each gesture. Through the interface:
- *  1. no fixed "Polls" row in the tree; "Polls" in the channel menu creates a
- *     polls room, which sits in the tree like any other room;
+ *  1. no fixed "Polls" row in the tree and no "Polls" in the channel menu (12/2026);
+ *     "Nova sala" creates a polls room, which sits in the tree like any other room;
  *  2. a poll in it reaches Bruno and Carla;
  *  3. Ana drags the room above "anúncios" with the mouse: the order reaches Bruno;
  *  4. Bruno's long press opens the room menu, like on any room;
@@ -136,8 +136,8 @@ try {
   // 1. No fixed row; the channel menu creates a real polls room.
   check("a Ana não tem a linha fixa «Votações»", (await ana.page.locator(".room-votacoes").count()) === 0)
   await linhaDoCanal(ana.page).click({ button: "right" })
-  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Votações" }).click()
-  await ana.page.getByRole("button", { name: "Criar sala de votações" }).click({ timeout: 15_000 })
+  check("o menu do canal não tem «Votações»", (await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Votações" }).count()) === 0)
+  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Nova sala" }).click()
   await ana.page.locator(".sheet input").first().fill("polls")
   await ana.page.locator(".kind-choice").getByRole("button", { name: "Votações", exact: true }).click()
   await ana.page.locator(".sheet-actions button.primary").first().click()

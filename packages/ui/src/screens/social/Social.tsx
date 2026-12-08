@@ -52,8 +52,7 @@ import { engagementOf, NO_ENGAGEMENT } from "./engagement.js"
 import { LinkDraft } from "./LinkDraft.js"
 import { PostBody } from "./PostBody.js"
 import { PostEngagement } from "./PostEngagement.js"
-import { NovaVotacao } from "../overlays/NovaVotacao.js"
-import { apurar, corpoDaVotacao, fechosDe, votacaoDe, votosDe, type Apuramento, type Votacao } from "../../lib/votacoes.js"
+import { apurar, fechosDe, votacaoDe, votosDe, type Apuramento } from "../../lib/votacoes.js"
 import { usePostActions } from "./usePostActions.js"
 import { NomeDePessoa } from "../../components/NomeDePessoa.js"
 
@@ -77,22 +76,11 @@ const FICHEIROS_MAX_POST = 4
  */
 const IMAGENS_MAX_POST = 4
 
-/**
- * Polls are hidden, as a product decision.
- *
- * Hidden, not removed: the entire path stays live and tested. The `Poll` in
- * the protocol, the count, vote rebroadcast, the card. What is gone are the
- * two entry points where someone creates one: the menu entry in the conversation
- * and the button in the feed.
- *
- * An existing poll keeps drawing and accepting votes. Hiding creation is not
- * erasing what was already said, and removing a poll from the screen that
- * someone else sees would be worse than not having the feature.
- *
- * It comes back in one line, and while it is off there is no dead code: tests
- * keep exercising everything underneath.
- */
-const MOSTRAR_VOTACOES = false
+/*
+  No polls are created in the feed (12/2026): polls live only in polls rooms. An existing
+  poll in a post keeps drawing and taking votes: removing what someone already said is
+  worse than not offering the feature.
+*/
 
 /** Posts drawn at first in the feed, and how many more each step adds (A-153). */
 const JANELA_DO_FEED = 30
@@ -283,29 +271,6 @@ export function Social({
   }, [messages, feed, me])
 
   const { vote, comment, deleteComment, votar } = usePostActions(engagement, apuramentos)
-
-  /** Is the poll creation sheet open? */
-  const [aCriarVotacao, setACriarVotacao] = useState(false)
-
-  /**
-   * Publish a poll.
-   *
-   * The caption is the poll spelled out, not decoration: that's what a client
-   * that doesn't know how to draw polls shows, and without it that person would
-   * see an empty post. See `corpoDaVotacao`.
-   *
-   * No images, links, or tags: a poll is a question. Mixing it with the draft
-   * waiting to be posted would publish two things with one click.
-   */
-  const publicarVotacao = async (votacao: Votacao): Promise<void> => {
-    await bridge.social
-      .post(corpoDaVotacao(votacao), [], { poll: votacao })
-      .then(() => setACriarVotacao(false))
-      .catch((error: Error) => {
-        toast(traduzirErro(error), "error")
-        setACriarVotacao(false)
-      })
-  }
 
   /**
    * The payload characters this post has already spent.
@@ -907,18 +872,6 @@ export function Social({
                 >
                   <LinkIcon size={16} />
                 </button>
-                {/* The poll. In words, not as an icon: the three next to it are gestures to
-                    add to what's written, and this one publishes something else. A
-                    fourth almost identical icon would make people guess which was which.
-                    
-                    Only when the host knows how to record a vote, posting a poll
-                    nobody could vote on was offering half a feature. It's the house
-                    rule: what can't be used doesn't show up. */}
-                {bridge.votacoes && MOSTRAR_VOTACOES && (
-                  <button type="button" className="ghost" onClick={() => setACriarVotacao(true)}>
-                    {strings.votacao.criar}
-                  </button>
-                )}
               </>
             )}
             <span className="hint">{strings.social.ctrlEnter}</span>
@@ -1108,10 +1061,6 @@ export function Social({
               : []),
           ]}
         />
-      )}
-
-      {aCriarVotacao && (
-        <NovaVotacao onSubmit={publicarVotacao} onCancel={() => setACriarVotacao(false)} />
       )}
 
       {/* Same sheet that the conversation uses. See `Lightbox`: it was written here

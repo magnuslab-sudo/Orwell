@@ -107,9 +107,9 @@ function useFicheiro(address: string, onGuardado: () => void): Ficheiro {
   }, [])
 
   const guardado = (): void => {
-    void marcarFicheiroTratado(address)
     toast(strings.entrada.guardado)
-    onGuardado()
+    // Marked first (the mark hashes the address), then the caller: whoever asks right after reads "saved" (1.4.9).
+    void marcarFicheiroTratado(address).then(onGuardado)
   }
 
   const partilhar = async (data: string): Promise<boolean> => {

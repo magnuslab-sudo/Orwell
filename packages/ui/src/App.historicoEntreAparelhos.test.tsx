@@ -195,4 +195,26 @@ describe("o histórico entre aparelhos na interface", () => {
     expect(foto.getAttribute("height")).toBe("480")
     expect(bytes).toHaveBeenCalledWith("sha-eira")
   })
+
+  it("\"Keep this device on\" shows on any screen while the history goes to a new device, also in Settings after the pairing sheet is gone (1.4.9)", async () => {
+    const historico = { atual: [mensagem(10, "a de agora")] }
+    const aviso: { atual: ((evento: HistoricoDosIrmaos) => void) | null } = { atual: null }
+    const inicio: HistoricoDosIrmaos = {
+      aTrazer: false,
+      feitas: 0,
+      total: 0,
+      media: null,
+      canais: [],
+      inicial: false,
+      envio: { mensagens: { feitas: 120, total: 900 }, fotografias: null },
+    } as HistoricoDosIrmaos
+    const user = userEvent.setup()
+    render(<App bridge={ponte(historico, aviso, inicio)} />)
+    await user.click(await screen.findByRole("button", { name: strings.rail.settings }))
+    expect(await screen.findByText(strings.sincronia.envioTitulo)).toBeTruthy()
+    expect(document.querySelectorAll(".barra-envio")).toHaveLength(1)
+    await user.click(screen.getByRole("button", { name: strings.rail.chat }))
+    await waitFor(() => expect(document.querySelectorAll(".barra-envio")).toHaveLength(1))
+  })
 })
+

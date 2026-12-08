@@ -286,25 +286,15 @@ try {
   await ana.page.locator("h1, .topbar-comunidade").filter({ hasText: new RegExp(`^${CANAL}$`) }).first().waitFor({ timeout: 30_000 })
   const etiqueta = etiquetaDe(CANAL)
   const linhaDoCanal = (page) => page.locator(".channel-row", { has: page.locator(".channel-name", { hasText: etiqueta }) }).first()
-  // "Polls" lives in the channel menu since 17/11/2026: the fixed sidebar row had no room behind it.
-  const abrirVotacoesDoCanal = async (page) => {
-    await linhaDoCanal(page).click({ button: "right" })
-    await page.locator(".context-menu").getByRole("menuitem", { name: "Votações" }).click()
-  }
   check("Bruno entrou no canal", await convidar(ana.page, etiqueta, bruno.addr) && (await aceitarConvite(bruno.page, etiqueta)))
   await linhaDoCanal(bruno.page).click()
   await wait(3000)
 
-  // ---- No polls room yet: Bruno reads that there are none; Ana is offered the way to create one.
-  await abrirVotacoesDoCanal(bruno.page)
-  await bruno.page.locator(".votacoes-pagina").waitFor({ timeout: 10_000 })
-  check("sem sala de votações, quem não organiza só lê que ainda não há votações",
-    (await bruno.page.getByText("Ainda não há votações neste canal.").count()) === 1 && (await bruno.page.getByRole("button", { name: "Criar sala de votações" }).count()) === 0)
-  await abrirVotacoesDoCanal(ana.page)
-  await ana.page.getByRole("button", { name: "Criar sala de votações" }).waitFor({ timeout: 10_000 })
-  check("e quem organiza vê «Criar sala de votações»", true)
+  // ---- No "Votações" in the channel menu (12/2026): polls live only in polls rooms, made with "Nova sala".
+  await linhaDoCanal(ana.page).click({ button: "right" })
+  check("o menu do canal não tem «Votações»", (await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Votações" }).count()) === 0)
   await retratar(ana.page, "sem-sala-de-votacoes")
-  await ana.page.getByRole("button", { name: "Criar sala de votações" }).click()
+  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Nova sala" }).click()
   await ana.page.locator(".sheet input").first().fill("votacoes")
   await ana.page.locator(".kind-choice").getByRole("button", { name: "Votações", exact: true }).click()
   await ana.page.locator(".sheet-actions button.primary").first().click()

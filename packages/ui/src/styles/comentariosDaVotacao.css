@@ -1,0 +1,155 @@
+/*
+  The comment thread under each poll (12/2026), in the polls room.
+
+  Wide screen: the thread opens in place, under the card. Phone (below 841 px): it opens
+  in a sheet (`.sheet`), which `overlays.css` already lays out as a bottom sheet. After
+  `base.css`, for the reduced-motion block below: nothing stops, it moves slower.
+*/
+
+.votacao-comentarios-botao {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--font-base);
+  cursor: pointer;
+}
+
+.votacao-comentarios-botao:hover,
+.votacao-comentarios-botao.aberto {
+  color: var(--text);
+  border-color: var(--line-forte);
+}
+
+.votacao-comentarios {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  animation: votacao-comentarios-entra 180ms ease-out;
+}
+
+/* In the phone sheet the sheet itself is the frame. */
+.votacao-comentarios-folha .votacao-comentarios {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.votacao-comentarios-lista,
+.votacao-respostas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.votacao-respostas {
+  margin-top: var(--space-3);
+  padding-left: var(--space-5);
+  border-left: 2px solid var(--line);
+}
+
+.votacao-comentario {
+  min-width: 0;
+}
+
+.votacao-comentario-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--font-sm);
+}
+
+.votacao-comentario-meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.votacao-comentario-texto {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.votacao-comentario.pendente .votacao-comentario-texto {
+  opacity: 0.7;
+}
+
+.votacao-comentario.pendente.failed .votacao-comentario-meta {
+  color: var(--danger);
+}
+
+.votacao-comentario-accoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.votacao-comentarios-caixa {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.votacao-comentarios-caixa textarea {
+  flex: 1 1 240px;
+  min-width: 0;
+  min-height: 44px;
+  resize: vertical;
+  font: inherit;
+  /* 16 px: iOS zooms into a smaller field on focus. */
+  font-size: 16px;
+}
+
+.votacao-comentarios-resposta {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--font-sm);
+}
+
+@keyframes votacao-comentarios-entra {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes votacao-comentarios-entra-calma {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Reduced motion: the thread still arrives, three times slower and shorter, against the universal rule. */
+@media (prefers-reduced-motion: reduce) {
+  .votacao-comentarios {
+    animation: votacao-comentarios-entra-calma 600ms ease-out !important;
+  }
+}

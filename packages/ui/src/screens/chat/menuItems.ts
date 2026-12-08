@@ -83,8 +83,6 @@ export function itensDoCanal(ctx: {
     /** Opens the single invite sheet, for this channel. See `ConvidarSheet`. */
     convidar: () => void
     propriedades: () => void
-    /** Opens the polls page of this channel. Absent when the host has no polls (the entry does not appear). */
-    votacoes?: (() => void) | undefined
     /** Absent when the account created all the rooms it may (1.3.26): the entry does not appear. */
     novaSala?: (() => void) | undefined
     novaCategoria: () => void
@@ -116,8 +114,11 @@ export function itensDoCanal(ctx: {
   if (ctx.porLer) itens.push({ label: strings.menu.markRead, onSelect: ctx.accoes.marcarLido })
   // Next to "mark as read": these are the two gestures on what the channel says.
   if (ctx.silencio) itens.push(itemDoSilencio(ctx.silencio))
-  // The polls of this community, in one page. A view, so it sits with the gestures on what the channel says.
-  if (ctx.accoes.votacoes) itens.push({ label: strings.paginaVotacoes.menu, onSelect: ctx.accoes.votacoes })
+  /*
+    No "Polls" entry (12/2026). Polls live only in polls rooms, and a polls room sits
+    in the tree like any other room: the entry only led there, or to a page that
+    offered to create one.
+  */
 
   /*
     An entry just for inviting. There were two ("Invite someone" and "Add to

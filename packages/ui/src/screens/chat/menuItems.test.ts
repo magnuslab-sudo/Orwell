@@ -44,6 +44,14 @@ function espaco(over: Partial<Parameters<typeof itensDoCanal>[0]> = {}): string[
   }).map((item) => item.label)
 }
 
+describe("menu do canal: sem «Votações» (12/2026)", () => {
+  it("o menu do canal não tem entrada de votações: uma sala de votações está na árvore como as outras", () => {
+    const tudo = espaco({ porLer: true, podeOrganizar: true, podeConvidar: true, podeEliminar: true })
+    expect(tudo.some((rotulo) => /vota|poll/i.test(rotulo))).toBe(false)
+    expect(tudo.every((rotulo) => typeof rotulo === "string" && rotulo !== "")).toBe(true)
+  })
+})
+
 describe("menu do canal", () => {
   /**
    * A missing label makes no noise, and that is how this file let a bug pass

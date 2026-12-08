@@ -55,7 +55,7 @@ import type { EstadoDaProcura } from "../../hooks/useProcura.js"
 import type { Achado } from "../../lib/procura.js"
 import { BarraDeSincronia } from "../../components/BarraDeSincronia.js"
 import { marcarSincronia } from "../../lib/falhas.js"
-import { AvisoDoEnvio, BarraDoHistorico, useHistoricoDosIrmaos } from "../../components/BarraDoHistorico.js"
+import { BarraDoHistorico, useHistoricoDosIrmaos } from "../../components/BarraDoHistorico.js"
 import { useSincronia } from "../../hooks/useSincronia.js"
 import { podeResponder, type Citacao, type RespostaPendente } from "../../lib/respostas.js"
 import { miniaturaParaFixar } from "../../lib/miniaturaFixada.js"
@@ -154,7 +154,6 @@ export function ChatScreen({
   ocultar,
   onReagir,
   etiquetas,
-  onVotacao,
   onEliminarVotacao,
   pedidoDeAmizade = null,
   escritaTrancada: escritaTrancadaDoAnfitriao = null,
@@ -398,8 +397,6 @@ export function ChatScreen({
   etiquetas?:
     | (Omit<Etiquetas, "mencoes"> & { cargos: readonly MentionCandidate[]; salas: readonly MentionCandidate[] })
     | undefined
-  /** Open the sheet to create a poll. Absent means absent: no entry (also without `votacoes`, 1.3.21). */
-  onVotacao?: (() => void) | undefined
   /**
    * Delete a poll (1.3.21): the shell asks for confirmation and sends the tombstone.
    * A poll message's menu offers "Delete poll" in place of the message's delete
@@ -1273,7 +1270,6 @@ export function ChatScreen({
               only opened on ours and the action had nowhere to go. What each entry
               offers is filtered in the menu below: edit and delete stay only on what is ours. */}
           <BarraDeSincronia estado={sincronia.estado} />
-          <AvisoDoEnvio estado={historicoDosIrmaos} />
           {!ecraLargo && <BarraDoHistorico estado={historicoDosIrmaos} />}
           {notasDeVersao ? (
             <NotasDeVersao />
@@ -1423,9 +1419,6 @@ export function ChatScreen({
             // shows up, the guard is still `useBuzz`, and the input bar
             // does not know and does not need to know what a direct conversation is.
             {...(buzzAvailable ? { onBuzz: buzz, buzzCooldown: cooldown } : {})}
-            /* Only when the host knows how to record a vote: creating a poll
-               where nobody can vote was offering half a feature. */
-            {...(onVotacao && bridge.votacoes ? { onVotacao } : {})}
             onSend={(body, extras) => onSend(active, body, extras)}
             /* The channel is catching up: what is written now waits for it, and goes
                out when it is done. The notice says only the first part, under the box. */

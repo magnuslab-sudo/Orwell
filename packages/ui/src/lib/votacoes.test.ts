@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ChatMessage } from "../types.js"
-import { apurar, corpoDaVotacao, votacaoDe, votosDe } from "./votacoes.js"
+import { apurar, corpoDaVotacao, fechosForaDaSala, votacaoDe, votosDe } from "./votacoes.js"
 
 const ALVO = "votacao-1234"
 
@@ -176,5 +176,50 @@ describe("a votação escrita por extenso", () => {
     expect(corpoDaVotacao({ question: "Qual é o melhor dia?", options: ["Segunda", "Terça"] })).toBe(
       "Qual é o melhor dia?\n1. Segunda\n2. Terça",
     )
+  })
+})
+
+describe("fechosForaDaSala: a poll outside a polls room is frozen at the cut (12/2026)", () => {
+  const CORTE = 1_000_000
+  const voto = (id: string, room?: string, closesAt?: number): ChatMessage => ({
+    channel: "!c:casa.pt",
+    seq: 1,
+    sender: "@ana:casa.pt",
+    payload: {
+      t: "message",
+      id,
+      sentAt: 1,
+      body: "P?",
+      ...(room !== undefined ? { room } : {}),
+      poll: { question: "P?", options: ["a", "b"], ...(closesAt !== undefined ? { closesAt } : {}) },
+    } as ChatMessage["payload"],
+  })
+  const naSala = (room: string): boolean => room === "votos"
+
+  it("a poll in a polls room keeps its own close, or none", () => {
+    const fechos = fechosForaDaSala([voto("a", "votos"), voto("b", "votos", CORTE + 5)], new Map([["b", CORTE + 5]]), naSala, CORTE)
+    expect(fechos.has("a")).toBe(false)
+    expect(fechos.get("b")).toBe(CORTE + 5)
+  })
+
+  it("a poll in a text room, the default room or a direct closes at the cut, or earlier if it already did", () => {
+    const fechos = fechosForaDaSala([voto("a", "geral"), voto("b"), voto("c", "geral", 10)], new Map([["c", 10]]), naSala, CORTE)
+    expect(fechos.get("a")).toBe(CORTE)
+    expect(fechos.get("b")).toBe(CORTE)
+    expect(fechos.get("c")).toBe(10)
+  })
+
+  it("a vote stamped after the cut does not count for a frozen poll; one before it does", () => {
+    const votar = (sender: string, at: number, vote: number): ChatMessage => ({
+      channel: "!c:casa.pt",
+      seq: at,
+      sender,
+      payload: { t: "post.reaction", id: `v-${sender}`, target: "a", at, vote } as unknown as ChatMessage["payload"],
+    })
+    const mensagens = [voto("a", "geral"), votar("@bruno:casa.pt", CORTE - 1, 0), votar("@carla:casa.pt", CORTE + 1, 1)]
+    const fechos = fechosForaDaSala(mensagens, new Map(), naSala, CORTE)
+    const escolhas = votosDe(mensagens, fechos).get("a")
+    expect(escolhas?.get("@bruno:casa.pt")).toBe(0)
+    expect(escolhas?.has("@carla:casa.pt")).toBe(false)
   })
 })

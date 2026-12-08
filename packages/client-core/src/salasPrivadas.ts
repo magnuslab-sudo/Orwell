@@ -120,6 +120,8 @@ export interface SalaDoFilho {
   /** The room's overrides, born with it: who writes (`comSoLeitura`). Absent: everyone with access writes. */
   perms?: Sobreposicao[]
   kind?: "text" | "voice"
+  /** The room's layout (`tickets`, `polls`), as in `channel.meta`. Absent: a chat room. */
+  layout?: string
   category?: string
   position?: number
 }

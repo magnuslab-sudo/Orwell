@@ -48,6 +48,8 @@ describe("os votos ficam memorizados, entre clientes reais", () => {
     const [ana, bruno] = await contasDeTeste(servidor, ["Ana", "Bruno"])
     abertas.push(ana!, bruno!)
     const canal = await canalComTodos(servidor, ana!, [bruno!])
+    // Polls live only in polls rooms (12/2026).
+    await ana!.session.upsertRoom(canal, { room: "votos", name: "votos", layout: "polls" })
     const telemovel = await emparelharAparelho(ana!)
     abertas.push(telemovel)
     await ate(() => telemovel.session.channels.includes(canal), "o telemóvel da Ana entra no canal", 30_000)
@@ -55,10 +57,11 @@ describe("os votos ficam memorizados, entre clientes reais", () => {
     await ana!.session.defineRole(canal, { role: "sondagens", name: "Sondagens", powers: ["votacoes"], rank: 1 })
     await ana!.session.assignRoles(canal, bruno!.address, ["sondagens"])
     await ate(() => bruno!.session.mayCreatePoll(canal), "o Bruno pode criar votações", 30_000)
+    await ate(() => bruno!.session.roomsOf(canal).some((sala) => sala.room === "votos"), "o Bruno conhece a sala de votações", 30_000)
 
     await bruno!.session.send(
       canal,
-      mensagemAEnviar("Pizza ou sushi?", undefined, { poll: { question: "Pizza ou sushi?", options: ["Pizza", "Sushi"] } } as never, {
+      mensagemAEnviar("Pizza ou sushi?", "votos", { poll: { question: "Pizza ou sushi?", options: ["Pizza", "Sushi"] } } as never, {
         id: VOTACAO,
         sentAt: Date.now(),
       }),

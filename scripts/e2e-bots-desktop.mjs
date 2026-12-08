@@ -44,7 +44,10 @@ const srv = await levantarServidor({ frente: 8871, servidor: 8872, etiqueta: "bo
 const d = await abrirSecretaria({ rotulo: "desktop" })
 const page = d.page
 const listaNoPrincipal = () => page.evaluate(() => window.enclaveHost.localBots.list())
-const estadoDoBot = () => page.getByRole("region", { name: "Neste aparelho" }).getByRole("status").first().textContent({ timeout: 2_000 }).catch(() => null)
+// The bot's status, in the Marketplace's own column ("Os meus bots", 12/2026).
+const estadoDoBot = () => page.getByRole("complementary", { name: "Os meus bots e os avisos deles" }).getByRole("status").first().textContent({ timeout: 2_000 }).catch(() => null)
+/** A bot's tile: the whole tile is the button (12/2026). */
+const tile = (nome) => page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: nome, exact: true })
 async function abrirMarketplace() {
   await page.getByRole("button", { name: "Marketplace", exact: true }).first().click()
   await page.getByRole("tab", { name: "Bots" }).click()
@@ -60,19 +63,27 @@ try {
   // 1. All four bots can be added here.
   await abrirMarketplace()
   for (const nome of ["Feeds RSS", "GitHub", "Disponibilidade", "Boas-vindas e regras"]) {
-    check(`app: o cartão ${nome} tem "Juntar a um canal"`, (await page.getByRole("article", { name: nome }).getByRole("button", { name: "Juntar a um canal" }).count()) === 1)
+    check(`app: o mosaico ${nome} abre a configuração`, (await tile(nome).count()) === 1)
   }
   await page.screenshot({ path: join(CAPTURAS, "desktop-marketplace.png") })
 
   // 2. The RSS bot, with the local feed.
-  await page.getByRole("article", { name: "Feeds RSS" }).getByRole("button", { name: "Juntar a um canal" }).click()
+  await tile("Feeds RSS").click()
   const dialogo = page.getByRole("dialog")
   await dialogo.getByLabel("Endereço do feed 1").fill("http://127.0.0.1:8873/feed.xml")
   await dialogo.getByLabel("Com que frequência ler o feed 1").selectOption("5")
   await dialogo.getByRole("button", { name: "Juntar o bot" }).click()
   await dialogo.waitFor({ state: "detached", timeout: 120_000 })
-  const corre = await ate(async () => (await estadoDoBot()) === "A funcionar", 120_000, 500)
+  // 12/2026: the person's session seats the bot at once. It never waits for a member.
+  const vistos = new Set()
+  const corre = await ate(async () => {
+    const estado = await estadoDoBot()
+    if (estado) vistos.add(estado)
+    return estado === "A funcionar"
+  }, 120_000, 200)
   check("app: o bot RSS está a funcionar", corre >= 0, `estado ${await estadoDoBot()}`)
+  check("app: o bot nunca esteve à espera de entrar", ![...vistos].some((e) => e.startsWith("À espera")), JSON.stringify([...vistos]))
+  check("app: o bot é membro do canal logo a seguir", (await listaNoPrincipal()).some((b) => b.bot === "rss" && b.status === "running"))
   check("app: o processo principal tem o bot a funcionar", (await listaNoPrincipal()).some((b) => b.bot === "rss" && b.status === "running"))
   await page.screenshot({ path: join(CAPTURAS, "desktop-bot-running.png") })
   // The first read (5 s after the start) is quiet: it marks the old item as seen.

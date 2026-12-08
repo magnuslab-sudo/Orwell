@@ -15,8 +15,10 @@ import type { PluginState, StateStore } from "./state.js"
  *    inside the person's own vault (`readRecords`/`writeRecords`), so the
  *    bot's keys are as safe as the person's and never leave the device.
  *
- * The person's own session, online in the same app, is the member who lets
- * the bot in after it redeems the invite. The bots run while the app is open
+ * The person's own session, online in the same app, seats the bot in its
+ * community as soon as the bot account exists (`seat`, 12/2026): no link, no
+ * request, no wait for any member. A host without `seat` keeps the old path:
+ * the bot redeems an invite link and the person's session lets it in. The bots run while the app is open
  * (`startAll` when it opens, `stopAll` when it closes) and catch up on the next
  * start (see `session.ts`). No Node here: the web page and the desktop main
  * process both run this file.
@@ -33,6 +35,13 @@ export interface LocalBotRecord {
   createdAt: number
   /** The plugins' state (seen ids, validators, greeted members). */
   state: Record<string, unknown>
+  /**
+   * A new name or photo not yet sent from the bot's account (1.4.9). The bot's
+   * running session sends it once it is in its channel, and keeps the socket
+   * open after: a session opened only for this and closed at once marked the
+   * profile as sent before the frame left, and members kept the old name.
+   */
+  profilePending?: true
 }
 
 /** `off`: the person switched the bot off; it stays off across restarts and on every device of the account. */
@@ -67,6 +76,12 @@ export interface LocalBotsHost {
    */
   offIds(): string[]
   setOffIds(ids: string[]): Promise<void>
+  /**
+   * Seat this account in the channel from the person's own session (12/2026).
+   * The person's device is online and makes the bot, so the bot is a member at
+   * once, like a person invited by address. Optional: without it, the link path.
+   */
+  seat?(channel: string, address: string): Promise<void>
 }
 
 /** What the person can change on a bot later, and set at install. */
@@ -96,6 +111,17 @@ function randomPassword(): string {
   let text = ""
   for (const b of bytes) text += String.fromCharCode(b)
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+/**
+ * The `seat` of a host: the person's own session seats the bot (12/2026). The
+ * same right as adding a bot from the Marketplace: `convidar` in that channel.
+ */
+export function seatFromPerson(person: Pick<Session, "may" | "seat">): (channel: string, address: string) => Promise<void> {
+  return async (channel, address) => {
+    if (!person.may(channel, "convidar")) throw new Error("you may not add a bot to this community")
+    await person.seat(channel, address)
+  }
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
@@ -204,19 +230,9 @@ export class LocalBotsManager {
     record.entry = entry
     if (profile.avatarDataUrl === undefined) delete record.avatarDataUrl
     else record.avatarDataUrl = profile.avatarDataUrl
+    // The new name and photo go out from the bot's own running session (`#run`); an Off bot sends them when it is on again.
+    record.profilePending = true
     await this.#host.writeRecords(this.#host.readRecords())
-    // The new name and photo, from the bot's account: open it for this even when it is off.
-    const session = await this.#open(record)
-    try {
-      await this.#online(session)
-      await session.updateProfile({ displayName: entry.name, donations: [], ...(record.avatarDataUrl ? { avatarDataUrl: record.avatarDataUrl } : {}) })
-      // The core sends a profile edit a little later; this session closes now, so it goes now.
-      await session.publicarPerfilPendente()
-      await session.flush()
-    } finally {
-      session.disconnect()
-      await session.flush().catch(() => {})
-    }
     const on = !this.#host.offIds().includes(id)
     if (on && (this.#started || wasRunning)) await this.#start(record)
     else this.#set(id, on ? "stopped" : "off")
@@ -252,8 +268,9 @@ export class LocalBotsManager {
   }
 
   /**
-   * Makes the bot account, joins the channel with the invite, saves the record
-   * and starts the bot. The person's session lets it in.
+   * Makes the bot account, seats it in the channel from the person's session
+   * (or, on a host without `seat`, joins with the invite), saves the record and
+   * starts the bot.
    */
   async install(input: OfficialBotEntryInput, invite: string, profile: LocalBotProfile = {}): Promise<string> {
     const entry = OfficialBotEntry.parse({ ...input, runtime: "local" })
@@ -269,7 +286,9 @@ export class LocalBotsManager {
       // Before the invite is redeemed: the public community has no bots.
       if (entry.channel === session.commonRoom) throw new Error(OFFICIAL_BOT_PUBLIC_COMMUNITY_REFUSED)
       await session.updateProfile({ displayName: entry.name, donations: [], ...(profile.avatarDataUrl ? { avatarDataUrl: profile.avatarDataUrl } : {}) })
-      await session.redeemInvite(invite)
+      // The person's device seats the bot now. The bot's key packages went up with its connect.
+      if (this.#host.seat) await this.#host.seat(entry.channel, identity.address)
+      else await session.redeemInvite(invite)
       await session.flush()
       const record: LocalBotRecord = {
         id,
@@ -365,6 +384,18 @@ export class LocalBotsManager {
     }
     const running = this.#running.get(record.id)
     if (!running || running.turn !== turn) return
+    const stored = this.#host.readRecords().find((r) => r.id === record.id)
+    if (stored?.profilePending) {
+      try {
+        await session.updateProfile({ displayName: stored.entry.name, donations: [], ...(stored.avatarDataUrl ? { avatarDataUrl: stored.avatarDataUrl } : {}) })
+        await session.publicarPerfilPendente()
+        delete stored.profilePending
+        await this.#host.writeRecords(this.#host.readRecords())
+      } catch (error) {
+        this.#log(`profile not sent yet: ${messageOf(error)}`)
+      }
+      if (this.#running.get(record.id)?.turn !== turn) return
+    }
     if (record.entry.channel === session.commonRoom) {
       this.#set(record.id, "error", OFFICIAL_BOT_PUBLIC_COMMUNITY_REFUSED)
       return

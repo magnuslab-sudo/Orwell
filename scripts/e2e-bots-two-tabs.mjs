@@ -38,7 +38,10 @@ async function abrirMarketplace(page) {
   await page.getByRole("button", { name: "Marketplace", exact: true }).first().click()
   await page.getByRole("tab", { name: "Bots" }).click()
 }
-const estadoDoBot = (page) => page.getByRole("region", { name: "Neste aparelho" }).getByRole("status").first().textContent({ timeout: 2_000 }).catch(() => null)
+// The bot's status, in the Marketplace's own column ("Os meus bots", 12/2026).
+const estadoDoBot = (page) => page.getByRole("complementary", { name: "Os meus bots e os avisos deles" }).getByRole("status").first().textContent({ timeout: 2_000 }).catch(() => null)
+/** A bot's tile: the whole tile is the button (12/2026). */
+const tile = (page, nome) => page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: nome, exact: true })
 const regrasVistas = (page) => page.locator(".message, .msg, [data-message-id]").filter({ hasText: REGRAS }).count()
 
 try {
@@ -51,9 +54,12 @@ try {
 
   // 1. The welcome bot, from the Marketplace of tab A.
   await abrirMarketplace(a)
-  const rss = a.getByRole("article", { name: "Feeds RSS" })
-  check("no browser, o cartão RSS manda usar a app para Windows ou macOS", (await rss.getByText(/app do Orwell para Windows ou macOS/).count()) === 1 && (await rss.getByRole("button", { name: "Juntar a um canal" }).count()) === 0)
-  await a.getByRole("article", { name: "Boas-vindas e regras" }).getByRole("button", { name: "Juntar a um canal" }).click()
+  // In the browser the RSS tile opens the rule and the downloads, never the form (12/2026).
+  await tile(a, "Feeds RSS").click()
+  const folha = a.getByRole("dialog").filter({ hasText: "Só podes configurar este bot na app do Orwell." })
+  check("no browser, o mosaico RSS abre a regra e as transferências", (await folha.getByRole("link").count()) === 2 && (await folha.getByLabel("Nome do bot").count()) === 0)
+  await folha.getByRole("button", { name: "Fechar" }).click()
+  await tile(a, "Boas-vindas e regras").click()
   const dialogo = a.getByRole("dialog")
   await dialogo.getByLabel(/^Regras/).fill(REGRAS)
   await dialogo.getByRole("button", { name: "Juntar o bot" }).click()

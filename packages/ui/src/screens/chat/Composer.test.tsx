@@ -42,7 +42,6 @@ function Harness({
   mentionable,
   onBuzz,
   buzzCooldown,
-  onVotacao,
   meuNome,
   onSaveStatus,
 }: {
@@ -53,7 +52,6 @@ function Harness({
   mentionable?: { address: string; name: string }[]
   onBuzz?: () => void
   buzzCooldown?: number
-  onVotacao?: () => void
   meuNome?: string
   onSaveStatus?: (statusText: string) => void
 }): React.JSX.Element {
@@ -70,7 +68,6 @@ function Harness({
           {...(mentionable ? { mentionable } : {})}
           {...(onBuzz ? { onBuzz } : {})}
           {...(buzzCooldown !== undefined ? { buzzCooldown } : {})}
-          {...(onVotacao ? { onVotacao } : {})}
           {...(meuNome ? { meuNome } : {})}
           {...(onSaveStatus ? { onSaveStatus } : {})}
         />
@@ -856,18 +853,12 @@ describe("menções na caixa de escrita", () => {
  * The shell builds it, because it knows the channel and the room.
  */
 describe("Composer — votações", () => {
-  /*
-    HIDDEN on August 18, 2026: see `MOSTRAR_VOTACOES`. Suspended, not deleted,     here we confirm creation came back whole the day it returns. The rest of the
-    block still runs: a poll that already exists draws itself and takes votes the
-    same, and that was not turned off.
-    */
-  it.skip("a entrada aparece no menu quando há por onde criar uma", async () => {
+  // Polls live only in polls rooms (12/2026): the message box never offers one.
+  it("o menu da caixa não tem «Criar votação»: as votações vivem só nas salas de votações", async () => {
     const user = userEvent.setup()
-    const onVotacao = vi.fn()
-    render(<Harness onVotacao={onVotacao} />)
+    render(<Harness />)
     await abrirMais(user)
-    await user.click(screen.getByText(strings.votacao.criar))
-    expect(onVotacao).toHaveBeenCalled()
+    expect(screen.queryByText(strings.votacao.criar)).toBeNull()
   })
 
   /** Without a receiver there is no entry: what cannot be used does not appear. */

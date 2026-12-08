@@ -453,7 +453,10 @@ export const en: Traducao = {
 
 
   sidebar: {
-    aEsperaDeEntrada: "waiting for someone in the channel",
+    /** A link's wait: only the device that made the link lets people in (12/2026). */
+    aEsperaDeEntrada: "waiting for the person who made the link",
+    /** An accepted invite whose seat did not happen at once: the inviter's device gives it. */
+    esperaPorQuemConvidou: (nome: string): string => `waiting for ${nome} to come online`,
     aEntrarNoCanal: "joining the channel",
     canalAEntrar: "Your channel",
     chegouOutroNome: "the channel that arrived has another name",
@@ -466,7 +469,7 @@ export const en: Traducao = {
      * The address is not a name: the list, the header and the call dock show this.
      */
     nomeDaComunidadeACarregar: "Loading the community name…",
-    esperaCancelada: "You stopped waiting. If someone in the channel lets you in later, the channel shows up here.",
+    esperaCancelada: "You stopped waiting. If you get in later, the channel shows up here.",
     headerProfile: "Me",
     headerChat: "Communities",
     headerSocial: "Feed",
@@ -564,7 +567,7 @@ export const en: Traducao = {
     newMessages: "↓ New messages",
     loadOlder: "Load older",
     inicioDoAparelho: "No older messages on this device. Messages from before it joined cannot be read here.",
-    joinPending: "Request sent. Waiting for somebody in the channel to accept you…",
+    joinPending: "Request sent. You get in when the person who made the link is online.",
     joined: (name: string): string => `You joined ${name}`,
     joinedOpaco: "You joined the channel.",
     leaveTitle: "Leave this channel?",
@@ -1549,7 +1552,10 @@ export const en: Traducao = {
     aceitar: "Join",
     recusar: "Not now",
     aResponder: "one moment…",
-    aguarda: (nome: string): string => `Waiting for ${nome} to answer.`,
+    /** Our invite (12/2026): the person is seated at once, so nothing waits for an answer. */
+    aguarda: (nome: string): string => `Invitation sent to ${nome}.`,
+    /** The invitee, already seated by the invite: no buttons, nothing to answer. */
+    jaDentro: "You are in this community now.",
     aceiteFalta: (nome: string): string => `You accepted. You are in as soon as ${nome} connects.`,
     aceiteDado: "You accepted. You are already inside.",
     aceiteDeles: (nome: string): string => `${nome} accepted.`,
@@ -1985,7 +1991,7 @@ export const en: Traducao = {
     /** Desktop build only: an https link opens the browser, not this window. */
     desktopNote:
       "In the installed app, paste the link into \"Join with a link\".",
-    waitingNote: "Somebody from the channel has to be online to complete the joining.",
+    waitingNote: "A person can join with this link only while this device is online.",
     copyLink: "Copy link",
     creating: "creating…",
     createLink: "Create link",
@@ -2022,7 +2028,7 @@ export const en: Traducao = {
       `Invitation to a channel, on ${server}. You see the name of the channel only after you join. Do you want to ask to join?`,
     arrivedMismatch: (appeared: string, named: string): string =>
       `The channel ${appeared} appeared while you were waiting for ${named}. If you joined through the link, the name it gave was not the real one.`,
-    arrivedNote: "People in the channel will see your address. Somebody there has to be online to let you in.",
+    arrivedNote: "People in the channel will see your address. The person who made the link must be online to let you in.",
     arrivedAccept: "Join",
     arrivedDecline: "Not now",
     otherServer: (theirs: string, mine: string): string =>
@@ -2072,7 +2078,7 @@ export const en: Traducao = {
     kindVoice: "Voice",
     kindTickets: "Tickets",
     kindPolls: "Polls",
-    pollsNote: "This room has polls only, with no chat. People who can write in the room create polls.",
+    pollsNote: "This room has polls only, with no chat. Each poll has its own comments. People who can write in the room create polls.",
     ticketsNote:
       "Each request for help is a ticket, with its own status.",
     note: "Hiding a room only tidies the list. All members of the channel can read it.",
@@ -2298,7 +2304,7 @@ export const en: Traducao = {
     joinLabel: "Invitation link",
     joinPlaceholder: "https://orwell.pt/c#…",
     joinHint:
-      "A channel link: somebody from the channel has to be online to let you in. An invite to Orwell opens the profile of the person who sent it.",
+      "A channel link: the person who made it must be online to let you in. An invite to Orwell opens the profile of the person who sent it.",
     joinInvalid: "That link is not valid.",
     /** A friend link (an invite to Orwell) pasted by somebody who is not in the Orwell community (1.4.5). */
     amigoEntrarTitulo: "Join the Orwell community?",
@@ -2329,6 +2335,8 @@ export const en: Traducao = {
     modoLink: "By link",
     modoMeter: "Add now",
     enderecoAccao: "Send invitation",
+    /** By address (12/2026): the person is seated at once, and the message says who invited them. */
+    enderecoHint: "The person joins now and does not have to accept. They get a message that says who invited them.",
     meterHint:
       "The person joins now and does not have to accept. They see messages from now on, not earlier ones.",
     meterAccao: "Add now",
@@ -2488,39 +2496,37 @@ export const en: Traducao = {
     fechadas: "Closed",
     deQuem: (nome: string, quando: string): string => `${nome}, ${quando}`,
     soLeitura: "You can only vote in this room. People with the right role create polls.",
-    escolherTitulo: "Polls",
-    escolher: "Choose a polls room.",
-    criarSala: "Create a polls room",
-    semSalas: "There are no polls in this channel yet.",
-    semSalasLead: "People who organise the channel can create a polls room.",
-    voltar: "Back to the conversation",
     eliminadaPeloAutor: "Poll deleted by its author.",
     eliminadaPorModeracao: "Poll deleted by moderation.",
     semPoder: "Poll by someone without permission to create polls.",
   },
-
   /*
-    The polls page of a community. "Closed" means the room of the
-    poll is closed: a poll has no deadline of its own.
+    The comment thread under each poll (12/2026). A comment is a message of the polls
+    room that answers the poll. STE100: short sentences, one word for one thing.
   */
-  paginaVotacoes: {
-    menu: "Polls",
-    titulo: "Polls",
-    abertas: "Open",
-    fechadas: "Closed",
-    separadores: "State of the polls",
-    filtroDeSala: "Room",
-    todasAsSalas: "All rooms",
-    semAbertas: "There are no open polls.",
-    semFechadas: "There are no closed polls.",
-    semPrazo: "No deadline. It stays open.",
-    fechouEm: (quando: string): string => `Closed on ${quando}.`,
-    fechaEm: (quando: string): string => `Closes on ${quando}.`,
-    naSala: (sala: string): string => `In room ${sala}`,
-    deQuem: (nome: string, quando: string): string => `${nome}, ${quando}`,
-    verMensagem: "See the message",
-    verMensagemDe: (pergunta: string): string => `See the message of the poll: ${pergunta}`,
-    voltar: "Back to the conversation",
+  comentariosDaVotacao: {
+    botao: (total: number): string => (total === 0 ? "Comment" : total === 1 ? "1 comment" : `${total} comments`),
+    titulo: (pergunta: string): string => `Comments: ${pergunta}`,
+    vazio: "There are no comments. Write the first comment.",
+    campo: "Write a comment",
+    enviar: "Send",
+    responder: "Reply",
+    responderA: (nome: string): string => `Reply to ${nome}`,
+    aResponderA: (nome: string): string => `You reply to ${nome}.`,
+    cancelarResposta: "Cancel the reply",
+    apagar: "Delete",
+    apagarDe: (nome: string): string => `Delete the comment of ${nome}`,
+    apagarTitulo: "Delete this comment?",
+    apagarDeQuem: (nome: string): string => `Delete the comment of ${nome}?`,
+    apagarConfirmar: "The comment goes away for all members. People who read it before can still remember it.",
+    apagadoPeloAutor: "Comment deleted by its author.",
+    apagadoPorModeracao: "Comment deleted by moderation.",
+    aEnviar: "Sending.",
+    falhou: "The comment was not sent.",
+    tentarDeNovo: "Try again",
+    descartar: "Discard",
+    fechar: "Close",
+    soLeitura: "You cannot write in this room. You can read the comments.",
   },
 
   votacao: {
@@ -3114,7 +3120,7 @@ export const en: Traducao = {
   /* The Marketplace (official bots, 12/2026). See `screens/marketplace/`. */
   marketplace: {
     title: "Marketplace",
-    lead: "Add tools to your communities. A bot is a member of the community, like a person. It reads only what a member reads.",
+    lead: "Add tools to your communities. A bot is a member of the community, like a person. It reads only what a member reads. You can only set up a bot in the Orwell app.",
     sectionsLabel: "Marketplace sections",
     sections: { featured: "Featured", bots: "Bots", themes: "Themes", emojis: "Emojis", community: "Community" },
     comingSoon: "Coming soon",
@@ -3162,7 +3168,34 @@ export const en: Traducao = {
     },
     add: "Add to community",
     readOnly: "Only a founder or an administrator who can invite people can add a bot.",
-    needsDesktop: "This bot reads the web, and a browser does not let it. To add it, use the Orwell app for Windows or macOS.",
+    /** A bot that cannot run in a browser (12/2026): its card opens this short sheet, never an error. */
+    needsApp: {
+      title: (bot: string): string => `${bot}: only in the Orwell app`,
+      body: "You can only set up this bot in the Orwell app. Get the app for Windows or macOS, and add the bot there.",
+      windows: "Get the app for Windows",
+      macos: "Get the app for macOS",
+      url: "https://orwell.pt/transferencias/",
+      close: "Close",
+    },
+    /** The left column of the Marketplace (12/2026), and the Installed tab on a phone. */
+    column: {
+      title: "My bots",
+      label: "My bots and their notices",
+      empty: "No bots on this device yet. Choose a bot to add it.",
+      notices: "Notices",
+      noticeError: (bot: string): string => `${bot} stopped with an error.`,
+      noticeWaiting: (bot: string): string => `${bot} is waiting to join its community.`,
+      suggest: "Suggest a bot",
+      suggestHint: "Tell the Orwell team in the official community.",
+      openSettings: (bot: string): string => `Settings of ${bot}`,
+      installedTab: "Installed",
+    },
+    /** The groups of the setup panel (12/2026). */
+    grupos: {
+      profile: "Profile",
+      where: "Where it posts",
+      settings: "Settings",
+    },
     form: {
       runtime: "Where the bot runs",
       local: "Run on this device",
@@ -3247,7 +3280,7 @@ export const en: Traducao = {
     installed: {
       title: "On this device",
       lead: "These bots run in this app while it is open. Their accounts and keys stay on this device.",
-      status: { starting: "Starting", waiting: "Waiting for a member to let it in", running: "Running", stopped: "Stopped", off: "Off", error: "Error" },
+      status: { starting: "Starting", waiting: "Waiting to join the community. Keep this app open.", running: "Running", stopped: "Stopped", off: "Off", error: "Error" },
       switchLabel: "Bot on",
       edit: "Edit",
       remove: "Remove bot",
@@ -3449,6 +3482,7 @@ export const errosEn: Record<string, FraseDeErro> = {
     "Only the person who created the poll, or a moderator of the channel, can close it.",
   "you may not create polls in this channel":
     "You cannot create polls in this channel. Ask a channel admin to give you this permission.",
+  "a poll goes only in a polls room": "A poll goes only in a polls room. Open the polls room and create it there.",
   "the reaction emoji is not valid": "This reaction is not valid. Choose another emoji.",
   "the app sent a request this version does not read": "The app sent a request this version does not read. Close the app and open it again.",
   "this device is not receiving this channel":

@@ -72,6 +72,28 @@ export function roomKindRuleApplies(
   return (minute ?? Math.floor(now / 60_000)) >= since
 }
 
+/**
+ * The server minute from which a poll outside a polls room (`layout: "polls"`)
+ * is read as a plain message on arrival (polls only in polls rooms, 12/2026).
+ *
+ * The same shape as `ROOM_KINDS_SPLIT_SINCE_MINUTE`, judged by
+ * `roomKindRuleApplies`. A poll the server received before this minute keeps
+ * its card where it is, frozen: no vote after this minute counts (the
+ * interface closes it here, `fechoForaDaSala`). From this minute on, a poll in
+ * a text room, the default room or a direct conversation reads as its body,
+ * which already writes the poll out in full. No data is lost either way: the
+ * message stays in the vault, signed as it came.
+ *
+ * RELEASE DAY CONSTANT: set it to the minute the version that carries this rule
+ * goes live, the same in every client build. Earlier: an older app's poll made
+ * between this minute and the deploy shows as text on devices that read it
+ * later. Later: an altered client has the gap.
+ */
+export const POLLS_ONLY_IN_POLLS_ROOMS_SINCE_MINUTE = Date.UTC(2026, 11, 8, 20, 0) / 60_000 // go-live of 1.4.9 (planned 2026-12-08 20:00 UTC)
+
+/** The layout of a polls room (`channel.meta.layout`). */
+export const POLLS_LAYOUT = "polls"
+
 /** The payload kinds that are call signalling bound to a room. */
 const VOICE_SIGNALS: ReadonlySet<string> = new Set(["voice.join", "voice.offer", "voice.answer", "voice.ice", "voice.move"])
 

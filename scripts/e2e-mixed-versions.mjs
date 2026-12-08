@@ -100,6 +100,24 @@
  *   E2E_VERSOES=1.4.4 E2E_CORE_144=<worktree at 8c7c37d3> E2E_SERVIDOR_ANTIGO=<worktree at f48678a5> \
  *     node scripts/e2e-mixed-versions.mjs --sala-publica
  *
+ * **Polls only in polls rooms, and comments (12/2026), `--polls`.** Old cores 1.4.5,
+ * 1.4.6, 1.4.7 and 1.4.8 (the field at this release):
+ *
+ *   E2E_VERSOES=1.4.5,1.4.6,1.4.7,1.4.8 E2E_CORE_145=<worktree at abf6608f> E2E_CORE_146=<worktree at a2ee63c4> \
+ *     E2E_CORE_147=<worktree at ce464f89> E2E_CORE_148=<worktree at d7959148> node scripts/e2e-mixed-versions.mjs --polls
+ *
+ * This core's cut minute (`VOTACOES_SO_EM_SALAS_DESDE_MINUTO`) moves to zero. For each old
+ * version, two rounds (each side founds once). Ana founds with a polls room and a text room,
+ * gives Bruno a role that creates polls, and seats him; one side is old:
+ *  P1. A poll from this core in the polls room reaches the old app as a poll.
+ *  P2. Comments from this core (a reply to the poll, and a reply to the reply) reach the
+ *      old app as plain messages with a reply; it keeps them and is not deaf after.
+ *  P3. A reply to the poll written by the old core reaches this core as a comment.
+ *  P4. A poll the old app writes in the text room (it has no gate) reads as text on this
+ *      core; the old app keeps its own card. One in the polls room is a poll on both.
+ *  P5. The founder deletes the other side's comment: the tombstone lands on both.
+ *  P6. Neither side goes deaf: both read each other in the text room afterwards.
+ *
  * ALL LOCAL AND DISPOSABLE: `servidor-descartavel.mjs` (the web is not used),
  * ports 8768 and 8769 (`E2E_PORTA_DA_FRENTE`, `E2E_PORTA_DO_SERVIDOR`), one
  * server per round, 127.0.0.1 only.
@@ -130,6 +148,7 @@ const VERSAO_MINIMA = process.argv.includes("--versao-minima")
 const SALAS_PRIVADAS = process.argv.includes("--salas-privadas")
 const DEVICES = process.argv.includes("--devices")
 const ROOMS = process.argv.includes("--rooms")
+const POLLS = process.argv.includes("--polls")
 const VERSIONS = (process.env.E2E_VERSOES ?? "1.3.36,1.3.39")
   .split(",")
   .map((v) => v.trim())
@@ -313,11 +332,90 @@ async function roomsRound(version, round) {
   }
 
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   srv = null
   await wait(500)
 }
 
+const pollIn = (id, question, room) => ({
+  ...line(`${question}\n1. Sim\n2. Não`),
+  id,
+  room,
+  poll: { question, options: ["Sim", "Não"] },
+})
+const replyIn = (id, body, room, replyTo) => ({ ...line(body), id, room, replyTo })
+/** Message `id` as this account's screen reads it (`history`), or undefined. */
+const onScreen = (who, channel, id) => who.session.history(channel).find((e) => e.payload?.t === "message" && e.payload.id === id)
+const redacted = (who, channel, id) => who.session.history(channel).some((e) => e.payload?.t === "redact" && e.payload.target === id)
+
+/** The polls round (`--polls`): steps P1 to P6 of the header. */
+async function pollsRound(version, round) {
+  const first = round === "old first" ? cores[version] : cores.current
+  const second = round === "old first" ? cores.current : cores[version]
+  const tag = `${version} ${round}`
+  const v = version.replace(/\./g, "")
+  console.log(`\n=== polls ${tag}: Ana on ${first.label} founds, Bruno on ${second.label} ===`)
+  srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-versions-polls" })
+  const ana = await account(first, "Ana", srv)
+  const bruno = await account(second, "Bruno", srv)
+  check(`${tag}: Ana and Bruno are friends`, await befriend(ana, bruno))
+  const channel = moradaDeSala(srv.NOME)
+  await ana.session.createSpaceChannel(channel, "votos")
+  await until(() => ana.session.founderOf(channel) === ana.address, 30_000)
+  await ana.session.upsertRoom(channel, { room: "votos", name: "votos", kind: "text", layout: "polls", position: 100 })
+  await ana.session.upsertRoom(channel, { room: "geral", name: "geral", kind: "text", position: 200 })
+  await ana.session.defineRole(channel, { role: "sondagens", name: "Sondagens", powers: ["votacoes"], rank: 1 })
+  await ana.session.seat(channel, bruno.address)
+  check(`${tag}: Bruno is seated`, await until(() => bruno.session.channels.includes(channel)))
+  await ana.session.assignRoles(channel, bruno.address, ["sondagens"])
+  const knows = (who) => who.session.roomsOf(channel).some((r) => r.room === "votos" && r.layout === "polls") && who.session.roomsOf(channel).some((r) => r.room === "geral")
+  check(`${tag}: both know the polls room`, (await until(() => knows(ana))) && (await until(() => knows(bruno))))
+  check(`${tag}: Bruno may create polls`, await until(() => bruno.session.mayCreatePoll(channel) && ana.session.mayCreatePoll(channel, bruno.address)))
+
+  const [oldOne, newOne] = round === "old first" ? [ana, bruno] : [bruno, ana]
+
+  // P1. A poll of this core, in the polls room.
+  await newOne.session.send(channel, pollIn(`p-new-${v}`, `Nova ${tag}?`, "votos"))
+  check(`${tag}: P1 the old app reads the poll as a poll`, await until(() => onScreen(oldOne, channel, `p-new-${v}`)?.payload?.poll?.question === `Nova ${tag}?`))
+
+  // P2. Comments of this core: a reply to the poll and a reply to that reply.
+  await newOne.session.send(channel, replyIn(`c-new-${v}`, `comentário novo ${tag}`, "votos", `p-new-${v}`))
+  await newOne.session.send(channel, replyIn(`r-new-${v}`, `resposta nova ${tag}`, "votos", `c-new-${v}`))
+  check(`${tag}: P2 the old app keeps the comment as a message with a reply`, await until(() => onScreen(oldOne, channel, `c-new-${v}`)?.payload?.replyTo === `p-new-${v}`))
+  check(`${tag}: P2 the old app keeps the reply to the comment`, await until(() => onScreen(oldOne, channel, `r-new-${v}`)?.payload?.replyTo === `c-new-${v}`))
+
+  // P3. The old core replies to the poll: a comment on this core.
+  await oldOne.session.send(channel, replyIn(`c-old-${v}`, `comentário velho ${tag}`, "votos", `p-new-${v}`))
+  check(`${tag}: P3 this core reads the old app's comment`, await until(() => onScreen(newOne, channel, `c-old-${v}`)?.payload?.replyTo === `p-new-${v}`))
+
+  // P4. The old app has no gate: a poll in the text room reads as text here; in the polls room, a poll.
+  await oldOne.session.send(channel, pollIn(`p-old-geral-${v}`, `Fora ${tag}?`, "geral"))
+  await oldOne.session.send(channel, pollIn(`p-old-votos-${v}`, `Dentro ${tag}?`, "votos"))
+  check(`${tag}: P4 the old app's poll in the polls room is a poll here`, await until(() => onScreen(newOne, channel, `p-old-votos-${v}`)?.payload?.poll?.question === `Dentro ${tag}?`))
+  const fora = onScreen(newOne, channel, `p-old-geral-${v}`)
+  check(`${tag}: P4 the old app's poll in the text room reads as text here`, fora !== undefined && fora.payload.poll === undefined && fora.payload.body === `Fora ${tag}?\n1. Sim\n2. Não`)
+  check(`${tag}: P4 the old app keeps its own card`, onScreen(oldOne, channel, `p-old-geral-${v}`)?.payload?.poll?.question === `Fora ${tag}?`)
+  let refused = ""
+  await newOne.session.send(channel, pollIn(`p-new-geral-${v}`, "Não sai?", "geral")).catch((e) => (refused = String(e?.message)))
+  check(`${tag}: P4 this core refuses a poll in the text room`, refused === current.ERRO_VOTACAO_FORA_DA_SALA, refused)
+
+  // P5. The founder (Ana) deletes Bruno's comment as a moderator.
+  const brunoComment = bruno === newOne ? `c-new-${v}` : `c-old-${v}`
+  await ana.session.deleteMessage(channel, brunoComment)
+  check(`${tag}: P5 Bruno gets the tombstone of his comment`, await until(() => redacted(bruno, channel, brunoComment)))
+  check(`${tag}: P5 Ana keeps it too`, await until(() => redacted(ana, channel, brunoComment)))
+
+  // P6. Nobody is deaf.
+  await oldOne.session.send(channel, lineIn(`velho depois ${tag}`, "geral"))
+  await newOne.session.send(channel, lineIn(`novo depois ${tag}`, "geral"))
+  check(`${tag}: P6 this core reads the old app after`, await until(() => hears(newOne, channel, `velho depois ${tag}`)))
+  check(`${tag}: P6 the old app reads this core after`, await until(() => hears(oldOne, channel, `novo depois ${tag}`)))
+
+  for (const s of open.splice(0)) s.disconnect()
+  await srv.fechar()
+  srv = null
+  await wait(500)
+}
 
 const deviceKeyOf = (device) => toBase64(device.session.identity.deviceSigningPublicKey)
 async function deviceList(device) {
@@ -398,7 +496,7 @@ async function deviceRounds(version) {
 
   // D3. An OLD host with a full account still refuses (717), and nothing changes.
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   await wait(500)
   srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-devices", env: {} })
   const oldAna = await account(old, "Ana velha", srv)
@@ -410,7 +508,7 @@ async function deviceRounds(version) {
   check(`${tag}: and the manifest did not change`, JSON.stringify(await deviceList(oldAna)) === JSON.stringify(before))
 
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   srv = null
   await wait(500)
 }
@@ -554,7 +652,7 @@ async function rondaDasSalasPrivadas(version) {
   check(`${tag}: no channel is deaf on Eva's device`, (eva.session.deafChannels?.() ?? []).length === 0)
 
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   srv = null
   await wait(500)
 }
@@ -650,7 +748,7 @@ async function salaPublica() {
     check(`${tag}: nothing the old account sent after the cut reached anyone`, !hears(nova, COMMON, `depois do corte ${tag}`) && !hears(nuno, COMMON, `depois do corte ${tag}`))
 
     for (const s of open.splice(0)) s.disconnect()
-    srv.fechar()
+    await srv.fechar()
     srv = null
     await wait(500)
   }
@@ -717,7 +815,7 @@ async function salaPublicaEntrePublicas(version, dist, avisosDe) {
   check(`${tag}: the ${version} core reports no error from the public room`, !avisosDoVelho.some((code) => code.startsWith("public-") || code === "frame-invalid"), avisosDoVelho.join(","))
   check(`${tag}: the ${THIS_VERSION} core reports none either`, !avisosDaNova.some((code) => code.startsWith("public-") || code === "frame-invalid"), avisosDaNova.join(","))
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   srv = null
   await wait(500)
 }
@@ -770,7 +868,7 @@ async function salaPublicaNoServidorAntigo(dist, avisosDe) {
     [...avisosDaAna, ...avisosDaBia].join(","),
   )
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   srv = null
   await wait(500)
 }
@@ -792,7 +890,7 @@ async function versaoMinimaRound(version) {
   check(`${tag}: the old device reads it`, await until(() => hears(bruno, dm, `antes da actualizacao ${tag}`)))
   await bruno.session.flush?.()
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   await wait(500)
 
   // The minimum moves to 1.4.0: the old core is refused at login, and nothing on it is lost.
@@ -820,7 +918,7 @@ async function versaoMinimaRound(version) {
   await wait(8_000)
   check(`${tag}: and does not try again`, avisos.filter((c) => c === "handshake-failed").length === antes, avisos.join(","))
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   await wait(500)
 
   // The minimum lifted (an undo): the old device connects and talks again, with its history.
@@ -831,7 +929,7 @@ async function versaoMinimaRound(version) {
   check(`${tag}: after the undo the old device logs in again`, ligou)
   check(`${tag}: after the undo the old device still has its history`, hears(bruno, dm, `antes da actualizacao ${tag}`))
   for (const s of open.splice(0)) s.disconnect()
-  srv.fechar()
+  await srv.fechar()
   srv = null
   await wait(500)
 }
@@ -842,9 +940,13 @@ try {
     current.Session.ROOM_KINDS_SPLIT_SINCE_MINUTE = 0
     for (const [version] of OLD) for (const round of ["old first", "new first"]) await roomsRound(version, round)
   }
+  if (POLLS) {
+    current.Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO = 0
+    for (const [version] of OLD) for (const round of ["old first", "new first"]) await pollsRound(version, round)
+  }
   if (DEVICES) for (const [version] of OLD) await deviceRounds(version)
   if (SALA_PUBLICA) await salaPublica()
-  for (const [version] of ROOMS || DEVICES || SALAS_PRIVADAS || SALA_PUBLICA || VERSAO_MINIMA ? [] : OLD) {
+  for (const [version] of POLLS || ROOMS || DEVICES || SALAS_PRIVADAS || SALA_PUBLICA || VERSAO_MINIMA ? [] : OLD) {
     for (const round of ["old first", "new first"]) {
       const first = round === "old first" ? cores[version] : cores.current
       const second = round === "old first" ? cores.current : cores[version]
@@ -920,7 +1022,7 @@ try {
       )
 
       for (const s of open.splice(0)) s.disconnect()
-      srv.fechar()
+      await srv.fechar()
       srv = null
       await wait(500)
     }

@@ -159,6 +159,16 @@ export function avisoDoHistorico(estado: HistoricoDosIrmaos | null): string | nu
  * asking (the core's `envioCaladoMs`). The photo count joins the line when the
  * new device asks for the media list, after the text.
  */
+/** The one "Keep this device on" of the app (1.4.9): floating over every screen, with its own state. */
+export function AvisoDoEnvioDaApp(): React.JSX.Element | null {
+  const estado = useHistoricoDosIrmaos()
+  return estado?.envio ? (
+    <div className="aviso-do-envio-flutuante">
+      <AvisoDoEnvio estado={estado} />
+    </div>
+  ) : null
+}
+
 export function AvisoDoEnvio({ estado }: { estado: HistoricoDosIrmaos | null }): React.JSX.Element | null {
   const envio = estado?.envio
   if (!envio) return null

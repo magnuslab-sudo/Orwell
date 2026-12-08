@@ -9,9 +9,9 @@ import { canalComFicha, moradaNova } from "../testes/moradas.js"
  *
  * What is proved here is what can be proved without network: that the fold reads from
  * the vault and survives closing the app, and that responses refuse themselves when they
- * must refuse. That inviting no longer seats anyone, and that accepting gives the
- * place for real, is proved with two real accounts against a real homeserver, see
- * `scripts/e2e-convite.mjs`, which is where that question has an answer.
+ * must refuse. That inviting seats the person at once (12/2026), with
+ * nobody else online, is proved with two real accounts against a real homeserver, see
+ * `session.convite-entra-logo.rede.test.ts`, which is where that question has an answer.
  */
 
 class MemoryBackend implements VaultBackend {
@@ -81,20 +81,21 @@ function resposta(sender: string, at: number, accepted: boolean, target = SALA):
   }
 }
 
-describe("convidar não mete ninguém em lado nenhum", () => {
+describe("convidar só senta com rede, e só quem se pode convidar", () => {
   it("não se convida para um canal onde não se tem lugar", async () => {
     const { session } = await offlineSession()
     await expect(session.invite(SALA, "@ela:localhost:8448")).rejects.toThrow("not a member of this channel")
   }, 60_000)
 
-  it("convidar não pode assentar ninguém: a árvore fica como estava", async () => {
+  it("sem rede o lugar não se dá: a árvore fica como estava, e o lugar fica para quando houver rede", async () => {
     const { session, address } = await offlineSession()
     const channel = session.feedChannel
     await session.createSpaceChannel(channel).catch(() => {})
     const antes = session.membersOf(channel)
 
-    // Without network the message does not go out, but what is measured here is something
-    // else: no path inside `invite` touches the channel tree. That is exactly what it did before,  // a place given to someone who never asked for it.
+    // The rule changed (12/2026): inviting seats the person at once, and the
+    // network test proves it. Without network nothing can be claimed or committed, so the
+    // tree must stay as it was: a seat is never written without the server taking the commit.
     await session.invite(channel, "@ela:localhost:8448").catch(() => {})
 
     expect(session.membersOf(channel)).toEqual(antes)

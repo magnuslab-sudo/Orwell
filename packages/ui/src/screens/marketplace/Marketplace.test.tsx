@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { useState } from "react"
+import userEvent from "@testing-library/user-event"
 import type { OfficialBotEntry } from "@enclave/protocol"
 import type { LocalBotStatus } from "../../bridge.js"
 import { Marketplace } from "./Marketplace.js"
@@ -25,7 +26,7 @@ const COMMUNITIES: MarketplaceCommunity[] = [
  * A fake host of the bots on this device: install makes a "starting" bot, and
  * the test moves it to "running" or "error" as the host would.
  */
-function renderMarketplace(communities = COMMUNITIES, removeFails = false) {
+function renderMarketplace(communities = COMMUNITIES, removeFails = false, extra: { telemovel?: boolean; onSuggest?: () => void } = {}) {
   const installed: { entry: OfficialBotEntry; profile: { avatarDataUrl?: string } }[] = []
   const updated: { id: string; entry: OfficialBotEntry; profile: { avatarDataUrl?: string } }[] = []
   const switched: [string, boolean][] = []
@@ -37,6 +38,7 @@ function renderMarketplace(communities = COMMUNITIES, removeFails = false) {
     return (
       <Marketplace
         communities={communities}
+        {...extra}
         localBots={{
           statuses,
           install: async (entry, profile) => {
@@ -99,14 +101,15 @@ describe("the Marketplace", () => {
   it("Featured and Bots show the four official bots; the other tabs say Em breve, with nothing to press", () => {
     renderMarketplace()
     const visible = () => screen.getByRole("tabpanel")
-    expect(within(visible()).getAllByRole("article").map((a) => within(a).getByRole("heading").textContent)).toEqual([
+    const tiles = (): string[] => [...visible().querySelectorAll(".marketplace-tile-name")].map((n) => n.textContent ?? "")
+    expect(tiles()).toEqual([
       "Feeds RSS",
       "GitHub",
       "Disponibilidade",
       "Boas-vindas e regras",
     ])
     fireEvent.click(screen.getByRole("tab", { name: "Bots" }))
-    expect(within(visible()).getAllByRole("article")).toHaveLength(4)
+    expect(tiles()).toHaveLength(4)
     const soon: Record<string, string> = {
       Temas: "Temas e cores para a tua conta.",
       Emojis: "Pacotes de emojis e stickers para canais.",
@@ -118,33 +121,52 @@ describe("the Marketplace", () => {
       expect(within(panel).getByRole("heading", { name: "Em breve" })).toBeTruthy()
       expect(panel.textContent).toContain(sentence)
       expect(within(panel).queryAllByRole("button")).toHaveLength(0)
-      expect(within(panel).queryAllByRole("article")).toHaveLength(0)
+      expect(panel.querySelectorAll(".marketplace-tile")).toHaveLength(0)
     }
   })
 
-  it("a card shows the permissions manifest: what it reads, sends, connects to, needs, and where it runs", () => {
+  it("a tile is the button: the bot's name, its line as the description, Oficial; its setup shows the permissions", async () => {
     renderMarketplace()
-    const card = screen.getByRole("article", { name: "Boas-vindas e regras" })
-    const manifest = within(card).getByRole("region", { name: "Permissões" })
+    const tile = screen.getByRole("button", { name: "Boas-vindas e regras" })
+    expect(tile.className).toContain("marketplace-tile")
+    expect(document.getElementById(tile.getAttribute("aria-describedby")!)?.textContent).toBe("Dá as boas-vindas a quem entra. Dá um cargo a quem aceita as regras.")
+    expect(within(tile).getByText("Oficial")).toBeTruthy()
+    // No separate "Add" button anywhere: the tile itself opens the bot.
+    expect(screen.queryAllByRole("button", { name: "Juntar a um canal" })).toHaveLength(0)
+    // The keyboard: the tile takes focus, and Enter opens the setup.
+    tile.focus()
+    expect(document.activeElement).toBe(tile)
+    await userEvent.keyboard("{Enter}")
+    const dialog = screen.getByRole("dialog")
+    const manifest = within(dialog).getByRole("region", { name: "Permissões" })
     const text = manifest.textContent ?? ""
     for (const part of ["Lê", "Quem entra no canal", "Envia", "Um cargo, a quem aceita as regras", "No máximo 20 mensagens por minuto", "Liga-se a", "Nada fora do Orwell", "Precisa de", "O direito de gerir cargos", "Funciona", "No teu aparelho, enquanto a app estiver aberta", "Um bot alojado é um membro com as chaves nesse servidor."]) {
       expect(text).toContain(part)
     }
-    expect(within(card).getByText("Oficial")).toBeTruthy()
-    // The button names what it does; the bot is its description.
-    const add = within(card).getByRole("button", { name: "Juntar a um canal" })
-    expect(document.getElementById(add.getAttribute("aria-describedby")!)?.textContent).toBe("Boas-vindas e regras")
+    // The panel's groups, each with its title, and the header tile in the bot's colour.
+    for (const group of ["Perfil", "Onde publica", "Definições"]) expect(within(dialog).getByRole("region", { name: group })).toBeTruthy()
+    expect(dialog.querySelector(".marketplace-header-tile")?.getAttribute("style")).toContain("--tile-from")
   })
 
-  it("read only for whoever may not add a bot anywhere", () => {
+  it("Space opens the setup too", async () => {
+    renderMarketplace()
+    screen.getByRole("button", { name: "GitHub" }).focus()
+    await userEvent.keyboard(" ")
+    expect(screen.getByRole("dialog")).toBeTruthy()
+  })
+
+  it("read only for whoever may not add a bot anywhere: the tile opens a sheet that says who can, never the form", () => {
     renderMarketplace([COMMUNITIES[1]!])
-    expect(screen.queryAllByRole("button", { name: "Juntar a um canal" })).toHaveLength(0)
-    expect(screen.getAllByText("Só quem fundou ou um administrador que pode convidar pessoas pode juntar um bot.")).toHaveLength(4)
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
+    const sheet = screen.getByRole("dialog")
+    expect(within(sheet).getByText("Só quem fundou ou um administrador que pode convidar pessoas pode juntar um bot.")).toBeTruthy()
+    expect(within(sheet).queryByLabelText("Nome do bot")).toBeNull()
+    expect(within(sheet).getByRole("region", { name: "Permissões" })).toBeTruthy()
   })
 
   it("install → running → remove: the full form, each field checked with its sentence, this device only", async () => {
     const { installed, removed, setStatuses } = renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Feeds RSS" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
     const dialog = screen.getByRole("dialog")
     const local = within(dialog).getByRole("radio", { name: /Funcionar neste aparelho/ }) as HTMLInputElement
     const hosted = within(dialog).getByRole("radio", { name: /Alojar nos nossos servidores/ }) as HTMLInputElement
@@ -195,25 +217,31 @@ describe("the Marketplace", () => {
     expect(installed[0]!.profile).toEqual({ avatarDataUrl: "data:image/png;base64,AAAA" })
     expect(screen.queryByText(/orwell-bot init/)).toBeNull()
 
-    // "Neste aparelho": the status in words.
-    expect(screen.getByRole("tab", { name: "Bots" }).getAttribute("aria-selected")).toBe("true")
-    const list = screen.getByRole("region", { name: "Neste aparelho" })
-    expect(within(list).getByRole("status").textContent).toBe("A arrancar")
+    // "Os meus bots": the page's own column, the bot under its community, its status in words.
+    const list = screen.getByRole("complementary", { name: "Os meus bots e os avisos deles" })
+    const equipa = within(list).getByRole("region", { name: "Equipa" })
+    expect(within(equipa).getByRole("status").textContent).toBe("A arrancar")
     setStatuses([{ id: "b1", bot: "rss", name: "Notícias", channel: "!a:example.org", status: "running", enabled: true }])
     expect(within(list).getByRole("status").textContent).toBe("A funcionar")
-    expect(within(list).getByText("Feeds RSS · Equipa")).toBeTruthy()
+    expect(within(list).getByRole("status").className).toContain("marketplace-status-running")
     setStatuses([{ id: "b1", bot: "rss", name: "Notícias", channel: "!a:example.org", status: "error", enabled: true, error: "the bot could not be removed" }])
     expect(within(list).getByRole("status").textContent).toContain("Erro")
-    expect(within(list).getByRole("status").textContent).toContain("871")
+    // The notice says which bot, with the error's code.
+    const notices = within(list).getByRole("region", { name: "Avisos" })
+    expect(notices.textContent).toContain("Notícias parou com um erro.")
+    expect(notices.textContent).toContain("871")
 
-    fireEvent.click(within(list).getByRole("button", { name: "Remover bot" }))
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Neste aparelho" })).toBeNull())
+    // A click on the bot opens its settings; "Remover bot" is in that panel's footer.
+    fireEvent.click(within(list).getByRole("button", { name: "Definições de Notícias" }))
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remover bot" }))
+    await waitFor(() => expect(within(list).queryByRole("status")).toBeNull())
     expect(removed).toEqual(["b1"])
+    expect(within(list).getByText("Ainda não há bots neste aparelho. Escolhe um bot para o juntar.")).toBeTruthy()
   })
 
   it("Host on our servers: greyed out, never chosen; its hint is read by a screen reader and shows on focus and on tap", async () => {
     renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Feeds RSS" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
     const dialog = screen.getByRole("dialog")
     const hosted = within(dialog).getByRole("radio", { name: /Alojar nos nossos servidores/ }) as HTMLInputElement
     const card = hosted.closest("label")!
@@ -247,10 +275,10 @@ describe("the Marketplace", () => {
 
   it("On/Off: a switch with aria-checked; Off says Desligado; On again starts it", async () => {
     const { switched } = renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Disponibilidade" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Disponibilidade" }))
     fireEvent.change(screen.getByLabelText("Endereço 1"), { target: { value: "https://example.org/" } })
     fireEvent.click(screen.getByRole("button", { name: "Juntar o bot" }))
-    const list = await screen.findByRole("region", { name: "Neste aparelho" })
+    const list = await screen.findByRole("complementary", { name: "Os meus bots e os avisos deles" })
     const toggle = within(list).getByRole("switch", { name: "Bot ligado" })
     expect(toggle.getAttribute("aria-checked")).toBe("true")
     expect(document.getElementById(toggle.getAttribute("aria-describedby")!)?.textContent).toBe("Estado")
@@ -264,13 +292,13 @@ describe("the Marketplace", () => {
 
   it("Edit: the form opens with the bot's name, photo and settings; the channel stays; a new room and name are saved", async () => {
     const { updated } = renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Feeds RSS" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
     fireEvent.change(screen.getByLabelText("Endereço do feed 1"), { target: { value: "https://example.org/feed.xml" } })
     fireEvent.change(screen.getByLabelText("Escolher uma foto"), { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } })
     await waitFor(() => expect(document.querySelector("img.marketplace-photo-preview")).not.toBeNull())
     fireEvent.click(screen.getByRole("button", { name: "Juntar o bot" }))
-    const list = await screen.findByRole("region", { name: "Neste aparelho" })
-    fireEvent.click(within(list).getByRole("button", { name: "Editar" }))
+    const list = await screen.findByRole("complementary", { name: "Os meus bots e os avisos deles" })
+    fireEvent.click(within(list).getByRole("button", { name: "Definições de Notícias" }))
     const dialog = await screen.findByRole("dialog", { name: "Editar Notícias" })
     expect((within(dialog).getByLabelText("Endereço do feed 1") as HTMLInputElement).value).toBe("https://example.org/feed.xml")
     expect((within(dialog).getByLabelText("Canal") as HTMLSelectElement).disabled).toBe(true)
@@ -286,22 +314,29 @@ describe("the Marketplace", () => {
   })
 
   it("a remove that fails says so with its code, and the bot stays", async () => {
-    const { setStatuses } = renderMarketplace(COMMUNITIES, true)
-    fireEvent.click(screen.getByRole("tab", { name: "Bots" }))
-    setStatuses([{ id: "b1", bot: "uptime", name: "Status", channel: "!a:example.org", status: "running", enabled: true }])
-    fireEvent.click(screen.getByRole("button", { name: "Remover bot" }))
-    expect((await screen.findByRole("alert")).textContent).toContain("871")
-    expect(screen.getByRole("region", { name: "Neste aparelho" })).toBeTruthy()
+    renderMarketplace(COMMUNITIES, true)
+    // An installed bot's settings: `details` answers from what was installed here, so install one first.
+    fireEvent.click(screen.getByRole("button", { name: "Disponibilidade" }))
+    fireEvent.change(screen.getByLabelText("Endereço 1"), { target: { value: "https://example.org/" } })
+    fireEvent.click(screen.getByRole("button", { name: "Juntar o bot" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    fireEvent.click(screen.getByRole("button", { name: "Definições de Estado" }))
+    const dialog = await screen.findByRole("dialog")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remover bot" }))
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("871")
+    expect(screen.getByRole("button", { name: "Definições de Estado" })).toBeTruthy()
   })
 
-  it("without the host port, the catalogue is read only", () => {
+  it("without the host port, the catalogue is read only: a tile opens the sheet, no column", () => {
     render(<Marketplace communities={COMMUNITIES} />)
-    expect(screen.queryAllByRole("button", { name: "Juntar a um canal" })).toHaveLength(0)
+    expect(screen.queryByRole("complementary")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
+    expect(within(screen.getByRole("dialog")).queryByLabelText("Nome do bot")).toBeNull()
   })
 
   it("the uptime bot warns that alerts stop while the app is closed", () => {
     renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Disponibilidade" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Disponibilidade" }))
     const local = within(screen.getByRole("dialog")).getByRole("radio", { name: /Funcionar neste aparelho/ })
     expect(document.getElementById(local.getAttribute("aria-describedby")!)?.textContent).toContain("Os alertas de disponibilidade param enquanto a app estiver fechada.")
   })
@@ -310,7 +345,7 @@ describe("the Marketplace", () => {
 describe("each bot has its own form (1.4.8)", () => {
   const open = (bot: string): HTMLElement => {
     renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: bot })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: bot }))
     return screen.getByRole("dialog")
   }
   /** What every form has, and what only one bot uses. */
@@ -362,7 +397,7 @@ describe("each bot has its own form (1.4.8)", () => {
 
   it("GitHub: the events chosen and the interval go into the bot; it polls", async () => {
     const { installed } = renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "GitHub" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "GitHub" }))
     const dialog = screen.getByRole("dialog")
     fireEvent.change(within(dialog).getByLabelText("Repositório 1 (dono/nome)"), { target: { value: "https://github.com/owner/app" } })
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Issues" }))
@@ -374,7 +409,7 @@ describe("each bot has its own form (1.4.8)", () => {
 
   it("uptime: addresses, how often to check, failures before the alert, the room for the alerts, and the local-only warning", async () => {
     const { installed } = renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Disponibilidade" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Disponibilidade" }))
     const dialog = screen.getByRole("dialog")
     expect(others(dialog)).toMatchObject({ feeds: null, repos: null, welcome: null, events: null })
     expect(within(dialog).getByLabelText("Sala dos alertas")).toBeTruthy()
@@ -397,7 +432,7 @@ describe("each bot has its own form (1.4.8)", () => {
 
   it("welcome: the text with {member} and its preview, the rules, one emoji, and only the roles this person may give", async () => {
     const { installed } = renderMarketplace()
-    fireEvent.click(within(screen.getByRole("article", { name: "Boas-vindas e regras" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Boas-vindas e regras" }))
     const dialog = screen.getByRole("dialog")
     expect(others(dialog)).toMatchObject({ feeds: null, repos: null, sites: null, events: null })
     expect(within(dialog).getByLabelText("Sala das boas-vindas e das regras")).toBeTruthy()
@@ -419,23 +454,63 @@ describe("each bot has its own form (1.4.8)", () => {
 
   it("welcome: with no role to give, the picker says so and the bot gives none", () => {
     renderMarketplace([{ ...COMMUNITIES[0]!, roles: [] }])
-    fireEvent.click(within(screen.getByRole("article", { name: "Boas-vindas e regras" })).getByRole("button", { name: "Juntar a um canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Boas-vindas e regras" }))
     const role = screen.getByLabelText("Cargo depois de aceitar as regras") as HTMLSelectElement
     expect(role.disabled).toBe(true)
     expect(screen.getByText("Não podes dar cargos neste canal. O bot não dá cargos.")).toBeTruthy()
   })
 })
 
-describe("in a browser, bots that read the web need the desktop app (1.4.8)", () => {
-  it("RSS, GitHub and Uptime say so and offer no Add; Welcome and rules can be added", () => {
+describe("in a browser, bots that read the web open a short sheet, never an error (12/2026)", () => {
+  it("RSS, GitHub and Uptime open the rule and the downloads; Welcome and rules opens its setup", () => {
     render(<Marketplace communities={COMMUNITIES} initialSection="bots" localBots={{ statuses: [], network: false, install: async () => {}, details: async () => null, update: async () => {}, setEnabled: async () => {}, remove: async () => {} }} />)
-    const hint = "Este bot lê a web, e o browser não o deixa. Para o juntar, usa a app do Orwell para Windows ou macOS."
+    // The old sentence on the card is gone.
+    expect(document.body.textContent).not.toContain("o browser não o deixa")
     for (const name of ["Feeds RSS", "GitHub", "Disponibilidade"]) {
-      const card = screen.getByRole("article", { name })
-      expect(within(card).queryByRole("button", { name: "Juntar a um canal" })).toBeNull()
-      expect(within(card).getByText(hint)).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name }))
+      const sheet = screen.getByRole("dialog", { name: `${name}: só na app do Orwell` })
+      expect(sheet.textContent).toContain("Só podes configurar este bot na app do Orwell.")
+      for (const link of [within(sheet).getByRole("link", { name: "Descarregar a app para Windows" }), within(sheet).getByRole("link", { name: "Descarregar a app para macOS" })]) {
+        expect(link.getAttribute("href")).toBe("https://orwell.pt/pt/transferencias/")
+        expect(link.getAttribute("rel")).toBe("noopener noreferrer")
+      }
+      expect(within(sheet).queryByRole("alert")).toBeNull()
+      expect(within(sheet).queryByLabelText("Nome do bot")).toBeNull()
+      fireEvent.click(within(sheet).getByRole("button", { name: "Fechar" }))
+      expect(screen.queryByRole("dialog")).toBeNull()
     }
-    expect(within(screen.getByRole("article", { name: "Boas-vindas e regras" })).getByRole("button", { name: "Juntar a um canal" })).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Boas-vindas e regras" }))
+    expect(within(screen.getByRole("dialog")).getByLabelText("Nome do bot")).toBeTruthy()
+  })
+})
+
+describe("the page's own column (12/2026)", () => {
+  it("groups the bots by community, with a dot and words; Suggest a bot opens the official community", () => {
+    const onSuggest = vi.fn()
+    const { setStatuses } = renderMarketplace(COMMUNITIES, false, { onSuggest })
+    setStatuses([
+      { id: "b1", bot: "rss", name: "Notícias", channel: "!a:example.org", status: "running", enabled: true },
+      { id: "b2", bot: "welcome", name: "Porteiro", channel: "!b:example.org", status: "off", enabled: false },
+    ])
+    const coluna = screen.getByRole("complementary", { name: "Os meus bots e os avisos deles" })
+    expect(within(coluna).getByRole("heading", { name: "Os meus bots" })).toBeTruthy()
+    expect(within(within(coluna).getByRole("region", { name: "Equipa" })).getByText("Notícias")).toBeTruthy()
+    expect(within(within(coluna).getByRole("region", { name: "Vizinhos" })).getByText("Porteiro")).toBeTruthy()
+    const desligado = within(within(coluna).getByRole("region", { name: "Vizinhos" })).getByRole("status")
+    expect(desligado.textContent).toBe("Desligado")
+    expect(desligado.querySelector(".marketplace-ponto")).not.toBeNull()
+    fireEvent.click(within(coluna).getByRole("button", { name: "Sugerir um bot" }))
+    expect(onSuggest).toHaveBeenCalledTimes(1)
+  })
+
+  it("on a phone there is no column: the Installed tab holds it", () => {
+    const { setStatuses } = renderMarketplace(COMMUNITIES, false, { telemovel: true })
+    setStatuses([{ id: "b1", bot: "rss", name: "Notícias", channel: "!a:example.org", status: "running", enabled: true }])
+    expect(screen.queryByRole("complementary")).toBeNull()
+    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab").map((t) => t.textContent)
+    expect(tabs).toEqual(["Em destaque", "Bots", "Temas", "Emojis", "Comunidade", "Instalados"])
+    fireEvent.click(screen.getByRole("tab", { name: "Instalados" }))
+    expect(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Definições de Notícias" })).toBeTruthy()
   })
 })
 
@@ -443,7 +518,7 @@ describe("each bot's default name fits a display name (1.4.8)", () => {
   it("the name field starts with a name of 12 characters or fewer, for every bot", () => {
     for (const card of ["Feeds RSS", "GitHub", "Disponibilidade", "Boas-vindas e regras"]) {
       renderMarketplace()
-      fireEvent.click(within(screen.getByRole("article", { name: card })).getByRole("button", { name: "Juntar a um canal" }))
+      fireEvent.click(screen.getByRole("button", { name: card }))
       const value = (within(screen.getByRole("dialog")).getByLabelText("Nome do bot") as HTMLInputElement).value
       expect([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)].length, `${card}: ${value}`).toBeLessThanOrEqual(12)
       expect(value.trim()).not.toBe("")

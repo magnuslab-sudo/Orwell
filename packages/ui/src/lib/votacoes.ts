@@ -1,4 +1,5 @@
 import { fechosDasVotacoes, votosQueContam } from "@enclave/client-core"
+import { POLLS_ONLY_IN_POLLS_ROOMS_SINCE_MINUTE } from "@enclave/protocol"
 import type { ChatMessage } from "../types.js"
 import { strings } from "../strings.js"
 import { formatarDataEHora } from "./format.js"
@@ -168,6 +169,37 @@ export function fechosDe(
   modera: (quem: string) => boolean = () => false,
 ): Map<string, number> {
   return fechosDasVotacoes(messages, (message) => message, modera)
+}
+
+/** The instant a poll outside a polls room stops taking votes: the release-day cut of the rule. */
+export const FECHO_DAS_VOTACOES_FORA_DA_SALA = POLLS_ONLY_IN_POLLS_ROOMS_SINCE_MINUTE * 60_000
+
+/**
+ * The closes, with every poll outside a polls room frozen at the cut (12/2026).
+ *
+ * Polls live only in polls rooms now. One created before the rule, in a text room,
+ * the default room or a direct conversation, keeps its card where it is, readable with
+ * the votes it had, and closes at `corte`: a vote stamped later does not count and the
+ * card offers none. Nothing is deleted. A poll made there after the cut never reaches
+ * this point as a poll: the core reads it as its body (`pollOutOfPlace`).
+ *
+ * `naSalaDeVotacoes` answers for the room label a poll carries (`""` is the default room,
+ * and a direct conversation has none).
+ */
+export function fechosForaDaSala(
+  messages: readonly ChatMessage[],
+  fechos: ReadonlyMap<string, number>,
+  naSalaDeVotacoes: (room: string) => boolean,
+  corte: number = FECHO_DAS_VOTACOES_FORA_DA_SALA,
+): Map<string, number> {
+  const resultado = new Map(fechos)
+  for (const message of messages) {
+    const id = message.payload.id
+    if (message.payload.t !== "message" || !id || votacaoDe(message.payload) === null) continue
+    if (naSalaDeVotacoes((message.payload as { room?: string }).room ?? "")) continue
+    resultado.set(id, Math.min(resultado.get(id) ?? corte, corte))
+  }
+  return resultado
 }
 
 /**

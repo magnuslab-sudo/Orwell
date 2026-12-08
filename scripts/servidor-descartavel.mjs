@@ -133,10 +133,19 @@ export async function levantarServidor({ frente: PORTA_DA_FRENTE, servidor: PORT
     })
     if (!dePe) await new Promise((resolve) => setTimeout(resolve, 250))
   }
+  /*
+    Resolves when the server process has exited and the front stopped listening
+    (1.4.9). A round that starts the next server on the same ports right after
+    used to find the old one still up: the readiness probe reached the dying
+    server, the new one never bound, and the round failed with "could not reach
+    the homeserver". Callers that do not wait keep working as before.
+  */
   const fechar = () => {
-    frente.close()
+    const saiu = filho.exitCode !== null || filho.signalCode !== null ? Promise.resolve() : new Promise((resolve) => filho.once("exit", resolve))
+    // The front stops listening at once; open (upgraded) sockets may keep `close` from calling back, so it is not awaited past 3 s.
+    const frenteFechou = Promise.race([new Promise((resolve) => frente.close(() => resolve())), new Promise((resolve) => setTimeout(resolve, 3_000))])
     filho.kill()
-    rmSync(dados, { recursive: true, force: true })
+    return Promise.all([saiu, frenteFechou]).then(() => rmSync(dados, { recursive: true, force: true }))
   }
   if (!dePe) {
     fechar()

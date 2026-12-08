@@ -66,7 +66,11 @@ describe("juntarLote, catch-up cost (A-025)", () => {
     // One pass over the list, then work on the 400 lines of the batch's channel only.
     // The old reducer scanned all 40,000 lines several times per message: over 4,000,000 reads.
     expect(doLote).toBeLessThanOrEqual(10 * antes.length)
-    expect(resultado).toEqual(umaAUma(antes, lote))
+    // The one-by-one reference runs on the same lines without the counting getter: through it, the
+    // reference alone took 2.5 s of the test (13x the plain list), past the time limit under load.
+    // Each line is compared whole, `channel` included (the counted lines keep it on their prototype).
+    const linha = (m: ChatMessage): ChatMessage => ({ ...m, channel: m.channel })
+    expect(resultado.map(linha)).toEqual(umaAUma(listaGlobal(100, 400), lote).map(linha))
   })
 
   it("gives the same list as one by one, for mixed channels, out-of-order seqs, own sends, copies and caps", () => {

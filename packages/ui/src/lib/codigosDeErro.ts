@@ -528,6 +528,8 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   "a bot does not run in the public community": 872,
   // In a browser a bot that reads the web cannot reach it (1.4.8, `OFFICIAL_BOT_NEEDS_DESKTOP`): CSP and CORS.
   "this bot needs the desktop app": 873,
+  // Polls only in polls rooms, and their comments (12/2026). Block 880-889.
+  "a poll goes only in a polls room": 880,
 }
 
 /**

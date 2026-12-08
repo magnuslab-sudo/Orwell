@@ -200,6 +200,8 @@ export type StatusCode =
   | "read-only-hidden"
   /** A poll from someone without `votacoes` (1.3.21), read as a plain message. See `#votacaoSemPoder`. */
   | "poll-without-power"
+  /** A poll outside a polls room (12/2026), read as a plain message. See `RoomKindRule.pollOutOfPlace`. */
+  | "poll-outside-polls-room"
   /** A link entry request from a device outside the account's manifest, or revoked. See `#admit`. */
   | "device-not-in-account"
   /** This device is not in the manifest and the account is at the limit: not adding it. See `#garantirManifesto`. */

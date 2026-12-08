@@ -119,8 +119,7 @@ try {
 
   // The polls room and the poll.
   await ana.page.locator(".channel-row", { has: ana.page.locator(".channel-name", { hasText: CANAL }) }).first().click({ button: "right" })
-  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Votações" }).click()
-  await ana.page.getByRole("button", { name: "Criar sala de votações" }).click({ timeout: 15_000 })
+  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Nova sala" }).click()
   await ana.page.locator(".sheet input").first().fill("polls")
   await ana.page.locator(".kind-choice").getByRole("button", { name: "Votações", exact: true }).click()
   await ana.page.locator(".sheet-actions button.primary").first().click()

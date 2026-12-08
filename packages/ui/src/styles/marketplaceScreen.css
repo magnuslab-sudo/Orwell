@@ -64,84 +64,6 @@
   outline-offset: 2px;
 }
 
-.marketplace-grid {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-4);
-}
-
-.marketplace-card {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  background: var(--bg-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-}
-
-.marketplace-card-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.marketplace-card-header h3 {
-  margin: 0;
-  font-size: var(--font-lg);
-}
-
-.marketplace-badge {
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: var(--font-xs);
-  font-weight: 600;
-}
-
-.marketplace-card-what {
-  margin: 0;
-  color: var(--text-dim);
-}
-
-.marketplace-manifest dl {
-  margin: 0;
-  display: grid;
-  gap: var(--space-2);
-}
-
-.marketplace-manifest-row {
-  display: grid;
-  grid-template-columns: 7.5rem 1fr;
-  gap: var(--space-2);
-  font-size: var(--font-sm);
-}
-
-.marketplace-manifest dt {
-  color: var(--text-faint);
-  font-weight: 600;
-}
-
-.marketplace-manifest dd,
-.marketplace-manifest ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.marketplace-card-actions {
-  margin-top: auto;
-}
-
-.marketplace-card-actions .primary {
-  min-height: 44px;
-}
-
 .marketplace-soon {
   padding: var(--space-6) 0;
   color: var(--text-dim);
@@ -207,10 +129,6 @@
 @media (max-width: 640px) {
   .marketplace {
     padding: var(--space-4) var(--space-4) var(--space-6);
-  }
-
-  .marketplace-grid {
-    grid-template-columns: 1fr;
   }
 
   .marketplace-manifest-row {
@@ -297,72 +215,6 @@
   height: 18px;
 }
 
-/* On this device: the installed bots, with their status in words. */
-.marketplace-installed {
-  margin-bottom: var(--space-4);
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--bg-raised);
-}
-
-.marketplace-installed h2 {
-  margin: 0;
-  font-size: var(--font-lg);
-}
-
-.marketplace-installed ul {
-  list-style: none;
-  margin: var(--space-3) 0 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-2);
-}
-
-.marketplace-installed-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 44px;
-}
-
-.marketplace-installed-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.marketplace-status {
-  font-size: var(--font-sm);
-  font-weight: 600;
-}
-
-.marketplace-status-running {
-  color: var(--ok);
-}
-
-.marketplace-status-error {
-  display: block;
-  font-weight: 400;
-}
-
-.marketplace-status-error,
-.marketplace-status-waiting,
-.marketplace-status-error .texto-de-erro {
-  color: var(--warning);
-}
-
-@media (max-width: 640px) {
-  .marketplace-installed-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .marketplace-installed-row .marketplace-status {
-    grid-column: 1;
-  }
-}
-
 /* The On/Off switch of an installed bot: 44 px to touch, the state in the knob's place and colour. */
 .marketplace-switch {
   position: relative;
@@ -402,15 +254,6 @@
   outline-offset: 2px;
 }
 
-.marketplace-installed-row {
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-}
-
-.marketplace-installed-actions {
-  display: flex;
-  gap: var(--space-2);
-}
-
 .marketplace-status-off {
   color: var(--text-dim);
 }
@@ -435,16 +278,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-@media (max-width: 640px) {
-  .marketplace-installed-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .marketplace-installed-actions {
-    grid-column: 1 / -1;
-  }
 }
 
 /* The hint of an option that cannot be chosen: in the page for screen readers
@@ -537,4 +370,450 @@ a.menu-do-tu-entrada {
 
 .marketplace-emoji {
   max-width: 8em;
+}
+
+/* ------------------------------------------------------------------ 12/2026
+   The tiles, the page column and the setup panel. */
+
+/* The tiles: a saturated gradient each (`botVisual.tsx`), white text at AA. */
+.marketplace-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+.marketplace-tile {
+  width: 100%;
+  min-height: 156px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 0;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--tile-from), var(--tile-to));
+  color: #ffffff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.2),
+    0 8px 20px -8px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.16);
+  transition:
+    transform var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    filter var(--dur-fast) var(--ease);
+}
+
+.marketplace-tile:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    0 2px 4px rgb(0 0 0 / 0.2),
+    0 14px 28px -10px rgb(0 0 0 / 0.5),
+    inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+
+.marketplace-tile:active {
+  transform: translateY(-1px);
+}
+
+.marketplace-tile:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
+
+:root[data-theme="claro"] .marketplace-tile {
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.12),
+    0 8px 18px -8px rgb(15 23 42 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+
+/* Reduced motion: no lift, only the colour changes. */
+@media (prefers-reduced-motion: reduce) {
+  .marketplace-tile {
+    transition: filter var(--dur-fast) var(--ease);
+  }
+
+  .marketplace-tile:hover,
+  .marketplace-tile:active {
+    transform: none;
+    filter: saturate(1.25) brightness(1.08);
+  }
+}
+
+.marketplace-tile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.marketplace-tile-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.18);
+  color: #ffffff;
+}
+
+/* Darkens, never lightens, the tile under it: the white word keeps its contrast. */
+.marketplace-tile-badge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: rgb(0 0 0 / 0.28);
+  color: #ffffff;
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.marketplace-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.marketplace-tile-name {
+  font-size: var(--font-lg);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.marketplace-tile-what {
+  font-size: var(--font-sm);
+  line-height: 1.4;
+  color: #ffffff;
+}
+
+/* The page's own column, on a computer: "My bots", notices, "Suggest a bot". */
+.main.marketplace-main.com-coluna {
+  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-areas:
+    "banner banner"
+    "topbar topbar"
+    "coluna call"
+    "coluna pedido"
+    "coluna intro"
+    "coluna timeline"
+    "coluna composer"
+    "coluna status";
+}
+
+.marketplace-coluna {
+  grid-area: coluna;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-4);
+  border-right: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.marketplace-coluna-separador {
+  grid-area: auto;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.marketplace-coluna-titulo {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.marketplace-coluna-grupo h3,
+.marketplace-avisos h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.marketplace-coluna-grupo ul,
+.marketplace-avisos ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.marketplace-bot-linha {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.marketplace-bot-abrir {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.marketplace-bot-abrir:hover {
+  background: var(--bg-hover);
+}
+
+.marketplace-bot-abrir:focus-visible,
+.marketplace-aviso-abrir:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.marketplace-bot-cara {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--tile-from), var(--tile-to));
+  color: #ffffff;
+}
+
+.marketplace-bot-texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.marketplace-bot-texto strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.marketplace-bot-texto .marketplace-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  font-size: var(--font-xs);
+  color: var(--text-dim);
+}
+
+/* The status dot: green running, grey off or stopped, amber on the way, red error. */
+.marketplace-ponto {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.marketplace-status-running .marketplace-ponto {
+  background: var(--ok);
+}
+
+.marketplace-status-starting .marketplace-ponto,
+.marketplace-status-waiting .marketplace-ponto {
+  background: var(--warning);
+}
+
+.marketplace-status-error .marketplace-ponto {
+  background: var(--danger);
+}
+
+.marketplace-avisos {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+
+.marketplace-aviso-abrir {
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.marketplace-aviso-error .marketplace-aviso-abrir {
+  color: var(--danger);
+}
+
+.marketplace-sugerir {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.marketplace-sugerir .hint {
+  margin: 0;
+  font-size: var(--font-xs);
+}
+
+/* The setup panel: a header tile in the bot's colour, grouped cards, a footer that stays. */
+.marketplace-header-tile {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: linear-gradient(135deg, var(--tile-from), var(--tile-to));
+  color: #ffffff;
+}
+
+.marketplace-header-tile h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: var(--font-lg);
+}
+
+.marketplace-header-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.marketplace-dialog .sheet-body {
+  gap: var(--space-3);
+}
+
+.marketplace-grupo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-raised);
+}
+
+.marketplace-dialog fieldset.marketplace-grupo {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+}
+
+.marketplace-grupo-titulo,
+.marketplace-dialog .marketplace-grupo > legend {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.marketplace-dialog .marketplace-grupo > legend {
+  float: left;
+  width: 100%;
+}
+
+/* Toggles and checks in rows: the control, its words, a line between rows. */
+.marketplace-dialog .marketplace-check {
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.marketplace-dialog .marketplace-check:last-child {
+  border-bottom: 0;
+}
+
+/* Preview areas: a card that looks like a message in a room. */
+.marketplace-preview {
+  background: var(--bg-main);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.marketplace-dialog .sheet-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg-side);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.marketplace-remover {
+  margin-right: auto;
+  color: var(--danger);
+}
+
+.marketplace-transferir {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+.marketplace-transferir a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.marketplace-transferir a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Phone: the setup is a full-height sheet. */
+@media (max-width: 640px) {
+  .sheet.marketplace-dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    border: 0;
+  }
+
+  .marketplace-header-tile,
+  .marketplace-dialog .sheet-actions {
+    border-radius: 0;
+  }
+
+  .marketplace-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: var(--space-3);
+  }
+
+  .marketplace-tile {
+    min-height: 140px;
+    padding: var(--space-3);
+  }
 }

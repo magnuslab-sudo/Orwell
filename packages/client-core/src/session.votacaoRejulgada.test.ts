@@ -261,7 +261,7 @@ afterEach(() => {
 const CANAL = moradaDeTeste("lagar")
 
 
-/** Ana founds the channel; Bento and Carla join as plain members. */
+/** Ana founds the channel with a polls room (polls live only there, 12/2026); Bento and Carla join as plain members. */
 async function canal(): Promise<{ ana: Conta; bento: Conta; carla: Conta }> {
   const ana = await conta()
   const bento = await conta()
@@ -272,11 +272,13 @@ async function canal(): Promise<{ ana: Conta; bento: Conta; carla: Conta }> {
   await settle(80)
   await ana.session.seat(CANAL, carla.address)
   await settle(120)
+  await ana.session.upsertRoom(CANAL, { room: "votos", name: "Votos", kind: "text", layout: "polls" })
+  await settle(80)
   return { ana, bento, carla }
 }
 
 const votacao = (id: string, pergunta = "Pizza ou sushi?", sentAt = Date.now()) =>
-  mensagemAEnviar(`${pergunta}\n1. Pizza\n2. Sushi`, undefined, { poll: { question: pergunta, options: ["Pizza", "Sushi"] } } as never, {
+  mensagemAEnviar(`${pergunta}\n1. Pizza\n2. Sushi`, "votos", { poll: { question: pergunta, options: ["Pizza", "Sushi"] } } as never, {
     id,
     sentAt,
   })
@@ -343,6 +345,37 @@ describe("uma votação julgada sem os cargos do autor é julgada outra vez quan
     // And the interface hears it: the last copy it got is the poll.
     expect(ouvidas.at(-1)?.["poll"]).toBeDefined()
     expect(ouvidas.at(-1)?.["votacaoSemPoder"]).toBeUndefined()
+  })
+
+  it("fora de uma sala de votações (12/2026): a cascata dá o cargo e a votação continua texto; na sala, volta a ser votação", async () => {
+    const corte = Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO
+    Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO = 0
+    try {
+      const { ana, bento, carla } = await canal()
+      await ana.session.upsertRoom(CANAL, { room: "geral", name: "Geral", kind: "text" })
+      await settle(80)
+      await darOPoder(ana, bento)
+      semOsCargosDe(carla, bento.address)
+      umMinutoDepois()
+      // Bento's altered app skips the room gate; the control goes to the polls room.
+      bento.session.roomRefusal = () => null
+      await bento.session.send(CANAL, mensagemAEnviar("Fora?\n1. Pizza\n2. Sushi", "geral", { poll: { question: "Fora?", options: ["Pizza", "Sushi"] } } as never, { id: "fora-0001", sentAt: Date.now() }))
+      await bento.session.send(CANAL, votacao("dentro-0001"))
+      await settle(120)
+      expect(entradaDe(carla, "fora-0001")?.semVotacao).toBe(true)
+      expect(entradaDe(carla, "dentro-0001")?.semVotacao).toBe(true)
+      // The cascade brings the role, dated before both polls.
+      await ana.session.republishAuthority(CANAL)
+      await settle(200)
+      expect(carla.session.mayCreatePoll(CANAL, bento.address)).toBe(true)
+      expect(noEcra(carla, "dentro-0001")?.payload["poll"]).toMatchObject({ question: "Pizza ou sushi?" })
+      // Outside a polls room the room decides, not a role: it stays text.
+      expect(entradaDe(carla, "fora-0001")?.semVotacao).toBe(true)
+      expect(noEcra(carla, "fora-0001")?.payload["poll"]).toBeUndefined()
+      expect(noEcra(carla, "fora-0001")?.payload["body"]).toBe("Fora?\n1. Pizza\n2. Sushi")
+    } finally {
+      Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO = corte
+    }
   })
 
   it("um admin cujo cargo o aparelho ainda não sabe: o mesmo", async () => {
@@ -421,7 +454,7 @@ describe("uma votação julgada sem os cargos do autor é julgada outra vez quan
 
   it("I4: uma sala renomeada depois da votação não a deixa em texto", async () => {
     const { ana, bento, carla } = await canal()
-    await ana.session.upsertRoom(CANAL, { room: "votos", name: "Votos", kind: "text" })
+    await ana.session.upsertRoom(CANAL, { room: "votos", name: "Votos", kind: "text", layout: "polls" })
     await settle(80)
     await darOPoder(ana, bento)
     semOsCargosDe(carla, bento.address)
@@ -438,7 +471,7 @@ describe("uma votação julgada sem os cargos do autor é julgada outra vez quan
     // Ana renames the room two minutes later, by her clock.
     const agora = Date.now()
     const relogio = vi.spyOn(Date, "now").mockImplementation(() => agora + 120_000)
-    await ana.session.upsertRoom(CANAL, { room: "votos", name: "Votações", kind: "text" })
+    await ana.session.upsertRoom(CANAL, { room: "votos", name: "Votações", kind: "text", layout: "polls" })
     await settle(80)
     relogio.mockRestore()
     await ana.session.republishAuthority(CANAL)

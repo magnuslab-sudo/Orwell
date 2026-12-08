@@ -46,7 +46,7 @@ afterAll(async () => {
 })
 
 const votacao = (id: string, pergunta: string) =>
-  mensagemAEnviar(`${pergunta}\n1. Sim\n2. Não`, undefined, { poll: { question: pergunta, options: ["Sim", "Não"] } } as never, {
+  mensagemAEnviar(`${pergunta}\n1. Sim\n2. Não`, "votos", { poll: { question: pergunta, options: ["Sim", "Não"] } } as never, {
     id,
     sentAt: Date.now(),
   })
@@ -66,6 +66,9 @@ describe("criar votações pede um cargo, entre clientes reais", () => {
     const [ana, bruno, carla] = await contasDeTeste(servidor, ["Ana", "Bruno", "Carla"])
     abertas.push(ana!, bruno!, carla!)
     const canal = await canalComTodos(servidor, ana!, [bruno!, carla!])
+    // Polls live only in polls rooms (12/2026).
+    await ana!.session.upsertRoom(canal, { room: "votos", name: "votos", layout: "polls" })
+    for (const conta of [bruno!, carla!]) await ate(() => conta.session.roomsOf(canal).some((sala) => sala.room === "votos"), `${conta.nome} conhece a sala de votações`, 30_000)
     const telemovel = await emparelharAparelho(carla!)
     abertas.push(telemovel)
     await ate(() => telemovel.session.channels.includes(canal), "o telemóvel da Carla entra no canal", 30_000)

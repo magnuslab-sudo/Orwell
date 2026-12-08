@@ -630,15 +630,17 @@ describe("the Marketplace (12/2026)", () => {
     expect(app().dataset.separador).toBe("marketplace")
     expect(screen.getByRole("heading", { level: 1, name: strings.marketplace.title })).toBeTruthy()
     expect(screen.getByRole("tab", { name: strings.marketplace.sections.featured }).getAttribute("aria-selected")).toBe("true")
-    expect(screen.getAllByRole("article")).toHaveLength(4)
-    // This double says nothing about invites: read only.
-    expect(screen.queryAllByRole("button", { name: strings.marketplace.add })).toHaveLength(0)
+    expect(document.querySelectorAll(".marketplace-tile")).toHaveLength(4)
+    // This double says nothing about invites: read only. A tile opens the sheet that says who can.
+    await user.click(screen.getByRole("button", { name: strings.marketplace.bots.rss.name }))
+    expect(within(screen.getByRole("dialog")).getByText(strings.marketplace.readOnly)).toBeTruthy()
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: strings.marketplace.needsApp.close }))
     // The tab bar stays: the Marketplace is a list, not a pushed screen.
     expect(separadores()).not.toBeNull()
     expect(app().dataset.profundidade).toBe("0")
   })
 
-  it("computer: the rail button between Me and Communities opens the Marketplace; who may invite gets Add, with the rooms of the channel", async () => {
+  it("computer: the rail button between Me and Communities opens the Marketplace; who may invite opens the setup from a tile, with the rooms of the channel", async () => {
     const user = await abrir((bridge) => {
       bridge.channels.mayInvite = (canal) => canal === LAGAR
       bridge.localBots = portaDosBots().porta
@@ -652,9 +654,11 @@ describe("the Marketplace (12/2026)", () => {
     const botao = within(rail).getByRole("button", { name: strings.rail.marketplace })
     await user.click(botao)
     expect(botao.getAttribute("aria-current")).toBe("page")
-    const adicionar = screen.getAllByRole("button", { name: strings.marketplace.add })
-    expect(adicionar).toHaveLength(4)
-    await user.click(adicionar[0]!)
+    const tiles = [...document.querySelectorAll<HTMLElement>(".marketplace-tile")]
+    expect(tiles).toHaveLength(4)
+    // The page's own column, beside the tiles.
+    expect(screen.getByRole("complementary", { name: strings.marketplace.column.label })).toBeTruthy()
+    await user.click(tiles[0]!)
     const dialogo = screen.getByRole("dialog")
     const canal = within(dialogo).getByLabelText(strings.marketplace.form.community) as HTMLSelectElement
     expect([...canal.options].map((o) => o.value)).toEqual([LAGAR])
@@ -665,7 +669,7 @@ describe("the Marketplace (12/2026)", () => {
 })
 
 describe("the bots on this device, through the bridge", () => {
-  it("the app starts them when it opens; install makes an invite and installs; the status follows; Remove removes", async () => {
+  it("the app starts them when it opens; install seats the bot with no invite link; the status follows; Remove removes", async () => {
     const bots = portaDosBots()
     const convites: unknown[] = []
     const user = await abrir((bridge) => {
@@ -678,15 +682,16 @@ describe("the bots on this device, through the bridge", () => {
     })
     await waitFor(() => expect(bots.porta.start).toHaveBeenCalled())
     await user.click(within(document.querySelector(".rail") as HTMLElement).getByRole("button", { name: strings.rail.marketplace }))
-    await user.click(within(screen.getByRole("article", { name: strings.marketplace.bots.uptime.name })).getByRole("button", { name: strings.marketplace.add }))
+    await user.click(screen.getByRole("button", { name: strings.marketplace.bots.uptime.name }))
     const dialogo = screen.getByRole("dialog")
     await user.type(within(dialogo).getByLabelText(strings.marketplace.form.site(1)), "https://casa.pt/saude")
     await user.click(within(dialogo).getByRole("button", { name: strings.marketplace.form.make }))
     await waitFor(() => expect(bots.porta.install).toHaveBeenCalled())
-    expect(convites).toEqual([[LAGAR, { maxUses: 1, expiresInSeconds: 3600 }]])
-    expect(bots.porta.install.mock.calls[0]![1]).toBe("https://casa.pt/app/convite#bot")
+    // No link (12/2026): the person's session seats the bot in the host, at once.
+    expect(convites).toEqual([])
+    expect(bots.porta.install.mock.calls[0]![1]).toBe("")
     expect(bots.porta.install.mock.calls[0]![2]).toEqual({})
-    const lista = await screen.findByRole("region", { name: strings.marketplace.installed.title })
+    const lista = await screen.findByRole("complementary", { name: strings.marketplace.column.label })
     expect(within(lista).getByRole("status").textContent).toBe(strings.marketplace.installed.status.starting)
     act(() => bots.emitir("running"))
     expect(within(lista).getByRole("status").textContent).toBe(strings.marketplace.installed.status.running)
@@ -696,8 +701,11 @@ describe("the bots on this device, through the bridge", () => {
     expect(bots.porta.setEnabled).toHaveBeenCalledWith("b1", false)
     await waitFor(() => expect(interruptor.getAttribute("aria-checked")).toBe("false"))
     expect(within(lista).getByRole("status").textContent).toBe(strings.marketplace.installed.status.off)
-    await user.click(within(lista).getByRole("button", { name: strings.marketplace.installed.remove }))
-    await waitFor(() => expect(screen.queryByRole("region", { name: strings.marketplace.installed.title })).toBeNull())
+    // Remove: from the bot's settings, which the column opens.
+    bots.porta.details.mockImplementation(async () => ({ entry: { bot: "uptime", name: "Estado", channel: LAGAR, rooms: [], runtime: "local", settings: { checks: [{ name: "casa.pt", url: "https://casa.pt/saude", intervalSeconds: 60, failuresBeforeDown: 3 }] } } }) as never)
+    await user.click(within(lista).getByRole("button", { name: strings.marketplace.column.openSettings(strings.marketplace.form.defaultName.uptime) }))
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: strings.marketplace.installed.remove }))
+    await waitFor(() => expect(within(lista).queryByRole("status")).toBeNull())
     expect(bots.porta.remove).toHaveBeenCalledWith("b1")
   })
 })

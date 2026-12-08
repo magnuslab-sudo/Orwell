@@ -5,7 +5,6 @@ import { strings } from "../../strings.js"
 import type { ChatMessage } from "../../types.js"
 import type { VotacaoListada } from "../../lib/listarVotacoes.js"
 import { RoomGlyph } from "../../components/SidebarIcons.js"
-import { EscolherSalaDeVotacoes } from "./EscolherSalaDeVotacoes.js"
 import { SalaDeVotacoes } from "./SalaDeVotacoes.js"
 
 afterEach(cleanup)
@@ -93,30 +92,6 @@ describe("a sala de votações", () => {
   it("quem não pode fechar não vê «Fechar votação»", () => {
     desenhar({ podeFechar: () => false })
     expect(screen.queryByRole("button", { name: strings.votacao.fechar })).toBeNull()
-  })
-})
-
-describe("o que o botão «Votações» da comunidade abre quando não há uma sala só", () => {
-  const base = { onAbrir: () => {}, onCriar: () => {}, onVoltar: () => {} }
-
-  it("com várias salas, uma lista para escolher", async () => {
-    const abrir = vi.fn()
-    render(<EscolherSalaDeVotacoes {...base} onAbrir={abrir} podeCriar={false} salas={[{ room: "a", name: "Obras" }, { room: "b", name: "Festa" }]} />)
-    await userEvent.click(screen.getByRole("button", { name: "Festa" }))
-    expect(abrir).toHaveBeenCalledWith("b")
-  })
-
-  it("sem nenhuma, quem pode criar salas vê «Criar sala de votações»", async () => {
-    const criar = vi.fn()
-    render(<EscolherSalaDeVotacoes {...base} onCriar={criar} podeCriar salas={[]} />)
-    await userEvent.click(screen.getByRole("button", { name: strings.salaDeVotacoes.criarSala }))
-    expect(criar).toHaveBeenCalled()
-  })
-
-  it("sem nenhuma, os outros só lêem que ainda não há votações", () => {
-    render(<EscolherSalaDeVotacoes {...base} podeCriar={false} salas={[]} />)
-    expect(screen.getByText(strings.salaDeVotacoes.semSalas)).toBeTruthy()
-    expect(screen.queryByRole("button", { name: strings.salaDeVotacoes.criarSala })).toBeNull()
   })
 })
 

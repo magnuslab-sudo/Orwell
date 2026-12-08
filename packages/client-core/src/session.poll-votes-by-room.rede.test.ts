@@ -60,14 +60,16 @@ describe("S4: poll votes follow the room's permissions", () => {
     abertas.push(ana!, bruno!, carla!, dora!)
     const canal = await canalComTodos(servidor, ana!, [bruno!])
     await ana!.session.upsertCategory(canal, { category: "Board", roles: ["chief"] })
-    await ana!.session.upsertRoom(canal, { room: "secret", name: "secret", category: "Board" })
+    // Polls live only in polls rooms (12/2026): an open one, and one in the closed category.
+    await ana!.session.upsertRoom(canal, { room: "secret", name: "secret", category: "Board", layout: "polls" })
+    await ana!.session.upsertRoom(canal, { room: "votes", name: "votes", layout: "polls" })
     await ana!.session.defineRole(canal, { role: "chief", name: "Chief", powers: [] })
     await ana!.session.assignRoles(canal, bruno!.address, ["chief"])
     await ate(() => bruno!.session.rolesFor(canal, bruno!.address).includes("chief"), "Bruno knows his role")
 
     const OPEN = "poll-open-room-0001"
     const CLOSED = "poll-closed-room-0001"
-    await ana!.session.send(canal, poll("Open?", "", OPEN))
+    await ana!.session.send(canal, poll("Open?", "votes", OPEN))
     await ana!.session.send(canal, poll("Closed?", "secret", CLOSED))
     await ate(
       () => [OPEN, CLOSED].every((id) => entradasDoCanal(bruno!.vault.contents, canal).some((e) => e.payload["id"] === id)),

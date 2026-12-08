@@ -1,4 +1,4 @@
-import type { OfficialBotEntry, OfficialBotId } from "@enclave/protocol"
+import type { OfficialBotEntry } from "@enclave/protocol"
 import { useId, useMemo, useState } from "react"
 import { Button } from "../../components/Button.js"
 import { Enquadrar } from "../../components/Enquadrar.js"
@@ -7,7 +7,8 @@ import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { podeEnquadrar } from "../../lib/enquadrar.js"
 import { IMAGE_BUDGETS, compressImage } from "../../lib/images.js"
 import { strings, traduzirErro, translateError } from "../../strings.js"
-import { runtimeAvailable, type MarketplaceEntitlements } from "./catalogue.js"
+import { BotHeaderTile, BotManifest } from "./BotCard.js"
+import { runtimeAvailable, type BotItem, type MarketplaceEntitlements } from "./catalogue.js"
 import { buildEntry, emptyForm, formFromEntry, type BotForm, type BotFormField } from "./botSetup.js"
 import { GithubFields, RssFields, UptimeFields, WelcomeFields, type FieldKit } from "./BotFields.js"
 
@@ -29,7 +30,8 @@ export interface MarketplaceCommunity {
 }
 
 export interface AddBotDialogProps {
-  bot: OfficialBotId
+  /** The bot, from the catalogue: its id and its permissions manifest. */
+  item: BotItem
   /** Only the communities where the person may add a bot. Never empty. */
   communities: MarketplaceCommunity[]
   /**
@@ -40,19 +42,27 @@ export interface AddBotDialogProps {
   save: (entry: OfficialBotEntry, profile: BotProfile) => Promise<void>
   /** Edit an installed bot: its configuration and photo now. The channel stays. */
   editing?: { entry: OfficialBotEntry; avatarDataUrl?: string }
+  /** Edit only: "Remove bot", in the footer (12/2026: the column opens this panel). */
+  onRemove?: () => Promise<void>
   /** What the account has paid for. Nothing today: "Host on our servers" stays off. */
   entitlements: MarketplaceEntitlements
   onClose: () => void
 }
 
 /**
+ * The setup panel (12/2026): a header tile in the bot's colour, then grouped
+ * cards (where it runs, profile, where it posts, the bot's settings, its
+ * permissions), and a footer that stays in view. On a phone, a full-height sheet.
+ *
  * "Add to community": one form. When it is valid, the app makes the bot's own
  * account on this device, joins the channel with a one-use invite, and starts
  * the bot (see `LocalBotsManager`). The dialog closes; the bot's status shows
  * under "On this device".
  */
-export function AddBotDialog({ bot, communities, save, editing, entitlements, onClose }: AddBotDialogProps): React.JSX.Element {
+export function AddBotDialog({ item, communities, save, editing, onRemove, entitlements, onClose }: AddBotDialogProps): React.JSX.Element {
   const text = strings.marketplace
+  const bot = item.bot
+  const [removing, setRemoving] = useState(false)
   const heading = useId()
   const base = useId()
   const [form, setForm] = useState<BotForm>(() =>
@@ -123,14 +133,12 @@ export function AddBotDialog({ bot, communities, save, editing, entitlements, on
 
   return (
     <Modal className="sheet marketplace-dialog" labelledBy={heading} onClose={onClose} onSubmit={(event) => void submit(event)}>
-      <header className="sheet-header">
-        <h2 id={heading}>{editing ? text.form.editTitle(editing.entry.name) : `${text.add}: ${text.bots[bot].name}`}</h2>
-      </header>
+      <BotHeaderTile bot={bot} headingId={heading} title={editing ? text.form.editTitle(editing.entry.name) : `${text.add}: ${text.bots[bot].name}`} />
       <div className="sheet-body">
         {/* Where the bot runs: two cards. Hosting is a paid service; until the
             account has it, the card shows and cannot be chosen. */}
         {!editing && (
-        <fieldset className="marketplace-runtimes">
+        <fieldset className="marketplace-runtimes marketplace-grupo">
           <legend>{text.form.runtime}</legend>
           {(["local", "hosted"] as const).map((runtime) => {
             const available = runtimeAvailable(runtime, entitlements)
@@ -191,6 +199,8 @@ export function AddBotDialog({ bot, communities, save, editing, entitlements, on
         )}
 
         {/* The bot's profile: photo and name, what the members see. */}
+        <section className="marketplace-grupo" aria-label={text.grupos.profile}>
+        <h3 className="marketplace-grupo-titulo">{text.grupos.profile}</h3>
         <fieldset className="marketplace-photo">
           <legend>{text.form.photo}</legend>
           <div className="marketplace-photo-row">
@@ -226,7 +236,10 @@ export function AddBotDialog({ bot, communities, save, editing, entitlements, on
           {text.form.nameHint}
         </p>
         {problemText("name")}
+        </section>
 
+        <section className="marketplace-grupo" aria-label={text.grupos.where}>
+        <h3 className="marketplace-grupo-titulo">{text.grupos.where}</h3>
         <label htmlFor={fieldId("channel")}>{text.form.community}</label>
         <select
           id={fieldId("channel")}
@@ -253,12 +266,18 @@ export function AddBotDialog({ bot, communities, save, editing, entitlements, on
           ))}
         </select>
         {problemText("rooms")}
+        </section>
 
+        <section className="marketplace-grupo" aria-label={text.grupos.settings}>
+        <h3 className="marketplace-grupo-titulo">{text.grupos.settings}</h3>
         {bot === "rss" && <RssFields kit={kit} />}
         {bot === "github" && <GithubFields kit={kit} />}
         {/* Edit hides the runtime cards: the uptime warning then shows with the fields. */}
         {bot === "uptime" && <UptimeFields kit={kit} warn={editing !== undefined} />}
         {bot === "welcome" && <WelcomeFields kit={kit} roles={community?.roles ?? []} />}
+        </section>
+
+        <BotManifest manifest={item.manifest} />
 
         {error && (
           <p className="error" role="alert">
@@ -267,6 +286,24 @@ export function AddBotDialog({ bot, communities, save, editing, entitlements, on
         )}
       </div>
       <footer className="sheet-actions">
+        {editing && onRemove && (
+          <Button
+            variant="ghost"
+            type="button"
+            className="marketplace-remover"
+            disabled={removing || busy}
+            onClick={() => {
+              setRemoving(true)
+              setError(null)
+              onRemove().then(onClose, (caught: unknown) => {
+                setRemoving(false)
+                setError(caught instanceof Error && caught.message ? traduzirErro(caught) : translateError("the bot could not be removed"))
+              })
+            }}
+          >
+            {removing ? text.installed.removing : text.installed.remove}
+          </Button>
+        )}
         <Button variant="ghost" type="button" onClick={onClose}>
           {text.form.cancel}
         </Button>

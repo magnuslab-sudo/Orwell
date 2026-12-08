@@ -185,8 +185,10 @@ describe("o passado de um canal, servido pelos membros", () => {
   it("quem entrou depois recebe as votações, o fecho e os votos, mesmo de quem está desligado", async () => {
     const [ana, bruno, carla] = await contas("Ana", "Bruno", "Carla")
     const canal = await canalComTodos(servidor, ana!, [bruno!])
+    // Polls live only in polls rooms (12/2026).
+    await ana!.session.upsertRoom(canal, { room: "votos", name: "votos", layout: "polls" })
     const votacao = (pergunta: string): Payload =>
-      ({ ...mensagem(`${pergunta}\n1. Sim\n2. Não`), poll: { question: pergunta, options: ["Sim", "Não"] } }) as unknown as Payload
+      ({ ...mensagem(`${pergunta}\n1. Sim\n2. Não`), room: "votos", poll: { question: pergunta, options: ["Sim", "Não"] } }) as unknown as Payload
     const aberta = votacao("Aberta?")
     const fechada = votacao("Fechada?")
     const abertaId = (aberta as { id: string }).id

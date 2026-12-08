@@ -252,7 +252,7 @@ afterEach(() => {
 const CANAL = moradaDeTeste("lagar")
 
 
-/** Ana founds the channel; Bento and Carla join as plain members. */
+/** Ana founds the channel with a polls room (polls live only there, 12/2026); Bento and Carla join as plain members. */
 async function canal(): Promise<{ ana: Conta; bento: Conta; carla: Conta }> {
   const ana = await conta()
   const bento = await conta()
@@ -263,11 +263,13 @@ async function canal(): Promise<{ ana: Conta; bento: Conta; carla: Conta }> {
   await settle(80)
   await ana.session.seat(CANAL, carla.address)
   await settle(120)
+  await ana.session.upsertRoom(CANAL, { room: "votos", name: "Votos", kind: "text", layout: "polls" })
+  await settle(80)
   return { ana, bento, carla }
 }
 
 const votacao = (id: string, pergunta = "Pizza ou sushi?") =>
-  mensagemAEnviar(`${pergunta}\n1. Pizza\n2. Sushi`, undefined, { poll: { question: pergunta, options: ["Pizza", "Sushi"] } } as never, {
+  mensagemAEnviar(`${pergunta}\n1. Pizza\n2. Sushi`, "votos", { poll: { question: pergunta, options: ["Pizza", "Sushi"] } } as never, {
     id,
     sentAt: Date.now(),
   })

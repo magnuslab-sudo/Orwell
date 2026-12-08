@@ -1214,7 +1214,7 @@ export interface EnclaveBridge {
         privada: boolean,
       ) => Promise<{ canal: string; privada: boolean }>
       /** The private rooms of a parent this device sees, made or reserved, for the sidebar. */
-      salas: (channel: string) => { filho: string; room: string; name: string; category: string; kind: "text" | "voice"; position: number }[]
+      salas: (channel: string) => { filho: string; room: string; name: string; category: string; kind: "text" | "voice"; position: number; layout?: string }[]
       /** The parent of a private room's group, or `null`. */
       paiDe: (canal: string) => string | null
       acesso: (filho: string) => { roles: string[]; members: string[] } | null

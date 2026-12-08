@@ -82,13 +82,13 @@ try {
   await ana.page.locator("h1, .topbar-comunidade").filter({ hasText: new RegExp(`^${CANAL}$`) }).first().waitFor({ timeout: 30_000 })
   const etiqueta = etiquetaDe(CANAL)
   const linhaDoCanal = (page) => page.locator(".channel-row", { has: page.locator(".channel-name", { hasText: etiqueta }) }).first()
+  // No "Votações" in the channel menu since 12/2026: the polls room is opened from the tree.
   const abrirVotacoesDoCanal = async (page) => {
-    await linhaDoCanal(page).click({ button: "right" })
-    await page.locator(".context-menu").getByRole("menuitem", { name: "Votações" }).click()
+    await page.locator(".room-row", { has: page.locator('.room-name:text-is("votacoes")') }).first().locator("button.room").click()
   }
 
-  await abrirVotacoesDoCanal(ana.page)
-  await ana.page.getByRole("button", { name: "Criar sala de votações" }).click()
+  await linhaDoCanal(ana.page).click({ button: "right" })
+  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Nova sala" }).click()
   await ana.page.locator(".sheet input").first().fill("votacoes")
   await ana.page.locator(".kind-choice").getByRole("button", { name: "Votações", exact: true }).click()
   await ana.page.locator(".sheet-actions button.primary").first().click()

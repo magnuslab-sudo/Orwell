@@ -757,24 +757,10 @@ describe("Social — votações", () => {
    * alongside. Without the caption, anyone who cannot draw polls sees an
    * empty post.
    */
-  /*
-    HIDDEN on August 18, 2026: see `MOSTRAR_VOTACOES`. Suspended, not deleted,     here we confirm creation came back whole the day it returns. The rest of the
-    block still runs: a poll that already exists draws itself and takes votes the
-    same, and that was not turned off.
-    */
-  it.skip("publicar uma votação leva a pergunta na legenda e a estrutura ao lado", async () => {
-    const user = userEvent.setup()
+  // Polls live only in polls rooms (12/2026): the feed's composer never offers one.
+  it("o feed não oferece «Criar votação»: as votações vivem só nas salas de votações", () => {
     render(<Harness feed={[]} />)
-
-    await user.click(screen.getByRole("button", { name: strings.votacao.criar }))
-    await user.type(screen.getByLabelText(strings.votacao.perguntaLabel), PERGUNTA)
-    await user.type(screen.getByLabelText(strings.votacao.opcaoLabel(1)), "Segunda")
-    await user.type(screen.getByLabelText(strings.votacao.opcaoLabel(2)), "Terça")
-    await user.click(screen.getByRole("button", { name: strings.votacao.confirmar }))
-
-    expect(socialMock.post).toHaveBeenCalledWith(LEGENDA, [], {
-      poll: { question: PERGUNTA, options: ["Segunda", "Terça"] },
-    })
+    expect(screen.queryByRole("button", { name: strings.votacao.criar })).toBeNull()
   })
 })
 

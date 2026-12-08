@@ -43,10 +43,10 @@ export function fraseDeMeter(outcome: RepairOutcome): string {
  * reached the link; the person menu had a list of channels that invited right
  * away. Now all open this sheet, and all say the channel.
  *
- * - **By address** sends an invite via private chat. The person joins if they
- *   accept.
- * - **By link** creates a link. Anyone with it joins, after someone inside lets
- *   them in.
+ * - **By address** seats the person at once (12/2026) and sends a private
+ *   message that says who invited them. They do not have to accept.
+ * - **By link** creates a link. Anyone with it joins while the device that made
+ *   the link is online: that device lets them in.
  * - **Add now** adds the person without waiting for acceptance, and leaves the
  *   invite sealed for them. It exists for people who should be in the channel
  *   but are not. Only with the `convidar` responsibility: the same power,
@@ -113,8 +113,8 @@ export function ConvidarSheet({
     void bridge.channels
       .invite(channel, endereco)
       /*
-        Say the invite went out, because nothing else shows: inviting sends a
-        message and the member list only changes when the person accepts.
+        Say the invite went out: the person is seated now, and the private
+        message tells them who invited them.
       */
       .then(() => {
         toast(strings.userMenu.invited(label))
@@ -176,7 +176,7 @@ export function ConvidarSheet({
                 onChange={(event) => setQuem(event.target.value)}
               />
             </Field>
-            {modo === "meter" && <p className="field-note">{strings.convidar.meterHint}</p>}
+            <p className="field-note">{modo === "meter" ? strings.convidar.meterHint : strings.convidar.enderecoHint}</p>
           </>
         )}
       </div>

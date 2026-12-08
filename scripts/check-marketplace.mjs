@@ -4,7 +4,12 @@
  *
  * - Computer: the Ko-fi cup is on the rail, visible, directly above the
  *   "Report a bug" button. Phone: it is the last line of You, visible.
- * - The Marketplace opens (rail button, phone tab) and shows the four bots.
+ * - The Marketplace opens (rail button, phone tab) and shows the four bots as
+ *   colour tiles; the whole tile opens the setup (12/2026).
+ * - Computer: no channel column, but the page's own column ("My bots", grouped
+ *   by community, "Suggest a bot"). Phone: an "Installed" tab instead.
+ * - In a browser (`?web`), a bot that reads the web opens a sheet with the
+ *   rule and the download links, never an error.
  * - Each bot's form has only its own fields, nothing leaves the screen.
  * - "Host on our servers" is greyed out and never chosen; its hint shows on
  *   hover (computer), on focus and on tap.
@@ -50,6 +55,11 @@ const ROLES = [
   { role: "membro", name: "Membro", powers: [], rank: 10 },
   { role: "ajudantes", name: "Ajudantes", powers: ["gerircargos"], rank: 20 },
 ]
+/** Two bots on this device, in one community: one running, one off. */
+const INSTALADOS = [
+  { id: "b1", bot: "rss", name: "Notícias", channel: LAGAR, status: "running", enabled: true },
+  { id: "b2", bot: "welcome", name: "Porteiro", channel: LAGAR, status: "off", enabled: false },
+]
 const ok = async () => ({ ok: true })
 const nada = () => () => {}
 const bridge = {
@@ -71,7 +81,11 @@ const bridge = {
   profile: { get: async () => ({ displayName: "Vera", donations: [] }), set: ok, directory: async () => ({}) },
   notifications: { list: async () => [], save: ok },
   bugs: { suportado: async () => true, enviar: ok },
-  localBots: { list: async () => [], start: ok, install: async () => ({ ok: true, id: "b1" }), details: async () => null, update: ok, setEnabled: ok, remove: ok, on: nada },
+  localBots: {
+    // \`?web\`: the browser page, where bots that read the web cannot run.
+    ...(location.search.includes("web") ? { network: false } : {}),
+    list: async () => INSTALADOS, start: ok, install: async () => ({ ok: true, id: "b1" }), details: async () => null, update: ok, setEnabled: ok, remove: ok, on: nada,
+  },
   on: {
     message: nada, epoch: nada, status: nada, channels: nada, presence: nada, typing: nada, buzz: nada, callActivity: nada,
     connection: (h) => { setTimeout(() => h({ state: "online" }), 50); return () => {} },
@@ -170,14 +184,40 @@ for (const run of RUNS) {
   await settle(page)
   await tap(page.getByRole("tab", { name: "Bots" }).first())
   await settle(page)
-  const cards = page.getByRole("article")
-  check(`${run.name}: the Marketplace shows the four bots`, (await cards.count()) === 4, String(await cards.count()))
+  const cards = page.locator(".marketplace-panel:not([hidden]) .marketplace-tile")
+  check(`${run.name}: the Marketplace shows the four bots as tiles`, (await cards.count()) === 4, String(await cards.count()))
+  const fundo = await cards.first().evaluate((el) => getComputedStyle(el).backgroundImage)
+  check(`${run.name}: a tile has its own colour gradient`, fundo.includes("gradient"), fundo.slice(0, 60))
+  check(`${run.name}: no "Add" button: the tile is the button`, (await page.getByRole("button", { name: "Juntar a um canal" }).count()) === 0)
   await page.screenshot({ path: join(OUT, `${run.name}-marketplace.png`), fullPage: true })
   const pageFits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 0.5)
   check(`${run.name}: the Marketplace fits the width`, pageFits)
+  if (!run.phone) {
+    // 12/2026: the Marketplace is its own page. No channel column on its left ("Settings", "Add friends"),
+    // and the page starts right after the rail.
+    const coluna = await page.locator("aside.sidebar").count()
+    const [rail, mercado] = [await page.locator(".rail").first().boundingBox(), await page.locator(".marketplace-main").first().boundingBox()]
+    check(`${run.name}: no channel column beside the Marketplace`, coluna === 0, String(coluna))
+    check(`${run.name}: the Marketplace starts after the rail`, rail !== null && mercado !== null && mercado.x - (rail.x + rail.width) < 2, JSON.stringify({ rail, mercado }))
+    // 12/2026: the page's own column: "My bots" by community, and "Suggest a bot".
+    const propria = page.getByRole("complementary", { name: "Os meus bots e os avisos deles" })
+    const caixa = await propria.boundingBox()
+    check(`${run.name}: the page's own column is on the left, beside the tiles`, caixa !== null && caixa.width > 200 && Math.abs(caixa.x - (rail?.width ?? 0)) < 2, JSON.stringify(caixa))
+    check(`${run.name}: it lists the installed bots under their community`, (await propria.locator(".marketplace-coluna-grupo").count()) === 1 && (await propria.locator(".marketplace-coluna-grupo").getByRole("button", { name: /^Definições de/ }).count()) === 2)
+    check(`${run.name}: and has Suggest a bot`, (await propria.getByRole("button", { name: "Sugerir um bot" }).count()) === 1)
+  } else {
+    // The phone: no column, the Installed tab holds it.
+    check(`${run.name}: no column on the phone`, (await page.locator("aside.marketplace-coluna").count()) === 0)
+    await tap(page.getByRole("tab", { name: "Instalados" }))
+    await settle(page)
+    check(`${run.name}: the Installed tab lists the bots`, (await page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: /^Definições de/ }).count()) === 2)
+    await page.screenshot({ path: join(OUT, `${run.name}-instalados.png`) })
+    await tap(page.getByRole("tab", { name: "Bots" }).first())
+    await settle(page)
+  }
 
   for (const bot of BOTS) {
-    await tap(page.getByRole("article", { name: bot.card }).getByRole("button", { name: "Juntar a um canal" }))
+    await tap(page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: bot.card, exact: true }))
     const dialog = page.getByRole("dialog")
     await dialog.waitFor({ timeout: 5_000 })
     await settle(page)
@@ -199,6 +239,9 @@ for (const run of RUNS) {
       const shown = () => tip.evaluate((el) => getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility !== "hidden" && el.getBoundingClientRect().height > 0)
       const opacity = await card.evaluate((el) => Number(getComputedStyle(el).opacity))
       check(`${run.name}: hosted is greyed out (aria-disabled, dimmed)`, (await hosted.getAttribute("aria-disabled")) === "true" && opacity < 1, `opacity ${opacity}`)
+      // The pointer stays where the tile was clicked, which can be over the card now: move it away first.
+      if (!run.phone) await page.mouse.move(0, 0)
+      await page.waitForTimeout(150)
       check(`${run.name}: the hint is hidden at first`, !(await shown()))
       if (!run.phone) {
         await card.hover()
@@ -221,6 +264,23 @@ for (const run of RUNS) {
     await tap(dialog.getByRole("button", { name: "Cancelar" }))
     await settle(page)
   }
+
+  // The browser page: a bot that reads the web opens the rule and the downloads, never an error.
+  await page.goto(`file://${join(BUILD, "index.html")}?web`)
+  await page.waitForSelector(run.phone ? ".app.telemovel" : ".app", { timeout: 15_000 })
+  await settle(page)
+  if (run.phone) await tap(page.locator("nav.separadores").getByRole("button", { name: /^Marketplace/ }))
+  else await tap(page.getByRole("button", { name: "Marketplace" }).first())
+  await settle(page)
+  await tap(page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: "Feeds RSS", exact: true }))
+  const folha = page.getByRole("dialog").filter({ hasText: "Só podes configurar este bot na app do Orwell." })
+  await folha.waitFor({ timeout: 5_000 }).catch(() => {})
+  const ligacoes = await folha.getByRole("link").evaluateAll((as) => as.map((a) => a.getAttribute("href")))
+  check(`${run.name}: browser: the tile opens the sheet with the Windows and macOS downloads`, ligacoes.length === 2 && ligacoes.every((h) => /\/pt\/transferencias\/$/.test(h ?? "")), JSON.stringify(ligacoes))
+  check(`${run.name}: browser: no error in the sheet`, (await folha.getByRole("alert").count()) === 0)
+  const cabe = await noOverflow(page)
+  check(`${run.name}: browser: the sheet fits`, cabe.ok, JSON.stringify(cabe.wide))
+  await page.screenshot({ path: join(OUT, `${run.name}-browser-sheet.png`) })
 
   check(`${run.name}: no page errors`, errors.length === 0, errors[0] ?? "")
   await browser.close()

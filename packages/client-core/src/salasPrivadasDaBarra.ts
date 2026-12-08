@@ -8,6 +8,8 @@ export interface SalaPrivadaDaBarra {
   category: string
   kind: "text" | "voice"
   position: number
+  /** `tickets` or `polls` (12/2026): without it a private Tickets room drew as a chat room. */
+  layout?: string
 }
 
 /**
@@ -18,16 +20,32 @@ export interface SalaPrivadaDaBarra {
 export function salasPrivadasDaBarra(
   sessao: {
     readonly salasPrivadas: Pick<SalasPrivadas, "filhosDe" | "adiadosDe">
-    roomsOf(channel: string): { room: string; name: string; category: string; kind: "text" | "voice"; position: number }[]
+    roomsOf(channel: string): { room: string; name: string; category: string; kind: "text" | "voice"; position: number; layout?: string }[]
   },
   channel: string,
 ): SalaPrivadaDaBarra[] {
   const privadas = sessao.salasPrivadas
   const feitas = privadas.filhosDe(channel).flatMap((filho) =>
-    sessao.roomsOf(filho).map((sala) => ({ filho, room: sala.room, name: sala.name, category: sala.category, kind: sala.kind, position: sala.position })),
+    sessao.roomsOf(filho).map((sala) => ({
+      filho,
+      room: sala.room,
+      name: sala.name,
+      category: sala.category,
+      kind: sala.kind,
+      position: sala.position,
+      ...(sala.layout ? { layout: sala.layout } : {}),
+    })),
   )
   const reservadas = privadas.adiadosDe(channel).flatMap(({ filho, salas, category }) =>
-    salas.map((sala) => ({ filho, room: sala.room, name: sala.name, category: category ?? sala.category ?? "", kind: sala.kind ?? "text", position: sala.position ?? 0 })),
+    salas.map((sala) => ({
+      filho,
+      room: sala.room,
+      name: sala.name,
+      category: category ?? sala.category ?? "",
+      kind: sala.kind ?? "text",
+      position: sala.position ?? 0,
+      ...(sala.layout ? { layout: sala.layout } : {}),
+    })),
   )
   return [...feitas, ...reservadas]
 }

@@ -1,12 +1,12 @@
 import { useId, useState } from "react"
 import { strings } from "../../strings.js"
 import { AddBotDialog, type BotProfile, type MarketplaceCommunity } from "./AddBotDialog.js"
-import { BotCard } from "./BotCard.js"
-import { MARKETPLACE_SECTIONS, NO_ENTITLEMENTS, itemsOf, type MarketplaceEntitlements, type MarketplaceItem, type MarketplaceSectionId } from "./catalogue.js"
-import { officialBotReadsTheWeb, type OfficialBotEntry, type OfficialBotId } from "@enclave/protocol"
+import { BotTile } from "./BotCard.js"
+import { BotInfoSheet } from "./BotInfoSheet.js"
+import { BotsColumn } from "./BotsColumn.js"
+import { MARKETPLACE_SECTIONS, NO_ENTITLEMENTS, itemsOf, type BotItem, type MarketplaceEntitlements, type MarketplaceItem, type MarketplaceSectionId } from "./catalogue.js"
+import { officialBotReadsTheWeb, type OfficialBotEntry } from "@enclave/protocol"
 import type { LocalBotStatus } from "../../bridge.js"
-import { InstalledBots } from "./InstalledBots.js"
-
 export interface MarketplaceProps {
   /** The person's communities. Those with `canAdd` false are shown nowhere in the add flow. */
   communities: MarketplaceCommunity[]
@@ -28,7 +28,14 @@ export interface MarketplaceProps {
   initialSection?: MarketplaceSectionId
   /** What the account has paid for. Default: nothing, which is everyone today. */
   entitlements?: MarketplaceEntitlements
+  /** The phone layout: "My bots" is the Installed tab instead of a column. */
+  telemovel?: boolean
+  /** "Suggest a bot": opens the official Orwell community. Absent: no button. */
+  onSuggest?: () => void
 }
+
+/** A tab of the page: the catalogue's sections, and on a phone "Installed". */
+type Aba = MarketplaceSectionId | "installed"
 
 /**
  * The Marketplace destination: a row of section tabs over the section's items.
@@ -38,11 +45,20 @@ export interface MarketplaceProps {
  * Tab order. The sections come from `MARKETPLACE_SECTIONS`; a live section
  * shows its items, a coming-soon one shows one sentence and nothing to press.
  */
-export function Marketplace({ communities, localBots, initialSection, entitlements = NO_ENTITLEMENTS }: MarketplaceProps): React.JSX.Element {
+export function Marketplace({
+  communities,
+  localBots,
+  initialSection,
+  entitlements = NO_ENTITLEMENTS,
+  telemovel = false,
+  onSuggest,
+}: MarketplaceProps): React.JSX.Element {
   const text = strings.marketplace
   const base = useId()
-  const [open, setOpen] = useState<MarketplaceSectionId>(initialSection ?? MARKETPLACE_SECTIONS[0]!.id)
-  const [adding, setAdding] = useState<OfficialBotId | null>(null)
+  const [open, setOpen] = useState<Aba>(initialSection ?? MARKETPLACE_SECTIONS[0]!.id)
+  const [adding, setAdding] = useState<BotItem | null>(null)
+  /** A tile whose setup cannot open here: the short sheet that says why. */
+  const [info, setInfo] = useState<{ item: BotItem; reason: "app" | "readOnly" } | null>(null)
   const [editing, setEditing] = useState<{ id: string; entry: OfficialBotEntry; avatarDataUrl?: string } | null>(null)
   const edit = (id: string): void => {
     void localBots?.details(id).then((found) => {
@@ -50,11 +66,16 @@ export function Marketplace({ communities, localBots, initialSection, entitlemen
     })
   }
   const addable = localBots ? communities.filter((c) => c.canAdd) : []
-  const tabId = (id: MarketplaceSectionId): string => `${base}-tab-${id}`
-  const panelId = (id: MarketplaceSectionId): string => `${base}-panel-${id}`
+  const tabId = (id: Aba): string => `${base}-tab-${id}`
+  const panelId = (id: Aba): string => `${base}-panel-${id}`
+  /** The tabs: the sections, then "Installed" on a phone (the column's place there). */
+  const abas: { id: Aba; label: string }[] = [
+    ...MARKETPLACE_SECTIONS.map((s) => ({ id: s.id as Aba, label: text.sections[s.id] })),
+    ...(telemovel && localBots ? [{ id: "installed" as const, label: text.column.installedTab }] : []),
+  ]
 
   const onTabKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    const ids = MARKETPLACE_SECTIONS.map((s) => s.id)
+    const ids = abas.map((s) => s.id)
     const at = ids.indexOf(open)
     let next: number
     if (event.key === "ArrowLeft") next = (at - 1 + ids.length) % ids.length
@@ -71,27 +92,45 @@ export function Marketplace({ communities, localBots, initialSection, entitlemen
     tab?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
   }
 
+  /**
+   * The whole tile opens the bot (12/2026). A bot that reads the web, in a
+   * browser: the sheet with the rule and the downloads. Nowhere to add it: the
+   * sheet that says who can. Otherwise: the setup.
+   */
+  const openItem = (item: BotItem): void => {
+    if (localBots?.network === false && officialBotReadsTheWeb(item.bot)) setInfo({ item, reason: "app" })
+    else if (addable.length === 0) setInfo({ item, reason: "readOnly" })
+    else setAdding(item)
+  }
   const card = (item: MarketplaceItem): React.JSX.Element => (
     <li key={item.id}>
-      {localBots?.network === false && officialBotReadsTheWeb(item.bot) ? (
-        <BotCard item={item} unavailable={text.needsDesktop} />
-      ) : (
-        <BotCard item={item} {...(addable.length > 0 ? { onAdd: () => setAdding(item.bot) } : {})} />
-      )}
+      <BotTile item={item} onOpen={() => openItem(item)} />
     </li>
   )
+  const coluna = (asTab: boolean): React.JSX.Element | null =>
+    localBots ? (
+      <BotsColumn
+        bots={localBots.statuses}
+        channelName={(channel) => communities.find((c) => c.channel === channel)?.name ?? channel}
+        onEnabled={localBots.setEnabled}
+        onOpen={edit}
+        onSuggest={onSuggest}
+        asTab={asTab}
+      />
+    ) : null
 
   return (
     /* The same shell as Settings: a `.main` with its top bar, and the body in the
-       area that scrolls. */
-    <main className="main marketplace-main" aria-labelledby={`${base}-title`}>
+       area that scrolls. On a computer the page has its own left column. */
+    <main className={telemovel ? "main marketplace-main" : "main marketplace-main com-coluna"} aria-labelledby={`${base}-title`}>
       <header className="topbar">
         <h1 id={`${base}-title`}>{text.title}</h1>
       </header>
+      {!telemovel && coluna(false)}
       <div className="marketplace">
       <p className="marketplace-lead">{text.lead}</p>
       <div className="marketplace-tabs" role="tablist" aria-label={text.sectionsLabel} aria-orientation="horizontal" onKeyDown={onTabKey}>
-        {MARKETPLACE_SECTIONS.map((s) => (
+        {abas.map((s) => (
           <button
             key={s.id}
             id={tabId(s.id)}
@@ -106,41 +145,35 @@ export function Marketplace({ communities, localBots, initialSection, entitlemen
               event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
             }}
           >
-            {text.sections[s.id]}
+            {s.label}
           </button>
         ))}
       </div>
       {/* One panel per tab, so every `aria-controls` names an element; only the open one shows. */}
-      {MARKETPLACE_SECTIONS.map((s) => (
-        <div key={s.id} id={panelId(s.id)} role="tabpanel" aria-labelledby={tabId(s.id)} className="marketplace-panel" tabIndex={0} hidden={s.id !== open}>
-          {s.id !== open ? null : s.status === "coming-soon" ? (
-            <div className="marketplace-soon">
-              <h2>{text.comingSoon}</h2>
-              <p>{text.soon[s.id as keyof typeof text.soon]}</p>
-            </div>
-          ) : (
-            <>
-              {s.id === "bots" && localBots && (
-                <InstalledBots
-                  bots={localBots.statuses}
-                  channelName={(channel) => communities.find((c) => c.channel === channel)?.name ?? channel}
-                  onRemove={localBots.remove}
-                  onEnabled={localBots.setEnabled}
-                  onEdit={edit}
-                />
-              )}
-              <ul className="marketplace-grid">{itemsOf(s.id).map(card)}</ul>
-            </>
-          )}
-        </div>
-      ))}
+      {abas.map(({ id }) => {
+        const section = MARKETPLACE_SECTIONS.find((entry) => entry.id === id)
+        return (
+          <div key={id} id={panelId(id)} role="tabpanel" aria-labelledby={tabId(id)} className="marketplace-panel" tabIndex={0} hidden={id !== open}>
+            {id !== open ? null : id === "installed" ? (
+              coluna(true)
+            ) : section?.status === "coming-soon" ? (
+              <div className="marketplace-soon">
+                <h2>{text.comingSoon}</h2>
+                <p>{text.soon[id as keyof typeof text.soon]}</p>
+              </div>
+            ) : (
+              <ul className="marketplace-grid">{itemsOf(id as MarketplaceSectionId).map(card)}</ul>
+            )}
+          </div>
+        )
+      })}
       {adding && (
         <AddBotDialog
-          bot={adding}
+          item={adding}
           communities={addable}
           save={async (entry, profile) => {
             await localBots!.install(entry, profile)
-            setOpen("bots")
+            if (telemovel) setOpen("installed")
           }}
           entitlements={entitlements}
           onClose={() => setAdding(null)}
@@ -148,15 +181,22 @@ export function Marketplace({ communities, localBots, initialSection, entitlemen
       )}
       {editing && localBots && (
         <AddBotDialog
-          bot={editing.entry.bot}
+          item={itemDe(editing.entry.bot)}
           communities={communities.filter((c) => c.channel === editing.entry.channel)}
           editing={editing}
           save={(entry, profile) => localBots.update(editing.id, entry, profile)}
+          onRemove={() => localBots.remove(editing.id)}
           entitlements={entitlements}
           onClose={() => setEditing(null)}
         />
       )}
+      {info && <BotInfoSheet item={info.item} reason={info.reason} onClose={() => setInfo(null)} />}
       </div>
     </main>
   )
+}
+
+/** The catalogue item of an installed bot, for its setup panel. */
+function itemDe(bot: OfficialBotEntry["bot"]): BotItem {
+  return itemsOf("bots").find((item) => item.bot === bot)!
 }

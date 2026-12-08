@@ -816,6 +816,18 @@ describe("a primeira vez", () => {
   })
 })
 
+/**
+ * The line of an accepted invite still waiting (12/2026): it names who must come
+ * online, the inviter, never "someone in the channel".
+ */
+const ESPERA_PELO_CONVIDANTE = new RegExp(
+  `^${strings.sidebar
+    .esperaPorQuemConvidou("\u0000")
+    .split("\u0000")
+    .map((parte) => parte.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".+")}$`,
+)
+
 describe("à espera de entrada: um convite aceite", () => {
   const ANA = "@ana:casa.pt"
   const DM = DM_ANA
@@ -844,7 +856,7 @@ describe("à espera de entrada: um convite aceite", () => {
     await dentro()
     ligar()
     expect(await screen.findByText("Clube")).toBeTruthy()
-    expect(screen.getByText(strings.sidebar.aEsperaDeEntrada)).toBeTruthy()
+    expect(screen.getByText(ESPERA_PELO_CONVIDANTE)).toBeTruthy()
   })
 
   it("o canal chegou, a pessoa saiu dele, e recarregou: a linha não volta", async () => {
@@ -865,7 +877,7 @@ describe("à espera de entrada: um convite aceite", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50))
     })
-    expect(screen.queryByText(strings.sidebar.aEsperaDeEntrada)).toBeNull()
+    expect(screen.queryByText(ESPERA_PELO_CONVIDANTE)).toBeNull()
   })
 })
 
@@ -897,6 +909,6 @@ describe("à espera de entrada: um convite novo para um canal de onde se saiu", 
     render(<App bridge={segunda.bridge} />)
     await dentro()
     segunda.ligar()
-    expect(await screen.findByText(strings.sidebar.aEsperaDeEntrada)).toBeTruthy()
+    expect(await screen.findByText(ESPERA_PELO_CONVIDANTE)).toBeTruthy()
   })
 })

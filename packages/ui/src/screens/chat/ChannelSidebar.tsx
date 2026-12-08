@@ -1133,7 +1133,8 @@ function ChannelSidebarInteira({
                     <div className="room-tree">
                       {/* No polls row here (17/11/2026). It was a fixed entry with no room record behind it, so it
                           could not be dragged, renamed, deleted or given permissions. A polls room is a room
-                          (`layout: "polls"`) and sits in the tree like any other; the channel menu keeps "Polls". */}
+                          (`layout: "polls"`) and sits in the tree like any other. Polls live only there (12/2026), and the
+                          channel menu has no "Polls" entry either. */}
                       {grupos.map((grupo) => {
                         const categoriaAberta = !isCollapsed(chave.categoria(channel, grupo.category))
                         /*

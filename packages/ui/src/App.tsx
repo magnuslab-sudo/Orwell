@@ -81,14 +81,15 @@ import { NOME_POR_OMISSAO, nomeDaSala, useRooms } from "./hooks/useRooms.js"
 import { useSpaceMeta } from "./hooks/useSpaceMeta.js"
 import { countUnreads, useUnreads } from "./hooks/useUnreads.js"
 import { useLerSalaAberta } from "./hooks/useLerSalaAberta.js"
-import { apurar, corpoDaVotacao, fechosDe, semVotacoesDeSalasApagadas, votacaoDe, votosDe, type Apuramento, type Votacao } from "./lib/votacoes.js"
+import { apurar, corpoDaVotacao, fechosDe, fechosForaDaSala, semVotacoesDeSalasApagadas, votacaoDe, votosDe, type Apuramento, type Votacao } from "./lib/votacoes.js"
 import { SemVotoContext } from "./components/semVoto.js"
 import { ComunicarErro, useComunicarErro } from "./components/ComunicarErro.js"
 import { useIdadesDosVotantes } from "./hooks/useIdadesDosVotantes.js"
 import { NovaVotacao } from "./screens/overlays/NovaVotacao.js"
 import { SalaDeVotacoes } from "./screens/chat/SalaDeVotacoes.js"
-import { EscolherSalaDeVotacoes } from "./screens/chat/EscolherSalaDeVotacoes.js"
 import { listarVotacoes, rastosDeVotacoes, type VotacaoListada } from "./lib/listarVotacoes.js"
+import { comentariosDasVotacoes, type ComentarioListado, type FioDaVotacao } from "./lib/comentariosDasVotacoes.js"
+import type { ComentarioPendente } from "./screens/chat/ComentariosDaVotacao.js"
 import { useLigacaoDeMensagem } from "./hooks/useLigacaoDeMensagem.js"
 import { useLigacoesInternas } from "./hooks/useLigacoesInternas.js"
 import type { LigacaoInterna } from "./lib/ligacaoInterna.js"
@@ -156,6 +157,7 @@ import { avisoDoAmigoCabe, criarVigiaDosAmigos, type TipoDeAvisoDeAmigo } from "
 import { criarVigiaDaVoz, criarVigiaDasComunidades } from "./lib/avisosDeAmigos.js"
 import { criarVigiaDasChamadas, type ChamadaPerdida } from "./lib/chamadasPerdidas.js"
 import { useAvisoDeAmigo } from "./components/AvisosDeAmigos.js"
+import { AvisoDoEnvioDaApp } from "./components/BarraDoHistorico.js"
 import { comentariosPorAtender, engagementOf } from "./screens/social/engagement.js"
 import { ehCanalOficial, ehSalaDeAnuncios, NOME_CANAL_OFICIAL } from "./lib/oficial.js"
 import { corDosPapeis, hexDaCor } from "./lib/roleColours.js"
@@ -520,6 +522,20 @@ export function soDasVotacoes(todas: readonly ChatMessage[]): ChatMessage[] {
     if (payload.t === "message" && payload.id && (votacaoDe(payload) !== null || payload.votacaoSemPoder === true)) votacoes.add(payload.id)
   }
   if (votacoes.size === 0) return []
+  /*
+    And the comment threads (12/2026): a reply to a poll, or to a reply already kept, at any
+    depth. Passes until nothing new joins; a chain listed backwards costs one pass per link,
+    and the bound stops an altered client's endless chain.
+  */
+  for (let passo = 0, cresceu = true; cresceu && passo < 64; passo++) {
+    cresceu = false
+    for (const { payload } of todas) {
+      const alvo = (payload as { replyTo?: string }).replyTo
+      if (payload.t !== "message" || !payload.id || !alvo || votacoes.has(payload.id) || !votacoes.has(alvo)) continue
+      votacoes.add(payload.id)
+      cresceu = true
+    }
+  }
   return todas.filter(({ payload }) => {
     if (payload.t === "message") return payload.id !== undefined && votacoes.has(payload.id)
     if (payload.t !== "edit" && payload.t !== "redact" && payload.t !== "post.reaction") return false
@@ -5610,36 +5626,20 @@ function Shell({
   }, [podeContarVoto, address, regraDaIdade, idades])
 
   /**
-   * Where "Polls" in the channel menu leads (the fixed sidebar row is gone, 17/11/2026).
-   *
-   * A polls room is a room like the others (`layout: "polls"`, see `SalaDeVotacoes`). The entry goes
-   * straight to the community's polls room when there is one; with several it shows a list to choose
-   * from, and with none it shows how to create one (or says there are none). This state is the
-   * channel and the room that was open when the row was tapped: the list shows only while both
-   * still match, so choosing another room or channel leaves it without anyone closing it.
+   * The polls rooms of the open channel this account sees (the sidebar's own filter), by room.
+   * Polls live only there (12/2026): a poll anywhere else is an old one, frozen (`fechosForaDaSala`).
+   * There is no "Polls" entry in the channel menu any more: a polls room sits in the tree like any room.
    */
-  const [escolhaDeVotacoes, setEscolhaDeVotacoes] = useState<{ channel: string; room: string } | null>(null)
-  const escolhaNoEcra =
-    view === "chat" && active !== null && escolhaDeVotacoes?.channel === active && escolhaDeVotacoes.room === salaEscolhida
-  useEffect(() => {
-    if (escolhaDeVotacoes && !escolhaNoEcra) setEscolhaDeVotacoes(null)
-  }, [escolhaDeVotacoes, escolhaNoEcra])
-  /** The polls rooms of the open channel this account sees (the sidebar's own filter). */
   const salasDeVotacoes = useMemo(
     () =>
-      roomGroups
-        .flatMap((grupo) => grupo.rooms)
-        .filter((sala) => sala.kind === "text" && sala.layout === "polls")
-        .map((sala) => ({ room: sala.room, name: sala.name })),
+      new Set(
+        roomGroups
+          .flatMap((grupo) => grupo.rooms)
+          .filter((sala) => sala.kind === "text" && sala.layout === "polls")
+          .map((sala) => sala.room),
+      ),
     [roomGroups],
   )
-  useEffect(() => {
-    if (!escolhaNoEcra || !active || salasDeVotacoes.length !== 1) return
-    const unica = salasDeVotacoes[0]
-    if (!unica) return
-    setActiveRooms((actual) => ({ ...actual, [active]: unica.room }))
-    setEscolhaDeVotacoes(null)
-  }, [escolhaNoEcra, active, salasDeVotacoes])
   /**
    * The open polls room reads the vault and the archive, not only memory (diag-votacao, 18/11/2026).
    *
@@ -5739,12 +5739,18 @@ function Shell({
         : [],
     [active, salaAberta, mensagensDasVotacoes, salasApagadas, salasExistentes, activeRoom, bridge],
   )
-  /** Open the polls of a channel: from the always-visible row in the sidebar and from the channel menu. */
-  const abrirVotacoes = (channel: string): void => {
-    abrirConversa(channel)
-    setEscolhaDeVotacoes({ channel, room: activeRooms[channel] ?? "" })
-    setSidebarOpen(false)
-  }
+  /**
+   * The comment thread of each poll of the open polls room (12/2026): replies to the poll in
+   * this room, folded with their edits and deletions (see `comentariosDasVotacoes`). They come
+   * from memory and from the same vault and archive read as the polls (`soDasVotacoes`).
+   */
+  const fiosDaSala = useMemo(
+    () =>
+      active && salaAberta?.layout === "polls"
+        ? comentariosDasVotacoes(mensagensDasVotacoes, active, (quem) => bridge.channels.mayModerate?.(active, quem) ?? false)
+        : new Map<string, FioDaVotacao>(),
+    [active, salaAberta, mensagensDasVotacoes, bridge],
+  )
 
   /**
    * The highlight fades on its own.
@@ -5897,7 +5903,12 @@ function Shell({
   const apuramentosDoCanal = useMemo(() => {
     if (!active) return new Map<string, Apuramento>()
     const doCanal = linhasDoActivo
-    const fechos = fechosDe(doCanal, (quem) => bridge.channels.mayModerate?.(active, quem) ?? false)
+    // A poll outside a polls room is an old one: readable in place, no vote after the cut (12/2026).
+    const fechos = fechosForaDaSala(
+      doCanal,
+      fechosDe(doCanal, (quem) => bridge.channels.mayModerate?.(active, quem) ?? false),
+      (room) => salasDeVotacoes.has(room),
+    )
     const escolhas = votosDe(doCanal, fechos, podeContarVoto)
     const porVotacao = new Map<string, Apuramento>()
     for (const message of doCanal) {
@@ -5907,7 +5918,7 @@ function Shell({
       porVotacao.set(id, apurar(escolhas.get(id), votacao.options.length, address, fechos.get(id) ?? null))
     }
     return porVotacao
-  }, [messages, linhasDoActivo, active, address, bridge, podeContarVoto])
+  }, [messages, linhasDoActivo, active, address, bridge, podeContarVoto, salasDeVotacoes])
 
   /**
    * The state of all friendships, folded by the CORE and read from the bridge.
@@ -6043,10 +6054,16 @@ function Shell({
         setVotacaoNoCanal(null)
         return
       }
+      // Polls live only in polls rooms (12/2026). The core refuses anyway; this keeps a red bubble out of the outbox.
+      if (!salasDeVotacoes.has(activeRoom)) {
+        pushToast(translateError("a poll goes only in a polls room"), "error")
+        setVotacaoNoCanal(null)
+        return
+      }
       sendMessage(canal, corpoDaVotacao(votacao), activeRoom || undefined, { poll: votacao })
       setVotacaoNoCanal(null)
     },
-    [sendMessage, activeRoom, bridge, pushToast],
+    [sendMessage, activeRoom, bridge, pushToast, salasDeVotacoes],
   )
 
   /**
@@ -6125,6 +6142,31 @@ function Shell({
     [bridge, address, confirmar, pushToast, nameFor],
   )
 
+  /**
+   * Delete a poll comment (12/2026): the message tombstone, after the same confirmation.
+   * Its author, or whoever moderates (`moderar`): a moderator's tombstone leaves a line
+   * without text, so the replies under it keep their place.
+   */
+  const eliminarComentario = useCallback(
+    (canal: string, comentario: ComentarioListado): void => {
+      if (!bridge.channels.deleteMessage) return
+      const deOutraPessoa = comentario.message.sender !== address
+      void confirmar({
+        titulo: deOutraPessoa
+          ? strings.comentariosDaVotacao.apagarDeQuem(nameFor(comentario.message.sender))
+          : strings.comentariosDaVotacao.apagarTitulo,
+        corpo: strings.comentariosDaVotacao.apagarConfirmar,
+        verbo: strings.comentariosDaVotacao.apagar,
+        destructive: true,
+      })
+        .then(async (sim) => {
+          if (sim) await bridge.channels.deleteMessage?.(canal, comentario.id)
+        })
+        .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+    },
+    [bridge, address, confirmar, pushToast, nameFor],
+  )
+
   soundRef.current = { active, room: activeRoom, callChannel, callRoom, ringing, participants, mediaPronta: localStream !== null }
 
   // Entering a ringing call is answering it: it can no longer stay lost.
@@ -6189,7 +6231,6 @@ function Shell({
     const destino = sala?.privada ?? canalDaBarra ?? active
     if (destino !== active) abrirConversa(destino)
     setActiveRooms((actual) => ({ ...actual, [destino]: room }))
-    setEscolhaDeVotacoes(null)
     /*
       Choosing a room ends the journey, and the drawer slides out.
       
@@ -7471,7 +7512,8 @@ function Shell({
       const nome = tie.name
         ? nomeSeguro(tie.name)
         : (canalAEsperaParaMostrar(tie.target, null, spaceMeta.get(tie.target)?.name) ?? strings.sidebar.canalDoConvite)
-      linhas.push({ canal: tie.target, nome, deLink: false })
+      // An accepted invite still waiting (no seat at invite time): the inviter's device gives it (12/2026).
+      linhas.push({ canal: tie.target, nome, deLink: false, nota: strings.sidebar.esperaPorQuemConvidou(nameFor(tie.peer)) })
     }
     // A channel of the account that waits for this device's seat: it never leaves the list.
     for (const canal of aEntrar) {
@@ -7482,7 +7524,7 @@ function Shell({
       linhas.push({ canal, nome, deLink: false, nota: strings.sidebar.aEntrarNoCanal, aEntrar: true })
     }
     return linhas
-  }, [entradaAEspera, nomeDaEntradaAEspera, entradaComOutroNome, channels, convites, conhecidosOuFeitos, spaceMeta, aEntrar]))
+  }, [entradaAEspera, nomeDaEntradaAEspera, entradaComOutroNome, channels, convites, conhecidosOuFeitos, spaceMeta, aEntrar, nameFor]))
 
   /*
     "Ainda não guardaste o ficheiro da conta." (21/11/2026): the banner stays at
@@ -8022,10 +8064,8 @@ function Shell({
         network: bridge.localBots.network !== false,
         statuses: localBotStatuses,
         install: async (entry: OfficialBotEntry, profile: { avatarDataUrl?: string }): Promise<void> => {
-          const port = bridge.localBots!
-          // One use, one hour: the bot redeems it at once, on this device.
-          const invite = await bridge.invites.create(entry.channel, { maxUses: 1, expiresInSeconds: 3600 })
-          await port.install(entry, invite, profile)
+          // No link (12/2026): the host seats the bot from this account's session, at once.
+          await bridge.localBots!.install(entry, "", profile)
         },
         // The host gives back what the bot schema wrote: the same shape.
         details: async (id: string) => (await bridge.localBots!.details(id)) as { entry: OfficialBotEntry; avatarDataUrl?: string } | null,
@@ -8174,8 +8214,22 @@ function Shell({
     motor.tocar({ tipo: "amigo-online", avisoComSom: avisoTemSomProprio(caminho) })
   }
 
-  /** The published icon of a channel, when it exists. See `RoomIcon`. */
-  const iconFor = useCallback((channel: string): string | undefined => spaceMeta.get(channel)?.icon, [spaceMeta])
+  /**
+   * The published icon of a channel, when it exists. See `RoomIcon`.
+   *
+   * A direct is a person, and its icon is that person's portrait, read from the
+   * directory like the name (`labelFor`) and like every message row. A direct
+   * has no `space.meta` icon, so the header and the list drew the initial while
+   * the messages under them drew the face (12/2026).
+   */
+  const iconFor = useCallback(
+    (channel: string): string | undefined => {
+      const peer = dmPeerAddress(channel, address)
+      if (peer) return directory.get(peer)?.avatarDataUrl
+      return spaceMeta.get(channel)?.icon
+    },
+    [spaceMeta, address, directory],
+  )
 
   /** Is this channel the common channel announced by the server? See `lib/oficial.ts`. */
   const oficialFor = useCallback((channel: string): boolean => ehCanalOficial(channel, commonRoom), [commonRoom])
@@ -9044,6 +9098,8 @@ function Shell({
       if (!tie) return null
       const nome = nameFor(tie.peer)
       const onde = tie.name ? `"${tie.name}"` : labelFor(tie.target)
+      // The invite seats at once (12/2026): its channel already in the list means there is nothing to answer.
+      const jaDentro = channels.includes(tie.target)
       const estado =
         tie.state === "caducado"
           ? tie.mine
@@ -9061,13 +9117,15 @@ function Shell({
                   : strings.convite.aceiteFalta(nome)
               : tie.mine
                 ? strings.convite.aguarda(nome)
-                : strings.convite.porResponder
+                : jaDentro
+                  ? strings.convite.jaDentro
+                  : strings.convite.porResponder
       return {
         titulo: strings.convite.titulo(onde),
         estado,
         aceitar: strings.convite.aceitar,
         recusar: strings.convite.recusar,
-        respondivel: !tie.mine && tie.state === "pendente",
+        respondivel: !tie.mine && tie.state === "pendente" && !jaDentro,
       }
     },
     [address, convites, channels, nameFor, labelFor],
@@ -9543,6 +9601,32 @@ function Shell({
               onEliminar: (votacao: VotacaoListada) => eliminarVotacao(active, votacao.message),
             }
           : {})}
+        comentarios={{
+          fios: fiosDaSala,
+          pendentes: (votacao: VotacaoListada): ComentarioPendente[] => {
+            const fio = fiosDaSala.get(votacao.id)
+            const doFio = new Set(fio?.comentarios.flatMap((c) => [c.id, ...c.respostas.map((r) => r.id)]) ?? [])
+            return outbox.entries.flatMap((entry) => {
+              const alvo = entry.extras?.replyTo
+              // Once its echo is in the thread, the line there is the comment: no second copy.
+              if (entry.channel !== active || (entry.room ?? "") !== activeRoom || !alvo || doFio.has(entry.id)) return []
+              if (alvo !== votacao.id && !doFio.has(alvo)) return []
+              return [{ id: entry.id, body: entry.body, state: entry.state, respondeA: alvo === votacao.id ? null : alvo }]
+            })
+          },
+          // Writing in the room is what a comment needs: roles and "read only" decide it, like any message.
+          podeComentar:
+            address !== null && (bridge.channels.permissoes?.em(active, address, { sala: activeRoom })?.includes("escrever") ?? true),
+          onComentar: (votacao: VotacaoListada, texto: string, respondeA: string | null) =>
+            sendMessage(active, texto, activeRoom || undefined, { replyTo: respondeA ?? votacao.id }),
+          podeApagar: (comentario: ComentarioListado) =>
+            bridge.channels.deleteMessage !== undefined &&
+            comentario.apagado === null &&
+            (comentario.message.sender === address || (bridge.channels.mayModerate?.(active, address ?? "") ?? false)),
+          onApagar: (comentario: ComentarioListado) => eliminarComentario(active, comentario),
+          onRetry: outbox.retry,
+          onDiscard: outbox.discard,
+        }}
       />
     )
 
@@ -9630,7 +9714,7 @@ function Shell({
           ? "sala"
           : null
   const painelDaChamadaNoEcra =
-    conversaNoEcra && vistaDaChamada !== null && ecraDosTickets === null && ecraDasVotacoes === null && !escolhaNoEcra
+    conversaNoEcra && vistaDaChamada !== null && ecraDosTickets === null && ecraDasVotacoes === null
 
   /**
    * Save the written state, with real rollback.
@@ -9769,7 +9853,6 @@ function Shell({
       ocultar={ocultarBloqueada}
       etiquetas={etiquetasDaConversa}
       {...(bridge.channels.react ? { onReagir: reagirNaConversa } : {})}
-      onVotacao={podeCriarVotacoes ? () => setVotacaoNoCanal(active) : undefined}
       onEliminarVotacao={(message: ChatMessage) => {
         if (active) eliminarVotacao(active, message)
       }}
@@ -10040,6 +10123,13 @@ function Shell({
       />
     )
 
+  /*
+    The destinations with no channel column: Friends (it has its own) and the
+    Marketplace (12/2026), a page of its own with a horizontal menu. The column
+    has no branch for the Marketplace, so it drew "Settings" with "Add friends".
+  */
+  const semBarraDeCanais = view === "pessoas" || view === "marketplace"
+
   return (
     // Each screen's "No connection" banner reads the button and the outage time
     // from here. See `LigacaoContext`. Left the rest indented as is, so the diff
@@ -10051,7 +10141,7 @@ function Shell({
           placement fills them in order, and the destination would end up in the
           236px column with the `1fr` one empty next to it. See `.app.sem-barra`. */}
       <div
-        className={`${view === "pessoas" ? "app sem-barra" : "app"}${soPalco && painelDaChamadaNoEcra ? " so-palco" : ""}${telemovel ? " telemovel" : ""}${nudgeShaking ? " buzzing" : ""}`}
+        className={`${semBarraDeCanais ? "app sem-barra" : "app"}${soPalco && painelDaChamadaNoEcra ? " so-palco" : ""}${telemovel ? " telemovel" : ""}${nudgeShaking ? " buzzing" : ""}`}
         /* The phone layout reads these: which tab, how many screens over its list,
            and whether the bar of tabs is on screen. See `styles/telemovel.css`. */
         data-separador={telemovel ? separador : undefined}
@@ -10228,7 +10318,7 @@ function Shell({
             {...(bridge.openSupport ? { onSupport: () => void bridge.openSupport!().catch(() => {}) } : {})}
           />
         )}
-        {view !== "pessoas" && (!telemovel || view === "chat") && (
+        {!semBarraDeCanais && (!telemovel || view === "chat") && (
         <ChannelSidebar
           view={view}
           /* On the phone, only the community chosen on the rail: its line (with the
@@ -10344,7 +10434,20 @@ function Shell({
             }}
           />)
         ) : view === "marketplace" ? (
-          <Marketplace communities={marketplaceCommunities} {...(marketplaceLocalBots ? { localBots: marketplaceLocalBots } : {})} />
+          <Marketplace
+            communities={marketplaceCommunities}
+            telemovel={telemovel}
+            {...(marketplaceLocalBots ? { localBots: marketplaceLocalBots } : {})}
+            /* "Suggest a bot" opens the official Orwell community (12/2026). */
+            {...(commonRoom
+              ? {
+                  onSuggest: () => {
+                    setCanal(commonRoom)
+                    setView("chat")
+                  },
+                }
+              : {})}
+          />
         ) : view === "config" ? (
           noTu(
           <SettingsScreen
@@ -10455,49 +10558,17 @@ function Shell({
           naConversa ? (
             empurrado(
               <SemVotoContext.Provider value={semVoto}>
-                {escolhaNoEcra && active ? (
-                  <EscolherSalaDeVotacoes
-                    salas={salasDeVotacoes}
-                    podeCriar={bridge.channels.mayEdit?.(active) ?? false}
-                    onAbrir={(room) => {
-                      setActiveRooms((actual) => ({ ...actual, [active]: room }))
-                      setEscolhaDeVotacoes(null)
-                    }}
-                    onCriar={() => {
-                      setEscolhaDeVotacoes(null)
-                      setNovaSalaEm(active)
-                    }}
-                    onVoltar={() => setEscolhaDeVotacoes(null)}
-                  />
-                ) : (
-                  (ecraDasVotacoes ?? ecraDosTickets ?? ecraDaConversa)
-                )}
+                {ecraDasVotacoes ?? ecraDosTickets ?? ecraDaConversa}
               </SemVotoContext.Provider>,
               /* The polls and tickets rooms have no header with a way back: this bar is it. */
-              (escolhaNoEcra || ecraDasVotacoes || ecraDosTickets) && active ? (
+              (ecraDasVotacoes || ecraDosTickets) && active ? (
                 <BarraDoTelemovel titulo={salaAberta?.name ?? labelFor(active)} contexto={labelFor(active)} onVoltar={voltarNoTelemovel} />
               ) : undefined,
             )
           ) : null
         ) : view === "chat" ? (
-          escolhaNoEcra && active ? (
-            <EscolherSalaDeVotacoes
-              salas={salasDeVotacoes}
-              podeCriar={bridge.channels.mayEdit?.(active) ?? false}
-              onAbrir={(room) => {
-                setActiveRooms((actual) => ({ ...actual, [active]: room }))
-                setEscolhaDeVotacoes(null)
-              }}
-              onCriar={() => {
-                setEscolhaDeVotacoes(null)
-                setNovaSalaEm(active)
-              }}
-              onVoltar={() => setEscolhaDeVotacoes(null)}
-            />
-          ) : (
-            /* The 5-day rule reaches the poll cards of the conversation and of the polls room. */
-            <SemVotoContext.Provider value={semVoto}>{ecraDasVotacoes ?? ecraDosTickets ?? ecraDaConversa}</SemVotoContext.Provider>
-          )
+          /* The 5-day rule reaches the poll cards of the conversation and of the polls room. */
+          <SemVotoContext.Provider value={semVoto}>{ecraDasVotacoes ?? ecraDosTickets ?? ecraDaConversa}</SemVotoContext.Provider>
         ) : (
           noTu(
           <Social
@@ -10687,7 +10758,6 @@ function Shell({
                       sairDaChamada: () => leaveCall(),
                       marcarLido: () => darPorLido(menu.channel),
                       propriedades: () => setPropriedades(menu.channel),
-                      votacoes: () => abrirVotacoes(menu.channel),
                       // The room cap (1.3.26): no "New room" at the cap.
                       ...(canCreateRoom ? { novaSala: () => setNovaSalaEm(menu.channel) } : {}),
                       // Own sheet: creating a category and creating something to file are
@@ -10902,6 +10972,9 @@ function Shell({
         )}
 
         {comunicarErroAberto && <ComunicarErro bridge={bridge} connection={connection} onClose={() => setComunicarErroAberto(false)} />}
+        {/* "Keep this device on" (1.4.9): on every screen while the history goes to a new device, not only in
+            the conversation or the pairing sheet (that sheet can be gone, and the person in Settings saw nothing). */}
+        <AvisoDoEnvioDaApp />
         {editingProfile && (
           <ProfileEditor
             initial={profile}

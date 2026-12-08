@@ -3,11 +3,30 @@ import { Votacao } from "../../components/Votacao.js"
 import { Button } from "../../components/Button.js"
 import { formatarDataEHora } from "../../lib/format.js"
 import { useAgora } from "../../hooks/useAgora.js"
+import { useEcraLargo } from "../../hooks/useEcraLargo.js"
+import type { ComentarioListado, FioDaVotacao } from "../../lib/comentariosDasVotacoes.js"
+import { BotaoDosComentarios, FioDeComentarios, FolhaDeComentarios, type ComentarioPendente } from "./ComentariosDaVotacao.js"
 import type { RastoDeVotacao, VotacaoListada } from "../../lib/listarVotacoes.js"
 import type { ChatMessage } from "../../types.js"
 import { strings } from "../../strings.js"
 
 type Separador = "abertas" | "fechadas"
+
+/**
+ * The comments under each poll (12/2026). Absent: no thread is drawn (a host without them).
+ * Each poll keeps its own thread; the caller folds them (`comentariosDasVotacoes`) and sends.
+ */
+export interface ComentariosDaSala {
+  fios: ReadonlyMap<string, FioDaVotacao>
+  /** The comments of this poll that left this device and have no echo yet. */
+  pendentes: (votacao: VotacaoListada) => readonly ComentarioPendente[]
+  podeComentar: boolean
+  onComentar: (votacao: VotacaoListada, texto: string, respondeA: string | null) => void
+  podeApagar: (comentario: ComentarioListado) => boolean
+  onApagar: (comentario: ComentarioListado) => void
+  onRetry?: ((id: string) => void) | undefined
+  onDiscard?: ((id: string) => void) | undefined
+}
 
 /** One row of the list: a poll, or the trace of one. Exactly one of the two. */
 type Item = { votacao: VotacaoListada; rasto?: undefined } | { rasto: RastoDeVotacao; votacao?: undefined }
@@ -45,6 +64,7 @@ export function SalaDeVotacoes({
   onNova,
   podeEliminar = () => false,
   onEliminar,
+  comentarios,
 }: {
   nome: string
   votacoes: VotacaoListada[]
@@ -60,9 +80,41 @@ export function SalaDeVotacoes({
   podeEliminar?: ((votacao: VotacaoListada) => boolean) | undefined
   /** Delete the poll: the caller confirms and sends the message tombstone. */
   onEliminar?: ((votacao: VotacaoListada) => void) | undefined
+  comentarios?: ComentariosDaSala | undefined
 }): React.JSX.Element {
   const [separador, setSeparador] = useState<Separador>("abertas")
   const id = useId()
+  /** The threads open in place (wide screen), and the one open in the sheet (phone). */
+  const [abertos, setAbertos] = useState<ReadonlySet<string>>(() => new Set())
+  const [naFolha, setNaFolha] = useState<string | null>(null)
+  const largo = useEcraLargo()
+  const propsDoFio = (votacao: VotacaoListada) =>
+    comentarios && {
+      pergunta: votacao.votacao.question,
+      fio: comentarios.fios.get(votacao.id),
+      pendentes: comentarios.pendentes(votacao),
+      nameFor,
+      podeComentar: comentarios.podeComentar,
+      onComentar: (texto: string, respondeA: string | null) => comentarios.onComentar(votacao, texto, respondeA),
+      podeApagar: comentarios.podeApagar,
+      onApagar: comentarios.onApagar,
+      onRetry: comentarios.onRetry,
+      onDiscard: comentarios.onDiscard,
+    }
+  const alternar = (votacao: VotacaoListada): void => {
+    if (!largo) {
+      setNaFolha(votacao.id)
+      return
+    }
+    setAbertos((antes) => {
+      const depois = new Set(antes)
+      if (depois.has(votacao.id)) depois.delete(votacao.id)
+      else depois.add(votacao.id)
+      return depois
+    })
+  }
+  const daFolha = naFolha === null ? undefined : votacoes.find((votacao) => votacao.id === naFolha)
+  const fioDaFolha = daFolha ? propsDoFio(daFolha) : undefined
   // Wakes the screen when the next deadline passes, so a poll moves tab by itself.
   const agora = useAgora([...votacoes, ...rastos].map((item) => item.fechoEm))
   const estaFechada = (item: { fechoEm: number | null }): boolean => item.fechoEm !== null && item.fechoEm <= agora
@@ -151,6 +203,14 @@ export function SalaDeVotacoes({
                     formatarDataEHora(votacao.message.payload.sentAt),
                   )}
                 </p>
+                {comentarios && (
+                  <BotaoDosComentarios
+                    total={comentarios.fios.get(votacao.id)?.total ?? 0}
+                    aberto={largo ? abertos.has(votacao.id) : naFolha === votacao.id}
+                    controla={largo ? `${id}-comentarios-${votacao.id}` : undefined}
+                    onClick={() => alternar(votacao)}
+                  />
+                )}
                 {((!estaFechada(votacao) && podeFechar(votacao)) || (onEliminar && podeEliminar(votacao))) && (
                   <div className="votacoes-pagina-accoes">
                     {!estaFechada(votacao) && podeFechar(votacao) && (
@@ -165,6 +225,10 @@ export function SalaDeVotacoes({
                     )}
                   </div>
                 )}
+                {largo && abertos.has(votacao.id) && (() => {
+                  const fio = propsDoFio(votacao)
+                  return fio ? <FioDeComentarios {...fio} id={`${id}-comentarios-${votacao.id}`} /> : null
+                })()}
               </li>
                 )
               ),
@@ -173,6 +237,7 @@ export function SalaDeVotacoes({
         )}
       </div>
       </div>
+      {fioDaFolha && <FolhaDeComentarios {...fioDaFolha} onClose={() => setNaFolha(null)} />}
     </section>
   )
 }

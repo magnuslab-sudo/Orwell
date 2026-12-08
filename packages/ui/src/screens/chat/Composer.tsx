@@ -134,23 +134,6 @@ const FICHEIROS_MAX = 6
  */
 const MOSTRAR_COTOVELADA = true
 
-/**
- * Polls are hidden, as a product decision.
- *
- * Hidden, not removed: the entire path stays live and tested. The `Poll` in
- * the protocol, the count, vote rebroadcast, the card. What is gone are the
- * two entry points where someone creates one: the menu entry in the conversation
- * and the button in the feed.
- *
- * An existing poll keeps drawing and accepting votes. Hiding creation is not
- * erasing what was already said, and removing a poll from the screen that
- * someone else sees would be worse than not having the feature.
- *
- * It comes back in one line, and while it is off there is no dead code: tests
- * keep exercising everything underneath.
- */
-const MOSTRAR_VOTACOES = false
-
 /** A finger and no mouse: the phone's virtual keyboard. See `enviarComEnter`. */
 function comDedo(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(hover: none) and (pointer: coarse)").matches
@@ -182,7 +165,6 @@ export function Composer({
   emChamada,
   onBuzz,
   buzzCooldown = 0,
-  onVotacao,
   meuNome,
   onSaveStatus,
   eu = null,
@@ -261,15 +243,6 @@ export function Composer({
   onBuzz?: (() => void) | undefined
   /** Seconds left before another buzz can be sent. Zero means free. */
   buzzCooldown?: number
-  /**
-   * Create a poll in this conversation.
-   *
-   * Opens the sheet, which lives in the shell: this box does not mount or send
-   * the poll, just says someone asked for one. Missing is missing: without it
-   * there is no menu entry. A host that does not know about polls stays without
-   * them instead of offering them and failing.
-   */
-  onVotacao?: (() => void) | undefined
   /**
    * The name of the writer, so `/me` comes out as "Ana waves". Missing, `/me`
    * comes out with just the action in italics, like Discord: the conversation
@@ -1376,10 +1349,7 @@ export function Composer({
               label: `${strings.chat.fileAdd} ${strings.common.maximo(formatarBytes(FICHEIRO_MAX_BYTES))}`,
               onSelect: () => campoFicheiros.current?.click(),
             },
-            // The poll, next to the other two actions that are not writing.
-            // It follows `onVotacao` by the same rule as the nudge: if the caller
-            // does not provide it, the input does not appear.
-            ...(onVotacao && MOSTRAR_VOTACOES ? [{ label: strings.votacao.criar, onSelect: onVotacao }] : []),
+            // No poll here (12/2026): polls live only in polls rooms, created from the room's own screen.
             // No nudge here (20/11/2026): it lives on the line only,
             // with its own button. See `BuzzButton`.
           ]}

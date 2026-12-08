@@ -1,8 +1,9 @@
 // Invite by address, with two real accounts against a real homeserver.
 //
-// One question only, asked several ways: does inviting put someone in the room? No.
-// Does accepting put them in? Yes. What we measure here is not the state the app claims
-// to have, it's the member list on both sides and what each one can read from the other.
+// One question only, asked several ways: does inviting put someone in the room? Yes,
+// at once (12/2026: "once I am invited, I join the community
+// automatically"); before, only accepting did. What we measure here is not the state the
+// app claims to have, it's the member list on both sides and what each one can read from the other.
 //
 //   node scripts/e2e-convite.mjs [servidor]
 import { Session, Vault } from "@enclave/client-core"
@@ -103,8 +104,8 @@ const conviteChega = esperaTexto(b.session, "Convido-te para", "o convite não c
 await a.session.invite(sala, b.address, "vem cá ver isto")
 await pausa(2_500)
 
-check("depois de convidar, a sala continua com um membro só", a.session.membersOf(sala).length === 1, `membros: ${a.session.membersOf(sala).length}`)
-check("quem foi convidado NÃO está na sala", !b.session.channels.includes(sala))
+check("depois de convidar, a sala tem dois membros", a.session.membersOf(sala).length === 2, `membros: ${a.session.membersOf(sala).length}`)
+check("quem foi convidado já está na sala, sem aceitar", b.session.channels.includes(sala))
 
 let convite = null
 try {
@@ -139,7 +140,7 @@ await a.session.invite(sala, b.address).catch(() => {})
 await a.session.invite(sala, b.address).catch(() => {})
 await pausa(2_000)
 check("convidar três vezes deixa UM convite", b.session.pendingChannelInvites().length === 1, `${b.session.pendingChannelInvites().length}`)
-check("e a sala continua com um membro só", a.session.membersOf(sala).length === 1)
+check("e a sala continua com dois membros", a.session.membersOf(sala).length === 2)
 
 // ---------------------------------------------------------------------------
 // 3. Accepting actually puts the person in, both ways.
@@ -191,7 +192,7 @@ try {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Declining gives no slot, and frees up the next invite.
+// 4. Declining after the seat closes the invite; the seat stays (leaving is its own act).
 // ---------------------------------------------------------------------------
 
 const sala2 = moradaDeSala(parseServerName(SERVER))
@@ -211,21 +212,22 @@ if (!conviteC) {
 await c.session.declineChannelInvite(conviteC.channel, conviteC.target)
 await pausa(3_000)
 
-check("recusar não dá lugar nenhum", a.session.membersOf(sala2).length === 1, `${a.session.membersOf(sala2).length}`)
-check("C continua fora da sala", !c.session.channels.includes(sala2))
+check("recusar não tira o lugar que o convite já deu", a.session.membersOf(sala2).length === 2, `${a.session.membersOf(sala2).length}`)
+check("C continua na sala", c.session.channels.includes(sala2))
 check("o convite sai dos que esperam resposta", c.session.pendingChannelInvites().length === 0)
 check(
   "e do lado de quem convidou fica RECUSADO, não pendente",
   [...a.session.channelInvites().values()].find((t) => t.target === sala2)?.state === "recusado",
 )
 
-// After a decline, inviting again is a fresh invite.
-await a.session.invite(sala2, c.address)
+// C is in the room: inviting again is refused, and no second message goes.
+const outraVez = await a.session.invite(sala2, c.address).then(() => "aceite", (erro) => erro.message)
 await pausa(2_500)
-check("depois de recusado, convidar outra vez volta a valer", c.session.pendingChannelInvites().length === 1)
+check("convidar quem já está dentro é recusado", outraVez === "that person is already in this channel", outraVez)
+check("e não chega convite nenhum por responder", c.session.pendingChannelInvites().length === 0)
 
 // ---------------------------------------------------------------------------
-// 5. Inviter offline: accepting waits, and the slot arrives when they return.
+// 5. Inviter offline after inviting: the seat was given at the invite, nothing waits.
 // ---------------------------------------------------------------------------
 
 const sala3 = moradaDeSala(parseServerName(SERVER))
@@ -245,14 +247,14 @@ if (!conviteB3) {
 }
 await b.session.acceptChannelInvite(conviteB3.channel, conviteB3.target)
 await pausa(3_000)
-check("com quem convidou desligado, aceitar não mete ninguém lá dentro", !b.session.channels.includes(sala3))
+check("com quem convidou desligado, B já está lá dentro", b.session.channels.includes(sala3))
 
 // A comes back, and RELOADS the app, to prove the debt lives in the vault and
 // not in a session's memory.
 a = await recarregar(a)
 await pausa(8_000)
-check("quando quem convidou volta, o lugar é dado sozinho", a.session.membersOf(sala3).length === 2, `${a.session.membersOf(sala3).length}`)
-check("e B entra mesmo, sem carregar em mais nada", b.session.channels.includes(sala3))
+check("quando quem convidou volta, a sala tem os dois", a.session.membersOf(sala3).length === 2, `${a.session.membersOf(sala3).length}`)
+check("e B continua lá, sem carregar em mais nada", b.session.channels.includes(sala3))
 
 const bOuve3 = esperaTexto(b.session, "no celeiro também se fala", "B não leu o que A disse no celeiro")
 await dizer(a.session, sala3, "no celeiro também se fala")

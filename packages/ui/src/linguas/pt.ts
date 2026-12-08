@@ -696,7 +696,8 @@ export const pt = {
     /* The rail's same names, said 60px from it. See the note in `rail`. */
     headerProfile: "Eu",
     /** A grey line for each requested channel that has not arrived yet. */
-    aEsperaDeEntrada: "à espera de alguém do canal",
+    aEsperaDeEntrada: "à espera de quem fez o link",
+    esperaPorQuemConvidou: (nome: string): string => `à espera que ${nome} fique online`,
     /**
      * A channel where the account is a member and this device still waits for its
      * seat: a new device, or a channel whose state this device lost. It never leaves
@@ -721,7 +722,7 @@ export const pt = {
      * The address is not a name: the list, the header and the call dock show this.
      */
     nomeDaComunidadeACarregar: "A carregar o nome da comunidade…",
-    esperaCancelada: "Deixaste de esperar. Se alguém do canal te deixar entrar depois, o canal aparece aqui.",
+    esperaCancelada: "Deixaste de esperar. Se entrares mais tarde, o canal aparece aqui.",
     headerChat: "Comunidades",
     headerSocial: "Feed",
     headerSettings: "Configurações",
@@ -904,7 +905,7 @@ export const pt = {
     loadOlder: "Carregar mais antigas",
     /** The top of a conversation when "load older" reached the start of what this device holds (17/11/2026). */
     inicioDoAparelho: "Não há mensagens mais antigas neste aparelho. As de antes de ele entrar não se lêem aqui.",
-    joinPending: "Pedido enviado. À espera que alguém do canal te aceite…",
+    joinPending: "Pedido enviado. Entras quando quem fez o link estiver online.",
     joined: (name: string): string => `Entraste em ${name}`,
     /** With opaque addresses (1.0) and no name from the seal nor published: no name. */
     joinedOpaco: "Entraste no canal.",
@@ -2808,7 +2809,8 @@ export const pt = {
     recusar: "Agora não",
     aResponder: "um momento…",
     /** On the inviter's side, while there is no answer. */
-    aguarda: (nome: string): string => `À espera da resposta de ${nome}.`,
+    aguarda: (nome: string): string => `Convite enviado a ${nome}.`,
+    jaDentro: "Já estás neste canal.",
     /**
      * Accepted, and not joined yet. The interval is real and it is said.
      *
@@ -3474,7 +3476,7 @@ export const pt = {
     /** Only in the installed application: an https link opens the browser, not this window. */
     desktopNote:
       'Na app instalada, cola o link em "Entrar com um link".',
-    waitingNote: "Alguém do canal tem de estar online para completar a entrada.",
+    waitingNote: "Só se entra com este link enquanto este aparelho estiver online.",
     copyLink: "Copiar link",
     creating: "a criar…",
     createLink: "Criar link",
@@ -3536,7 +3538,7 @@ export const pt = {
     /** A channel appeared that is not the one the link said. See `onChannels`, in `App`. */
     arrivedMismatch: (appeared: string, named: string): string =>
       `Apareceu-te o canal ${appeared} enquanto esperavas por ${named}. Se entraste pelo link, o nome que ele dizia não era o verdadeiro.`,
-    arrivedNote: "Quem está no canal fica a ver o teu endereço. Alguém de lá tem de estar online para te deixar entrar.",
+    arrivedNote: "Quem está no canal fica a ver o teu endereço. Quem fez o link tem de estar online para te deixar entrar.",
     arrivedAccept: "Entrar",
     arrivedDecline: "Agora não",
     otherServer: (theirs: string, mine: string): string =>
@@ -3616,7 +3618,7 @@ export const pt = {
     kindTickets: "Tickets",
     kindPolls: "Votações",
     /* A polls room is a text room underneath: an older version shows it as a conversation. */
-    pollsNote: "Aqui só há votações, sem conversa. Quem pode escrever na sala cria votações.",
+    pollsNote: "Aqui só há votações, sem conversa. Cada votação tem os seus comentários. Quem pode escrever na sala cria votações.",
     /* Said where it is chosen, because that is where the choice goes wrong. A
        tickets room is a text room underneath: whoever uses an older version
        sees it as a conversation, and loses nothing of what was said there. */
@@ -3930,7 +3932,7 @@ export const pt = {
     joinLabel: "Link do convite",
     joinPlaceholder: "https://orwell.pt/c#…",
     joinHint:
-      "Um link de canal: alguém do canal tem de estar online para te deixar entrar. Um convite para o Orwell abre o perfil de quem o enviou.",
+      "Um link de canal: quem o fez tem de estar online para te deixar entrar. Um convite para o Orwell abre o perfil de quem o enviou.",
     joinInvalid: "Esse link não é válido.",
     amigoEntrarTitulo: "Entrar no canal oficial do Orwell?",
     amigoEntrarCorpo:
@@ -3975,6 +3977,7 @@ export const pt = {
     modoLink: "Por link",
     modoMeter: "Adicionar já",
     enderecoAccao: "Enviar convite",
+    enderecoHint: "A pessoa entra já, sem ter de aceitar. Recebe uma mensagem que diz quem a convidou.",
     /*
       Adding, which is the unlicensed sibling of inviting. It exists for the
       case the invite does not solve: someone who should be in the channel and
@@ -4284,40 +4287,37 @@ export const pt = {
     fechadas: "Fechadas",
     deQuem: (nome: string, quando: string): string => `${nome}, ${quando}`,
     soLeitura: "Nesta sala só se vota. Quem tem o cargo certo cria votações.",
-    escolherTitulo: "Votações",
-    escolher: "Escolhe uma sala de votações.",
-    criarSala: "Criar sala de votações",
-    semSalas: "Ainda não há votações neste canal.",
-    semSalasLead: "Quem organiza o canal pode criar uma sala de votações.",
-    voltar: "Voltar à conversa",
     eliminadaPeloAutor: "Votação eliminada pelo autor.",
     eliminadaPorModeracao: "Votação eliminada por moderação.",
     semPoder: "Votação sem permissão para criar votações.",
   },
-
   /*
-    The polls page of a community. "Closed" means the room of the
-    poll is closed: a poll itself has no deadline (see `Poll` in the protocol),
-    and the page says so instead of inventing one.
+    The comment thread under each poll (12/2026). A comment is a message of the polls
+    room that answers the poll. STE100: short sentences, one word for one thing.
   */
-  paginaVotacoes: {
-    menu: "Votações",
-    titulo: "Votações",
-    abertas: "Abertas",
-    fechadas: "Fechadas",
-    separadores: "Estado das votações",
-    filtroDeSala: "Sala",
-    todasAsSalas: "Todas as salas",
-    semAbertas: "Não há votações abertas.",
-    semFechadas: "Não há votações fechadas.",
-    semPrazo: "Sem prazo. Fica aberta.",
-    fechouEm: (quando: string): string => `Fechou a ${quando}.`,
-    fechaEm: (quando: string): string => `Fecha a ${quando}.`,
-    naSala: (sala: string): string => `Na sala ${sala}`,
-    deQuem: (nome: string, quando: string): string => `${nome}, ${quando}`,
-    verMensagem: "Ver a mensagem",
-    verMensagemDe: (pergunta: string): string => `Ver a mensagem da votação: ${pergunta}`,
-    voltar: "Voltar à conversa",
+  comentariosDaVotacao: {
+    botao: (total: number): string => (total === 0 ? "Comentar" : total === 1 ? "1 comentário" : `${total} comentários`),
+    titulo: (pergunta: string): string => `Comentários: ${pergunta}`,
+    vazio: "Não há comentários. Escreve o primeiro comentário.",
+    campo: "Escreve um comentário",
+    enviar: "Enviar",
+    responder: "Responder",
+    responderA: (nome: string): string => `Responder a ${nome}`,
+    aResponderA: (nome: string): string => `Respondes a ${nome}.`,
+    cancelarResposta: "Cancelar a resposta",
+    apagar: "Apagar",
+    apagarDe: (nome: string): string => `Apagar o comentário de ${nome}`,
+    apagarTitulo: "Apagar este comentário?",
+    apagarDeQuem: (nome: string): string => `Apagar o comentário de ${nome}?`,
+    apagarConfirmar: "O comentário sai para todos os membros. Quem já o leu pode lembrar-se dele.",
+    apagadoPeloAutor: "Comentário apagado pelo autor.",
+    apagadoPorModeracao: "Comentário apagado por moderação.",
+    aEnviar: "A enviar.",
+    falhou: "O comentário não foi enviado.",
+    tentarDeNovo: "Tentar de novo",
+    descartar: "Descartar",
+    fechar: "Fechar",
+    soLeitura: "Não podes escrever nesta sala. Podes ler os comentários.",
   },
 
   /*
@@ -5111,7 +5111,7 @@ export const pt = {
   /* O Marketplace (bots oficiais, 12/2026). Ver `screens/marketplace/`. */
   marketplace: {
     title: "Marketplace",
-    lead: "Junta ferramentas aos teus canais. Um bot é um membro do canal, como uma pessoa. Só lê o que um membro lê.",
+    lead: "Junta ferramentas aos teus canais. Um bot é um membro do canal, como uma pessoa. Só lê o que um membro lê. Só podes configurar um bot na app do Orwell.",
     sectionsLabel: "Secções do Marketplace",
     sections: { featured: "Em destaque", bots: "Bots", themes: "Temas", emojis: "Emojis", community: "Comunidade" },
     comingSoon: "Em breve",
@@ -5158,7 +5158,31 @@ export const pt = {
       rate: (n: number): string => `No máximo ${n} mensagens por minuto`,
     },
     add: "Juntar a um canal",
-    needsDesktop: "Este bot lê a web, e o browser não o deixa. Para o juntar, usa a app do Orwell para Windows ou macOS.",
+    needsApp: {
+      title: (bot: string): string => `${bot}: só na app do Orwell`,
+      body: "Só podes configurar este bot na app do Orwell. Descarrega a app para Windows ou macOS e junta o bot lá.",
+      windows: "Descarregar a app para Windows",
+      macos: "Descarregar a app para macOS",
+      url: "https://orwell.pt/pt/transferencias/",
+      close: "Fechar",
+    },
+    column: {
+      title: "Os meus bots",
+      label: "Os meus bots e os avisos deles",
+      empty: "Ainda não há bots neste aparelho. Escolhe um bot para o juntar.",
+      notices: "Avisos",
+      noticeError: (bot: string): string => `${bot} parou com um erro.`,
+      noticeWaiting: (bot: string): string => `${bot} está à espera de entrar no canal.`,
+      suggest: "Sugerir um bot",
+      suggestHint: "Diz à equipa do Orwell no canal do Orwell.",
+      openSettings: (bot: string): string => `Definições de ${bot}`,
+      installedTab: "Instalados",
+    },
+    grupos: {
+      profile: "Perfil",
+      where: "Onde publica",
+      settings: "Definições",
+    },
     readOnly: "Só quem fundou ou um administrador que pode convidar pessoas pode juntar um bot.",
     form: {
       runtime: "Onde o bot funciona",
@@ -5244,7 +5268,7 @@ export const pt = {
     installed: {
       title: "Neste aparelho",
       lead: "Estes bots funcionam nesta app enquanto estiver aberta. As contas e as chaves deles ficam neste aparelho.",
-      status: { starting: "A arrancar", waiting: "À espera de que um membro o deixe entrar", running: "A funcionar", stopped: "Parado", off: "Desligado", error: "Erro" },
+      status: { starting: "A arrancar", waiting: "À espera de entrar no canal. Deixa esta app aberta.", running: "A funcionar", stopped: "Parado", off: "Desligado", error: "Erro" },
       switchLabel: "Bot ligado",
       edit: "Editar",
       remove: "Remover bot",
@@ -5448,6 +5472,7 @@ export const errosPt: Record<string, FraseDeErro> = {
     "Só quem criou a votação, ou quem modera o canal, a pode fechar.",
   "you may not create polls in this channel":
     "Não podes criar votações neste canal. Pede a um administrador do canal que te dê esta permissão.",
+  "a poll goes only in a polls room": "Uma votação só vai numa sala de votações. Abre a sala de votações e cria-a lá.",
   "the reaction emoji is not valid": "Esta reacção não é válida. Escolhe outro emoji.",
   "the app sent a request this version does not read": "A app enviou um pedido que esta versão não lê. Fecha e abre a app.",
   "this device is not receiving this channel":

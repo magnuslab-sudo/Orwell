@@ -1,4 +1,4 @@
-import { LocalBotsManager, localBotsPort, type LocalBotRecord, type LocalBotsPort } from "@enclave/official-bots"
+import { LocalBotsManager, localBotsPort, seatFromPerson, type LocalBotRecord, type LocalBotsPort } from "@enclave/official-bots"
 import { Session, Vault, type VaultBackend } from "@enclave/client-core"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -57,6 +57,8 @@ export function localBotsOfTheMainProcess(vault: Vault, session: Session, appVer
     server: () => vault.contents.homeserver,
     offIds: () => (vault.unlocked ? readOffIds(session) : []),
     setOffIds: (ids) => session.definirPreferencia(OFF_PREFERENCE, JSON.stringify(ids)),
+    // The person's session seats the bot at once (12/2026): no link, no wait for a member.
+    seat: seatFromPerson(session),
   })
   return { manager, port: localBotsPort(manager, () => vault.unlocked) }
 }

@@ -1228,7 +1228,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // Open by default everywhere (Discord parity); the switch makes it private.
         nascePrivada: (channel) => nascePrivada({ comunidadeOficial: channel === session.commonRoom, cargosDaSala: [] }),
         criarSala: async (channel, sala, privada) => {
-          const { room, name, category, kind, position, perms } = sala
+          // `layout` too (12/2026): without it a private Tickets room was born as a chat room.
+          const { room, name, category, kind, layout, position, perms } = sala
           return session.salasPrivadas.criarSalaD2(
             channel,
             {
@@ -1236,6 +1237,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
               name,
               ...(category ? { category } : {}),
               ...(kind ? { kind } : {}),
+              ...(layout ? { layout } : {}),
               ...(position !== undefined ? { position } : {}),
               ...(perms ? { perms: perms as NonNullable<Parameters<typeof session.salasPrivadas.criarSalaD2>[1]["perms"]> } : {}),
             },

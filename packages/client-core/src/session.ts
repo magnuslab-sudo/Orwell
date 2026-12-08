@@ -179,6 +179,7 @@ import {
   MAX_PODERES_NO_FIO,
   votacaoPedePoder,
   PODER_DAS_VOTACOES_DESDE_MINUTO,
+  POLLS_ONLY_IN_POLLS_ROOMS_SINCE_MINUTE,
   mandaNosCargos,
   permissoesEm as permissoesNoModelo,
   MENCAO_TODOS,
@@ -4689,15 +4690,14 @@ What was left behind:
   /**
    * Invite someone on purpose, the invite that a person activates with a button.
    *
-   * **Inviting does not seat anyone anywhere.** What this does is send an
-   * invite, which arrives as a private message; whoever receives it joins only if
-   * they accept, and admission itself is a second act, from this device. See the
-   * section "invites for a channel" below, where it explains why and
-   * what the cost is, time passes between accepting and joining.
-   *
-   * This used to seat the person right here without asking: a place given to
-   * someone who never asked for it, with the member list going to two before the other
-   * person knew the channel existed.
+   * **Inviting seats the person at once** (12/2026: "once I am
+   * invited, I join the community automatically"). The private message still goes
+   * first, so the person reads who invited them and to what; then this device, online
+   * by definition, seats them. They need not be online: the Welcome waits on the
+   * server. When the seat cannot happen now (no key package of theirs on the server),
+   * the old path is the fallback: they accept, and this device seats them later
+   * (`#honourInvite`). A client of 1.4.5 to 1.4.8 still shows "Join" on the
+   * message; its answer then finds the seat given, and nothing more happens.
    *
    * It requires the `invite` permission, and is the only path that requires it. Restoring
    * a dead seat (`seat`, `#reseat`) and responding to a re-entry request are
@@ -4728,7 +4728,8 @@ What was left behind:
     if (group && !(await this.#haLugarPorDar(group, address))) {
       throw new Error("that person is already in this channel", { cause: { address } })
     }
-    return this.#umaDeCadaVez(`convite|${channel}|${address}`, () => this.#inviteToChannel(channel, address, note, extra))
+    await this.#umaDeCadaVez(`convite|${channel}|${address}`, () => this.#inviteToChannel(channel, address, note, extra))
+    if (group) await this.#seatInvite(channel, address).catch(() => {}) // seated now, from this device (12/2026); a failure leaves accept-then-seat
   }
 
   /**
@@ -6956,6 +6957,7 @@ What was left behind:
    * A static so a test with a real server, whose clock is today, can move it.
    */
   static VOTACOES_JULGADAS_DESDE_MINUTO = PODER_DAS_VOTACOES_DESDE_MINUTO
+  static VOTACOES_SO_EM_SALAS_DESDE_MINUTO = POLLS_ONLY_IN_POLLS_ROOMS_SINCE_MINUTE // from this minute a poll outside a polls room reads as text; a static, like the one above
 
   /**
    * The server minute from which the voice/text rule drops on arrival
@@ -6970,8 +6972,9 @@ What was left behind:
     pendingRooms: (channel) => this.#pendingRooms.filter((pendente) => pendente.channel === channel),
     mayManageRooms: (channel, address) => this.powersOf(channel, address).includes("gerirsalas"),
     sinceMinute: () => Session.ROOM_KINDS_SPLIT_SINCE_MINUTE,
+    pollsSinceMinute: () => Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO,
     now: () => Date.now(),
-    dropped: (channel, detail) => this.emit("status", { detail, level: "info", code: "wrong-kind-dropped", route: "log", channel }),
+    dropped: (channel, detail, code = "wrong-kind-dropped") => this.emit("status", { detail, level: "info", code, route: "log", channel }),
   })
 
   /** The kind of this room as this device knows it, or undefined. See `RoomKindRule.kindOf`. */
@@ -7025,6 +7028,7 @@ What was left behind:
    */
   #votacaoSemPoder(channel: string, sender: string, payload: Payload, minuto?: number): boolean {
     if (payload.t !== "message" || votacaoGuardada(payload as unknown as StoredPayload) === null) return false
+    if (!this.#eMural(channel) && channel !== this.canalDaConta && this.#roomKinds.pollOutOfPlace(channel, sender, payload, minuto)) return true // only in a polls room (12/2026)
     if (this.#eDirecta(channel) || this.#eMural(channel) || channel === this.canalDaConta) return false
     if (!votacaoPedePoder(minuto, Date.now(), Session.VOTACOES_JULGADAS_DESDE_MINUTO)) return false
     const room = typeof payload.room === "string" ? payload.room : DEFAULT_ROOM.room
@@ -7083,6 +7087,8 @@ What was left behind:
     const estado = this.#permissoes.estadoDePermissoes(channel)
     for (const entrada of entradasDoCanal(contents, channel)) {
       if (!entrada.semVotacao || !candidatos.has(entrada.sender)) continue
+      // Outside a polls room after the cut it stays text whoever holds the power (12/2026): the room decides that, not a role.
+      if (this.#roomKinds.pollOutOfPlace(channel, entrada.sender, entrada.payload as unknown as Payload, Math.floor(((entrada.semVotacaoAte ?? entrada.at) + 1) / 60_000))) continue
       /*
         An entry with no limit (judged by 1.3.21 to 1.3.23, or from an old sibling) is
         limited at first sight (I2 of the review): a `sentAt` in the future becomes now,
@@ -8793,7 +8799,8 @@ What was left behind:
    * is all that remains, and it must say what happened without any button to press.
    */
   async openTicket(channel: string, room: string, subject: string): Promise<string> {
-    if (!this.#membroDe(channel)) throw naoMembro(channel)
+    // A reserved private room (D2) is made at its first act, and a ticket can be that act (12/2026).
+    if (!this.#membroDe(channel) && !(await this.salasPrivadas.materializar(channel))) throw naoMembro(channel)
     const assunto = subject.trim()
     if (!assunto) throw new Error("the ticket needs a subject")
     const id = crypto.randomUUID()
@@ -11311,7 +11318,7 @@ What was left behind:
     })
 
     this.emit("status", {
-      detail: "Request sent. Someone from the channel must be online to let you in.",
+      detail: "Request sent. The person who made the link must be online to let you in.",
       level: "info",
       code: "invite-sent",
       // The prompt already said this the instant the link was submitted; a
@@ -22483,8 +22490,8 @@ What was left behind:
         const anteriores = fixadasDe(actual?.payload)
         const fixadas = listaVence ? proposta.lista : anteriores
         const proximo = structuredClone(this.#absorver(contents, payload)) as Record<string, unknown>
-        // The kind changes only by someone who may manage rooms (1.4.0): a forged statement cannot flip a room.
-        proximo["kind"] = this.#roomKinds.kindToStore(channel, actual, payload, por)
+        // Kind (1.4.0) and layout (12/2026) change only by someone who may manage rooms: a forged statement cannot flip a room.
+        this.#roomKinds.keepRoomAuthority(proximo, channel, actual, payload, por)
         keepRoomCategory(proximo, actual?.payload, podeMover) // a move only by `gerirsalas` in both categories (1.4.8)
         if (fixadas) proximo["pinned"] = structuredClone(fixadas)
         else delete proximo["pinned"]

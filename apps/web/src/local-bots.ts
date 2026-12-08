@@ -1,4 +1,4 @@
-import { LocalBotsManager, localBotsPort, type LocalBotRecord, type LocalBotsPort } from "@enclave/official-bots"
+import { LocalBotsManager, localBotsPort, seatFromPerson, type LocalBotRecord, type LocalBotsPort } from "@enclave/official-bots"
 import { Session, Vault, type VaultBackend } from "@enclave/client-core"
 import { derivarNoWorker } from "./kdf.js"
 
@@ -84,6 +84,8 @@ export function localBotsOfThePage(vault: Vault, session: Session, appVersion: s
     server: () => vault.contents.homeserver,
     offIds: () => (vault.unlocked ? readOffIds(session) : []),
     setOffIds: (ids) => session.definirPreferencia(OFF_PREFERENCE, JSON.stringify(ids)),
+    // The person's session seats the bot at once (12/2026): no link, no wait for a member.
+    seat: seatFromPerson(session),
   })
   // A page reaches only its own server (CSP `connect-src`), and most sites send no CORS headers.
   return { manager, port: localBotsPort(manager, canRun, { network: false }) }

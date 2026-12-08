@@ -986,6 +986,52 @@ describe("Shell — Amigos: conversas na coluna, pedidos na faixa", () => {
   })
 
   /**
+   * The invite seats the person at once (12/2026).
+   *
+   * When the channel of the invite is already in the list, the invite already did
+   * its work: no "Join" and no "Not now" (a "Not now" there would read as a way
+   * out that does nothing), only the line that says you are in.
+   */
+  it("o convite de quem já nos sentou não traz botões: diz que já estamos dentro", async () => {
+    const user = userEvent.setup()
+    const emitRef: { current: ((message: unknown) => void) | null } = { current: null }
+    const channelsRef: { current: ((payload: unknown) => void) | null } = { current: null }
+    render(<App bridge={makeBridge(emitRef, channelsRef)} />)
+    await screen.findByRole("button", { name: strings.rail.people })
+
+    await act(async () => {
+      channelsRef.current?.({ channels: [FEED, CONVERSA, "!lagar:casa.pt"] })
+    })
+    await act(async () => {
+      emitRef.current?.({
+        channel: CONVERSA,
+        seq: 1,
+        sender: ANA,
+        payload: { t: "profile", displayName: "Ana", updatedAt: 1 },
+      })
+      emitRef.current?.({
+        channel: CONVERSA,
+        seq: 2,
+        sender: ANA,
+        payload: {
+          t: "message",
+          body: 'Convido-te para "Lagar do Zé".',
+          sentAt: Date.now(),
+          invite: { channel: "!lagar:casa.pt", name: "Lagar do Zé", at: Date.now() },
+        },
+      })
+    })
+
+    await user.click(screen.getByRole("button", { name: strings.rail.people }))
+    const coluna = await colunaComAna()
+    await user.click(within(coluna).getByText("Ana"))
+
+    expect(await screen.findByText(strings.convite.jaDentro)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: strings.convite.aceitar })).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.convite.recusar })).toBeNull()
+  })
+
+  /**
    * Your own invite does not accept itself.
    *
    * It would be admitting ourselves by proxy, and the card offering it was a button
