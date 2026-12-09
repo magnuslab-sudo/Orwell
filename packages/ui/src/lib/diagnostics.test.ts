@@ -66,7 +66,7 @@ describe("formatDiagnostics", () => {
     expect(text).toContain("Orwell: registo de diagnóstico")
     expect(text).toContain("só metadados")
     expect(text).toContain("conta: @k4x7m2p…")
-    expect(text).toContain("canais: 12")
+    expect(text).toContain("comunidades: 12")
     expect(text).toContain("09:05:03.007  connection  online")
     expect(text).toContain("#feed-b  welcome-dead  →log")
   })

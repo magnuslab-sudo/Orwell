@@ -3,6 +3,7 @@ import { z } from "zod"
 import { toBase64 } from "./canonical.js"
 import { APARELHOS_POR_CONTA } from "./identity.js"
 import { CodigoCurto } from "./ligacao-curta.js"
+import { ConviteAssinado } from "./ligacaoDeConvite.js"
 import { AtestacaoDeIdade } from "./idade-da-conta.js"
 import { DeviceManifestWire, RevogadosNoManifesto } from "./manifest.js"
 import { UltimoUsoNoServidor } from "./aparelhos.js"
@@ -1325,6 +1326,31 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
   z.object({ t: z.literal("channel.groupinfo.take"), channel: z.string() }),
 
   /**
+   * Invite links that work with nobody online (1.4.9, see `ligacaoDeConvite.ts`). `link.put`
+   * stores a new link: the maker's signed token and the first sealed card, for the epoch the
+   * server expects next. `link.card.put` refreshes the card after an epoch change (any seated
+   * member: the server cannot read roles, and an unreadable card only hurts that link).
+   * `link.take` hands the newest card and a temporary seat for the external commit.
+   * `link.revoke` deletes the link for good (its maker or the founder).
+   */
+  z.object({
+    t: z.literal("link.put"),
+    channel: z.string().max(300),
+    token: ConviteAssinado,
+    epoch: z.number().int().nonnegative(),
+    card: z.string().max(CARTAO_MAX_CARACTERES),
+  }),
+  z.object({
+    t: z.literal("link.card.put"),
+    channel: z.string().max(300),
+    linkId: z.string().max(22),
+    epoch: z.number().int().nonnegative(),
+    card: z.string().max(CARTAO_MAX_CARACTERES),
+  }),
+  z.object({ t: z.literal("link.take"), channel: z.string().max(300), linkId: z.string().max(22) }),
+  z.object({ t: z.literal("link.revoke"), channel: z.string().max(300), linkId: z.string().max(22) }),
+
+  /**
    * "Which accounts does the server have in this channel?" (P7, 1.3.26)
    *
    * Only for a channel this connection is subscribed to, and only with
@@ -1898,6 +1924,28 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
    * `CAPABILITY_CARD_MISSING`; each posts one, capped on its side.
    */
   z.object({ t: z.literal("channel.groupinfo.missing"), channel: z.string() }),
+
+  /**
+   * The answer to `link.put`, `link.card.put` and `link.revoke`. `reason` is stable:
+   * "no-seat", "token", "expired", "revoked", "stale-epoch", "too-many", "not-yours", "rate", "unknown".
+   */
+  z.object({
+    t: z.literal("link.result"),
+    channel: z.string(),
+    linkId: z.string(),
+    ok: z.boolean(),
+    reason: z.string().max(40).optional(),
+    epoch: z.number().int().optional(),
+  }),
+  /** The answer to `link.take`: the token and card, or nothing (no such link, revoked, expired, no card for this epoch yet). */
+  z.object({
+    t: z.literal("link.card"),
+    channel: z.string(),
+    linkId: z.string(),
+    token: ConviteAssinado.optional(),
+    epoch: z.number().int().optional(),
+    card: z.string().optional(),
+  }),
 
   /**
    * The server roster of a channel (P7, 1.3.26). See `CAPACIDADE_MEMBROS_DO_CANAL`.

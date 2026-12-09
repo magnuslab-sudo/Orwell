@@ -5,12 +5,13 @@ import { Avatar } from "../../components/Avatar.js"
 import { BotaoMais } from "../../components/BotaoMais.js"
 import { Button } from "../../components/Button.js"
 import { DistintivoDeEmbaixador } from "../../components/DistintivoDeEmbaixador.js"
+import { IconeDoCargo } from "../../components/IconeDoCargo.js"
 import { NomeComApelido } from "../../components/NomeComApelido.js"
 import { Skeleton } from "../../components/Skeleton.js"
 import { MarcaDeChamada } from "../../components/MarcaDeChamada.js"
 import { useVolumes } from "../../hooks/useVolumes.js"
 import { useToqueLongo } from "../../hooks/useToqueLongo.js"
-import { PersonAddIcon, SetaParaTrasIcon } from "../../icons.js"
+import { CrownIcon, PersonAddIcon, SetaParaTrasIcon } from "../../icons.js"
 import { agruparMembros, type CargoDoMembro } from "../../lib/agruparMembros.js"
 import { tintaDoPapel } from "../../lib/roleColours.js"
 import { strings } from "../../strings.js"
@@ -54,6 +55,7 @@ function MemberPanelInteira({
   apelidoDe,
   micCaladoDe,
   oficial = false,
+  publicoNoExplorar = false,
   pedirPerfis,
   onVoltar,
   syncing = false,
@@ -191,6 +193,12 @@ function MemberPanelInteira({
    */
   oficial?: boolean | undefined
   /**
+   * This community is public in Explore, and this account does not manage it (1.4.11, T62).
+   * The line sits here, on the list of members, because that is what it is about: anyone
+   * with the listing's link can see who the members are.
+   */
+  publicoNoExplorar?: boolean | undefined
+  /**
    * This channel's history is syncing (D2): the same truth as the "Chat history
    * is syncing." marker in the conversation, decided by the shell. The column
    * goes grey and quiet until it ends, and says so at the top.
@@ -287,6 +295,14 @@ function MemberPanelInteira({
           <span className="member-name">
             <NomeComApelido nome={nameFor(member)} apelido={apelidoDe?.(member)} endereco={member} />
             <DistintivoDeEmbaixador address={member} />
+            {/* The founder's crown (1.4.11, option C): here and in the profile, never in
+                messages. Its name is the Founder role's name, read by a screen reader and
+                shown as a tooltip on hover and when the row has keyboard focus. */}
+            {papel?.fundador && (
+              <span className="coroa-do-fundador" role="img" aria-label={papel.label} data-tip={papel.label} style={tintaDoPapel(papel.tint)}>
+                <CrownIcon size={14} />
+              </span>
+            )}
             {/* Next to the name, inside the same line: you look next to the name, and a
                 mark in its own column would force the whole list to make space for
                 something that is almost never there. */}
@@ -314,6 +330,7 @@ function MemberPanelInteira({
             <span className="member-sub member-subline" title={[papel?.label, estado].filter(Boolean).join(" · ")}>
               {papel && (
                 <span className="member-role" style={tintaDoPapel(papel.tint)}>
+                  <IconeDoCargo icone={papel.icone} />
                   {papel.label}
                 </span>
               )}
@@ -409,6 +426,7 @@ function MemberPanelInteira({
             cannot invite, and knowing where you are does not depend on any
             right. */}
         {oficial && <p className="members-open field-note">{strings.members.openChannel}</p>}
+        {publicoNoExplorar && !oficial && <p className="members-open field-note">{strings.explore.publicNotice}</p>}
 
         <ul className="member-list" inert={syncing || undefined}>
           {state === "loading" &&

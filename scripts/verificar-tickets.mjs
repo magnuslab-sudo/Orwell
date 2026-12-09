@@ -50,7 +50,7 @@ async function abrir(indice, nome) {
 async function esperarSalaComum(page, limiteSegundos = 120) {
   const limite = Date.now() + limiteSegundos * 1000
   for (;;) {
-    const lista = (await page.locator("body").innerText()).split("Entrar com um link")[0] ?? ""
+    const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
     if (/\borwell\b/i.test(lista)) return true
     if (Date.now() > limite) return false
     await page.waitForTimeout(3000)

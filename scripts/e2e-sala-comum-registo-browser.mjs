@@ -176,7 +176,7 @@ if (process.env.SEM_CARTAO) {
 
 const antes = Number(sql(`select count(*) from events where channel='${SALA}'`))
 browser = await chromium.launch()
-const contexto = await browser.newContext({ locale: LINGUA === "en" ? "en-US" : "pt-PT" })
+const contexto = await browser.newContext({ locale: LINGUA === "en" ? "en-GB" : "pt-PT" })
 const page = await contexto.newPage()
 const consola = []
 page.on("console", (m) => consola.push(m.text()))

@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import type { MediaItem, ChatMessage } from "../../types.js"
 import { FileAttachments, separarAnexos } from "../../components/FileAttachments.js"
 import { PostImages } from "../../components/PostImages.js"
+import { MidiaEmFilas } from "../../components/MidiaEmFilas.js"
 import { RichText } from "../../components/RichText.js"
 import { strings } from "../../strings.js"
 import { nomeEmFalta } from "../../lib/format.js"
@@ -26,6 +27,8 @@ export function PostBody({
   apuramento,
   nameFor,
   onVotar,
+  semCorte,
+  previsao,
 }: {
   payload: ChatMessage["payload"]
   /** The tag the feed is currently filtered by, for `aria-pressed`. */
@@ -42,6 +45,13 @@ export function PostBody({
   nameFor?: ((address: string) => string) | undefined
   /** Vote on an option. Absent means absent: the card reads but does not vote. */
   onVotar?: ((opcao: number) => void) | undefined
+  /**
+   * Media in justified rows, each item whole in its own ratio (the feed views,
+   * the rule of 08/12/2026). Without it, the fixed 16:10 frame of the chat.
+   */
+  semCorte?: boolean | undefined
+  /** Videos may play a muted preview (phone cards). See `PrevisaoDeVideo`. */
+  previsao?: { ligada: boolean; movimentoReduzido: boolean } | undefined
 }): React.JSX.Element {
   const { imagens, ficheiros } = useMemo(() => separarAnexos(payload.media ?? []), [payload.media])
   /**
@@ -94,7 +104,7 @@ export function PostBody({
           function, so the two never disagree on what is an image, and it decides
           by `mediaType`, because the vault dump throws away `kind`. See
           `separarAnexos`. */}
-      <PostImages media={imagens} onOpen={onOpenImage} />
+      {semCorte ? <MidiaEmFilas media={imagens} onOpen={onOpenImage} previsao={previsao} /> : <PostImages media={imagens} onOpen={onOpenImage} />}
       <FileAttachments files={ficheiros} />
 
       {payload.links?.map((link, index) => (

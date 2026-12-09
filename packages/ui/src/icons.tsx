@@ -944,6 +944,45 @@ export function MarketplaceIcon(props: IconProps): React.JSX.Element {
   )
 }
 
+/** Explore (1.4.9): a compass, its needle pointing north-east. */
+export function CompassIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m15.5 8.5-2 5-5 2 2-5z" />
+    </Svg>
+  )
+}
+
+/** Where a bot runs (1.4.11): this device, a laptop. */
+export function DispositivoIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <rect x="4.5" y="5" width="15" height="10.5" rx="1.5" />
+      <path d="M2.5 19h19" />
+    </Svg>
+  )
+}
+
+/** Where a bot runs (1.4.11): our servers, a cloud. */
+export function NuvemIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.46A3.75 3.75 0 0 1 17.25 18.5z" />
+    </Svg>
+  )
+}
+
+/** The founder of a community (1.4.11): a crown, beside the name in the member list. */
+export function CrownIcon(props: IconProps): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M4 17.5 3 8l5 4 4-6 4 6 5-4-1 9.5z" />
+      <path d="M5 20.5h14" />
+    </Svg>
+  )
+}
+
 /** Support on Ko-fi: a cup of coffee, with its handle and two wisps of steam. */
 export function CoffeeIcon(props: IconProps): React.JSX.Element {
   return (

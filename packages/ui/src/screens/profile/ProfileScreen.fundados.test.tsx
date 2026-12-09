@@ -40,8 +40,8 @@ function mount(extra: { canaisFundados?: readonly CanalFundado[]; onAbrirCanal?:
 
 describe("ProfileScreen: Canais que fundei", () => {
   it("as palavras, nas duas línguas", () => {
-    expect(pt.profile.foundedTitle).toBe("Canais que fundei")
-    expect(pt.profile.foundedEmpty).toBe("Ainda não fundaste nenhum canal.")
+    expect(pt.profile.foundedTitle).toBe("Comunidades que fundei")
+    expect(pt.profile.foundedEmpty).toBe("Ainda não fundaste nenhuma comunidade.")
     expect(en.profile?.foundedTitle).toBe("Channels I founded")
   })
 

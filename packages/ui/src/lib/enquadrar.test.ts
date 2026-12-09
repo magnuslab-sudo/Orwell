@@ -86,10 +86,11 @@ describe("enquadrar: o tamanho do que sai", () => {
     expect(tamanhoDeSaida({ sx: 0, sy: 0, sw: 120, sh: 120 }, UM, 256)).toEqual({ largura: 120, altura: 120 })
   })
 
-  it("a capa pára nos 1600 px de largura, e a altura sai da proporção", () => {
+  it("a capa pára nos 2048 px de largura, e a altura sai da proporção", () => {
+    // 2048 since 8/12/2026 (`IMAGE.maxLongEdge` in `lib/compressao/config.ts`), was 1600.
     expect(tamanhoDeSaida({ sx: 0, sy: 0, sw: 3200, sh: 2000 }, CAPA, IMAGE_BUDGETS.post.maxSide)).toEqual({
-      largura: 1600,
-      altura: 1000,
+      largura: 2048,
+      altura: 1280,
     })
     expect(tamanhoDeSaida({ sx: 0, sy: 0, sw: 999, sh: 624.4 }, CAPA, 1600)).toEqual({ largura: 999, altura: 624 })
   })

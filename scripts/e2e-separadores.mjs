@@ -334,11 +334,11 @@ for (const nomeDoMotor of escolhidos) {
       "now"), before tab 2 marks it read.
       */
     const celeiro = `celeiro-${nomeDoMotor}`
-    await p1.getByRole("button", { name: "Criar canal" }).first().click()
+    await p1.getByRole("button", { name: "Criar comunidade" }).first().click()
     await p1.locator("form.prompt input").first().fill(celeiro)
     await p1.locator("form.prompt button.primary").first().click()
     await canalAberto(p1, celeiro)
-    await p1.getByRole("button", { name: "Criar canal" }).first().click()
+    await p1.getByRole("button", { name: "Criar comunidade" }).first().click()
     await p1.locator("form.prompt input").first().fill(canal)
     await p1.locator("form.prompt button.primary").first().click()
     await canalAberto(p1, canal)

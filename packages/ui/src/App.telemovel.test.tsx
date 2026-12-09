@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ChannelRoom, ConnectionState, EnclaveBridge } from "./bridge.js"
+import { chavesDaLigacao, formatarLigacao } from "@enclave/protocol"
+import type { ChannelRoom, ConnectionState, EnclaveBridge, StartupLink } from "./bridge.js"
 import { App } from "./App.js"
 import { APRESENTADOS_KEY } from "./hooks/usePrefs.js"
 import { strings } from "./strings.js"
@@ -156,12 +157,15 @@ afterEach(() => {
   Object.defineProperty(window, "innerHeight", { configurable: true, value: alturaOriginal })
 })
 
-async function abrir(mudar?: (bridge: EnclaveBridge) => void): Promise<ReturnType<typeof userEvent.setup>> {
+async function abrir(
+  mudar?: (bridge: EnclaveBridge) => void,
+  props: { startupLink?: StartupLink } = {},
+): Promise<ReturnType<typeof userEvent.setup>> {
   localStorage.setItem(APRESENTADOS_KEY, JSON.stringify([LAGAR, ADEGA]))
   const user = userEvent.setup()
   const bridge = ponte()
   mudar?.(bridge)
-  render(<App bridge={bridge} />)
+  render(<App bridge={bridge} {...props} />)
   await waitFor(() => expect(document.querySelector(".app")).not.toBeNull())
   await act(async () => {
     onConnection?.({ state: "online" as ConnectionState })
@@ -464,17 +468,17 @@ describe("telemóvel: a linha da comunidade e as portas de entrada (decisões de
     await waitFor(() => expect(adega.classList.contains("current")).toBe(true))
   })
 
-  it("every account keeps both doors on the phone: the + of the rail creates, and Join with a link is in the list", async () => {
+  it("on the phone the + of the rail creates, and the list has no place to paste a link (1.4.11: join by opening the link)", async () => {
     telemovel()
-    const user = await abrir()
+    await abrir()
     expect(within(carril()).getByRole("button", { name: strings.telemovel.novaComunidade })).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: strings.sidebar.joinWithLink }))
-    expect(await screen.findByRole("heading", { name: strings.prompts.joinTitle })).toBeTruthy()
+    expect(document.querySelector(".join-link")).toBeNull()
+    expect(screen.queryByRole("textbox", { name: /link/i })).toBeNull()
   })
 
   it("the + of the rail is called Create channel, like the + on a computer", () => {
     expect(strings.telemovel.novaComunidade).toBe(strings.sidebar.createRoom)
-    expect(strings.telemovel.novaComunidade).toBe("Criar canal")
+    expect(strings.telemovel.novaComunidade).toBe("Criar comunidade")
   })
 
   /** The cap on channels (1.3.26): the server says how many this account created and may create. */
@@ -486,7 +490,7 @@ describe("telemóvel: a linha da comunidade e as portas de entrada (decisões de
     bridge.session.roomQuota = async () => quota
   }
 
-  it("at the channel cap the + of the rail stays, grey and aria-disabled; a tap shows why; Join with a link stays", async () => {
+  it("at the channel cap the + of the rail stays, grey and aria-disabled; a tap shows why; no paste field appears", async () => {
     telemovel()
     const user = await abrir(noTecto({ criados: 5, maximo: 5, contaNova: false }))
     const frase = strings.sidebar.channelLimit({ maximo: 5, contaNova: false })
@@ -501,8 +505,7 @@ describe("telemóvel: a linha da comunidade e as portas de entrada (decisões de
     expect(document.body.querySelector(".dica-tocada")?.textContent).toBe(frase)
     // Nothing opens: no "Create channel" sheet.
     expect(screen.queryByRole("heading", { name: strings.prompts.createRoomTitle })).toBeNull()
-    await user.click(screen.getByRole("button", { name: strings.sidebar.joinWithLink }))
-    expect(await screen.findByRole("heading", { name: strings.prompts.joinTitle })).toBeTruthy()
+    expect(document.querySelector(".join-link")).toBeNull()
   })
 
   it("on a computer, at the channel cap, the + of the column stays, grey, with the 3 days sentence as its tip", async () => {
@@ -515,7 +518,7 @@ describe("telemóvel: a linha da comunidade e as portas de entrada (decisões de
     expect(mais.getAttribute("aria-label")).toBe(strings.sidebar.createRoom)
     expect(mais.getAttribute("data-tip")).toBe(strings.sidebar.channelLimit({ maximo: 1, contaNova: true }))
     expect(screen.queryByText(strings.sidebar.noRoomsBefore, { exact: false })).toBeNull()
-    expect(screen.getByRole("button", { name: strings.sidebar.joinWithLink })).toBeTruthy()
+    expect(document.querySelector(".join-link")).toBeNull()
   })
 
   it("at the room cap, New room stays, grey, with the room sentence; under it, it works", async () => {
@@ -638,6 +641,18 @@ describe("the Marketplace (12/2026)", () => {
     // The tab bar stays: the Marketplace is a list, not a pushed screen.
     expect(separadores()).not.toBeNull()
     expect(app().dataset.profundidade).toBe("0")
+  })
+
+  it("phone: the Marketplace top menu has Themes, with Aurora and Apply (1.4.11)", async () => {
+    telemovel()
+    const user = await abrir()
+    await user.click(within(separadores() as HTMLElement).getByRole("button", { name: strings.telemovel.marketplace }))
+    await user.click(screen.getByRole("tab", { name: strings.marketplace.sections.themes }))
+    const tile = document.querySelector<HTMLElement>('.marketplace-tile[data-theme-item="aurora"]')
+    expect(tile).not.toBeNull()
+    await user.click(within(tile as HTMLElement).getByRole("button", { name: `${strings.marketplace.themes.apply} ${strings.marketplace.themes.aurora.name}` }))
+    expect(document.documentElement.dataset.theme).toBe("aurora")
+    expect(separadores()).not.toBeNull()
   })
 
   it("computer: the rail button between Me and Communities opens the Marketplace; who may invite opens the setup from a tile, with the rooms of the channel", async () => {
@@ -835,3 +850,125 @@ function portaDosBots() {
     },
   }
 }
+
+describe("Explore (1.4.9, decision OC2 of the Explore plan)", () => {
+  const comExplorar = (bridge: EnclaveBridge): void => {
+    ;(bridge as { explore?: unknown }).explore = {
+      available: async () => true,
+      index: async () => ({ listings: [], rejected: 0 }),
+      join: async () => "",
+      canManage: async () => false,
+      stateOf: async () => null,
+      freeSlots: async () => 4,
+      publish: async () => ({ ok: true }),
+      withdraw: async () => ({ ok: true }),
+      linkCreate: async () => "",
+      linkJoin: async () => "",
+      linkRevoke: async () => ({ ok: true }),
+      links: async () => [],
+      report: async () => ({ ok: true }),
+    }
+  }
+
+  it("T47 phone: still five tabs, the second is Explore; its switch shows Explore then Marketplace, and the Marketplace is one tap away", async () => {
+    telemovel()
+    const user = await abrir(comExplorar)
+    await waitFor(() => expect(within(separadores() as HTMLElement).queryByRole("button", { name: strings.telemovel.explorar })).not.toBeNull())
+    const nomes = within(separadores() as HTMLElement)
+      .getAllByRole("button")
+      .map((botao) => botao.getAttribute("aria-label"))
+    expect(nomes).toEqual([strings.telemovel.comunidades, strings.telemovel.explorar, strings.telemovel.mensagens, strings.telemovel.amigos, strings.telemovel.tu])
+    await user.click(within(separadores() as HTMLElement).getByRole("button", { name: strings.telemovel.explorar }))
+    expect(app().dataset.separador).toBe("explorar")
+    const troca = screen.getByRole("tablist", { name: strings.explore.switchLabel })
+    // Inside the screen's own <main>: beside it, the full-screen main covered it on a phone (e2e-explore.mjs, 1.4.11).
+    expect(troca.closest("main.marketplace-main")).not.toBeNull()
+    expect(within(troca).getAllByRole("tab").map((t) => t.textContent)).toEqual([strings.rail.explore, strings.rail.marketplace])
+    expect(within(troca).getByRole("tab", { name: strings.rail.explore }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("heading", { level: 1, name: strings.explore.title })).toBeTruthy()
+    await user.click(within(troca).getByRole("tab", { name: strings.rail.marketplace }))
+    expect(screen.getByRole("heading", { level: 1, name: strings.marketplace.title })).toBeTruthy()
+    expect(screen.getByRole("tablist", { name: strings.explore.switchLabel }).closest("main.marketplace-main")).not.toBeNull()
+    // The four official bots, as tiles since 1.4.9.
+    expect(document.querySelectorAll(".marketplace-tile")).toHaveLength(4)
+    expect(app().dataset.separador).toBe("explorar")
+  })
+
+  it("T46 computer: Explore is the rail button immediately before Marketplace; no Explore without the bridge", async () => {
+    await abrir(comExplorar)
+    const rotulos = (): (string | null)[] => [...document.querySelectorAll(".rail .rail-btn")].map((b) => b.getAttribute("aria-label"))
+    await waitFor(() => expect(rotulos()).toContain(strings.rail.explore))
+    const i = rotulos().indexOf(strings.rail.explore)
+    expect(rotulos()[i + 1]).toBe(strings.rail.marketplace)
+    expect(rotulos().indexOf(strings.rail.profile)).toBeLessThan(i)
+    cleanup()
+    await abrir()
+    expect(rotulos()).not.toContain(strings.rail.explore)
+    expect(rotulos()).toContain(strings.rail.marketplace)
+  })
+
+  /*
+    Since 1.4.11 the web host reads and clears the address BEFORE the first frame
+    (`apps/web/src/convite-arranque.ts`, `lerLigacaoDeArranque`, tested there with the
+    address bar) and gives the link to the App as `startupLink`. Here: the App joins
+    with it once online, opens the community, and tells the host to forget it.
+  */
+  it("L-T26: opening an invite link joins once online, opens the community, and the host forgets the link", async () => {
+    const segredo = new Uint8Array(32).fill(3)
+    const url = formatarLigacao("https://casa.pt/app", LAGAR, chavesDaLigacao(segredo).linkId, segredo)
+    const linkJoin = vi.fn(async (_url: string) => LAGAR)
+    const forget = vi.fn()
+    await abrir(
+      (bridge) => {
+        comExplorar(bridge)
+        ;(bridge as unknown as { explore: { linkJoin: unknown } }).explore.linkJoin = linkJoin
+      },
+      { startupLink: { link: url, invalid: false, forget } },
+    )
+    await waitFor(() => expect(linkJoin).toHaveBeenCalledTimes(1))
+    expect(linkJoin.mock.calls[0]![0]).toBe(url)
+    expect(forget).toHaveBeenCalled()
+  })
+})
+
+/*
+  On a phone a community is joined only by opening its invite link or from Explore (1.4.11):
+  the "Join the official Orwell community" entry is not drawn there, in the Communities list
+  or anywhere else. Nor on a computer (09/12/2026): joining the official community is
+  chosen at sign-up.
+*/
+const ENTRADA_OFICIAL = /official Orwell (community|channel)|(comunidade|canal) oficial do Orwell/i
+describe("telemóvel: entrar numa comunidade só por ligação ou pelo Explorar (1.4.11)", () => {
+  const COMUM = "!orwell:casa.pt"
+  const comSalaComumPorEntrar = (bridge: EnclaveBridge): void => {
+    const sessao = bridge.session as unknown as Record<string, unknown>
+    sessao["commonRoom"] = async () => COMUM
+    sessao["escolherSalaComum"] = vi.fn(async () => ({ ok: true }))
+  }
+
+  it("the phone shows no entry to join the official community, on any tab", async () => {
+    telemovel()
+    const user = await abrir(comSalaComumPorEntrar)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(separadores()).not.toBeNull())
+    for (const nome of [strings.telemovel.comunidades, strings.telemovel.mensagens, strings.telemovel.amigos, strings.telemovel.tu]) {
+      await user.click(within(separadores() as HTMLElement).getByRole("button", { name: nome }))
+      expect(screen.queryByRole("button", { name: ENTRADA_OFICIAL })).toBeNull()
+      expect(screen.queryByText(ENTRADA_OFICIAL)).toBeNull()
+    }
+  })
+
+  it("a computer shows no entry either: the choice is made at sign-up", async () => {
+    await abrir(comSalaComumPorEntrar)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole("button", { name: ENTRADA_OFICIAL })).toBeNull()
+    expect(screen.queryByText(ENTRADA_OFICIAL)).toBeNull()
+  })
+})
+

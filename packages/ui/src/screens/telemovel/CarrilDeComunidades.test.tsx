@@ -40,7 +40,7 @@ describe("CarrilDeComunidades", () => {
       "Sala comum",
       "Leitores",
       "Xadrez",
-      "Criar canal",
+      "Criar comunidade",
     ])
     const aberta = screen.getByRole("button", { name: "Sala comum" })
     expect(aberta.className).toContain("active")
@@ -60,14 +60,14 @@ describe("CarrilDeComunidades", () => {
     const onNova = vi.fn()
     render(carril({ onEscolher, onNova }))
     fireEvent.click(screen.getByRole("button", { name: "Xadrez" }))
-    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }))
+    fireEvent.click(screen.getByRole("button", { name: "Criar comunidade" }))
     expect(onEscolher).toHaveBeenCalledWith(XADREZ)
     expect(onNova).toHaveBeenCalledOnce()
   })
 
   it("no onNova (the account cannot create a channel now): no +", () => {
     render(carril({ onNova: undefined }))
-    expect(screen.queryByRole("button", { name: "Criar canal" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Criar comunidade" })).toBeNull()
     expect(screen.getAllByRole("button")).toHaveLength(3)
   })
 

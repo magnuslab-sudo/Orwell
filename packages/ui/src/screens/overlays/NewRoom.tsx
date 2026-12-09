@@ -29,6 +29,7 @@ export function NewRoom({
   minutosAfk,
   cargos,
   privada,
+  semVotacoes = false,
 }: {
   onSubmit: (next: {
     room: string
@@ -65,6 +66,11 @@ export function NewRoom({
    * (a host without private rooms, or someone who may not make one).
    */
   privada?: { porOmissao: boolean } | undefined
+  /**
+   * No "Polls" type (1.4.11): the official public community refuses polls by design
+   * ("the public room has no posts or polls").
+   */
+  semVotacoes?: boolean | undefined
 }): React.JSX.Element {
   const heading = useId()
   const [name, setName] = useState("")
@@ -81,7 +87,7 @@ export function NewRoom({
    * Here at the top it is a single choice because for whoever creates the room,
    * it is a single choice: nobody wants to decide twice what the room is.
    */
-  const [escolha, setEscolha] = useState<"text" | "voice" | "tickets" | "polls">("text")
+  const [escolha, setEscolha] = useState<"text" | "voice" | "tickets" | "polls" | "feed">("text")
   const kind = escolha === "voice" ? "voice" : "text"
   /** "AFK room": voice room only. See `SalaAfk` in the protocol. */
   const [afk, setAfk] = useState(false)
@@ -119,8 +125,10 @@ export function NewRoom({
       kind,
       ...(escolha === "tickets" ? { layout: "tickets" } : {}),
       ...(escolha === "polls" ? { layout: "polls" } : {}),
+      // A feed room (slice J): a text room drawn as a feed. Older clients read a text room.
+      ...(escolha === "feed" ? { layout: "feed" } : {}),
       ...(escolha === "voice" && afk && minutosAfk !== undefined ? { afk: { minutos: minutosAfk } } : {}),
-      ...((escolha === "text" || escolha === "polls") && cargos !== undefined && soLeitura.soLeitura ? { soLeitura } : {}),
+      ...((escolha === "text" || escolha === "polls" || escolha === "feed") && cargos !== undefined && soLeitura.soLeitura ? { soLeitura } : {}),
       ...(privada !== undefined ? { privada: eprivada } : {}),
     }).catch((cause: Error) => {
       setBusy(false)
@@ -212,13 +220,23 @@ export function NewRoom({
             >
               {strings.newRoom.kindTickets}
             </Button>
+            {!semVotacoes && (
+              <Button
+                type="button"
+                ariaLabel={strings.newRoom.kindPolls}
+                variant={escolha === "polls" ? "primary" : "ghost"}
+                onClick={() => setEscolha("polls")}
+              >
+                {strings.newRoom.kindPolls}
+              </Button>
+            )}
             <Button
               type="button"
-              ariaLabel={strings.newRoom.kindPolls}
-              variant={escolha === "polls" ? "primary" : "ghost"}
-              onClick={() => setEscolha("polls")}
+              ariaLabel={strings.newRoom.kindFeed}
+              variant={escolha === "feed" ? "primary" : "ghost"}
+              onClick={() => setEscolha("feed")}
             >
-              {strings.newRoom.kindPolls}
+              {strings.newRoom.kindFeed}
             </Button>
           </div>
         </Field>
@@ -233,6 +251,7 @@ export function NewRoom({
         )}
         {escolha === "tickets" && <p className="hint">{strings.newRoom.ticketsNote}</p>}
         {escolha === "polls" && <p className="hint">{strings.newRoom.pollsNote}</p>}
+        {escolha === "feed" && <p className="hint">{strings.newRoom.feedNote}</p>}
         {escolha === "voice" && minutosAfk !== undefined && (
           <>
             <Interruptor ligado={afk} onMudar={setAfk} rotulo={strings.newRoom.afkLabel} />
@@ -241,7 +260,7 @@ export function NewRoom({
         )}
         {/* A text room only: a ticket room is where members open tickets, and a
             voice room has no writing bar to replace. */}
-        {(escolha === "text" || escolha === "polls") && cargos !== undefined && (
+        {(escolha === "text" || escolha === "polls" || escolha === "feed") && cargos !== undefined && (
           <EscolhaDeQuemEscreve valor={soLeitura} onMudar={setSoLeitura} roles={cargos} />
         )}
         {!eprivada && <p className="hint">{strings.newRoom.note}</p>}

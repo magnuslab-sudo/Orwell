@@ -9,6 +9,19 @@ import { build } from "vite"
 import { render } from "../homepage/build.mjs"
 // @ts-expect-error plain JavaScript module, no declarations: main.js imports it in the browser.
 import { phoneOf } from "../homepage/platform.js"
+// @ts-expect-error plain JavaScript script, no declarations (see transferencias.test.ts).
+import { paginaDeTransferencias } from "../../../scripts/pagina-de-transferencias.mjs"
+
+const DADOS_DE_ENSAIO = {
+  versao: "1.0.8",
+  versaoCurta: "1.0",
+  nomeDaVersao: "Arca",
+  folha: "estilo-ensaio.css",
+  guiao: "telefone-ensaio.js",
+  folhaDoTelefone: "telefone-ensaio.css",
+  simbolos: "",
+  ficheiros: [{ nome: "Orwell-1.0.8-windows-x64.exe", sistema: "Windows", bytes: 1, soma: "b".repeat(64) }],
+}
 
 /**
  * The homepage v2 (December 2026), built the way production builds it.
@@ -68,65 +81,34 @@ describe("o gerador da homepage", () => {
 })
 
 /**
- * Install Orwell on a phone (December 2026). It replaced the screenshot carousel ("The real app").
- * The labels are the ones the person sees: Safari and Chrome menus, and the app's own card
- * (`propostaDeAvisos` in packages/ui/src/linguas/en.ts and pt.ts).
+ * The phone install steps live on the downloads page (09/12/2026), not here. The
+ * homepage keeps no install section, and every way to "Orwell on a phone" it offers (the
+ * Phones tile, the FAQ "Which apps are there?") goes to `#phone` on the downloads page of
+ * its language, which must have that section (checked against the generated page).
  */
-const INSTALAR = {
-  en: {
-    ficheiro: "index.html",
-    titulos: ["iPhone and iPad", "Android"],
-    ios: ["Safari", "orwell.pt/app/", '"Share"', '"Add to Home Screen"', "new icon", "other device", '"Turn on"', "iOS 16.4"],
-    android: ["Chrome", "orwell.pt/app/", "three dots", '"Install app"', '"Add to Home screen"', "sign in"],
-    botao: "Open orwell.pt/app/",
-    nota: "On an iPhone, notifications only work in the app on the Home Screen.",
-    velho: "The real app.",
-  },
-  pt: {
-    ficheiro: "pt/index.html",
-    titulos: ["iPhone e iPad", "Android"],
-    ios: ["Safari", "orwell.pt/app/", '"Partilhar"', '"Adicionar ao ecrã principal"', "ícone novo", "outro aparelho", '"Ligar"', "iOS 16.4"],
-    android: ["Chrome", "orwell.pt/app/", "três pontos", '"Instalar app"', '"Adicionar ao ecrã principal"', "entra"],
-    botao: "Abrir orwell.pt/app/",
-    nota: "Num iPhone, os avisos só funcionam na app do ecrã principal.",
-    velho: "A app verdadeira.",
-  },
+const TELEFONE = {
+  en: { ficheiro: "index.html", transferencias: "/transferencias/", velho: ["Put Orwell on your phone.", "The real app."] },
+  pt: { ficheiro: "pt/index.html", transferencias: "/pt/transferencias/", velho: ["Põe o Orwell no telemóvel.", "A app verdadeira."] },
 } as const
 
-describe.each(Object.entries(INSTALAR))("instalar no telemóvel (%s)", (_lingua, v) => {
+describe.each(Object.entries(TELEFONE))("o telemóvel na homepage (%s)", (lingua, v) => {
   const html = ler(v.ficheiro)
-  const seccao = /<section class="sec[^"]*" id="phone"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
-  const passos = (id: string): string => textoDe(new RegExp(`<ol class="inst-steps" id="${id}"[\\s\\S]*?<\\/ol>`).exec(seccao)?.[0] ?? "")
 
-  it("a secção das capturas saiu, com as imagens e o carrossel", () => {
-    expect(textoDe(html)).not.toContain(v.velho)
+  it("não tem a secção de instalar, nem o carrossel antigo", () => {
+    expect(html).not.toMatch(/\sid="phone"|class="inst-steps"|class="sec inst-sec"/)
+    for (const frase of v.velho) expect(textoDe(html)).not.toContain(frase)
     expect(html).not.toMatch(/car-track|class="slide|<img\b/)
   })
 
-  it("está entre os bots e as perguntas, com um título e uma lista ordenada por sistema", () => {
-    expect(seccao).not.toBe("")
-    expect(html.indexOf('id="phone"')).toBeGreaterThan(html.indexOf('id="bots"'))
-    expect(html.indexOf('id="phone"')).toBeLessThan(html.indexOf('id="faq"'))
-    expect(seccao).toMatch(/<h2\b[^>]*data-dx/)
-    const h3 = [...seccao.matchAll(/<h3\b[^>]*>([\s\S]*?)<\/h3>/g)].map((m) => textoDe(m[1] ?? "").trim())
-    expect(h3.map((t) => t.split(/\s{2,}| in | no /)[0])).toEqual(v.titulos)
-    expect(seccao.match(/<ol class="inst-steps"/g)).toHaveLength(2)
-  })
-
-  it("diz os passos do iPhone e do Android com as palavras do ecrã", () => {
-    for (const p of v.ios) expect(passos("steps-ios")).toContain(p)
-    for (const p of v.android) expect(passos("steps-android")).toContain(p)
-    // The app, not the homepage: Home Screen apps keep their own data and must open /app/.
-    expect(passos("steps-ios")).not.toMatch(/orwell\.pt(?!\/app\/)/)
-  })
-
-  it("tem o botão directo para a app e a nota dos avisos", () => {
-    expect(seccao).toContain(`<a class="btn btn-p inst-open" href="/app/">${v.botao}</a>`)
-    expect(textoDe(seccao)).toContain(v.nota)
-  })
-
-  it("só usa desenhos simples, sem logótipos de marcas", () => {
-    expect(seccao).not.toMatch(/<img\b|apple|google|android\.svg|chrome\.svg|safari\.svg/i)
+  it("cada entrada de telemóvel leva a #phone na página de transferências", () => {
+    const ligacoes = [...html.matchAll(/href="([^"]*#phone)"/g)].map((m) => m[1])
+    // The Phones tile and the FAQ answer, at least.
+    expect(ligacoes.length).toBeGreaterThanOrEqual(2)
+    for (const l of ligacoes) expect(l).toBe(`${v.transferencias}#phone`)
+    const azulejo = /<a class="plat" href="([^"]*)">(?:(?!<\/a>)[\s\S])*?i-phone/.exec(html)?.[1]
+    expect(azulejo).toBe(`${v.transferencias}#phone`)
+    const pagina = paginaDeTransferencias(lingua, DADOS_DE_ENSAIO)
+    expect(pagina).toMatch(/<section\b[^>]*\sid="phone"/)
   })
 })
 

@@ -1490,6 +1490,102 @@ device (Erro 717). The least recently used choice is only as good as the day
 the server reports: a server that lies about days can make the proposal wrong,
 but the person confirms, and the guards above do not read the server.
 
+## Media compression on the device, before encryption (from 1.4.8)
+
+- **Where it happens.** Photos and videos are made smaller on the sender's
+  device, before encryption (`packages/ui/src/lib/compressao/`). After
+  encryption the bytes are noise that nobody can shrink, the server least of
+  all. No media is sent anywhere to be processed: no network call, no third
+  party code (WebCodecs, Canvas and a small MP4 reader and writer of our own).
+- **No metadata leaves.** Every image that goes out is stripped of Exif, GPS,
+  XMP, IPTC and comments, including an image that already fits and is not
+  re-encoded, and an animated GIF. A JPEG keeps only its orientation tag. A
+  re-encoded video carries only the tracks; its container is written new.
+- **Send original.** The person can send a file as chosen (per video, or by
+  default in Settings). The original still loses its metadata where it is an
+  image; a video sent as original keeps its picture and sound, within the 25 MB
+  limit, in a container written new, and the composer says so. A video that
+  cannot go without its metadata (a container this reader cannot rewrite, sound
+  it cannot copy, a remux that fails, a WebM with Tags or Attachments) is refused
+  with Erro 892; it never goes as it is (from 8/12/2026).
+- **What the server learns.** Nothing new: the sizes it sees are the sizes of
+  the encrypted parts, as before, now smaller.
+
+## The muted video preview in the feed (from 1.4.8)
+
+- **Only bytes already on the device.** A preview plays only when the video is
+  already in this device's store. Looking at a post never asks other members
+  or the server for bytes: a preview that fetched on visibility would tell
+  others "this person is looking at this post now".
+- **Who can turn it off.** It is on by default and a switch in Settings turns it
+  off; with reduced motion it never starts by itself, and with Save-Data it
+  does not start.
+
+## Community feed rooms (from 1.4.8)
+
+- **What a feed room is.** A text room with `layout: "feed"`. Posts are
+  ordinary `post` payloads with `room`, inside the channel's MLS group; a private
+  feed room is its own MLS group, like any private room. Older clients see a
+  text room and keep working in the channel (mixed-version rounds).
+- **Staff acts are judged by every receiver.** Pin (`fixar`) and hide or lock
+  comments (`moderar`) travel as `post.reaction` with the reserved `pin` or `mod`
+  field. Who acted is the MLS-authenticated sender. Each receiver checks that
+  sender against the room permissions; an act without the power, or a check
+  that cannot answer, changes nothing (fails closed). A forged act from a member
+  with an altered client is therefore ignored by honest clients.
+- **Hidden is not deleted.** A hidden post leaves the room for members on honest
+  clients; whoever already holds it, holds it, and staff still see it, so they
+  can show it again.
+
+## Invite links that work with nobody online, and Explore (from 1.4.9)
+
+**Invite links.** A link is `/app/l/<channel>#<id>.<secret>`. The secret is only in the
+fragment, which a browser never sends. From it come the key that seals the community's card
+(an MLS `GroupInfo` with the ratchet tree) and the key that signs the joiner's proof. The
+server keeps the maker's signed token and the newest sealed card; it cannot open the card
+and cannot sign a proof, so it cannot add anyone. A joiner opens the card and sends an
+external commit whose authenticated data carries the token and the proof.
+
+- Layer 1, the same on every member and on the server before the commit takes the epoch: the
+  token verifies (device chain, signature, this group) and the proof covers the commit's
+  epoch and the joiner's leaf. A commit the members would refuse never takes the epoch.
+- Layer 2, each device with its own state: the token's device is a member, its maker may
+  invite (founder or `convidar`), the link is not revoked or expired, the person is not
+  banned. A failure never refuses a commit: the person is hidden at once and the first
+  device that may expel removes them.
+- The gate: links are made and cards refreshed only while every device of the founder and of
+  every administrator declares the capability. Older clients apply external commits as any
+  commit and see removals as ordinary removals: no fork (`scripts/e2e-invite-link-mixed.mjs`).
+- A card carries the tree: **whoever holds a link can read the member list (addresses) without
+  joining.** Accepted, and said where a link is made: "Anyone with the link can see who the members are." It also carries the channel cofre key, so a joiner reads the community state at once.
+- From 1.4.11 a card also carries the community's live Explore listing links (secret and
+  signed token). A link's secret reaches only the members of the moment it is made, so a
+  stranger who joined by a private link with nobody online did not know the listing's link,
+  and the next "Join" from Explore got a stale card. A listing's link is public already (the
+  listing carries it whole), so this gives a link holder nothing new. **A private link never
+  travels in another link's card:** with nobody online, a join by one private link still
+  leaves the community's other private links stale until a member who knows them comes online.
+- What the server can still do: refuse service (withhold or swap cards, drop commits). A
+  swapped card fails on the joiner (Erro 381) and changes nothing in the group.
+
+**Explore.** A listing is opt-in by the founder or an administrator, signed by their device;
+an administrator proves the role with the stored signed `role.assign` chain from the founder.
+Every device verifies each listing before showing it; a changed listing is dropped.
+
+- Public to everyone and readable by the server: the name, the description, the icon, the
+  approximate member count over time, the signer's address and the addresses in the role
+  proof (at most 3, all administrators).
+- The listing carries a whole invite link, on purpose: "Join" needs nobody online. So the
+  member list of a listed community is readable by anyone who takes its card (rate-limited).
+  This is accepted by decision, with a warning: the Explore confirmation
+  (`strings.explore.privacy`) and the invite-link section (`strings.explore.membersVisible`)
+  both say "Anyone with the link can see who the members are."
+- Messages and rooms stay encrypted. The server can hide a listing, refuse one, and lie about
+  the member count (shown as "About N members"). It cannot change a listing or attribute one
+  to an account it does not hold.
+- At most 4 listings per account, in any state (a hidden one keeps its slot). Search and sort
+  run on the device: the server never sees what a person searches for.
+
 ## Other known limits
 
 - **Removal is forward-only.** A removed member keeps what it already received.

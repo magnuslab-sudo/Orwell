@@ -116,6 +116,14 @@ const sessao: SessaoDeCanais = {
     feito.push(`adminRole:${channel}`)
     return { name: "Guardiões", colour: "ambar" }
   },
+  founderRole: (channel) => {
+    feito.push(`founderRole:${channel}`)
+    return { name: "Chefe", colour: "rosa" }
+  },
+  roleStyles: (channel) => {
+    feito.push(`roleStyles:${channel}`)
+    return { "@fundador": { colourHex: "#ff8800", hoist: false, mentionable: true } }
+  },
   rolesFor: (channel, address) => {
     feito.push(`rolesFor:${channel}:${address}`)
     return ["guarda"]
@@ -260,6 +268,12 @@ const sessao: SessaoDeCanais = {
   },
   reorderRoles: async (channel, ordem) => {
     feito.push(`reorderRoles:${channel}:${ordem.join("+")}`)
+  },
+  setFounderRole: async (channel, escolha) => {
+    feito.push(`setFounderRole:${channel}:${escolha.name}:${escolha.colour ?? ""}`)
+  },
+  setRoleStyle: async (channel, role, estilo) => {
+    feito.push(`setRoleStyle:${channel}:${role}:${estilo.colourHex ?? ""}`)
   },
   reactToMessage: async (channel, target, emoji, remove) => {
     feito.push(`reactToMessage:${channel}:${target}:${emoji}:${remove}`)
@@ -495,6 +509,10 @@ async function medir(janela: BrowserWindow): Promise<Prova[]> {
       "moveVoice",
       "disconnectVoice",
       "adminRole",
+      "founderRole",
+      "setFounderRole",
+      "roleStyles",
+      "setRoleStyle",
       "pins",
       "mayPin",
       "pin",
@@ -542,6 +560,8 @@ async function medir(janela: BrowserWindow): Promise<Prova[]> {
       ]],
       ["rolesFor", () => canais.rolesFor(CANAL, "@alguem:servidor"), ["guarda"]],
       ["adminRole", () => canais.adminRole(CANAL), { name: "Guardiões", colour: "ambar" }],
+      ["founderRole", () => canais.founderRole(CANAL), { name: "Chefe", colour: "rosa" }],
+      ["roleStyles", () => canais.roleStyles(CANAL), { "@fundador": { colourHex: "#ff8800", hoist: false, mentionable: true } }],
       ["mayManageRoles", () => canais.mayManageRoles(CANAL), true],
       ["mayAttend", () => canais.mayAttend(CANAL), true],
       ["mayMove", () => canais.mayMove(CANAL), true],

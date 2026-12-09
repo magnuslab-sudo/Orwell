@@ -1,4 +1,5 @@
 import { useId, useState } from "react"
+import type { RichDoc } from "@enclave/protocol"
 import { LinhaDoEstado } from "../../components/LinhaDoEstado.js"
 import type { ConnectionState, Profile } from "../../bridge.js"
 import type { ChatMessage } from "../../types.js"
@@ -88,6 +89,8 @@ export function ProfileScreen({
   connectionDetail,
   canaisFundados,
   onAbrirCanal,
+  amigos,
+  onGuardarSobre,
 }: {
   profile: Profile
   address: string | null
@@ -107,6 +110,10 @@ export function ProfileScreen({
   /** Missing (or no `onAbrirCanal`), the section does not render. See `CanaisFundados`. */
   canaisFundados?: readonly CanalFundado[] | undefined
   onAbrirCanal?: ((canal: string) => void) | undefined
+  /** How many friends, for "N posts · N friends". Absent: not shown. */
+  amigos?: number | undefined
+  /** Save the About page (12/2026). Absent: no "Edit About". */
+  onGuardarSobre?: ((doc: RichDoc | null) => Promise<void>) | undefined
 }): React.JSX.Element {
   const [open, setOpen] = useState<ChatMessage | null>(null)
   const heading = useId()
@@ -146,6 +153,8 @@ export function ProfileScreen({
           depoisDaCabeca={
             canaisFundados && onAbrirCanal ? <CanaisFundados canais={canaisFundados} onAbrir={onAbrirCanal} /> : undefined
           }
+          amigos={amigos}
+          onGuardarSobre={onGuardarSobre}
         />
       </div>
 

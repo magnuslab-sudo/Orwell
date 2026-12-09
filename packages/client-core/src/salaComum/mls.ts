@@ -3,6 +3,13 @@ import { fromBase64, toBase64 } from "@enclave/protocol"
 import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, SALA_COMUM_FORA } from "../salaComum.js"
 import { homeserverOf, CAPACIDADE_UM_COMMIT_POR_EPOCA, soltar, type CommitNosso } from "../sessao/pecas.js"
 import type { PortaDaSalaComumMls } from "../sessao/portas.js"
+import { InviteLinks, type PortaDasLigacoes } from "../sessao/inviteLinks.js"
+import { Explore } from "../sessao/explore.js"
+import { memberAccounts } from "@enclave/crypto"
+
+function memberAccountsDe(grupo: GroupSession | undefined): string[] {
+  return grupo ? [...memberAccounts(grupo.state.ratchetTree).keys()].map(String) : []
+}
 
 /**
  * The common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`): moved from `session.ts` as it was.
@@ -13,6 +20,67 @@ export class SalaComumMls {
 
   constructor(porta: PortaDaSalaComumMls) {
     this.#p = porta
+    this.ligacoes = new InviteLinks(this.#portaDasLigacoes())
+    this.explorar = new Explore({
+      identity: () => porta.identity(),
+      vault: () => porta.vault(),
+      serverCapabilities: () => porta.serverCapabilities(),
+      grupoDe: (canal) => porta.guarda().grupoDe(canal),
+      fundador: (canal) => porta.fundador(canal),
+      cargosDe: (canal, address) => porta.cargosDe(canal, address),
+      nomeDoEspaco: (canal) => porta.nomeDoEspaco(canal),
+      ligacoes: () => this.ligacoes,
+      eComunidade: (canal) => porta.tipoDoCanal(canal) === "sala" && canal !== porta.commonRoom() && !porta.vozPublica().eVoz(canal),
+      canais: () => porta.channels(),
+      agendar: (fn, ms) => void soltar(setTimeout(fn, ms)),
+      buscar: (...a) => fetch(...a),
+    })
+  }
+
+  /** Explore, the public directory (1.4.9). "Join" is an invite link. */
+  readonly explorar: Explore
+
+  /** Invite links that work with nobody online (1.4.9). They join by a card, as this room does. */
+  readonly ligacoes: InviteLinks
+
+  #portaDasLigacoes(): PortaDasLigacoes {
+    const p = this.#p
+    return {
+      identity: () => p.identity(),
+      vault: () => p.vault(),
+      flush: () => p.flush(),
+      serverCapabilities: () => p.serverCapabilities(),
+      send: (frame) => p.send(frame),
+      await: (kind, timeoutMs) => p.await(kind, timeoutMs),
+      grupoDe: (canal) => p.guarda().grupoDe(canal),
+      channels: () => p.channels(),
+      eComunidade: (canal) => p.tipoDoCanal(canal) === "sala" && canal !== p.commonRoom() && !p.vozPublica().eVoz(canal),
+      podeEm: (canal, address, poder) => p.podeEm(canal, address, poder),
+      fundador: (canal) => p.fundador(canal),
+      enviarPayload: (canal, payload) => p.enviarPayload(canal, payload),
+      commitar: (canal, montar) => p.commitar(canal, montar),
+      announceLocalEpoch: (canal) => p.announceLocalEpoch(canal),
+      chaveDoCofre: (canal) => p.cofre().chave(canal),
+      escreverCofre: (canal) => p.cofre().escrever(canal),
+      publicarPerfil: (canal) => p.publishProfile([canal], true, "newcomer"),
+      pedirPerfis: (canal) => {
+        const eu = p.identity().address
+        const membros = memberAccountsDe(p.guarda().grupoDe(canal)).filter((conta) => conta !== eu)
+        if (membros.length > 0) p.pedirPerfisDe(canal, membros)
+      },
+      receberChaveDoCofre: (canal, chave) => p.cofre().chaveRecebida(canal, chave),
+      entrarComCartao: async (canal, cartao, dados) => {
+        let par: GeneratedKeyPackage | undefined
+        try {
+          ;[par] = await generateKeyPackages(p.identity(), 1)
+        } catch {
+          return false
+        }
+        return !!par && (await this.entrarComEsteCartao(canal, cartao, par, "ligacao", dados))
+      },
+      agendar: (fn, ms) => void soltar(setTimeout(fn, ms)),
+      registar: (detail, canal) => p.emit("status", { detail, level: "error", code: "invite-link-intruder", route: "log", channel: canal }),
+    }
   }
 
   /**
@@ -262,9 +330,24 @@ export class SalaComumMls {
       return false
     }
 
+    return this.entrarComEsteCartao(sala, cartao, par, voz ? "voz" : "sala")
+  }
+
+  /**
+   * The join itself, with the card in hand: the common room's, a public voice group's, or a
+   * community's opened from an invite link (1.4.9), whose commit carries the link data.
+   */
+  async entrarComEsteCartao(
+    sala: string,
+    cartao: Uint8Array,
+    par: GeneratedKeyPackage,
+    modo: "sala" | "voz" | "ligacao",
+    dados?: (folha: Uint8Array) => Uint8Array,
+  ): Promise<boolean> {
+    const voz = modo === "voz"
     let entrada
     try {
-      entrada = await joinChannelExternally(sala, cartao, par.publicPackage, par.privatePackage)
+      entrada = await joinChannelExternally(sala, cartao, par.publicPackage, par.privatePackage, dados?.(par.publicPackage.leafNode.signaturePublicKey))
     } catch {
       // A blank that does not open is a spent blank, from another epoch, or junk. None of this fixes here: the path below requests a seat and retries.
       return false
@@ -323,7 +406,7 @@ export class SalaComumMls {
         The check for denials only against a server without the rule of one commit per epoch. With it, the echo is proof that this commit IS the epoch's commit: there is no phantom branch to deny, and frames that arrive encrypted in the epoch before are just from those who have not yet applied our entry, which were exactly what made a newcomer forget the room and join again.
         */
       if (!this.#p.serverCapabilities().includes(CAPACIDADE_UM_COMMIT_POR_EPOCA)) this.entradaExternaPorConfirmar.set(sala, 0)
-      if (!voz) this.pararDeInsistir()
+      if (modo === "sala") this.pararDeInsistir()
       this.#p.announceLocalEpoch(sala, undefined, true)
       this.#p.emit("channels", { channels: this.#p.channels() })
       this.#p.emit("status", {
@@ -337,7 +420,7 @@ export class SalaComumMls {
     })
     if (voz) return true
     await this.#p.publishProfile([sala], false, "joined").catch(() => {})
-    this.#p.pedirPerfisNaSalaComum()
+    if (modo === "sala") this.#p.pedirPerfisNaSalaComum()
     return true
   }
 
@@ -350,6 +433,8 @@ export class SalaComumMls {
    */
   cartaoTimer: ReturnType<typeof setTimeout> | null = null
   agendarCartao(canal: string): void {
+    // A community with invite links keeps their cards current too (1.4.9).
+    this.ligacoes.scheduleRefresh(canal)
     // A voice group of the public room keeps its card current after every commit of ours (plan 3.2).
     if (this.#p.vozPublica().eVoz(canal)) {
       void this.#p.publicarCartaoDaVoz(canal).catch(() => {})

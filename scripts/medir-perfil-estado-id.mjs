@@ -204,7 +204,7 @@ for (const [largura, altura] of [
       check(`${id}: o botão tem 24 px`, m.copiar?.caixa.width === 24 && m.copiar.caixa.height === 24, `${m.copiar?.caixa.width}×${m.copiar?.caixa.height}`)
     }
     if (vista === "perfil") {
-      check(`${id}: "Canais que fundei" com os dois canais`, m.textoVisivel.includes("Canais que fundei") && m.fundados.length === 2, JSON.stringify(m.fundados))
+      check(`${id}: "Canais que fundei" com os dois canais`, m.textoVisivel.includes("Comunidades que fundei") && m.fundados.length === 2, JSON.stringify(m.fundados))
       check(`${id}: linhas de 44 px para o dedo`, m.fundados.every((f) => f.h >= 44), JSON.stringify(m.fundados.map((f) => f.h)))
       await page.click(".profile-fundado >> nth=1")
       check(`${id}: o clique abre o canal`, (await page.evaluate(() => window.__aberto)) === "!livros:exemplo.pt")

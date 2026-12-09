@@ -169,7 +169,7 @@ try {
   await dentro(page)
   check("a conta abre", true)
 
-  await page.getByRole("button", { name: "Criar canal" }).first().click()
+  await page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await page.locator("form.prompt input").first().fill("oficina")
   await page.locator("form.prompt button.primary").first().click()
   await page.locator("h1, .topbar-comunidade").filter({ hasText: /^oficina$/ }).first().waitFor({ timeout: 30_000 })

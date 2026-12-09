@@ -16,7 +16,7 @@ afterEach(() => {
 describe("as datas das linhas", () => {
   it.each([
     ["pt", "pt-PT"],
-    ["en", "en-US"],
+    ["en", "en-GB"],
   ] as const)("em %s, o mesmo texto que um formatador novo, chamada após chamada", (lingua, locale) => {
     definirLingua(lingua)
     const cheia = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(AT)

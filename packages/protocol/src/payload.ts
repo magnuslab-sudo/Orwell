@@ -6,6 +6,9 @@ import { TECTO_DO_NOME_DA_MUSICA } from "./musica.js"
 import { RichDoc } from "./rich.js"
 import { FilhoCopia, FilhoMeta } from "./filho.js"
 
+/** The place on a profile ("Lisbon"), in characters. */
+export const PERFIL_LUGAR_MAX = 64
+
 /**
  * The plaintext layer — everything here lives *inside* an MLS application
  * message and is never visible to any server.
@@ -708,6 +711,18 @@ export const SalaAfk = z.object({ minutos: z.number().int().min(1).max(1440) })
 export type SalaAfk = z.infer<typeof SalaAfk>
 
 /**
+ * Moderation that devices enforce (1.4.11): a timeout (mute) on a member, and
+ * slow mode on a room. The server cannot read messages, so it cannot hold
+ * either: every honest receiving device drops what breaks them, in server
+ * order. An app older than 1.4.11 ignores both. See `moderacao.ts`.
+ *
+ * `MUTE_MAX_MS` is Discord's limit for a timeout (28 days). `SLOW_MODE_MAX_S`
+ * is Discord's limit for slow mode (6 hours).
+ */
+export const MUTE_MAX_MS = 28 * 86_400_000
+export const SLOW_MODE_MAX_S = 21_600
+
+/**
  * A permission overlay on a room or category (§4.2 of the parity plan).
  * For a role (or `@todos`, see `CARGO_TODOS` in `permissoes.ts`): what the room adds (`allow`)
  * and what it removes (`deny`).
@@ -1349,6 +1364,19 @@ export const Payload = z.discriminatedUnion("t", [
      * take the name, avatar and support methods with it.
      */
     mural: Base64Url.length(43).optional().catch(undefined),
+    /**
+     * Where the person is, in their own words ("Lisbon"): the short line after
+     * the handle (profile mockup, 12/2026). Free text, never a coordinate.
+     * `catch(undefined)`: a bad place is dropped on its own, never the profile.
+     */
+    place: z.string().max(PERFIL_LUGAR_MAX).optional().catch(undefined),
+    /**
+     * The About page (profile mockup, 12/2026): a blog-style page in the same
+     * typed tree a post carries (`rich.ts`), separate from the short `bio`.
+     * A 1.4.8 client drops it and shows the person as before; a bad document is
+     * dropped on its own. See `payload.perfil.sobre.test.ts` for mixed versions.
+     */
+    about: RichDoc.optional().catch(undefined),
     updatedAt: Timestamp,
     /**
      * The signature of the device that wrote this (decision D1 in 1.1). See
@@ -1594,6 +1622,15 @@ export const Payload = z.discriminatedUnion("t", [
      * ignored on read.
      */
     afk: SalaAfk.optional().catch(undefined),
+    /**
+     * Slow mode (1.4.11): the seconds each member waits between two messages
+     * in this room. 0 turns it off. **Absent says nothing**, like `pinned`: a
+     * rename, a pin or an old client republishing the room does not turn it
+     * off. Only from someone with `gerirsalas` in the room. Receivers drop a
+     * message that comes too soon (`lentoDemais`). `.catch(undefined)`: a bad
+     * value never takes the room with it.
+     */
+    slow: z.number().int().min(0).max(SLOW_MODE_MAX_S).optional().catch(undefined),
     /** The permission overlays of this room (1.2). See `CampoDeSobreposicoes`. */
     perms: CampoDeSobreposicoes,
     updatedAt: Timestamp,
@@ -1785,6 +1822,14 @@ export const Payload = z.discriminatedUnion("t", [
      */
     rank: z.number().int().min(0).max(ROLE_RANK_MAX).optional().catch(undefined),
     removed: z.boolean().default(false),
+    /**
+     * A role's icon as a small PNG (1.4.11), base64url: only on a role's STYLE
+     * record (`@e:` id, `removed: true`; see `client-core/src/sessao/estiloDoCargo.ts`),
+     * never on the role's own record. A 1.4.9 or older core drops the field; the
+     * record is a removed role to it. The reader checks the bytes (`iconeLimpo`).
+     * `catch(undefined)`: a bad image never takes the record with it.
+     */
+    iconImage: z.string().max(21_846).regex(/^[A-Za-z0-9_-]+$/).optional().catch(undefined),
     definedAt: Timestamp,
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
@@ -1816,6 +1861,15 @@ export const Payload = z.discriminatedUnion("t", [
      * itself (`.catch`).
      */
     ban: z.object({ banned: z.boolean(), at: Timestamp }).optional().catch(undefined),
+    /**
+     * The timeout (1.4.11): the subject may not write in this community until
+     * `until`, from `at` (its own stamp, newest wins, apart from the roles and
+     * the ban). `until` at or before `at` lifts it. It rides like `ban`: the
+     * subject's roles as they are and `assignedAt: 0`. Only `silenciar` over the
+     * subject counts (`podeSilenciarEm`). An old client drops the field and
+     * does not enforce the timeout; a malformed one drops only itself.
+     */
+    mute: z.object({ until: Timestamp, at: Timestamp }).optional().catch(undefined),
     /** The signature of the device that wrote this (phase S4). See `autoria.ts`. */
     autoria: Autoria.optional(),
   }),
@@ -2785,6 +2839,27 @@ export const Payload = z.discriminatedUnion("t", [
     kid: Base64Url.min(16).max(16),
     /** The epoch the key was made in. */
     desde: z.number().int().nonnegative(),
+  }),
+
+  // ------------------------------------------------------------ invite links
+
+  /**
+   * An invite link's secret, shared with the group (1.4.9, see `ligacaoDeConvite.ts`), so any
+   * authorised device can refresh the link's card after an epoch change. Only in a channel where
+   * every leaf declares `EXTENSAO_LIGACAO_DE_CONVITE`. Never shown, never stored as a message.
+   * `convite` is the signed token, checked by `verificarConvite` on arrival.
+   */
+  z.object({
+    t: z.literal("invite.link"),
+    linkId: z.string().length(22),
+    segredo: Base64Url.min(43).max(43),
+    convite: z.record(z.string(), z.unknown()),
+  }),
+  /** An invite link revoked by its maker or by someone who may invite (1.4.9). Never shown. */
+  z.object({
+    t: z.literal("invite.link.revoke"),
+    linkId: z.string().length(22),
+    em: z.number().int().nonnegative(),
   }),
 ])
 export type Payload = z.infer<typeof Payload>

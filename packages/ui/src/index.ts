@@ -24,6 +24,11 @@ export type {
   DefinicoesDoPush,
   DonationLink,
   EnclaveBridge,
+  ExploreBridge,
+  ExploreListing,
+  ExploreState,
+  InviteLinkInfo,
+  StartupLink,
   // The global shortcuts, which only the desktop host fills in.
   EstadoDosAtalhosGlobais,
   FicheiroDeContaEscolhido,

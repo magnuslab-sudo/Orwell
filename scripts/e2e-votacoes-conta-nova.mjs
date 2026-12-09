@@ -76,7 +76,7 @@ try {
 
   const ana = await conta("Ana")
   const CANAL = `votacoes-${Date.now().toString(36)}`
-  await ana.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await ana.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await ana.page.locator("form.prompt input").first().fill(CANAL)
   await ana.page.locator("form.prompt button.primary").first().click()
   await ana.page.locator("h1, .topbar-comunidade").filter({ hasText: new RegExp(`^${CANAL}$`) }).first().waitFor({ timeout: 30_000 })

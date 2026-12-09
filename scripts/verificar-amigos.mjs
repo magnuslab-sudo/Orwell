@@ -179,7 +179,7 @@ check("o menu da conversa oferece Ver perfil", itens.includes("Ver perfil"))
 check("o menu da conversa oferece Fechar conversa", itens.includes("Fechar conversa"))
 check(
   "o menu da conversa NÃO oferece nada que apague o canal",
-  !itens.includes("Eliminar canal") && !itens.includes("Sair do canal"),
+  !itens.includes("Eliminar comunidade") && !itens.includes("Sair da comunidade"),
 )
 
 // Right-click also works over the close button.

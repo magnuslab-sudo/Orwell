@@ -70,7 +70,7 @@ function Demo() {
     <div className="app">
       <div className="modal-backdrop" style={{ position: "static" }}>
         <div className="sheet">
-          <header className="sheet-header"><h2>Propriedades do canal</h2></header>
+          <header className="sheet-header"><h2>Propriedades da comunidade</h2></header>
           <div className="sheet-body">
             <div className="sheet-grupo">
               <RoleEditor

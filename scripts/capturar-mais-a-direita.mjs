@@ -110,7 +110,7 @@ for (const escala of [1, 1.25, 1.5]) {
     const canal = `Lagar ${MARCA}${escala * 100}${largura}`
     await page.goto(APP, { waitUntil: "domcontentloaded" })
     await criarContaEEntrar(page, { nome: "Ana", frase: `mais-${MARCA}-${escala}-${largura}`, servidor: SERVIDOR, timeout: 30_000 })
-    await page.getByRole("button", { name: "Criar canal" }).first().click()
+    await page.getByRole("button", { name: "Criar comunidade" }).first().click()
     await page.getByRole("dialog").getByLabel("Nome").fill(canal)
     await page.getByRole("dialog").getByRole("button", { name: confirmar }).click()
     await page.waitForTimeout(3000)

@@ -1,0 +1,1429 @@
+/* The feed views (Focus, Grid, List, phone) for any source: the friends feed
+   or a community feed room. Visual reference: the approved mockups in
+   `marca/maquetes-feed-2026-11-30/v2-amigos/`.
+
+   Rule (08/12/2026): media is NEVER cropped in the feed. Each picture
+   keeps its own ratio; a very tall or very wide one is limited and sits on a
+   neutral surface. Only avatars may crop.
+
+   This sheet comes after `base.css` (see `styles.css`): the reduced-motion
+   block at the end must win over the universal rule there. */
+
+/* ------------------------------------------------------------ header */
+
+.feed-topo {
+  gap: var(--space-4);
+}
+
+/* Title and "Friends only" on the left, the switcher in the middle (mockup 2). */
+.feed-topo .sealed {
+  margin-left: 0;
+}
+
+.feed-topo .feed-nova {
+  margin-left: auto;
+}
+
+/* The view switcher: a segmented pill in the middle of the header. */
+.seletor-de-vista {
+  display: inline-flex;
+  margin: 0 auto;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-full);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+
+.seletor-de-vista button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 30px;
+  padding: 0 var(--space-5);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--secundario);
+  font: inherit;
+  font-size: var(--font-base);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.seletor-de-vista button:hover {
+  color: var(--titulo);
+  background: var(--bg-hover);
+}
+
+.seletor-de-vista button.on {
+  background: var(--acento-cheio);
+  color: var(--tinta-acento);
+}
+
+.seletor-de-vista + .feed-nova {
+  margin-left: 0;
+}
+
+/* The composer in Focus and Grid: one line until it is used. It opens while it
+   holds the focus (or a draft, which drops the class). */
+.composer-card.compacto:not(:focus-within) .post-title-input,
+.composer-card.compacto:not(:focus-within) .composer-actions {
+  display: none;
+}
+
+/* ------------------------------------------------------------ Focus */
+
+.feed.vista-foco {
+  align-items: stretch;
+}
+
+.feed.vista-foco > .composer-card,
+.feed.vista-foco > .feed-filter,
+.feed.vista-foco > .empty-state {
+  align-self: center;
+}
+
+.feed-foco {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
+  gap: var(--space-5);
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  align-items: start;
+}
+
+.foco-coluna {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.feed-foco .foco-publicacao {
+  max-width: none;
+}
+
+/* A short caption without a title is the post's headline (mockup 2). The
+   display style is the house font, heavier and larger: no new typeface. */
+.foco-publicacao.legenda-grande .post-caption {
+  font-size: var(--font-xl);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--titulo);
+}
+
+@media (min-width: 1280px) {
+  .foco-publicacao.legenda-grande .post-caption {
+    font-size: 26px;
+  }
+}
+
+/* The whole picture, never cropped: one item keeps its ratio, up to most of
+   the screen height, on a neutral surface. */
+.feed-foco .post-images.n1 {
+  aspect-ratio: auto;
+  background: var(--bg-deep);
+  justify-items: center;
+}
+
+.feed-foco .post-images.n1 > .image-open,
+.feed-foco .post-images.n1 > .media-lazy,
+.feed-foco .post-images.n1 > .video-da-publicacao,
+.feed-foco .post-images.n1 > img {
+  height: auto;
+}
+
+.feed-foco .post-images.n1 img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+.foco-accoes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.foco-comentarios {
+  color: var(--secundario);
+  font-size: var(--font-base);
+}
+
+/* "Next from friends": a filmstrip of cards, thumbnail left, text right. */
+.proximas-titulo {
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--titulo);
+  margin: 0 0 var(--space-4);
+}
+
+.proximas-lista {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(200px, 1fr);
+  gap: var(--space-4);
+  overflow-x: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--space-3);
+  scroll-snap-type: x proximity;
+}
+
+.proximas-lista > li {
+  scroll-snap-align: start;
+  min-width: 0;
+}
+
+.proxima {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 72px;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-side);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.proxima:hover {
+  background: var(--bg-hover);
+  border-color: var(--line-forte);
+}
+
+/* The thumbnail keeps the picture's ratio inside a fixed box: contain, on the
+   neutral surface. Never cover. */
+.proxima-mini {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  overflow: hidden;
+}
+
+.proxima-mini img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.proxima-video::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  border-style: solid;
+  border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent #fff;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.8));
+}
+
+.proxima-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.proxima-quem {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--titulo);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proxima-quem time {
+  font-weight: 400;
+  color: var(--discreto);
+}
+
+.proxima-inicio {
+  font-size: var(--font-sm);
+  color: var(--secundario);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* The conversation panel, the full height of the column (mockup 2). */
+.conversa-pub {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 120px);
+  min-height: 420px;
+  background: var(--bg-side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.conversa-cabecalho {
+  padding: var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.conversa-cabecalho h2 {
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--titulo);
+  margin: 0;
+}
+
+.conversa-quem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-sm);
+  color: var(--discreto);
+}
+
+.conversa-corpo {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5);
+}
+
+.conversa-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.conversa-item {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.conversa-balao {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+/* Own comments tinted, as in the mockup. */
+.conversa-item.meu .conversa-balao {
+  background: color-mix(in srgb, var(--acento) 12%, var(--bg-raised));
+  border: 1px solid color-mix(in srgb, var(--acento) 35%, transparent);
+}
+
+.conversa-escrever {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.conversa-escrever textarea {
+  flex: 1;
+  min-height: 40px;
+  max-height: 160px;
+  resize: none;
+  padding: 10px var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bg-raised);
+  color: var(--texto);
+  font: inherit;
+}
+
+.conversa-enviar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--acento-cheio);
+  color: var(--tinta-acento);
+  cursor: pointer;
+}
+
+.conversa-enviar:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Between the phone breakpoint and ~1100 px there is no room for two columns:
+   the conversation goes under the post. */
+@media (max-width: 1100px) {
+  .feed-foco {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .conversa-pub {
+    position: static;
+    max-height: none;
+  }
+}
+
+/* In forced-colors mode, system colours only. */
+@media (forced-colors: active) {
+  .seletor-de-vista button.on {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* ------------------------------------------------------------ media, never cropped */
+
+/* A post's media in justified rows (`components/MidiaEmFilas.tsx`). Each box
+   has the item's own ratio; the picture is contained on a neutral surface. */
+.filas-de-midia {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-4);
+}
+
+.filas-de-midia .fila {
+  display: flex;
+}
+
+.fila-item,
+.ladrilho-caixa {
+  position: relative;
+  min-width: 0;
+  /* The box's height comes from its ratio, never from the picture inside:
+     without this a tall picture grows the box past its cap. */
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg-deep);
+}
+
+.fila-item > .image-open,
+.fila-item > .media-lazy,
+.fila-item > .video-da-publicacao,
+.ladrilho-caixa > .media-lazy,
+.ladrilho-caixa > .video-da-publicacao {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.fila-item img,
+.ladrilho-caixa img,
+.fila-item video,
+.ladrilho-caixa video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+
+/* The video's poster and button fill the box; the frame inside stays whole. */
+.fila-item .video-tocar,
+.ladrilho-caixa .video-tocar {
+  height: 100%;
+}
+
+.fila-item .media-lazy > img,
+.ladrilho-caixa .media-lazy > img,
+.fila-item .video-tocar img,
+.ladrilho-caixa .video-tocar img,
+.feed-foco .video-tocar img {
+  object-fit: contain;
+  aspect-ratio: auto;
+  max-height: none;
+  height: 100%;
+}
+
+/* ------------------------------------------------------------ Grid */
+
+.feed.vista-grelha {
+  align-items: stretch;
+}
+
+.feed.vista-grelha > .composer-card,
+.feed.vista-grelha > .feed-filter,
+.feed.vista-grelha > .empty-state {
+  align-self: center;
+}
+
+.feed-grelha,
+.faixa-de-amigos {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
+.grelha-filas {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.grelha-fila {
+  display: flex;
+  align-items: stretch;
+}
+
+.ladrilho {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-side);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.ladrilho:hover,
+.ladrilho:focus-within {
+  border-color: color-mix(in srgb, var(--acento) 55%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--acento) 30%, transparent);
+}
+
+.ladrilho > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.ladrilho-caixa {
+  cursor: pointer;
+}
+
+.ladrilho-mais {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgb(14 17 20 / 0.72);
+  color: #fff;
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+/* A text tile in the Grid: the box only; the tile itself is `.texto-ladrilho`, below. */
+.ladrilho-texto {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.ladrilho-abrir {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ladrilho-abrir:empty {
+  height: 0;
+}
+
+.ladrilho-legenda {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--font-base);
+}
+
+.ladrilho-rodape {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  font-size: var(--font-sm);
+  color: var(--secundario);
+}
+
+/* The reaction summary: the top three icons, overlapping, and the total. */
+.resumo-de-reaccoes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.reaccao-icones {
+  display: inline-flex;
+}
+
+.reaccao-icone {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: -6px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  border: 2px solid var(--bg-side);
+  font-size: 13px;
+  font-family: var(--fonte-com-emoji);
+}
+
+.reaccao-icone:first-child {
+  margin-left: 0;
+}
+
+/* ------------------------------------------------------------ friends strip */
+
+.faixa-de-amigos {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-side);
+}
+
+.faixa-rotulo {
+  display: flex;
+  flex-direction: column;
+  padding-right: var(--space-6);
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.faixa-rotulo h2 {
+  margin: 0;
+  font-size: var(--font-lg);
+  font-weight: 600;
+  color: var(--titulo);
+}
+
+.faixa-rotulo span {
+  font-size: var(--font-sm);
+  color: var(--discreto);
+}
+
+.faixa-lista {
+  display: flex;
+  gap: var(--space-5);
+  overflow-x: auto;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2);
+}
+
+.faixa-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+/* Avatars may crop: the face is the only picture that does (the rule). */
+.faixa-avatar {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 2px solid var(--line-forte);
+  padding: 2px;
+}
+
+.faixa-avatar .avatar {
+  width: 100%;
+  height: 100%;
+}
+
+.faixa-item.com-anel .faixa-avatar {
+  border-color: var(--acento);
+}
+
+.faixa-mais {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 2px solid var(--line-forte);
+  font-size: 28px;
+  font-weight: 300;
+}
+
+.faixa-nome {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ phone (mockup 4) */
+
+.feed-telemovel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+}
+
+.feed.vista-lista:has(> .feed-telemovel) {
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+
+.cartao-telemovel {
+  max-width: none;
+  padding: var(--space-4) 0 var(--space-4);
+  overflow: hidden;
+}
+
+.cartao-telemovel > header,
+.cartao-telemovel .post-title,
+.cartao-telemovel .post-caption,
+.cartao-telemovel .tags,
+.cartao-telemovel .cartao-fichas,
+.cartao-telemovel .cartao-accoes.linha {
+  margin-left: var(--space-4);
+  margin-right: var(--space-4);
+}
+
+/* Media edge to edge, whole: the card has no side padding for it. A tall
+   picture is capped at 4:5 of the width and letterboxed, never cropped. */
+.cartao-corpo {
+  position: relative;
+}
+
+.cartao-telemovel .filas-de-midia {
+  margin-top: var(--space-3);
+}
+
+.cartao-telemovel .fila-item {
+  border-radius: 0;
+  max-height: 125vw;
+}
+
+/* The action column on the right edge of a media card. */
+.cartao-accoes.coluna {
+  position: absolute;
+  right: var(--space-3);
+  bottom: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cartao-accoes.linha {
+  display: flex;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.cartao-accao {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: 24px;
+  background: rgb(14 17 20 / 0.62);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cartao-accoes.linha .cartao-accao {
+  flex-direction: row;
+  gap: var(--space-2);
+  background: var(--bg-raised);
+  color: var(--texto);
+}
+
+.cartao-accao.on {
+  color: var(--acento);
+}
+
+.cartao-contagem {
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.cartao-fichas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  list-style: none;
+  padding: 0;
+  margin-top: var(--space-4);
+}
+
+.cartao-fichas > li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cartao-ficha {
+  max-width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--bg-raised);
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--font-base);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The strip on the phone: no label column, bigger touch targets. */
+.feed-telemovel ~ .faixa-de-amigos,
+.feed.vista-lista > .faixa-de-amigos {
+  padding: var(--space-3);
+  gap: 0;
+}
+
+.feed.vista-lista > .faixa-de-amigos .faixa-rotulo {
+  display: none;
+}
+
+/* The conversation sheet: the panel fills the sheet. */
+.folha-da-conversa .conversa-pub {
+  position: static;
+  max-height: 80vh;
+  min-height: 50vh;
+  border: 0;
+}
+
+/* ------------------------------------------------------------ reactions and threads */
+
+.reagir {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Outside the phone card, the react button is a plain pill. */
+.foco-accoes .reagir-botao,
+.post-votes .reagir-botao,
+.conversa-accoes .reagir-botao {
+  flex-direction: row;
+  gap: var(--space-2);
+  min-width: 40px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--bg-raised);
+  color: var(--texto);
+}
+
+.conversa-accoes .reagir-botao {
+  min-height: 28px;
+  min-width: 32px;
+}
+
+/* A long press opens the seven: no callout or text selection on top of it. */
+.reagir-botao {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.reagir-icone {
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--fonte-com-emoji);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.reagir-botao.on {
+  color: var(--acento);
+}
+
+/* The keyboard way in: small, next to the button. */
+.reagir-mais {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--discreto);
+  font: inherit;
+  cursor: pointer;
+}
+
+.reagir-mais:hover,
+.reagir-mais:focus-visible,
+.reagir-mais[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--titulo);
+}
+
+.cartao-accoes.coluna .reagir-mais {
+  display: none;
+}
+
+/* The seven, in a pill above the button. */
+.reagir-conjunto {
+  position: absolute;
+  z-index: 30;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  display: flex;
+  gap: 2px;
+  padding: var(--space-2);
+  border: 1px solid var(--line-forte);
+  border-radius: var(--radius-full);
+  background: var(--flutuante);
+  box-shadow: 0 8px 24px rgb(var(--sombra-cor) / 0.35);
+  animation: reagir-entra 160ms ease-out;
+}
+
+.cartao-accoes.coluna .reagir-conjunto {
+  left: auto;
+  right: calc(100% + var(--space-2));
+  bottom: 0;
+}
+
+.reagir-opcao {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  font-family: var(--fonte-com-emoji);
+  font-size: 24px;
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+.reagir-opcao:hover,
+.reagir-opcao:focus-visible {
+  transform: scale(1.25);
+}
+
+.reagir-opcao.on {
+  background: var(--bg-hover);
+}
+
+@keyframes reagir-entra {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+}
+
+/* The conversation, threaded (mockup 2): replies indented once, a line to their comment. */
+.conversa-linha {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.conversa-coluna {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.conversa-item {
+  display: block;
+}
+
+.conversa-accoes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-sm);
+}
+
+.conversa-responder {
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--secundario);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversa-responder:hover {
+  color: var(--titulo);
+}
+
+.conversa-respostas {
+  list-style: none;
+  margin: var(--space-4) 0 0 20px;
+  padding: 0 0 0 26px;
+  border-left: 2px solid var(--line-forte);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.conversa-em-resposta {
+  display: block;
+  font-size: var(--font-xs);
+  color: var(--discreto);
+}
+
+.conversa-escrever {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.conversa-escrever-linha {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.conversa-a-responder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  font-size: var(--font-sm);
+  color: var(--secundario);
+}
+
+/* ------------------------------------------------------------ muted preview */
+
+/* Over the poster, the same box; the poster's play button stays the way to sound. */
+.previsao-de-video {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.previsao-de-video video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--bg-deep);
+}
+
+.previsao-rotulo {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgb(14 17 20 / 0.72);
+  color: #fff;
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.previsao-parar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: rgb(14 17 20 / 0.72);
+  color: #fff;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------ windowing, first step */
+
+/* Cards off screen skip layout and paint; the reserved size keeps the scroll bar honest. */
+.feed .card.post,
+.ladrilho {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
+}
+
+/* ------------------------------------------------------------ reduced motion: slower, never off */
+
+/* The rule: with reduced motion nothing stops, it moves more slowly. This
+   sheet comes after base.css, whose universal rule sets durations near zero. */
+@media (prefers-reduced-motion: reduce) {
+  .seletor-de-vista button {
+    transition-duration: 480ms !important;
+  }
+
+  .ladrilho {
+    transition-duration: 480ms !important;
+  }
+
+  .proxima {
+    transition-duration: 480ms !important;
+  }
+
+  .reagir-conjunto {
+    animation-duration: 480ms !important;
+  }
+
+  .reagir-opcao {
+    transition-duration: 420ms !important;
+  }
+
+  .proximas-lista {
+    transition-duration: 480ms !important;
+    scroll-behavior: smooth !important;
+  }
+
+  .faixa-lista {
+    scroll-behavior: smooth !important;
+  }
+}
+
+/* ------------------------------------------------------------ profile (approved mockup) */
+
+.filas-do-perfil {
+  display: flex;
+  flex-direction: column;
+}
+
+.filas-do-perfil .fila {
+  display: flex;
+}
+
+.filas-do-perfil .fila-celula {
+  min-width: 0;
+}
+
+/* The tile is the picture's own box: whole, contained, radius 10 (8 on the phone). */
+.filas-do-perfil .post-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-deep);
+}
+
+.filas-do-perfil .post-tile > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  aspect-ratio: auto;
+}
+
+.post-tile-video {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(14 17 20 / 0.72);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 840px) {
+  .filas-do-perfil .post-tile {
+    border-radius: 8px;
+  }
+}
+
+/* Row thumbnails of text, link and file posts: whole, never cropped. */
+.post-row-thumb {
+  object-fit: contain;
+  background: var(--bg-deep);
+}
+
+/* ------------------------------------------------------------ text tiles (profile mockup, 12/2026) */
+
+/*
+  A text post as a tile among media, in one of four shapes (`formaDoTexto.ts`).
+  The ground is a tint of one of the 12 colours over the theme's base
+  (`--chao-*` in tokens.css; ink measured on every tint in
+  `tokens.contraste.test.ts`). Sizes follow the tile's own width (container
+  units), so a tile reads the same at 300 px on a desktop and 170 px on a phone.
+  The caller's box sets the ratio; the words are the only thing a tile may cut.
+*/
+.texto-ladrilho-caixa {
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.texto-ladrilho {
+  --cor-do-chao: var(--tinta-grey);
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 4cqw, 12px);
+  width: 100%;
+  height: 100%;
+  padding: clamp(10px, 8cqw, 28px);
+  overflow: hidden;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--cor-do-chao) var(--chao-mistura), var(--chao-base));
+  color: var(--tinta-no-chao);
+  text-align: left;
+  /* Whole words: a word breaks only when it alone is wider than the tile. */
+  overflow-wrap: break-word;
+  hyphens: manual;
+}
+
+.texto-ladrilho.chao-red { --cor-do-chao: var(--tinta-red); }
+.texto-ladrilho.chao-orange { --cor-do-chao: var(--tinta-orange); }
+.texto-ladrilho.chao-amber { --cor-do-chao: var(--tinta-amber); }
+.texto-ladrilho.chao-green { --cor-do-chao: var(--tinta-green); }
+.texto-ladrilho.chao-teal { --cor-do-chao: var(--tinta-teal); }
+.texto-ladrilho.chao-cyan { --cor-do-chao: var(--tinta-cyan); }
+.texto-ladrilho.chao-blue { --cor-do-chao: var(--tinta-blue); }
+.texto-ladrilho.chao-indigo { --cor-do-chao: var(--tinta-indigo); }
+.texto-ladrilho.chao-violet { --cor-do-chao: var(--tinta-violet); }
+.texto-ladrilho.chao-pink { --cor-do-chao: var(--tinta-pink); }
+.texto-ladrilho.chao-brown { --cor-do-chao: var(--tinta-brown); }
+.texto-ladrilho.chao-grey { --cor-do-chao: var(--tinta-grey); }
+
+.texto-ladrilho p,
+.texto-ladrilho h4,
+.texto-ladrilho ul,
+.texto-ladrilho ol,
+.texto-ladrilho blockquote {
+  margin: 0;
+}
+
+.texto-ladrilho .tl-corpo {
+  min-height: 0;
+}
+
+.texto-ladrilho .tl-meta {
+  margin-top: auto;
+  font-size: 12px;
+  color: var(--tinta-no-chao-suave);
+}
+
+/* Short: a square quote in the display serif, large, with the accent quote mark. */
+.texto-ladrilho.forma-curta {
+  justify-content: space-between;
+}
+
+.texto-ladrilho .tl-aspas {
+  font-family: var(--fonte-serifa);
+  font-size: clamp(32px, 19cqw, 56px);
+  line-height: 0.6;
+  color: var(--cor-do-chao);
+}
+
+.texto-ladrilho.forma-curta .tl-corpo {
+  font-family: var(--fonte-serifa);
+  font-size: clamp(12px, 10cqw, 30px);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.texto-ladrilho.forma-curta .tl-meta {
+  margin-top: 0;
+}
+
+/* Plain: a square, sans, medium; for questions and short news. */
+.texto-ladrilho.forma-simples {
+  justify-content: center;
+}
+
+.texto-ladrilho.forma-simples .tl-corpo {
+  font-size: clamp(13px, 6.6cqw, 20px);
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.texto-ladrilho.forma-simples .tl-meta {
+  margin-top: 0;
+}
+
+/* A note: 4:5, the label, a serif heading, a sans body. */
+.texto-ladrilho .tl-rotulo {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cor-do-chao);
+}
+
+.texto-ladrilho .tl-titulo {
+  font-family: var(--fonte-serifa);
+  font-size: clamp(13px, 8.6cqw, 24px);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.texto-ladrilho.forma-nota .tl-corpo,
+.texto-ladrilho.forma-longa .tl-corpo {
+  font-size: clamp(12px, 5.4cqw, 15px);
+  line-height: 1.55;
+}
+
+/* Long: the start of the text, a fade, and "Read more · N min". */
+.texto-ladrilho .tl-desvanecer {
+  position: absolute;
+  inset: auto 0 0;
+  height: 45%;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--cor-do-chao) var(--chao-mistura), var(--chao-base)) 70%
+  );
+  pointer-events: none;
+}
+
+.texto-ladrilho .tl-ler-mais {
+  position: absolute;
+  left: clamp(12px, 9cqw, 26px);
+  bottom: clamp(10px, 8cqw, 22px);
+  font-size: clamp(12px, 5cqw, 14px);
+  font-weight: 600;
+  color: var(--cor-do-chao);
+}
+
+/* Small tiles (a phone row): no date line, the words take the room. */
+@container (max-width: 190px) {
+  .texto-ladrilho .tl-meta {
+    display: none;
+  }
+}
+
+/* Very small tiles: the quote mark goes too. */
+@container (max-width: 130px) {
+  .texto-ladrilho .tl-aspas {
+    display: none;
+  }
+}
+
+/* Rich text inside a tile: the post's own formatting, at the tile's size. */
+.texto-ladrilho .texto-rico {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+
+.texto-ladrilho .rico-titulo {
+  font-family: var(--fonte-serifa);
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.texto-ladrilho .rico-citacao {
+  padding-left: 0.6em;
+  border-left: 2px solid var(--cor-do-chao);
+  font-family: var(--fonte-serifa);
+  font-style: italic;
+}
+
+.texto-ladrilho ul,
+.texto-ladrilho ol {
+  padding-left: 1.2em;
+}
+
+/* The profile grid's text tile: the tile is drawn, a button over it opens the post. */
+.filas-do-perfil .post-tile-texto {
+  display: block;
+  background: none;
+}
+
+.post-tile-abrir {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.post-tile-abrir:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------ virtual window (slice H) */
+
+/* A long List: the cards near the screen, inside a box that only measures them. */
+.janela-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.janela-espaco {
+  flex: none;
+  pointer-events: none;
+}

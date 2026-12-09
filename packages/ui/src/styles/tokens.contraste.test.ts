@@ -86,6 +86,32 @@ describe.each([
   })
 })
 
+describe.each([
+  ["escuro", escuro],
+  ["claro", claro],
+] as const)("os ladrilhos de texto no tema %s (maqueta do perfil, 12/2026)", (_nome, tema) => {
+  const CORES = ["red", "orange", "amber", "green", "teal", "cyan", "blue", "indigo", "violet", "pink", "brown", "grey"]
+  /** `color-mix(in srgb, cor P%, base)`, as `vistasDoFeed.css` draws the ground. */
+  function chao(cor: string): Rgb {
+    const p = Number.parseFloat(tema.get("--chao-mistura") ?? "") / 100
+    const [a, b] = [hex(tema, `--tinta-${cor}`), hex(tema, "--chao-base")]
+    return [0, 1, 2].map((i) => Math.round((a[i] as number) * p + (b[i] as number) * (1 - p))) as unknown as Rgb
+  }
+
+  it.each(CORES)("sobre o chão %s, a tinta e a tinta suave passam 4,5:1, e a cor de acento também", (cor) => {
+    expect(contraste(hex(tema, "--tinta-no-chao"), chao(cor))).toBeGreaterThanOrEqual(4.5)
+    expect(contraste(hex(tema, "--tinta-no-chao-suave"), chao(cor))).toBeGreaterThanOrEqual(4.5)
+    // The accent: the "Note" label, a coloured word, the quote mark.
+    expect(contraste(hex(tema, `--tinta-${cor}`), chao(cor)), `--tinta-${cor}`).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it.each(CORES)("uma palavra de qualquer das 12 cores lê-se sobre o chão %s", (cor) => {
+    for (const outra of CORES) {
+      expect(contraste(hex(tema, `--tinta-${outra}`), chao(cor)), `--tinta-${outra} sobre o chão ${cor}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+})
+
 describe("as duas formas do tema claro", () => {
   it("o claro escolhido e o claro do sistema dizem o mesmo", () => {
     expect(Object.fromEntries(claroDoSistema)).toEqual(Object.fromEntries(claroEscolhido))

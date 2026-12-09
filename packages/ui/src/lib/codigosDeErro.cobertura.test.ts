@@ -58,6 +58,8 @@ function foraDoProduto(caminho: string): boolean {
 const TOLERADAS: Readonly<Record<string, string>> = {
   // The send module's constant (moved from session.ts in 1.3.42, E5a): a literal there, with code 396.
   "packages/client-core/src/session.ts::ERRO_ORDEM_DE_VOZ_SEM_LUGAR": "constant from `sessao/tiposDoEnvio.ts`, with code 396",
+  // The Founder role (1.4.11): a constant from `sessao/cargoDoFundador.ts`, with code 855.
+  "packages/client-core/src/session.ts::ERRO_SO_O_FUNDADOR_MUDA_O_CARGO": "constant from `sessao/cargoDoFundador.ts`, with code 855",
   // Public-room guards (1.4.7, U20): constants from `membroDe.ts`, with codes 840 and 841.
   "packages/client-core/src/session.ts::ERRO_FUNDADOR_DA_SALA_PUBLICA": "constant from `membroDe.ts`, with code 840",
   "packages/client-core/src/session.ts::ERRO_SALA_PUBLICA_SEM_LUGARES": "constant from `membroDe.ts`, with code 841",
@@ -209,6 +211,9 @@ const TOLERADAS: Readonly<Record<string, string>> = {
   "packages/ui/src/screens/social/fetchPreview.ts::not a data URL":
     "apanhado em `fetchPreview.ts`; a miniatura fica de fora",
   "packages/ui/src/screens/gate/Setup.tsx::__vault_exists__": "sentinela interna, comparada no `catch` do próprio ecrã",
+  // Compression at upload (8/12/2026): the muxer only writes files under `VIDEO_MAX_BYTES`, far below 4 GiB.
+  "packages/ui/src/lib/compressao/mp4Writer.ts::mp4 output above 4 GiB":
+    "programming guard: the muxer only gets outputs under `VIDEO_MAX_BYTES`; caught by `processVideo` if it ever fired",
 }
 
 

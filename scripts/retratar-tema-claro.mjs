@@ -98,7 +98,7 @@ async function semear() {
     pessoas[nome] = { ctx, page, addr }
   }
   const { Ana: ana, Bruno: bruno } = pessoas
-  await ana.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await ana.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await ana.page.locator("form.prompt input").first().fill(CANAL)
   await ana.page.locator("form.prompt button.primary").first().click()
   // In a community the heading is the open room since the restyle; the channel is in the list.

@@ -202,3 +202,27 @@ describe("biografia: 300 grafemas na escrita, o cliente nunca envia mais", () =>
     session.disconnect()
   }, 60_000)
 })
+
+describe("o lugar e a página Sobre (maqueta do perfil, 12/2026)", () => {
+  it("gravam e saem em cada `profile`; um Sobre inválido fica em casa", async () => {
+    const session = await sessaoLigada()
+    const saidos: Record<string, unknown>[] = []
+    const original = session.send.bind(session)
+    session.send = (channel, payload, opcoes) => {
+      if (payload.t === "profile") saidos.push(payload as unknown as Record<string, unknown>)
+      return original(channel, payload, opcoes)
+    }
+    const sobre = { v: 1 as const, blocks: [{ k: "p", runs: [{ t: "Caminhadas e café." }] }] }
+    await session.updateProfile({ displayName: "Ana", donations: [], place: "Lisboa", about: sobre })
+    expect(session.profile.place).toBe("Lisboa")
+    expect(session.profile.about).toEqual(sobre)
+    await session.publicarPerfilPendente()
+    expect(saidos.length).toBeGreaterThan(0)
+    for (const perfil of saidos) {
+      expect(perfil["place"]).toBe("Lisboa")
+      expect(perfil["about"]).toEqual(sobre)
+    }
+    session.disconnect()
+  }, 60_000)
+})
+

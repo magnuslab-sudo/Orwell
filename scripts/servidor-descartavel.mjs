@@ -90,6 +90,12 @@ export async function levantarServidor({ frente: PORTA_DA_FRENTE, servidor: PORT
 
   const frente = http.createServer((pedido, resposta) => {
     const caminho = (pedido.url ?? "/").split("?")[0]
+    // The invite link of 1.4.9 and later, like Caddy (infra/Caddyfile): /l/<channel> goes to the app.
+    if (/^\/l\/[^/]+$/.test(caminho)) {
+      resposta.writeHead(302, { location: `/app${caminho}` })
+      resposta.end()
+      return
+    }
     if (caminho.startsWith("/app")) {
       const relativo = normalize(decodeURIComponent(caminho.slice("/app".length))).replace(/^(\.\.[/\\])+/, "")
       const raiz = distAntiga && /(?:^|;\s*)orwell-dist=antiga(?:;|$)/.test(pedido.headers.cookie ?? "") ? distAntiga : dist

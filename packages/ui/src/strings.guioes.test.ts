@@ -158,6 +158,19 @@ const FORA = new Map<string, string>([
 ])
 
 /**
+ * Text that only a script for an OLD released client looks for, by file.
+ *
+ * Since 12/2026 the pt-PT group is "comunidade", and the new interface no
+ * longer says "canal". These two scripts drive an old build (0.2.3 and 1.0.9),
+ * which still says it, so their search must not change. The exception is
+ * bound to the file: any other script that looks for these texts still fails.
+ */
+const DAS_VERSOES_ANTIGAS = new Map<string, ReadonlySet<string>>([
+  ["e2e-cliente-antigo.mjs", new Set(["Criar canal", "Convite para um canal"])],
+  ["e2e-cofre-1-0-9.mjs", new Set(["Criar canal"])],
+])
+
+/**
  * All scripts, including those in subfolders.
  *
  * This used to sweep only the first level until August 20, 2026, and the rail
@@ -195,6 +208,7 @@ describe("os guiões procuram texto que a interface diz mesmo", () => {
         const procurado = achado[1]!.trim()
         if (procurado.length === 0) continue
         if (FORA.has(procurado)) continue
+        if (DAS_VERSOES_ANTIGAS.get(nome)?.has(procurado)) continue
         if (meu.has(procurado)) continue
         // Also what the script wrote with a stamp in the middle.
         if ([...meu].some((escrito) => procurado.startsWith(escrito) || escrito.startsWith(procurado))) continue
@@ -224,5 +238,6 @@ describe("os guiões procuram texto que a interface diz mesmo", () => {
     // A low cap on purpose. Each exception is something this test stops watching;
     // if there are many, it stops watching enough to be worth it.
     expect(FORA.size).toBeLessThanOrEqual(6)
+    expect([...DAS_VERSOES_ANTIGAS.values()].reduce((soma, textos) => soma + textos.size, 0)).toBeLessThanOrEqual(3)
   })
 })

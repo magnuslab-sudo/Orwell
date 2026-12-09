@@ -216,7 +216,7 @@ for (const { largura, altura } of LARGURAS) {
             `${m.duracao} ms`,
           )
         }
-        if (nome === "vazia") check(`[${nome} ${etiqueta}] a frase do vazio`, m.texto.includes("Ninguém denunciou nada neste canal."))
+        if (nome === "vazia") check(`[${nome} ${etiqueta}] a frase do vazio`, m.texto.includes("Ninguém denunciou nada nesta comunidade."))
         if (nome === "a-espera") {
           check(`[${nome} ${etiqueta}] não diz que ninguém denunciou`, !m.texto.includes("Ninguém denunciou nada"))
           check(`[${nome} ${etiqueta}] diz que há 2 à espera`, /2 denúncias/.test(m.texto), m.texto.slice(0, 160))

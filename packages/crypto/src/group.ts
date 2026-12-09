@@ -6,7 +6,12 @@ import {
   EXTENSAO_RETRATO,
   encodeDeviceCredential,
   encodePayload,
+  fromBase64,
+  lerEntrada,
+  verificarConviteSincrono,
+  verificarProva,
   verifyDeviceChain,
+  type ConviteAssinado,
   type DeviceCredential,
   type Identity,
   type Payload,
@@ -433,6 +438,7 @@ export async function joinChannelExternally(
   groupInfoBytes: Uint8Array,
   keyPackage: KeyPackage,
   privatePackage: PrivateKeyPackage,
+  authenticatedData?: Uint8Array,
 ): Promise<ExternalJoinResult> {
   const suite = await loadSuite()
   const decoded = decodeMlsMessage(groupInfoBytes, 0)
@@ -445,7 +451,7 @@ export async function joinChannelExternally(
   if (groupId !== channel) throw new Error(`group info is for ${groupId}, not ${channel}`)
 
   const entrar = (resync: boolean) =>
-    joinGroupExternal(message.groupInfo, keyPackage, privatePackage, resync, suite, undefined, enclaveClientConfig())
+    joinGroupExternal(message.groupInfo, keyPackage, privatePackage, resync, suite, undefined, enclaveClientConfig(), authenticatedData)
 
   let entrada = await entrar(false)
   const resync = outraFolhaComAChave(entrada.newState, keyPackage.leafNode.signaturePublicKey)
@@ -456,6 +462,23 @@ export async function joinChannelExternally(
     commit: encodeMlsMessage({ version: "mls10", wireformat: "mls_public_message", publicMessage: entrada.publicMessage }),
     resync,
   }
+}
+
+/**
+ * The authenticated data of a commit sent in the clear (an external commit), read from its bytes.
+ *
+ * An invite-link join (1.4.9) carries its signed invite token here. Every receiver reads it
+ * BEFORE applying the commit, to decide; the bytes are covered by the joiner's leaf signature,
+ * so a token changed on the way fails at `receive`. Returns `undefined` for anything else.
+ */
+export function authenticatedDataOfCommit(bytes: Uint8Array): Uint8Array | undefined {
+  const decoded = decodeMlsMessage(bytes, 0)
+  if (!decoded) return undefined
+  const [message] = decoded
+  if (message.wireformat !== "mls_public_message") return undefined
+  const content = message.publicMessage.content
+  if (content.contentType !== "commit" || content.sender.senderType !== "new_member_commit") return undefined
+  return content.authenticatedData
 }
 
 /** Is there a leaf signed by this key other than ours? */
@@ -517,7 +540,16 @@ export type IncomingResult =
        */
       senderAccountKey: Uint8Array | undefined
     }
-  | { kind: "epoch"; session: GroupSession; epoch: bigint }
+  | {
+      kind: "epoch"
+      session: GroupSession
+      epoch: bigint
+      /**
+       * Present when this epoch came from an external commit (someone joined alone): who, and the
+       * invite-link token when the join carried one that passed layer 1. See `ligacaoNaEntrada`.
+       */
+      entradaExterna?: EntradaExterna
+    }
   | {
       kind: "ignored"
       session: GroupSession
@@ -621,9 +653,14 @@ export async function receive(session: GroupSession, ciphertext: Uint8Array): Pr
     }
   }
 
+  let ligacao: ConviteAssinado | undefined
+  const externo = message.wireformat === "mls_public_message" && message.publicMessage.content.sender.senderType === "new_member_commit"
   if (message.wireformat === "mls_public_message") {
     const recusa = remocaoIndevidaNumaEntrada(session.state, message.publicMessage)
     if (recusa) return { kind: "ignored", session, reason: `rejected: ${recusa}`, epochDoFrame }
+    const lida = ligacaoNaEntrada(session, message.publicMessage)
+    if (lida === "recusada") return { kind: "ignored", session, reason: "rejected: invite link join did not verify", epochDoFrame }
+    ligacao = lida
   }
 
   let result
@@ -638,7 +675,8 @@ export async function receive(session: GroupSession, ciphertext: Uint8Array): Pr
 
   const next: GroupSession = { ...session, state: result.newState }
   if (result.kind === "newState") {
-    return { kind: "epoch", session: next, epoch: result.newState.groupContext.epoch }
+    const entradaExterna = externo && message.wireformat === "mls_public_message" ? quemEntrou(next, message.publicMessage, ligacao) : undefined
+    return { kind: "epoch", session: next, epoch: result.newState.groupContext.epoch, ...(entradaExterna ? { entradaExterna } : {}) }
   }
   return { kind: "ignored", session: next, reason: "application message took the fallback path", epochDoFrame }
 }
@@ -747,6 +785,60 @@ function remocaoIndevidaNumaEntrada(state: ClientState, mensagem: PublicMessage)
     }
   }
   return undefined
+}
+
+/** Who came in by an external commit, and with which invite-link token if any: for the receiver's own judgement (layer 2). */
+export interface EntradaExterna {
+  address: UserAddress
+  leaf: number
+  convite?: ConviteAssinado
+}
+
+/**
+ * Layer 1 of an invite-link join (1.4.9): a check every device makes the same way, and the
+ * server makes too before it accepts the commit (`ligacoes.ts`), so that a commit the server
+ * accepts is never one the members refuse (that would jam the channel's epoch).
+ *
+ * Only for an external commit that carries authenticated data (the common room's carries
+ * none, and keeps its path). The data must be a link join; its token must verify (shape,
+ * device chain, signature) and be for this group; and the link key's proof must cover this
+ * epoch and the joiner's leaf. Nothing here reads state that members could hold differently.
+ * Whether the token's device is a member, whether its maker may invite, and whether the link
+ * was revoked or expired: layer 2, in the core, which removes; it never refuses a commit.
+ *
+ * @returns `undefined` when this is not a link join, the token when it passes, `"recusada"` when not.
+ */
+function ligacaoNaEntrada(session: GroupSession, mensagem: PublicMessage): ConviteAssinado | "recusada" | undefined {
+  const conteudo = mensagem.content
+  if (conteudo.sender.senderType !== "new_member_commit" || conteudo.contentType !== "commit") return undefined
+  if (conteudo.authenticatedData.length === 0) return undefined
+  const entrada = lerEntrada(conteudo.authenticatedData)
+  if (!entrada) return "recusada"
+  const convite = verificarConviteSincrono(entrada.convite, { canal: session.channel })
+  if (!convite) return "recusada"
+  const path = conteudo.commit.path
+  if (!path) return "recusada"
+  const lugar = { canal: session.channel, epoch: conteudo.epoch, folha: path.leafNode.signaturePublicKey }
+  if (!verificarProva(fromBase64(convite.linkPub), lugar, fromBase64(entrada.prova))) return "recusada"
+  return convite
+}
+
+function quemEntrou(session: GroupSession, mensagem: PublicMessage, convite: ConviteAssinado | undefined): EntradaExterna | undefined {
+  const conteudo = mensagem.content
+  const chave = conteudo.contentType === "commit" ? conteudo.commit.path?.leafNode.signaturePublicKey : undefined
+  if (!chave) return undefined
+  const arvore = session.state.ratchetTree
+  for (let folha = 0; folha * 2 < arvore.length; folha++) {
+    const no = arvore[folha * 2]
+    if (no?.nodeType !== "leaf" || !iguais(no.leaf.signaturePublicKey, chave)) continue
+    const address = addressAtLeaf(arvore, folha)
+    return address ? { address, leaf: folha, ...(convite ? { convite } : {}) } : undefined
+  }
+  return undefined
+}
+
+function iguais(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i])
 }
 
 /**

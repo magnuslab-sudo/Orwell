@@ -339,7 +339,7 @@ try {
 
   // ------------------------------------------------------------ the conversation
   // A new channel: born with "announcements", "conversation" and the voice room "voz".
-  await vesna.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await vesna.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await vesna.page.locator("form.prompt input").first().fill("nexo")
   await vesna.page.locator("form.prompt button.primary").first().click()
   await vesna.page.getByRole("heading", { name: "nexo" }).waitFor({ timeout: 30_000 })
@@ -374,7 +374,7 @@ try {
   await kaori.page.goto(link, { waitUntil: "domcontentloaded" })
   await criarConta(kaori.page, { nome: "Kaori", servidor: NOME })
   await dentro(kaori.page)
-  await kaori.page.getByRole("heading", { name: "Convite para um canal" }).waitFor({ timeout: 60_000 })
+  await kaori.page.getByRole("heading", { name: "Convite para uma comunidade" }).waitFor({ timeout: 60_000 })
   await kaori.page.getByRole("button", { name: "Entrar", exact: true }).click()
   await kaori.page.getByRole("heading", { name: "nexo" }).waitFor({ timeout: 60_000 })
   await sala(kaori.page, "conversa").click()
@@ -554,7 +554,7 @@ try {
   check("e da barra lateral da Kaori", await semArquivo(kaori.page))
   await retratarFolha(
     "confirmar",
-    () => menuDoCanal("Sair do canal"),
+    () => menuDoCanal("Sair da comunidade"),
     () => vesna.page.locator(".overlay").getByRole("button", { name: "Cancelar" }).first().click(),
   )
   await retratarFolha("menu-mensagem", async () => {
@@ -1171,7 +1171,7 @@ try {
   )
   check("e a lista é o ecrã, com os separadores à vista", listaNoEcra)
   // The compact bar takes you back to the call room.
-  await vesna.page.getByRole("button", { name: "Voltar ao canal" }).click()
+  await vesna.page.getByRole("button", { name: "Voltar à comunidade" }).click()
   await vesna.page.locator("section.call.call-sala").waitFor({ timeout: 15_000 })
   check("a barra compacta volta à sala da chamada", true)
   await wait(800)
@@ -1197,7 +1197,7 @@ try {
   await retratar(vesna.page, "feed-390")
   await contraste(vesna.page, "mural 390", ".feed")
   await fps(vesna.page, "mural 390")
-  await vesna.page.getByRole("button", { name: "Voltar ao canal" }).click()
+  await vesna.page.getByRole("button", { name: "Voltar à comunidade" }).click()
   await vesna.page.locator("section.call.call-sala").waitFor({ timeout: 15_000 })
 
   // The sheets at 390 px: no horizontal scrolling, and the keyboard doesn't cover the field.
@@ -1222,7 +1222,7 @@ try {
   await retratarFolha("nova-categoria", () => menuDoCanal390("Nova categoria"))
   await retratarFolha(
     "confirmar",
-    () => menuDoCanal390("Sair do canal"),
+    () => menuDoCanal390("Sair da comunidade"),
     () => vesna.page.locator(".overlay").getByRole("button", { name: "Cancelar" }).first().click(),
   )
   await retratarFolha("perfil-editar", async () => {

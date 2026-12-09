@@ -58,7 +58,7 @@ for (const run of RUNS) {
       // The setup of the first bot: the card itself, or (before 12/2026) its button.
       const card = page.locator(".marketplace-tile").first()
       if ((await card.count()) > 0) await card.click()
-      else await page.getByRole("button", { name: "Juntar a um canal" }).first().click()
+      else await page.getByRole("button", { name: "Juntar a uma comunidade" }).first().click()
       await page.getByRole("dialog").waitFor({ timeout: 5_000 }).catch(() => {})
       // The pointer away from the panel: a hover hint is not the panel's resting state.
       if (!run.phone) await page.mouse.move(0, 0)

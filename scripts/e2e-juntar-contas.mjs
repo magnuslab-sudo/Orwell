@@ -336,7 +336,7 @@ try {
   const SALA = `juntar-${Date.now().toString(36)}`
   const ETIQUETA = etiquetaDe(SALA)
   await carla.page.getByRole("button", { name: "Comunidades", exact: true }).first().click()
-  await carla.page.getByRole("button", { name: "Criar canal", exact: true }).first().click()
+  await carla.page.getByRole("button", { name: "Criar comunidade", exact: true }).first().click()
   await carla.page.locator('input[placeholder="geral"]').fill(SALA)
   await carla.page.getByRole("button", { name: "Confirmar" }).click()
   await espera(4_000)

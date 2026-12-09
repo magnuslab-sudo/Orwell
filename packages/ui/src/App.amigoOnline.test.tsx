@@ -543,7 +543,7 @@ describe("um amigo entra numa comunidade minha", () => {
   it('o card diz a comunidade, e "Abrir" abre-a', async () => {
     await abrirELigar()
     await entraNoLagar(ANA)
-    await waitFor(() => expect(tituloDoCard()).toMatch(/^Ana entrou no canal /))
+    await waitFor(() => expect(tituloDoCard()).toMatch(/^Ana entrou na comunidade /))
     expect(screen.getByRole("button", { name: strings.notifications.abrir })).toBeTruthy()
   })
 

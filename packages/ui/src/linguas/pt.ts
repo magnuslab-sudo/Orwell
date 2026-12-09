@@ -65,7 +65,7 @@ export const pt = {
       gerado: (quando: string): string => `gerado: ${quando}`,
       conta: (quem: string): string => `conta: ${quem}`,
       ligacao: (estado: string): string => `ligação: ${estado}`,
-      canais: (n: number): string => `canais: ${n}`,
+      canais: (n: number): string => `comunidades: ${n}`,
       eventos: (n: number): string => `eventos: ${n}`,
     },
 
@@ -330,7 +330,7 @@ export const pt = {
       the rail that says "comunidade": it talks about the people who are there,
       not about the encrypted group. See `terminologia.test.ts`.
     */
-    canalOficial: "Entrar no canal oficial do Orwell.",
+    canalOficial: "Entrar na comunidade oficial do Orwell.",
   },
 
   /**
@@ -524,7 +524,7 @@ export const pt = {
     nenhumPodeSair: "Esta conta tem 4 aparelhos, e nenhum aparelho pode sair para dar lugar ao novo. Remove primeiro um aparelho.",
     escolherOutro: "Escolher outro aparelho",
     escolherTitulo: "Que aparelho sai?",
-    escolherLead: "O aparelho novo fica no lugar do aparelho que escolheres. O aparelho que escolheres sai da conta e de todos os canais.",
+    escolherLead: "O aparelho novo fica no lugar do aparelho que escolheres. O aparelho que escolheres sai da conta e de todas as comunidades.",
     escolherConfirmar: "Escolher este aparelho",
     protegidoEste: "Este aparelho. É ele que acrescenta o novo, por isso fica.",
     protegidoChave: "O último aparelho principal da conta. Fica.",
@@ -537,7 +537,7 @@ export const pt = {
     remover: "Remover",
     substituido: (data: string): string => `Um aparelho novo ficou no lugar deste aparelho a ${data}.`,
     cheioTitulo: "Esta conta tem 4 aparelhos",
-    cheioLead: "Para acrescentar este aparelho, um aparelho tem de sair. O aparelho que sai deixa todos os canais.",
+    cheioLead: "Para acrescentar este aparelho, um aparelho tem de sair. O aparelho que sai deixa todas as comunidades.",
     cheioConfirmar: "Tirar o aparelho e continuar",
   },
 
@@ -624,6 +624,7 @@ export const pt = {
     social: "Feed",
     people: "Amigos",
     settings: "Configurações",
+    explore: "Explorar",
     marketplace: "Marketplace",
     support: "Apoiar o Orwell no Ko-fi",
     menu: "Abrir o painel lateral",
@@ -674,14 +675,15 @@ export const pt = {
     comunidades: "Comunidades",
     mensagens: "Mensagens",
     amigos: "Amigos",
+    explorar: "Explorar",
     marketplace: "Marketplace",
     tu: "Tu",
     /** The arrow at the left of a pushed screen, and the label of its button. */
     voltar: "Voltar",
     /** The name of the 72 px rail of communities, for screen readers. */
-    carril: "Os teus canais",
+    carril: "As tuas comunidades",
     /** The "+" at the end of the rail. It opens the same sheet as the "+" on a computer, with the same name (1.3.26). */
-    novaComunidade: "Criar canal",
+    novaComunidade: "Criar comunidade",
     /** The entries of the "Tu" tab. */
     perfil: "O teu perfil",
     mural: "Feed",
@@ -703,11 +705,11 @@ export const pt = {
      * seat: a new device, or a channel whose state this device lost. It never leaves
      * the list; this line shows until the channel opens.
      */
-    aEntrarNoCanal: "a entrar no canal",
+    aEntrarNoCanal: "a entrar na comunidade",
     /** The name of that line when the channel has no published name on this device. */
-    canalAEntrar: "O teu canal",
+    canalAEntrar: "A tua comunidade",
     /** The link said one name and another channel arrived. See `invite.arrivedMismatch`. */
-    chegouOutroNome: "o canal que chegou tem outro nome",
+    chegouOutroNome: "a comunidade que chegou tem outro nome",
     cancelar: "Cancelar",
     cancelarEspera: (nome: string): string => `Deixar de esperar por ${nome}`,
     cancelarEsperaSemNome: "Deixar de esperar",
@@ -716,13 +718,13 @@ export const pt = {
      * is no name: neither the invite seal gave it, nor the channel published it.
      * The address is not a name.
      */
-    canalDoConvite: "Canal do convite",
+    canalDoConvite: "Comunidade do convite",
     /**
      * The name of a community we are in while its name has not arrived (1.4.7).
      * The address is not a name: the list, the header and the call dock show this.
      */
     nomeDaComunidadeACarregar: "A carregar o nome da comunidade…",
-    esperaCancelada: "Deixaste de esperar. Se entrares mais tarde, o canal aparece aqui.",
+    esperaCancelada: "Deixaste de esperar. Se entrares mais tarde, a comunidade aparece aqui.",
     headerChat: "Comunidades",
     headerSocial: "Feed",
     headerSettings: "Configurações",
@@ -731,21 +733,13 @@ export const pt = {
        CHANNEL (the encrypted group), the `+` at the bottom of the tree creates
        a ROOM inside it. Calling both things a channel was the mistake these
        words exist to undo. */
-    createRoom: "Criar canal",
+    createRoom: "Criar comunidade",
     newRoom: "Nova sala",
     /** The `+` left of a category's name (1.3.25): a room created already in that category. */
     criarSalaNaCategoria: "Criar sala",
     criarSalaNaCategoriaRotulo: (categoria: string): string => `Criar sala em ${categoria}`,
     editProfile: "Editar perfil",
-    joinWithLink: "Entrar com um link",
-    /**
-     * Whoever is not in the common channel joins through here: a button in the
-     * "Join with a link" dialog (12/11/2026; it lived in the communities column
-     * from 3/11). See `escolherSalaComum`.
-     */
-    entrarNoCanalOficial: "Entrar no canal oficial do Orwell",
-    aEntrarNoCanalOficial: "A entrar no canal oficial do Orwell…",
-    noRoomsBefore: "Ainda não tens canais. Cria um com o ",
+    noRoomsBefore: "Ainda não tens comunidades. Cria uma com o ",
     noRoomsAfter: " ao lado.",
     /**
      * Why the "+" is grey when the account cannot create more channels
@@ -755,8 +749,8 @@ export const pt = {
      */
     channelLimit: (quota: { maximo: number; contaNova: boolean }): string =>
       quota.contaNova
-        ? "A tua conta é nova. Nos primeiros 3 dias podes criar 1 canal. Podes entrar noutros canais com um link."
-        : `Criaste ${quota.maximo} canais. Uma conta não pode criar mais. Podes entrar noutros canais com um link.`,
+        ? "A tua conta é nova. Nos primeiros 3 dias podes criar 1 comunidade. Podes entrar noutras comunidades com um link."
+        : `Criaste ${quota.maximo} comunidades. Uma conta não pode criar mais. Podes entrar noutras comunidades com um link.`,
     /** Why "Nova sala" is grey when the account cannot create more rooms (30 per account). Same tooltip. */
     roomLimit: (quota: { max: number; newAccount?: boolean | undefined }): string =>
       quota.newAccount
@@ -820,7 +814,7 @@ export const pt = {
     abrirDefinicoes: "Abrir as configurações",
     statusPrompt: "Em que andas?",
     unreadCount: (n: number): string => (n === 1 ? "1 mensagem por ler" : `${n} mensagens por ler`),
-    drawerLabel: "Canais",
+    drawerLabel: "Comunidades",
     /** Minimise and show again. The name of what folds goes into the label:
      *  a list of identical "Minimizar" says nothing to whoever listens to the screen. */
     collapse: (nome: string): string => `Minimizar ${nome}`,
@@ -845,15 +839,15 @@ export const pt = {
     call: "Chamada",
     video: "Vídeo",
     membersToggle: "Membros",
-    noRoom: "Sem canal aberto",
+    noRoom: "Sem comunidade aberta",
     inCallOne: " está em chamada",
     inCallMany: " estão em chamada",
     joinCall: "Entrar",
     voiceRoomNoText: "Esta é uma sala de voz. Não tem texto.",
     voiceRoomJoin: "Entrar na chamada",
-    emptyTitle: "Começa por criar um canal",
-    emptyBody: "Só os membros de um canal o podem ler. Nem o servidor lê.",
-    emptyAction: "Criar canal",
+    emptyTitle: "Começa por criar uma comunidade",
+    emptyBody: "Só os membros de uma comunidade a podem ler. Nem o servidor lê.",
+    emptyAction: "Criar comunidade",
     copyText: "Copiar texto",
     textCopied: "texto copiado",
     /*
@@ -887,9 +881,9 @@ export const pt = {
     timelineEmptyLocked: "A conversa começa depois de aceite o pedido.",
     timelineKeptTitle: "Não há nada guardado desta sala.",
     timelineKeptBody:
-      "Este aparelho guarda só as mensagens mais recentes de cada canal. As antigas saem com o tempo. Não apagaste nada.",
+      "Este aparelho guarda só as mensagens mais recentes de cada comunidade. As antigas saem com o tempo. Não apagaste nada.",
     timelineOlderTitle: "Há mensagens mais antigas por abrir.",
-    timelineOlderBody: "Este aparelho ainda guarda histórico deste canal que não está à vista.",
+    timelineOlderBody: "Este aparelho ainda guarda histórico desta comunidade que não está à vista.",
     composerPlaceholder: "Escreve uma mensagem",
     send: "Enviar",
     sending: "a enviar",
@@ -908,7 +902,7 @@ export const pt = {
     joinPending: "Pedido enviado. Entras quando quem fez o link estiver online.",
     joined: (name: string): string => `Entraste em ${name}`,
     /** With opaque addresses (1.0) and no name from the seal nor published: no name. */
-    joinedOpaco: "Entraste no canal.",
+    joinedOpaco: "Entraste na comunidade.",
     /*
       Leaving, which used to be called "esquecer".
 
@@ -919,21 +913,21 @@ export const pt = {
       from this device and the others keep seeing us in the list until someone
       removes us. Promising a clean exit would promise what does not exist.
     */
-    leaveTitle: "Sair deste canal?",
-    leaveBody: "Deixas de ver as mensagens deste canal. Sais da lista de membros.",
+    leaveTitle: "Sair desta comunidade?",
+    leaveBody: "Deixas de ver as mensagens desta comunidade. Sais da lista de membros.",
     /** The real leave failed (no connection, no receipt). Forgetting only here is something else, and it says so. */
-    leaveOfflineTitle: "Não foi possível sair do canal.",
+    leaveOfflineTitle: "Não foi possível sair da comunidade.",
     leaveOffline:
       "Podes sair só deste aparelho. Os outros membros continuam a ver-te na lista até alguém te remover.",
     /** The verb of the two notices below: says where you leave, not only that you leave. */
     leaveOnlyHereAction: "Sair só deste aparelho",
-    left: "Saíste do canal. Deixou de estar neste aparelho.",
+    left: "Saíste da comunidade. Deixou de estar neste aparelho.",
     /** Forgotten only here: the leaf stays in the tree and the others keep seeing the person. */
     forgottenHere: "Esquecido neste aparelho. Os outros membros continuam a ver-te na lista.",
     /** An old host with no real leave: there is only forgetting, with no failure before it. */
     leaveOnlyHereTitle: "Sair só deste aparelho?",
     leaveOnlyHere:
-      "O canal sai só deste aparelho. Os outros membros continuam a ver-te na lista até alguém te remover.",
+      "A comunidade sai só deste aparelho. Os outros membros continuam a ver-te na lista até alguém te remover.",
 
     /*
       Deleting, which is the gesture on the channel and not on me.
@@ -947,8 +941,8 @@ export const pt = {
     */
     removeChannelTitle: (nome: string): string => `Eliminar "${nome}"?`,
     removeChannelConfirm:
-      "O canal desaparece para todos os membros. Não podes desfazer isto. A app de cada membro apaga as mensagens do canal, mas uma app alterada pode guardá-las.",
-    removedChannel: (nome: string): string => `"${nome}" eliminado.`,
+      "A comunidade desaparece para todos os membros. Não podes desfazer isto. A app de cada membro apaga as mensagens da comunidade, mas uma app alterada pode guardá-las.",
+    removedChannel: (nome: string): string => `"${nome}" eliminada.`,
 
     /**
      * Who is typing.
@@ -989,7 +983,7 @@ export const pt = {
     /** A message's comfort cap (2000, as in Discord). See `MENSAGEM_MAX_CARACTERES`. */
     messageTooLong: (n: number): string => `A mensagem tem mais de ${n} caracteres. Encurta-a, ou divide-a em duas.`,
     /** The `@all` line in the mentions list. */
-    mencionarTodos: "Toda a gente do canal",
+    mencionarTodos: "Toda a gente da comunidade",
 
     /**
      * Attaching a file that is not an image.
@@ -1164,7 +1158,7 @@ export const pt = {
     searchToggle: "Procurar nesta conversa",
     searchPlaceholder: "Procurar",
     searchClear: "Limpar",
-    searchHint: "Escreve para procurar nas mensagens deste canal.",
+    searchHint: "Escreve para procurar nas mensagens desta comunidade.",
     searchEmpty: (termo: string): string => `Nada encontrado para "${termo}".`,
     searchCount: (n: number): string => (n === 1 ? "1 mensagem encontrada" : `${n} mensagens encontradas`),
     /** Above this the list stops being readable and becomes a wall. */
@@ -1231,7 +1225,7 @@ export const pt = {
       in a public channel thinking it was their own.
     */
     seloTitle:
-      "Canal comum deste servidor. Qualquer conta entra sem convite. Só o servidor pode dar este selo.",
+      "Comunidade comum deste servidor. Qualquer conta entra sem convite. Só o servidor pode dar este selo.",
     apresentacaoTitle: "Bem-vindo ao Orwell.",
     /*
       One line, and nothing more.
@@ -1241,7 +1235,7 @@ export const pt = {
       reading at the door of a conversation, and nobody does it: the first line
       is read and the card is closed.
     */
-    apresentacaoBody: "Este é o canal comum do servidor. Todas as contas o podem ler.",
+    apresentacaoBody: "Esta é a comunidade comum do servidor. Todas as contas a podem ler.",
     apresentacaoFechar: "Fechar",
   },
 
@@ -1306,7 +1300,7 @@ export const pt = {
       Outside the footer on purpose: inviting depends on a responsibility,
       knowing where you are depends on nothing.
     */
-    openChannel: "Canal comum. Qualquer conta deste servidor entra sem convite e lê.",
+    openChannel: "Comunidade comum. Qualquer conta deste servidor entra sem convite e lê.",
     publicCommunity: "Esta comunidade é pública.",
     verifyHint: (name: string): string => `Verificar a segurança com ${name}`,
     /* The column while a channel's history syncs (21/11/2026). Approved text. */
@@ -1341,7 +1335,7 @@ export const pt = {
    */
   roles: {
     title: "Cargos",
-    accessOnly: "Só acesso ao canal.",
+    accessOnly: "Só acesso à comunidade.",
     cryptographic: (list: string): string => `Garantido: ${list}.`,
     /**
      * The middle register: what clients only agree on, and still does not go
@@ -1361,11 +1355,11 @@ export const pt = {
        and will grow again, and a sentence that lists them goes stale
        silently: saying a new responsibility is guaranteed by the encryption
        when it is not. */
-    note: "Quem é expulso deixa de ler o canal. As outras regras dependem da app de cada pessoa.",
+    note: "Quem é expulso deixa de ler a comunidade. As outras regras dependem da app de cada pessoa.",
     /* The second half of the note, said apart so it can be drawn apart. Joined
        to the one above it made a three-sentence paragraph in grey 11px, which
        is the way to guarantee the third is not read. */
-    noteFinal: "Acabar com o canal é definitivo. A app de cada membro apaga as mensagens do canal, mas uma app alterada pode guardá-las.",
+    noteFinal: "Acabar com a comunidade é definitivo. A app de cada membro apaga as mensagens da comunidade, mas uma app alterada pode guardá-las.",
     /* `dropHint` and `dropTitle` lived here, and later `give`, `givePick` and
        `giveTitle`. None is a loss: dragging died when roles left the people
        panel, and the picker that replaced it went with assignment to the
@@ -1381,7 +1375,7 @@ export const pt = {
     irreversibleGroup: "Definitivo",
     conventionGroup: "Regras da app",
     /* Said in the form and not only in the list: this is where the powers are given. */
-    sealedNote: "A pessoa expulsa deixa de ler o canal.",
+    sealedNote: "A pessoa expulsa deixa de ler a comunidade.",
     irreversibleNote: "Não se pode desfazer.",
     conventionNote: "A app do Orwell cumpre estas regras. Uma app alterada pode não cumprir.",
     create: "Criar cargo",
@@ -1400,6 +1394,8 @@ export const pt = {
     deleteTitle: (role: string): string => `Apagar o cargo ${role}`,
     deleteNote: "Quem tinha este cargo perde os poderes dele. Ninguém é expulso.",
     founderRow: "Fundador",
+    founderNameLabel: "Nome do cargo de Fundador",
+    founderNote: 'Só tu mudas isto. O cargo fica com todos os poderes e sempre em primeiro. Sem nome, é "Fundador".',
     alwaysFirst: "Sempre primeiro",
     alwaysLast: "Sempre último",
     lockedTitle: "Este lugar não muda.",
@@ -1411,6 +1407,33 @@ export const pt = {
     autoSave: "As mudanças ficam guardadas sozinhas. Os membros vêem-nas logo.",
     closeRole: "Voltar aos cargos",
     positionOf: (lugar: number, total: number): string => `Lugar ${lugar} de ${total}`,
+    positionLabel: "Lugar do cargo",
+    moveUp: "Subir",
+    moveDown: "Descer",
+    founderPositionFixed: "O cargo de Fundador está sempre em primeiro. O lugar dele não muda.",
+    adminPositionFixed: "O cargo de administrador vem sempre a seguir ao de Fundador. O lugar dele não muda.",
+    founderPowersFixed: "O cargo de Fundador tem sempre todas as permissões. As permissões dele não mudam.",
+    founderMembers: "Só o fundador da comunidade tem este cargo. Não o podes dar a outra pessoa.",
+    hexLabel: "Cor própria (código hex)",
+    hexUse: "Usar esta cor",
+    hexInvalid: "Escreve um código hex com seis dígitos, como #3366cc.",
+    contrastRatios: (escuro: number, claro: number): string =>
+      `Contraste: ${Number(escuro).toFixed(1).replace(".", ",")}:1 no tema escuro, ${Number(claro).toFixed(1).replace(".", ",")}:1 no tema claro.`,
+    contrastBoth: "Passa AA (4,5:1) nos dois temas.",
+    contrastDarkOnly: "Passa AA (4,5:1) só no tema escuro. No tema claro, há quem não a consiga ler.",
+    contrastLightOnly: "Passa AA (4,5:1) só no tema claro. No tema escuro, há quem não a consiga ler.",
+    contrastNone: "Não passa AA (4,5:1) em nenhum dos dois temas. Escolhe outra cor.",
+    iconLabel: "Ícone do cargo",
+    iconNone: "Sem ícone",
+    iconEmoji: "Escolher um emoji",
+    iconImage: "Carregar uma imagem",
+    iconRemove: "Tirar o ícone",
+    iconImageNote: "Este aparelho põe a imagem com 64 por 64 píxeis e tira-lhe os metadados antes de a enviar.",
+    iconError: "Esta imagem não pode ser um ícone. Escolhe outra imagem.",
+    hoistLabel: "Mostrar os membros deste cargo à parte dos membros online",
+    hoistNote: "Desligado, os membros deste cargo aparecem em Online.",
+    mentionableLabel: "Permitir que qualquer pessoa mencione este cargo com @",
+    mentionableNote: "Quem pode mencionar todos pode sempre mencionar este cargo.",
     powers: {
       expulsar: "expulsar",
       convidar: "convidar",
@@ -1420,7 +1443,7 @@ export const pt = {
          verbs, "eliminar" read as deleting a room or a person. What this
          responsibility gives is ending the whole channel, and whoever assigns
          it has to understand that without opening anything else. */
-      eliminar: "acabar com o canal",
+      eliminar: "acabar com a comunidade",
       /* "fixar mensagens" and not "fixar": alone, the verb reads as pinning the
          ROOM to the top of the list, which is something else that nobody asked
          for. The object is what says what the responsibility acts on. */
@@ -1520,15 +1543,17 @@ export const pt = {
     available: "Pode receber",
     /* Someone with none, said in words. A title "Tem 0 cargos" with emptiness
        underneath reports nothing as if it were information. */
-    none: "Sem cargos neste canal.",
+    none: "Sem cargos nesta comunidade.",
     /** Whoever founded cannot be removed: it is a fact of the channel, not a role given. */
-    founder: "Fundou este canal.",
+    founder: "Fundou esta comunidade.",
+    /** The founder's own name for the role (1.4.11), then the same fact. */
+    founderNamed: (role: string): string => `${role}. Fundou esta comunidade.`,
     /** The built-in role. It is named and removed through the person's menu. */
-    admin: "Administrador do canal.",
+    admin: "Administrador da comunidade.",
     /* Said to whoever can give roles: with no declared roles there is nothing to
        give, and the way to create them is not here. */
-    noneDeclared: "Este canal ainda não tem cargos. Cria-os nas propriedades do canal.",
-    founderLocked: "Não podes mudar os cargos de quem fundou o canal.",
+    noneDeclared: "Esta comunidade ainda não tem cargos. Cria-os nas propriedades da comunidade.",
+    founderLocked: "Não podes mudar os cargos de quem fundou a comunidade.",
   },
 
   /**
@@ -1556,8 +1581,8 @@ export const pt = {
     /** After dragging or an arrow key, for the screen reader. */
     posicaoNova: (cargo: string, lugar: number, total: number): string => `"${cargo}" está agora no lugar ${lugar} de ${total}.`,
     /** At the foot of the list, for whoever can reorder: what does not move and who sees it. */
-    ordemFixa: "A administração fica sempre no topo. Todos no canal vêem esta ordem.",
-    fundador: "Quem fundou o canal fica acima de todos os cargos.",
+    ordemFixa: "A administração fica sempre no topo. Todos na comunidade vêem esta ordem.",
+    fundador: "Quem fundou a comunidade fica acima de todos os cargos.",
     subir: (cargo: string): string => `Subir o cargo ${cargo}`,
     descer: (cargo: string): string => `Descer o cargo ${cargo}`,
     arrastar: (cargo: string): string => `Arrastar o cargo ${cargo}`,
@@ -1574,7 +1599,7 @@ export const pt = {
     semPoder: "Não tens esta permissão, por isso não a podes dar.",
     implicada: (de: string): string => `Vem com "${de}".`,
     todosTitulo: "Toda a gente",
-    todosNota: "O que todas as pessoas do canal podem, com ou sem cargo.",
+    todosNota: "O que todas as pessoas da comunidade podem, com ou sem cargo.",
     natureza: {
       cifra: "A cifra garante isto.",
       semVolta: "Regra da app. Não se pode desfazer.",
@@ -1582,21 +1607,21 @@ export const pt = {
     },
     sobreposicoesTitulo: "Permissões por sala",
     sobreposicoesNota:
-      "Uma sala ou uma categoria pode dar ou tirar uma permissão a um cargo. É uma regra da app: a sala não tem chave própria, e quem está no canal pode ler todas as salas.",
+      "Uma sala ou uma categoria pode dar ou tirar uma permissão a um cargo. É uma regra da app: a sala não tem chave própria, e quem está na comunidade pode ler todas as salas.",
     lugar: "Sala ou categoria",
     categoria: (nome: string): string => `Categoria ${nome}`,
     sala: (nome: string): string => `Sala ${nome}`,
     todos: "Toda a gente",
     estado: { herda: "Herda", da: "Dá", tira: "Tira" },
     estadoDe: (poder: string, cargo: string, lugar: string): string => `${poder} para ${cargo} em ${lugar}`,
-    semLugares: "Este canal ainda não tem salas.",
+    semLugares: "Esta comunidade ainda não tem salas.",
     semPermissaoNoLugar: "Não podes mudar as permissões deste lugar.",
     delegacaoDesligada:
-      "Só quem fundou o canal e a administração mudam cargos agora. Alguém no canal tem uma versão antiga da app.",
+      "Só quem fundou a comunidade e a administração mudam cargos agora. Alguém na comunidade tem uma versão antiga da app.",
   },
 
   cargos: {
-    listLabel: "Cargos do canal",
+    listLabel: "Cargos da comunidade",
     tabsLabel: "Partes do cargo",
     tabAppearance: "Aparência",
     tabPermissions: "Permissões",
@@ -1608,7 +1633,7 @@ export const pt = {
     openTitle: (role: string): string => `Ver o cargo ${role}`,
     /* The built-in role. It is not declared by the channel: it comes with it. */
     adminName: "Administrador",
-    adminReadOnly: "Este cargo vem com o canal. Tem sempre todas as permissões e não se apaga.",
+    adminReadOnly: "Este cargo vem com a comunidade. Tem sempre todas as permissões e não se apaga.",
     /* Since 2/11/2026 the built-in role's name and colour can be changed. */
     adminAppearance: "Podes mudar o nome e a cor deste cargo. As permissões não mudam.",
     /* Only the founder reads it. Since phase 3 the founder creates the
@@ -1621,7 +1646,7 @@ export const pt = {
        shows names. */
     previewPerson: "Ana",
     groups: {
-      gerir: "Gerir canal",
+      gerir: "Gerir comunidade",
       membros: "Membros",
       mensagens: "Mensagens",
       voz: "Voz",
@@ -1630,11 +1655,11 @@ export const pt = {
       outras: "Outras",
     } as Record<string, string>,
     powerHelp: {
-      expulsar: "Tirar uma pessoa do canal. A pessoa deixa de ler as mensagens novas.",
-      convidar: "Trazer pessoas novas para o canal.",
-      renomear: "Mudar o nome do canal e arrumar as salas e as categorias.",
+      expulsar: "Tirar uma pessoa da comunidade. A pessoa deixa de ler as mensagens novas.",
+      convidar: "Trazer pessoas novas para a comunidade.",
+      renomear: "Mudar o nome da comunidade e arrumar as salas e as categorias.",
       mover: "Mover uma pessoa de uma sala de voz para outra.",
-      eliminar: "Acabar com o canal para todos os membros. Não se pode desfazer.",
+      eliminar: "Acabar com a comunidade para todos os membros. Não se pode desfazer.",
       fixar: "Fixar e desafixar mensagens no topo de uma sala.",
       atender: "Tomar tickets, mudar o estado deles e fechá-los.",
       moderar: "Eliminar mensagens de outras pessoas, eliminar tickets fechados e mudar apelidos.",
@@ -1644,26 +1669,26 @@ export const pt = {
       anexar: "Anexar ficheiros às mensagens.",
       reagir: "Reagir às mensagens.",
       mencionartodos:
-        "Escrever @all para mencionar toda a gente do canal, e mencionar qualquer cargo. Numa sala silenciada, @all não avisa.",
+        "Escrever @all para mencionar toda a gente da comunidade, e mencionar qualquer cargo. Numa sala silenciada, @all não avisa.",
       mencionavel: "Qualquer pessoa pode escrever @ e o nome deste cargo para avisar quem o tem.",
       ligar: "Entrar nas salas de voz.",
       falar: "Falar numa sala de voz.",
       video: "Ligar a câmara numa sala de voz.",
       ecra: "Partilhar o ecrã numa sala de voz.",
       transmitir: "Partilhar o ecrã numa sala de voz. Quem administra tem-na sempre. O cargo de toda a gente não a tem por omissão.",
-      votacoes: "Criar votações nas salas do canal. Quem administra tem-na sempre. Nenhum outro cargo a tem por omissão.",
+      votacoes: "Criar votações nas salas da comunidade. Quem administra tem-na sempre. Nenhum outro cargo a tem por omissão.",
       musica: "Pôr música numa sala de voz.",
       silenciarvoz: "Calar o microfone de outra pessoa na voz.",
       ensurdecer: "Tirar o som a outra pessoa na voz.",
       desligar: "Tirar uma pessoa da chamada de voz.",
       prioridade: "Falar por cima dos outros na voz.",
-      banir: "Tirar uma pessoa do canal e não a deixar voltar.",
-      silenciar: "Calar uma pessoa no canal durante um tempo.",
-      gerireventos: "Criar e mudar os eventos do canal.",
-      gerirregras: "Criar e mudar as regras automáticas do canal.",
-      gerirconvites: "Ver, pausar e apagar os convites do canal.",
+      banir: "Tirar uma pessoa da comunidade e não a deixar voltar.",
+      silenciar: "Calar uma pessoa na comunidade durante um tempo.",
+      gerireventos: "Criar e mudar os eventos da comunidade.",
+      gerirregras: "Criar e mudar as regras automáticas da comunidade.",
+      gerirconvites: "Ver, pausar e apagar os convites da comunidade.",
       verregisto: "Ler o registo do que os cargos fizeram.",
-      apelidos: "Mudar o apelido de outras pessoas neste canal.",
+      apelidos: "Mudar o apelido de outras pessoas nesta comunidade.",
     } as Record<string, string>,
     /* The members with this role. */
     membersCount: (n: number): string => (n === 1 ? "1 membro" : `${n} membros`),
@@ -1696,7 +1721,8 @@ export const pt = {
      * The screen button for whoever lacks `transmitir` (12/11/2026): grey, and this
      * sentence on hover, on keyboard focus and on tap. It says what to do, not only no.
      */
-    semTransmitir: "Neste canal, só alguns cargos podem partilhar o ecrã. Pede a um administrador do canal que te dê esta permissão.",
+    semTransmitir: "Nesta comunidade, só alguns cargos podem partilhar o ecrã. Pede a um administrador da comunidade que te dê esta permissão.",
+    silenciadoAte: (hora: string): string => `Estás silenciado até ${hora}. O microfone, a câmara e o ecrã ficam desligados.`,
     waiting: "à espera que alguém entre",
     people: (n: number): string => `${n} ${n === 1 ? "pessoa" : "pessoas"}`,
     micOn: "Ligar microfone",
@@ -2224,6 +2250,92 @@ export const pt = {
     untitledLink: "Link",
   },
 
+  /** As vistas do feed (Foco, Grelha, Lista, telemóvel), para qualquer fonte: amigos ou uma sala de comunidade. */
+  feed: {
+    novaPublicacao: "Nova publicação",
+    vistas: "Vista do feed",
+    foco: "Foco",
+    grelha: "Grelha",
+    lista: "Lista",
+    proximasDosAmigos: "A seguir, dos amigos",
+    proximasDaSala: "A seguir, nesta sala",
+    abrir: (nome: string, inicio: string): string => `Publicação de ${nome}: ${inicio}`,
+    semTexto: "Publicação sem texto",
+    /** The label on a text tile with a heading (profile mockup, 12/2026). */
+    notaRotulo: "Nota",
+    /** The foot of a long text tile: the whole text opens in Focus. */
+    lerMais: (minutos: number): string => `Ler mais · ${minutos} min`,
+    conversaSobre: (nome: string): string => `Conversa sobre a publicação de ${nome}`,
+    quemVeAmigos: (nome: string): string => `Só as pessoas do feed de ${nome} vêem esta conversa.`,
+    quemVeSala: "Só quem vê esta sala vê esta conversa.",
+    responderA: (nome: string): string => `Responder a ${nome}…`,
+    enviarComentario: "Enviar comentário",
+    comentarios: (n: number): string => (n === 1 ? "1 comentário" : `${n} comentários`),
+    aTuaPublicacao: "A tua publicação",
+    amigosRecentes: "Amigos que publicaram há pouco",
+    amigos: "Amigos",
+    publicaramRecentemente: "Publicaram há pouco",
+    reaccoesTotal: (n: number): string => (n === 1 ? "1 reacção" : `${n} reacções`),
+    maisMidia: (n: number): string => `mais ${n}`,
+    soAmigosVeem: "Só os teus amigos vêem isto.",
+    reaccoes: { like: "Gosto", love: "Adoro", care: "Força", haha: "Haha", wow: "Uau", sad: "Triste", angry: "Furioso" },
+    retirarReaccao: (nome: string): string => `Retirar ${nome}`,
+    maisReaccoes: "Mais reacções",
+    respostas: "Respostas",
+    emRespostaA: (nome: string): string => `Em resposta a ${nome}`,
+    responder: "Responder",
+    aResponderA: (nome: string): string => `A responder a ${nome}`,
+    cancelarResposta: "Cancelar a resposta",
+    previsaoSemSom: "Pré-visualização sem som",
+    pararPrevisao: "Parar a pré-visualização",
+    salaDeFeed: "Sala de feed",
+    salaQuemVe: "Só as pessoas que vêem esta sala vêem as publicações dela.",
+    escreverNaSala: (nome: string): string => `Escreve uma publicação em ${nome}`,
+    salaVaziaTitulo: "Ainda não há publicações",
+    salaVaziaCorpo: "As publicações desta sala aparecem aqui.",
+    fixar: "Fixar",
+    desafixar: "Desafixar",
+    esconder: "Esconder",
+    mostrar: "Mostrar de novo",
+    fecharComentarios: "Fechar os comentários",
+    abrirComentarios: "Abrir os comentários",
+    editor: {
+      barra: "Formatação",
+      negrito: "Negrito",
+      italico: "Itálico",
+      sublinhado: "Sublinhado",
+      rasurado: "Rasurado",
+      tamanho: "Tamanho do texto",
+      normal: "Normal",
+      grande: "Grande",
+      titulo: "Título",
+      listaComMarcas: "Lista com marcas",
+      listaNumerada: "Lista numerada",
+      citacao: "Citação",
+      ligacao: "Ligação",
+      enderecoDaLigacao: "Endereço da ligação",
+      aplicarLigacao: "Aplicar",
+      removerLigacao: "Tirar a ligação",
+      cor: "Cor do texto",
+      corPorOmissao: "Por omissão",
+      cores: {
+        red: "Vermelho",
+        orange: "Laranja",
+        amber: "Âmbar",
+        green: "Verde",
+        teal: "Verde-azulado",
+        cyan: "Ciano",
+        blue: "Azul",
+        indigo: "Índigo",
+        violet: "Violeta",
+        pink: "Rosa",
+        brown: "Castanho",
+        grey: "Cinzento",
+      },
+      contador: (n: number, max: number): string => `${n} de ${max}`,
+      demasiadoLongo: (max: number): string => `Esta publicação é longa demais. O máximo é ${max} caracteres.`,
+    },
+  },
   people: {
     /* The destination's name, said a third time: it is the strip's `h1`. See `rail`.
        The screen below it already talked about friends ("Ainda não tens amigos
@@ -2253,7 +2365,7 @@ export const pt = {
     noMatchAction: "Ver todos",
     emptyTitle: "Ainda não há ninguém aqui.",
     emptyBody:
-      "Os perfis aparecem quando entras em canais ou adicionas amigos.",
+      "Os perfis aparecem quando entras em comunidades ou adicionas amigos.",
     /**
      * The emptiness of someone who knows people and has no friends.
      *
@@ -2264,7 +2376,7 @@ export const pt = {
      */
     noFriendsTitle: "Ainda não tens amigos aqui.",
     noFriendsBody: (n: number): string =>
-      `Conheces ${n === 1 ? "uma pessoa" : `${n} pessoas`} dos teus canais. Para serem amigos, pede amizade. A outra pessoa tem de aceitar.`,
+      `Conheces ${n === 1 ? "uma pessoa" : `${n} pessoas`} das tuas comunidades. Para serem amigos, pede amizade. A outra pessoa tem de aceitar.`,
     copyAddress: "Copiar endereço",
     addressCopied: "endereço copiado",
     requestsTitle: "Pedidos",
@@ -2284,7 +2396,7 @@ export const pt = {
       "Verde: esta pessoa esteve activa nos últimos 10 minutos.",
     /** The live truth, shown when the server advertises presence. */
     presenceTitleLive:
-      "Verde: online agora. Os teus canais também vêem quando estás online.",
+      "Verde: online agora. As tuas comunidades também vêem quando estás online.",
     friendsTitle: "Contactos",
 
     /**
@@ -2443,6 +2555,22 @@ export const pt = {
     escritaBloqueado: "Bloqueaste esta pessoa. Desbloqueia-a nas Configurações para voltarem a falar.",
   },
 
+  /**
+   * Compressão no envio (8/12/2026): o estado de cada fotografia ou vídeo a
+   * comprimir, no compositor do mural e da conversa. Ver `lib/compressao/`.
+   */
+  compressao: {
+    aComprimir: "A comprimir…",
+    progresso: "Progresso da compressão",
+    cancelar: "Cancelar",
+    enviarOriginal: "Enviar o original",
+    reduzido: (de: string, para: string): string => `Reduzido de ${de} para ${para}.`,
+    vaiOOriginal: "Vai o original, sem a localização nem os dados da câmara.",
+    semTranscodificacao: (maximo: string): string =>
+      `Este aparelho não consegue reduzir vídeos. Vai o original, até ${maximo}.`,
+    naoReduziu: (maximo: string): string => `Não foi possível reduzir este vídeo. Vai o original, até ${maximo}.`,
+  },
+
   activity: {
     title: "Como apareces",
     online: "Online",
@@ -2493,10 +2621,10 @@ export const pt = {
    * it is deleted.
    */
   arquivados: {
-    titulo: "Arquivados",
-    nota: "Canais de onde foste removido. Podes ler o que ficou neste aparelho, mas não podes escrever.",
-    vazio: "Nenhum canal arquivado.",
-    desde: (quando: string): string => `arquivado a ${quando}`,
+    titulo: "Arquivadas",
+    nota: "Comunidades de onde foste removido. Podes ler o que ficou neste aparelho, mas não podes escrever.",
+    vazio: "Nenhuma comunidade arquivada.",
+    desde: (quando: string): string => `arquivada a ${quando}`,
     ver: "Ver histórico",
     esconder: "Esconder histórico",
     historicoDe: (canal: string): string => `Histórico de ${canal}`,
@@ -2519,7 +2647,7 @@ export const pt = {
     /** P-06: the marker where events this device could not read were. */
     lacuna: "Algumas mensagens daqui não chegaram a este aparelho. Agora nenhum membro as pode enviar.",
     /** The thin bar while the channel reaches whoever joined late. It goes away by itself. */
-    aReceber: "A receber o canal…",
+    aReceber: "A receber a comunidade…",
     /**
      * The bar for history coming from a sibling device (1.0 «Arca»). First the
      * entries (messages, posts, tickets), then the files, which come at the
@@ -2588,8 +2716,8 @@ export const pt = {
     },
     /** Diagnostics: one line per channel. */
     titulo: "Igual aos outros membros",
-    nota: "Compara cada canal com o que os outros membros têm. Quando falta alguma coisa, este aparelho pede-a.",
-    vazio: "Ainda não estás em nenhum canal.",
+    nota: "Compara cada comunidade com o que os outros membros têm. Quando falta alguma coisa, este aparelho pede-a.",
+    vazio: "Ainda não estás em nenhuma comunidade.",
     estados: {
       igual: "Igual",
       "a-reparar": "A receber o que falta",
@@ -2616,10 +2744,10 @@ export const pt = {
    * `detail` is log English; this is what a person reads.
    */
   avisosDoNucleo: {
-    channelRemoved: (canal: string): string => `Já não estás em ${canal}. Não recebes as mensagens dele.`,
+    channelRemoved: (canal: string): string => `Já não estás em ${canal}. Não recebes as mensagens dela.`,
     welcomeDead: "Este convite já não funciona. Pedimos outro.",
     channelDeleted: (canal: string): string =>
-      `Um administrador eliminou ${canal}. A app de cada membro apaga as mensagens do canal.`,
+      `Um administrador eliminou ${canal}. A app de cada membro apaga as mensagens da comunidade.`,
     /** The server started the rooms and feeds again (`channels-reset`, `server-restarted`). */
     channelsReset: "Salas e feeds recomeçados. A tua conta e o teu perfil mantêm-se. Pede para te convidarem de novo.",
     serverRestarted:
@@ -2697,7 +2825,7 @@ export const pt = {
     mention: (name: string, room: string): string => `${name} mencionou-te em #${room}`,
     /** The same, when the room name is not known yet: never the identifier in its place. */
     mentionSemSala: (name: string): string => `${name} mencionou-te`,
-    roomAddedSemNome: "Foste adicionado a um canal",
+    roomAddedSemNome: "Foste adicionado a uma comunidade",
     /**
      * What is left of a request after it is resolved.
      *
@@ -2718,19 +2846,19 @@ export const pt = {
     dm: "Mensagem",
     /* Only to friends: a call is a private conversation. */
     call: "Chamada",
-    inviteToRoom: "Convidar para um canal…",
+    inviteToRoom: "Convidar para uma comunidade…",
     makeAdmin: "Tornar administrador",
     dropAdmin: "Deixar de ser administrador",
     /* The nickname in this channel (phase 3): your own, or whoever moderates. */
     nickname: "Mudar apelido…",
     nicknameRemove: "Tirar apelido",
-    nicknameTitle: (nome: string): string => `Apelido de ${nome} neste canal`,
-    nicknameTitleSelf: "O teu apelido neste canal",
+    nicknameTitle: (nome: string): string => `Apelido de ${nome} nesta comunidade`,
+    nicknameTitleSelf: "O teu apelido nesta comunidade",
     nicknameLabel: "Apelido",
-    nicknameHint: "Aparece à frente do nome, só neste canal. Máximo 32 caracteres.",
+    nicknameHint: "Aparece à frente do nome, só nesta comunidade. Máximo 32 caracteres.",
     nicknameSaved: "Apelido mudado.",
     nicknameRemoved: "Apelido tirado.",
-    expel: "Expulsar do canal",
+    expel: "Expulsar da comunidade",
     /**
      * The confirmation that asks for the name typed, like deleting the account.
      *
@@ -2740,19 +2868,19 @@ export const pt = {
      * through without reading is no barrier at all to a habit, and this is the
      * act where a mistake costs most.
      */
-    expelTitle: (name: string): string => `Expulsar ${name} do canal`,
+    expelTitle: (name: string): string => `Expulsar ${name} da comunidade`,
     expelBody:
-      "A pessoa deixa de ler o canal. Para voltar, precisa de um convite novo.",
+      "A pessoa deixa de ler a comunidade. Para voltar, precisa de um convite novo.",
     expelConfirmLabel: (name: string): string => `Escreve "${name}" para confirmar`,
     expelConfirm: "Expulsar",
-    expelDone: (name: string): string => `${name} foi expulso do canal`,
-    ban: "Banir do canal",
-    banTitle: (name: string): string => `Banir ${name} do canal`,
+    expelDone: (name: string): string => `${name} foi expulso da comunidade`,
+    ban: "Banir da comunidade",
+    banTitle: (name: string): string => `Banir ${name} da comunidade`,
     banBody:
-      "Esta pessoa sai deste canal em todos os aparelhos e não pode voltar a entrar. Os outros canais não mudam. Um moderador pode tirar o ban.",
+      "Esta pessoa sai desta comunidade em todos os aparelhos e não pode voltar a entrar. As outras comunidades não mudam. Um moderador pode tirar o ban.",
     banConfirmLabel: (name: string): string => `Escreve "${name}" para confirmar`,
     banConfirm: "Banir",
-    banDone: (name: string): string => `${name} foi banido do canal`,
+    banDone: (name: string): string => `${name} foi banido da comunidade`,
     adminChanged: "Cargos actualizados.",
     /**
      * What happened when invite was pressed, said without overpromising.
@@ -2763,7 +2891,7 @@ export const pt = {
      * the act something else.
      */
     invited: (room: string): string => `convite enviado para #${room}`,
-    noRooms: "Não tens canais. Cria um primeiro.",
+    noRooms: "Não tens comunidades. Cria uma primeiro.",
     friend: "Pedir amizade",
     friendSent: "pedido enviado",
     /**
@@ -2810,7 +2938,7 @@ export const pt = {
     aResponder: "um momento…",
     /** On the inviter's side, while there is no answer. */
     aguarda: (nome: string): string => `Convite enviado a ${nome}.`,
-    jaDentro: "Já estás neste canal.",
+    jaDentro: "Já estás nesta comunidade.",
     /**
      * Accepted, and not joined yet. The interval is real and it is said.
      *
@@ -2832,7 +2960,7 @@ export const pt = {
   callDock: {
     /** The region's name, for whoever listens to the screen. It is not the line that is read. */
     ongoing: "Chamada a decorrer",
-    back: "Voltar ao canal",
+    back: "Voltar à comunidade",
     /**
      * What is happening, on the dock's first line.
      *
@@ -2946,34 +3074,36 @@ export const pt = {
   },
 
   profile: {
+    semSobre: "Ainda não há nada escrito sobre esta pessoa.",
+    sobre: "Sobre",
+    /** The two tabs of a profile (mockup, 12/2026): Posts and About. */
+    postsTab: "Publicações",
+    tabsLabel: "Perfil",
+    friendSingular: "amigo",
+    friendPlural: "amigos",
+    editAbout: "Editar Sobre",
+    aboutEditorLabel: "A tua página Sobre",
+    aboutEmptyOwn: "Escreve aqui quem és, o que publicas e como te encontram. Só as pessoas das tuas comunidades a vêem.",
+    aboutNote: "A formatação e as 12 cores funcionam aqui, como numa publicação. Vai cifrada como o resto do perfil.",
+    aboutSaving: "A gravar…",
+    aboutContact: "Contacto e apoio",
     noName: "Sem nome",
     /** The `title` of a name taken from the address (`NomeDePessoa`), for screen readers and for the mouse. */
     nomeDoEndereco: "Vindo do endereço",
-    sealed: "Os teus canais",
-    sealedTitle: "Só as pessoas dos teus canais vêem o teu perfil.",
+    sealed: "As tuas comunidades",
+    sealedTitle: "Só as pessoas das tuas comunidades vêem o teu perfil.",
     editProfile: "Editar perfil",
     postSingular: "publicação",
     postPlural: "publicações",
     emptyTitle: "Ainda não publicaste nada.",
     emptyBody: "Só os teus amigos vêem o que publicas.",
     newPost: "Nova publicação",
-    kindsLabel: "Tipos de publicação",
-    kindPhotos: "Fotos",
-    /** Posts whose attachments are not images. See `postKindOf`. */
-    kindFiles: "Ficheiros",
-    kindText: "Texto",
-    kindLinks: "Links",
-    kindEmpty: "Nada deste tipo.",
-    kindEmptyBody: "Muda de separador, ou publica algo deste tipo.",
-    /** The list of posts, one per line. */
+    /** The accessible name of the grid of posts. */
     postsListLabel: "As tuas publicações",
     openPost: "Abrir a publicação",
-    /** What the line says under the name, besides the date. */
-    rowPhotos: (n: number): string => (n === 1 ? "1 fotografia" : `${n} fotografias`),
-    rowLink: "link",
     /** The section of your own profile with the channels this account founded. */
-    foundedTitle: "Canais que fundei",
-    foundedEmpty: "Ainda não fundaste nenhum canal.",
+    foundedTitle: "Comunidades que fundei",
+    foundedEmpty: "Ainda não fundaste nenhuma comunidade.",
     foundedOpen: (nome: string): string => `Abrir ${nome}`,
   },
 
@@ -3003,7 +3133,7 @@ export const pt = {
 
   profileEditor: {
     title: "O teu perfil",
-    lead: "Só as pessoas dos teus canais vêem o teu perfil. O servidor não o guarda.",
+    lead: "Só as pessoas das tuas comunidades vêem o teu perfil. O servidor não o guarda.",
     nameRequired: "Primeiro, um nome.",
     chooseImage: "Escolher imagem",
     remove: "Remover",
@@ -3020,6 +3150,9 @@ export const pt = {
     bioMaximo: (max: number): string => `Máximo ${max} caracteres.`,
     bioAntigaCortada: (max: number): string =>
       `A tua biografia tem mais de ${max} caracteres. Só aparecem os primeiros ${max}. Grava para ficar com este texto.`,
+    place: "Local",
+    placePlaceholder: "Lisboa",
+    placeNote: "Onde estás, nas tuas palavras. Aparece depois do teu nome.",
     email: "Email",
     optional: "opcional",
     emailPlaceholder: "Para te contactarem fora do Orwell",
@@ -3042,6 +3175,11 @@ export const pt = {
   },
 
   settings: {
+    fotosEVideos: "Fotografias e vídeos",
+    enviarOriginais: "Enviar os originais",
+    enviarOriginaisNota: "Desligado: as fotografias e os vídeos ficam mais pequenos neste aparelho antes de serem cifrados. Ligado: vão como os escolheste, até ao limite de tamanho. A localização e os dados da câmara nunca vão.",
+    previsaoDeVideo: "Pré-visualização de vídeo sem som no feed",
+    previsaoDeVideoNota: "Um vídeo toca sem som enquanto olhas para ele, só se já estiver neste aparelho. Com o movimento reduzido ligado, espera por um toque.",
     media: "Microfone e câmara",
     /* This device's media store (design §8). The screen is `settings/Armazem.tsx`. */
     armazem: {
@@ -3208,6 +3346,7 @@ export const pt = {
     tema: "Tema",
     temas: { escuro: "Escuro", claro: "Claro", sistema: "Sistema", aurora: "Aurora" },
     temaNota: "Em Sistema, segue o tema do teu aparelho. Só muda este aparelho.",
+    maisTemas: "Mais temas no Marketplace",
     /* Windows only: how a new version installs (`InstalarActualizacoes.tsx`). */
     instalarActualizacoes: "Instalar actualizações",
     modosDeActualizacao: { perguntar: "Perguntar antes", automaticamente: "Automaticamente" },
@@ -3234,12 +3373,12 @@ export const pt = {
     pushBloqueadoIos: "Desligado nas definições do iPhone. Para ligar, abre Definições › Notificações › Orwell e liga Permitir notificações.",
     pushSemServidor: "Este servidor não envia avisos com a app fechada.",
     pushCorpo: "Nova mensagem ou chamada privada",
-    pushPrivadasNota: "Só as conversas privadas enviam este aviso. Os canais não.",
+    pushPrivadasNota: "Só as conversas privadas enviam este aviso. As comunidades não.",
     avisosDeAmigos: "Avisos de amigos",
     avisarAmigosOnline: "Quando um amigo fica online",
     avisarAmigosNaVoz: "Quando um amigo entra numa sala de voz",
     avisarAmigosNoEcra: "Quando um amigo partilha o ecrã",
-    avisarAmigosNaComunidade: "Quando um amigo entra num canal teu",
+    avisarAmigosNaComunidade: "Quando um amigo entra numa comunidade tua",
     avisarAmigosOnlineNota: "Um aviso e um som, no máximo uma vez a cada 30 minutos por amigo e por tipo.",
     sounds: "Sons",
     soundVolume: "Volume dos sons",
@@ -3268,7 +3407,7 @@ export const pt = {
     revoke: "Revogar",
     revokeTitle: "Revogar este aparelho?",
     revokeBody:
-      "O aparelho sai da conta e de todos os canais. Revogar corta a leitura a partir da época seguinte. O aparelho fica com o que já tinha até se voltar a ligar. Nessa altura sai da conta e apaga os dados.",
+      "O aparelho sai da conta e de todas as comunidades. Revogar corta a leitura a partir da época seguinte. O aparelho fica com o que já tinha até se voltar a ligar. Nessa altura sai da conta e apaga os dados.",
     revokeHonest: "Revogar corta a leitura a partir da época seguinte. O aparelho fica com o que já tinha até se voltar a ligar. Nessa altura sai da conta e apaga os dados.",
     revoking: "A revogar o aparelho…",
     revoked: "O aparelho foi revogado.",
@@ -3298,19 +3437,19 @@ export const pt = {
       next, on the same line.
     */
     sincronizar: "Sincronizar conta",
-    sincronizarNota: "Pede de novo os canais que não abrem e verifica as amizades e as conversas. Não apaga nada.",
+    sincronizarNota: "Pede de novo as comunidades que não abrem e verifica as amizades e as conversas. Não apaga nada.",
     aSincronizar: "A sincronizar…",
     repararSemLigacao: "Precisa de ligação ao servidor.",
-    repararNada: "Todos os canais abrem.",
+    repararNada: "Todas as comunidades abrem.",
     repararAmizadesFeito: "As amizades foram verificadas.",
     repararFeito: (antes: number, depois: number): string =>
       depois === 0
         ? antes === 1
-          ? "Antes, 1 canal não abria. Agora abre."
-          : `Antes, ${antes} canais não abriam. Agora abrem todos.`
+          ? "Antes, 1 comunidade não abria. Agora abre."
+          : `Antes, ${antes} comunidades não abriam. Agora abrem todas.`
         : depois === 1
-          ? "Falta 1 canal. Abre quando alguém desse canal estiver online."
-          : `Faltam ${depois} canais. Abrem quando alguém desses canais estiver online.`,
+          ? "Falta 1 comunidade. Abre quando alguém dessa comunidade estiver online."
+          : `Faltam ${depois} comunidades. Abrem quando alguém dessas comunidades estiver online.`,
     diagnosticsCopied: "registo copiado. Cola-o no relato",
     diagnosticsEmpty: "Ainda sem acontecimentos registados nesta sessão.",
     diagnosticsCount: (n: number): string => (n === 1 ? "1 acontecimento" : `${n} acontecimentos`),
@@ -3341,7 +3480,7 @@ export const pt = {
     destroyTitle: "Apagar a conta?",
     destroyBody: "Não há cópia no servidor. A conta desaparece para sempre.",
     destroyDetail:
-      "Apaga deste aparelho a conta, os canais, o histórico e os convites. Ninguém os pode recuperar.",
+      "Apaga deste aparelho a conta, as comunidades, o histórico e os convites. Ninguém os pode recuperar.",
     destroyConfirmLabel: 'Escreve "apagar" para confirmar',
     destroyConfirmWord: "apagar",
     destroyConfirm: "Apagar para sempre",
@@ -3354,14 +3493,14 @@ export const pt = {
      * depends on having a network, nor why, and the refusal that may follow
      * appeared out of nowhere.
      */
-    destroySteps: "Antes de apagar, a conta sai de todos os canais.",
+    destroySteps: "Antes de apagar, a conta sai de todas as comunidades.",
     /* The same sentence, for pairing from the gate. Pairing runs in a
        provisional vault and the account here is only deleted when the new one
        enters (core 1j): if it fails, nothing was deleted. */
     /* «Juntar a outra conta» (phase 8.2): with the vault open, the account warns
        and leaves everything before it is deleted. */
     destroyStepsJoin:
-      "Juntar apaga esta conta deste aparelho. Antes, a conta avisa os contactos e os canais, desfaz as amizades e sai de todos os canais. Se o emparelhamento falhar, nada é apagado.",
+      "Juntar apaga esta conta deste aparelho. Antes, a conta avisa os contactos e as comunidades, desfaz as amizades e sai de todas as comunidades. Se o emparelhamento falhar, nada é apagado.",
     /**
      * The button, after a failed attempt.
      *
@@ -3378,7 +3517,7 @@ export const pt = {
     somTipos: {
       directa: "Mensagem privada",
       mencao: "Quando alguém te menciona",
-      canal: "Som das mensagens nos canais",
+      canal: "Som das mensagens nas comunidades",
       pedido: "Pedido de amizade",
       aceite: "Pedido de amizade aceite",
       chamada: "Chamada a entrar",
@@ -3430,10 +3569,14 @@ export const pt = {
   notifications: {
     title: "Orwell",
     /* A report arrived in a channel I founded. No name, no channel: it only says there is one. */
-    reportCopy: "Nova denúncia no canal",
+    reportCopy: "Nova denúncia na comunidade",
     /* The decision on a report I made (DSA art. 16(5)), with the redress routes. No number and no facts. */
-    reportDecision: (decisao: "suspensa" | "sem-accao"): string =>
-      decisao === "suspensa" ? "A tua denúncia foi analisada: conta suspensa." : "A tua denúncia foi analisada: sem acção.",
+    reportDecision: (decisao: "suspensa" | "sem-accao" | "escondida"): string =>
+      decisao === "suspensa"
+        ? "A tua denúncia foi analisada: conta suspensa."
+        : decisao === "escondida"
+          ? "A tua denúncia foi analisada: o anúncio está escondido no Explorar."
+          : "A tua denúncia foi analisada: sem acção.",
     reportDecisionVias: "Se discordas, escreve para orwell.eu@proton.me, podes recorrer aos tribunais, ou reclamar à ANACOM.",
     newMessage: (room: string): string => `Nova mensagem em ${room}`,
     // With "Mostrar nomes e texto" off, or a room whose name is not known yet: no identifier, ever (12/11/2026).
@@ -3458,12 +3601,12 @@ export const pt = {
     amigoNoEcraDiscreto: "Um amigo começou a partilhar o ecrã",
     /* «Canal» and not «comunidade»: comunidade is only the destination's name on
        the rail (see `terminologia.test.ts`). */
-    amigoNaComunidade: (nome: string, canal: string): string => `${nome} entrou no canal ${canal}`,
-    amigoNaComunidadeDiscreto: "Um amigo entrou num canal",
+    amigoNaComunidade: (nome: string, canal: string): string => `${nome} entrou na comunidade ${canal}`,
+    amigoNaComunidadeDiscreto: "Um amigo entrou numa comunidade",
     /** The room or channel name is not decrypted yet: the person, never the identifier (16/11/2026). */
     amigoNaVozSemSala: (nome: string): string => `${nome} entrou numa sala de voz`,
     amigoNoEcraSemSala: (nome: string): string => `${nome} começou a partilhar o ecrã`,
-    amigoNaComunidadeSemNome: (nome: string): string => `${nome} entrou num dos teus canais`,
+    amigoNaComunidadeSemNome: (nome: string): string => `${nome} entrou numa das tuas comunidades`,
     juntarMe: "Juntar-me",
     ver: "Ver",
     abrir: "Abrir",
@@ -3496,7 +3639,7 @@ export const pt = {
       "Usa um prazo curto e poucas utilizações.",
     /** Only in the installed application: an https link opens the browser, not this window. */
     desktopNote:
-      'Na app instalada, cola o link em "Entrar com um link".',
+      "Num computador, este link abre no browser. Na app do Orwell, abre-o a partir de uma conversa.",
     waitingNote: "Só se entra com este link enquanto este aparelho estiver online.",
     copyLink: "Copiar link",
     creating: "a criar…",
@@ -3538,7 +3681,7 @@ export const pt = {
     */
     gateWaiting: "Tens um convite à espera. Entra ou cria conta para o abrir.",
     gateInvalid: "O link de convite que abriste não é válido. Pede outro a quem to enviou.",
-    arrivedTitle: "Convite para um canal",
+    arrivedTitle: "Convite para uma comunidade",
     /*
       "O link diz", and not "foste convidado para": the channel name is written
       into the link by whoever sent it, and the join request only carries the
@@ -3555,20 +3698,20 @@ export const pt = {
       address is not a name, so it is not shown.
     */
     arrivedBodyUnnamed: (server: string): string =>
-      `Convite para um canal, em ${server}. Só sabes o nome do canal depois de entrares. Queres pedir para entrar?`,
+      `Convite para uma comunidade, em ${server}. Só sabes o nome da comunidade depois de entrares. Queres pedir para entrar?`,
     /** A channel appeared that is not the one the link said. See `onChannels`, in `App`. */
     arrivedMismatch: (appeared: string, named: string): string =>
-      `Apareceu-te o canal ${appeared} enquanto esperavas por ${named}. Se entraste pelo link, o nome que ele dizia não era o verdadeiro.`,
-    arrivedNote: "Quem está no canal fica a ver o teu endereço. Quem fez o link tem de estar online para te deixar entrar.",
+      `Apareceu-te a comunidade ${appeared} enquanto esperavas por ${named}. Se entraste pelo link, o nome que ele dizia não era o verdadeiro.`,
+    arrivedNote: "Quem está na comunidade fica a ver o teu endereço. Quem fez o link tem de estar online para te deixar entrar.",
     arrivedAccept: "Entrar",
     arrivedDecline: "Agora não",
     otherServer: (theirs: string, mine: string): string =>
       `Este convite é do servidor ${theirs}. A tua conta é de ${mine}. Só podes usar convites do teu servidor.`,
     alreadyIn: (name: string): string => `Já estás em ${name}.`,
     /** With opaque addresses (1.0) the address is not a name: it says «neste canal». */
-    alreadyInOpaco: "Já estás neste canal.",
+    alreadyInOpaco: "Já estás nesta comunidade.",
     /** With opaque addresses the link carries no name, so there is no name to compare. */
-    arrivedMismatchOpaco: "Apareceu-te outro canal enquanto esperavas pelo do convite. Confirma onde entraste.",
+    arrivedMismatchOpaco: "Apareceu-te outra comunidade enquanto esperavas pela do convite. Confirma onde entraste.",
   },
 
   menu: {
@@ -3600,8 +3743,8 @@ export const pt = {
 
        "Sair" where "esquecer" used to be: esquecer described what the program
        does to the vault, not what the person wants. */
-    leave: "Sair do canal",
-    remove: "Eliminar canal",
+    leave: "Sair da comunidade",
+    remove: "Eliminar comunidade",
     /* Expanded menus: what you do to a channel, a room and whoever is inside a
        voice room. What the person cannot do does not appear greyed out: it
        does not appear at all. */
@@ -3628,7 +3771,7 @@ export const pt = {
 
   newRoom: {
     title: "Nova sala",
-    lead: "Uma sala dentro deste canal. Quem cá está vê todas.",
+    lead: "Uma sala dentro desta comunidade. Quem cá está vê todas.",
     nameLabel: "Nome",
     namePlaceholder: "Anúncios",
     categoryLabel: "Categoria",
@@ -3637,6 +3780,8 @@ export const pt = {
     kindText: "Texto",
     kindVoice: "Voz",
     kindTickets: "Tickets",
+    kindFeed: "Feed",
+    feedNote: "Esta sala só tem publicações, sem conversa. Quem pode escrever na sala publica; quem modera fixa, esconde e fecha os comentários.",
     kindPolls: "Votações",
     /* A polls room is a text room underneath: an older version shows it as a conversation. */
     pollsNote: "Aqui só há votações, sem conversa. Cada votação tem os seus comentários. Quem pode escrever na sala cria votações.",
@@ -3644,16 +3789,16 @@ export const pt = {
        tickets room is a text room underneath: whoever uses an older version
        sees it as a conversation, and loses nothing of what was said there. */
     ticketsNote: "Cada pedido de ajuda é um ticket, com o seu estado.",
-    note: "Esconder uma sala só arruma a lista. Todos os membros do canal a podem ler.",
+    note: "Esconder uma sala só arruma a lista. Todos os membros da comunidade a podem ler.",
     nameRequired: "A sala precisa de um nome.",
     create: "Criar",
     creating: "A criar…",
     created: "Sala criada.",
     afkLabel: "Sala AFK",
-    afkNote: "Quem estiver silenciado numa sala de voz vem para aqui sozinho. Só há uma sala AFK por canal.",
+    afkNote: "Quem estiver silenciado numa sala de voz vem para aqui sozinho. Só há uma sala AFK por comunidade.",
     privateLabel: "Sala privada",
     privateOn: "Só o fundador, os administradores e as pessoas a quem dás acesso vêem esta sala. Escolhes quem em Acesso.",
-    privateOff: "Todos os membros do canal vêem esta sala.",
+    privateOff: "Todos os membros da comunidade vêem esta sala.",
   },
 
   salaPrivada: {
@@ -3667,7 +3812,7 @@ export const pt = {
     admins: "Administradores",
     cargos: "Cargos",
     pessoas: "Pessoas",
-    semCargos: "Este canal ainda não tem cargos.",
+    semCargos: "Esta comunidade ainda não tem cargos.",
     guardar: "Guardar",
     aGuardar: "A guardar…",
     guardado: "Acesso guardado.",
@@ -3680,7 +3825,7 @@ export const pt = {
       "Só o fundador, os administradores e os cargos desta categoria vão ver as salas dela. As mensagens antigas vão com as salas. Quem já as podia ler fica com as cópias nos seus aparelhos.",
     confirmarAbrirTitulo: (sala: string): string => `Abrir ${sala} a todos`,
     confirmarAbrirTexto:
-      "Todos os membros do canal vão ver esta sala. Todas as mensagens antigas dela ficam visíveis a todos os membros. Não as podes voltar a tornar privadas.",
+      "Todos os membros da comunidade vão ver esta sala. Todas as mensagens antigas dela ficam visíveis a todos os membros. Não as podes voltar a tornar privadas.",
     confirmar: "Confirmar",
     cancelar: "Cancelar",
   },
@@ -3699,12 +3844,12 @@ export const pt = {
   soLeitura: {
     menu: "Quem escreve",
     title: "Quem escreve nesta sala",
-    lead: "Todos os membros do canal lêem esta sala. Escolhe quem escreve.",
+    lead: "Todos os membros da comunidade lêem esta sala. Escolhe quem escreve.",
     note: "Esta regra é das apps, não da cifra. Uma app alterada pode enviar mensagens. As apps dos outros membros não as mostram.",
     label: "Só leitura",
     rolesLabel: "Cargos que escrevem",
-    adminNote: "Quem administra o canal escreve sempre.",
-    noRoles: "Este canal ainda não tem cargos. Só quem administra escreve.",
+    adminNote: "Quem administra a comunidade escreve sempre.",
+    noRoles: "Esta comunidade ainda não tem cargos. Só quem administra escreve.",
     open: "Todos os membros escrevem nesta sala.",
     closed: "Só quem administra e os cargos escolhidos escrevem. Os outros membros lêem e reagem.",
     semEscrita: "Só alguns cargos podem escrever nesta sala.",
@@ -3735,7 +3880,7 @@ export const pt = {
     actoReabriu: (assunto: string): string => (assunto ? `Reabriu o ticket "${assunto}".` : "Reabriu este ticket."),
     title: "Tickets",
     empty: "Ainda não há tickets nesta sala.",
-    emptyHint: "Abre um para pedir ajuda. Quem está neste canal vê-o.",
+    emptyHint: "Abre um para pedir ajuda. Quem está nesta comunidade vê-o.",
     open: "Abrir ticket",
     subjectLabel: "Assunto",
     subjectPlaceholder: "Impressora avariada",
@@ -3767,12 +3912,12 @@ export const pt = {
     /* The case forward secrecy creates, said where it appears. Without this
        sentence, a ticket with no subject reads as a defect of the application. */
     noSubjectHint:
-      "A primeira mensagem deste ticket é de antes de entrares no canal. Não a podes ver.",
+      "A primeira mensagem deste ticket é de antes de entrares na comunidade. Não a podes ver.",
     partial:
-      "Os tickets abertos antes de entrares no canal podem não aparecer aqui.",
+      "Os tickets abertos antes de entrares na comunidade podem não aparecer aqui.",
     /* The same caveat the rooms already make, where it is new: a ticket looks
        like a reserved conversation, and it is not. */
-    note: "Todos os membros do canal podem ler os tickets.",
+    note: "Todos os membros da comunidade podem ler os tickets.",
   },
 
   /**
@@ -3815,7 +3960,7 @@ export const pt = {
   categoryProperties: {
     title: "Quem vê esta categoria",
     lead: "Escolhe quem vê as salas desta categoria.",
-    note: "Esconder só arruma a lista. Todos os membros do canal podem ler estas salas. Para separar conversas, cria outro canal.",
+    note: "Esconder só arruma a lista. Todos os membros da comunidade podem ler estas salas. Para separar conversas, cria outra comunidade.",
     /* The three choices, and the caption that covers them.
 
        "Todos" comes first because it is the case of almost every category, and
@@ -3830,16 +3975,16 @@ export const pt = {
     adminsOption: "Só quem administra",
     rolesOption: "Cargos específicos",
     rolesLabel: "Cargos",
-    everyone: "Todos os membros do canal",
+    everyone: "Todos os membros da comunidade",
     /* The built-in role's name is not declared and does not appear in the roles
        list: saying it always sees spares the question. */
     adminNote: "Os administradores vêem sempre todas as categorias.",
     defaultRoomNote: "A sala por omissão está sempre visível.",
-    noRoles: "Este canal ainda não tem cargos. Cria um nas propriedades do canal.",
+    noRoles: "Esta comunidade ainda não tem cargos. Cria um nas propriedades da comunidade.",
     /* The same statement, for whoever CAN create the role right here: without
        the redirect, which would stop being true with the form just below.
        Whoever cannot manage roles still reads the sentence above. */
-    noRolesYet: "Este canal ainda não tem cargos.",
+    noRolesYet: "Esta comunidade ainda não tem cargos.",
     creating: "A criar…",
     save: "Guardar",
     saving: "A guardar…",
@@ -3864,31 +4009,115 @@ export const pt = {
       salas === 0
         ? "Nenhuma sala sai já da lista: a restrição fica a valer para as salas que puseres nesta categoria."
         : salas === 1
-          ? "1 sala sai da lista de quem não administrar o canal."
-          : `${salas} salas saem da lista de quem não administrar o canal.`,
+          ? "1 sala sai da lista de quem não administrar a comunidade."
+          : `${salas} salas saem da lista de quem não administrar a comunidade.`,
   },
 
+  /** The Members tab of community properties (1.4.11). pt-PT: the group is "comunidade". */
+  membrosDaComunidade: {
+    titulo: "Membros",
+    procurar: "Procurar membros",
+    procurarRotulo: "Procurar pelo nome ou pelo endereço",
+    ordenar: "Ordenar por",
+    porCargo: "Cargo",
+    porNome: "Nome",
+    porEntrada: "Entrada",
+    contagem: (n: number): string => (n === 1 ? "1 membro" : `${n} membros`),
+    nenhum: "Nenhum membro tem este nome.",
+    online: "Online",
+    offline: "Offline",
+    fundador: "Fundador",
+    entrou: (data: string): string => `Entrou a ${data}`,
+    antesDe: (data: string): string => `Já estava antes de ${data}`,
+    entradaDesconhecida: "Data de entrada desconhecida",
+    tu: "Tu",
+    silenciadoAte: (hora: string): string => `Silenciado até ${hora}`,
+    cargos: "Cargos",
+    semCargos: "Sem cargos",
+    darCargo: "Dar um cargo",
+    darCargoRotulo: (nome: string): string => `Dar um cargo a ${nome}`,
+    tirarCargo: (cargo: string, nome: string): string => `Tirar o cargo ${cargo} a ${nome}`,
+    accoes: (nome: string): string => `Acções para ${nome}`,
+    verPerfil: "Abrir o perfil",
+    mensagem: "Enviar mensagem",
+    silenciar: "Silenciar",
+    levantarSilencio: "Tirar o silêncio",
+    expulsar: "Expulsar",
+    banir: "Banir",
+    fechar: "Fechar",
+    cargoDado: "Cargo dado.",
+    cargoTirado: "Cargo tirado.",
+    soCargosAbaixo: "Só podes dar e tirar cargos abaixo do teu cargo mais alto.",
+  },
+  /** The Moderation tab of community properties (1.4.11): silence and slow mode. */
+  moderacaoDaComunidade: {
+    silenciadosTitulo: "Silenciados",
+    silenciadosNota:
+      "Uma pessoa silenciada não pode escrever, editar nem reagir nesta comunidade. Cada aparelho dos outros membros esconde o que ela escreve.",
+    versoesAntigas: "Pessoas com versões antigas da app podem não cumprir isto até actualizarem.",
+    nenhumSilenciado: "Ninguém está silenciado.",
+    silenciarAlguem: "Silenciar um membro",
+    escolherPessoa: "Membro",
+    escolherPessoaRotulo: "Procurar o membro a silenciar",
+    restante: (tempo: string): string => `faltam ${tempo}`,
+    ate: (hora: string): string => `até ${hora}`,
+    por: (nome: string): string => `por ${nome}`,
+    levantar: "Tirar",
+    aLevantar: "A tirar…",
+    levantado: "Silêncio tirado.",
+    dialogoTitulo: (nome: string): string => `Silenciar ${nome}`,
+    dialogoCorpo: "Durante quanto tempo? A pessoa pode ler, mas não pode escrever, editar nem reagir aqui até o tempo acabar.",
+    duracoes: ["10 minutos", "1 hora", "1 dia", "1 semana"],
+    outra: "Outra",
+    outraRotulo: "Duração",
+    unidadeMinutos: "minutos",
+    unidadeHoras: "horas",
+    unidadeDias: "dias",
+    maximo: "O silêncio mais longo é de 28 dias.",
+    confirmar: "Silenciar",
+    aSilenciar: "A guardar…",
+    silenciado: (nome: string, hora: string): string => `${nome} está silenciado até ${hora}.`,
+    lentoTitulo: "Modo lento",
+    lentoNota: "Cada membro espera este tempo entre duas mensagens na sala. Os moderadores e quem gere a sala não esperam.",
+    sala: "Sala",
+    salaRotulo: (sala: string): string => `Modo lento em #${sala}`,
+    desligado: "Desligado",
+    segundos: (n: number): string => (n === 1 ? "1 segundo" : `${n} segundos`),
+    minutos: (n: number): string => (n === 1 ? "1 minuto" : `${n} minutos`),
+    horas: (n: number): string => (n === 1 ? "1 hora" : `${n} horas`),
+    dias: (n: number): string => (n === 1 ? "1 dia" : `${n} dias`),
+    lentoGuardado: "Modo lento guardado.",
+    semSalas: "Esta comunidade não tem salas de texto onde possas mudar o modo lento.",
+    banimentosLink: "As pessoas banidas estão em Banimentos.",
+    abrirBanimentos: "Abrir Banimentos",
+  },
+  /** What the writing bar says about silence and slow mode (1.4.11). */
+  escritaModerada: {
+    silenciado: (hora: string): string => `Estás silenciado nesta comunidade até ${hora}. Podes ler, mas não podes escrever.`,
+    lento: (tempo: string): string => `O modo lento está ligado: uma mensagem a cada ${tempo}.`,
+    espera: (segundos: number): string => (segundos === 1 ? "Podes escrever outra vez daqui a 1 segundo." : `Podes escrever outra vez daqui a ${segundos} segundos.`),
+  },
   roomProperties: {
-    title: "Propriedades do canal",
+    title: "Propriedades da comunidade",
     lead: "O nome e o ícone que toda a gente vê. Mudam para todos os membros.",
     nameLabel: "Nome",
     topicLabel: "Descrição",
-    topicPlaceholder: "Para que serve este canal",
+    topicPlaceholder: "Para que serve esta comunidade",
     /* `idLabel` and `idNote` lived here. The identifier no longer appears on
        screen: see the header of `RoomProperties`. */
     pickIcon: "Escolher ícone",
     clearIcon: "Remover",
     /** The image is compressed on this device; this is for when even that is not enough. */
     iconTooBig: "Não foi possível usar essa imagem. Escolhe outra.",
-    nameRequired: "O canal precisa de um nome.",
+    nameRequired: "A comunidade precisa de um nome.",
     discard: "Descartar as alterações?",
     save: "Guardar",
     saving: "A guardar…",
     saved: "Propriedades guardadas.",
-    readOnly: "Só quem administra este canal pode mudar isto.",
-    noOwner: "Este canal não tem administrador. Enquanto assim for, qualquer membro pode mudar estas propriedades.",
+    readOnly: "Só quem administra esta comunidade pode mudar isto.",
+    noOwner: "Esta comunidade não tem administrador. Enquanto assim for, qualquer membro pode mudar estas propriedades.",
     claim: "Assumir a administração",
-    claimed: "Passaste a administrar este canal.",
+    claimed: "Passaste a administrar esta comunidade.",
     roleFounder: "Fundador",
     roleAdmin: "Administrador",
     /* The sheet's sections (3/11/2026). See `seccoesDoCanal.ts`. */
@@ -3901,33 +4130,29 @@ export const pt = {
       convites: "Convites",
       moderacao: "Moderação",
       banimentos: "Banimentos",
-      eventos: "Eventos",
     },
     /* The line of each section that has no content yet: says what will be there. */
-    salasNota: "Para criar uma sala, usa \"Nova sala\" no menu do canal. Para mudar o nome de uma sala ou para a fechar, abre o menu dessa sala.",
-    membrosBreve: "Aqui vai aparecer a lista dos membros do canal, com os cargos de cada um. Para dar um cargo agora, abre o perfil da pessoa.",
-    convitesBreve: "Aqui vai aparecer a lista dos convites do canal, com o prazo e os usos de cada um. Para convidar agora, usa \"Convidar\" no menu do canal.",
-    moderacaoBreve: "Aqui vão aparecer as pessoas silenciadas e as regras automáticas do canal. As pessoas banidas estão em Banimentos.",
+    salasNota: "Para criar uma sala, usa \"Nova sala\" no menu da comunidade. Para mudar o nome de uma sala ou para a fechar, abre o menu dessa sala.",
+    convitesBreve: "Aqui vai aparecer a lista dos convites da comunidade, com o prazo e os usos de cada um. Para convidar agora, usa \"Convidar\" no menu da comunidade.",
     banimentos: {
       titulo: "Banimentos",
-      vazia: "Ninguém está banido deste canal.",
+      vazia: "Ninguém está banido desta comunidade.",
       desde: (data: string, por: string): string => `Banido a ${data} por ${por}`,
       levantar: "Tirar o ban",
       aLevantar: "A tirar…",
     },
-    eventosBreve: "Aqui vai aparecer a sala de eventos: a mensagem para quem entra e o aviso de quem sai.",
     /*
       The founder's reports inbox, in the Moderation section (Task 6 of the
       reports). Nothing about who reported: not the name, not the time, only the day.
     */
     denuncias: {
       titulo: "Denúncias",
-      vazio: "Ninguém denunciou nada neste canal.",
+      vazio: "Ninguém denunciou nada nesta comunidade.",
       nota: "Cada denúncia chega sem o nome de quem a fez. O servidor também a recebeu.",
       aLer: "A ler as denúncias…",
       motivos: { ...MOTIVOS_DA_DENUNCIA, 8: "Outro" },
       pessoaRotulo: "Pessoa denunciada",
-      canalRotulo: "Canal",
+      canalRotulo: "Comunidade",
       salaRotulo: "Sala",
       provaRotulo: "Prova",
       notaRotulo: "Nota",
@@ -3945,19 +4170,20 @@ export const pt = {
     },
   },
 
+  ligacaoDeConvite: {
+    gateWaiting: "Abriste um link de convite para uma comunidade. Entra ou cria conta, e entras nela.",
+    abrirNaApp: "Abrir na app do Orwell",
+    obterApp: "Obter a app do Orwell",
+    caminhoDasTransferencias: "/pt/transferencias/",
+  },
+
   prompts: {
-    createRoomTitle: "Criar canal",
+    createRoomTitle: "Criar comunidade",
     nameLabel: "Nome",
     namePlaceholder: "geral",
-    joinTitle: "Entrar com um link",
-    joinLabel: "Link do convite",
-    joinPlaceholder: "https://orwell.pt/c#…",
-    joinHint:
-      "Um link de canal: quem o fez tem de estar online para te deixar entrar. Um convite para o Orwell abre o perfil de quem o enviou.",
-    joinInvalid: "Esse link não é válido.",
-    amigoEntrarTitulo: "Entrar no canal oficial do Orwell?",
+    amigoEntrarTitulo: "Entrar na comunidade oficial do Orwell?",
     amigoEntrarCorpo:
-      "Este link é um convite para o Orwell. Não estás no canal oficial do Orwell. Queres entrar agora? Depois abre-se o perfil de quem enviou o link.",
+      "Este link é um convite para o Orwell. Não estás na comunidade oficial do Orwell. Queres entrar agora? Depois abre-se o perfil de quem enviou o link.",
     amigoEntrarSim: "Entrar",
     friendTitle: "Adicionar amigo",
     personLabel: "Endereço da pessoa",
@@ -3966,8 +4192,8 @@ export const pt = {
        button and the note field are. A single path to ask. */
     friendHint: "Abre o perfil dessa pessoa. Lá pedes amizade, com uma nota se quiseres.",
     friendConfirm: "Ver perfil",
-    seatDone: "Entrou. Está no canal a partir de agora.",
-    seatAlready: "Esta pessoa já estava no canal.",
+    seatDone: "Entrou. Está na comunidade a partir de agora.",
+    seatAlready: "Esta pessoa já estava na comunidade.",
     cancel: "Cancelar",
     confirm: "Confirmar",
   },
@@ -4010,12 +4236,12 @@ export const pt = {
     meterPorProvar: "Ainda não foi possível confirmar a entrada. Nada mudou. Tenta daqui a pouco.",
     meterEspera: "Já se meteu esta pessoa há pouco. Espera um pouco e tenta outra vez.",
     meterSemAparelho:
-      "A pessoa já está no canal. Um dos aparelhos dela entra quando se ligar.",
-    escolherCanal: "Convidar para que canal?",
+      "A pessoa já está na comunidade. Um dos aparelhos dela entra quando se ligar.",
+    escolherCanal: "Convidar para que comunidade?",
     /** The Orwell community (1.4.4): everyone joins it with a new account, so the invite is a link to Orwell. */
     orwellTitulo: "Convidar para o Orwell",
     orwellCorpo:
-      "Envia este link a um amigo. O link abre o Orwell. O teu amigo cria a conta e entra no canal oficial do Orwell. Depois vê o teu perfil.",
+      "Envia este link a um amigo. O link abre o Orwell. O teu amigo cria a conta e entra na comunidade oficial do Orwell. Depois vê o teu perfil.",
     orwellLigacao: "O teu link de convite",
   },
 
@@ -4258,7 +4484,7 @@ export const pt = {
     back: "Voltar ao perfil",
     message: "Mensagem",
     unknown:
-      "Ainda não temos o nome nem a imagem desta pessoa. Aparecem quando ela os partilhar num canal onde estejam os dois.",
+      "Ainda não temos o nome nem a imagem desta pessoa. Aparecem quando ela os partilhar numa comunidade onde estejam os dois.",
     emptyTitle: "Nada para ler desta pessoa.",
     emptyBody:
       'Ainda não chegou nenhuma publicação desta pessoa. Carrega em "Pedir as publicações" para as pedir.',
@@ -4289,9 +4515,9 @@ export const pt = {
     friendsHidden: (name: string): string => `${name} não mostra a lista de amigos.`,
     friendsOnlyFriends: (name: string): string => `A lista de amigos de ${name} só aparece aos amigos de ${name}.`,
     friendsEmpty: (name: string): string => `A lista de amigos de ${name} está vazia.`,
-    sharedListLabel: (name: string): string => `Canais em comum com ${name}`,
-    sharedLoading: "A procurar os canais em comum.",
-    sharedEmpty: "Não há canais em comum.",
+    sharedListLabel: (name: string): string => `Comunidades em comum com ${name}`,
+    sharedLoading: "A procurar as comunidades em comum.",
+    sharedEmpty: "Não há comunidades em comum.",
     deafNote: (name: string): string => `Este aparelho não consegue ler as publicações de ${name}.`,
   },
 
@@ -4391,7 +4617,7 @@ export const pt = {
     /* On the card, to whoever is about to vote. Short, because it is always on screen. */
     votosVisiveis: "os votos são visíveis",
     votosVisiveisAjuda:
-      "Todos os membros do canal vêem o voto de cada pessoa.",
+      "Todos os membros da comunidade vêem o voto de cada pessoa.",
     total: (quantos: number): string => (quantos === 1 ? "1 voto" : `${quantos} votos`),
     semVotos: "Ainda ninguém votou.",
     votarEm: (opcao: string): string => `Votar em ${opcao}`,
@@ -4446,7 +4672,7 @@ export const pt = {
     /* Deleting a poll (1.3.21): the message tombstone, as for any message. The votes go with it. */
     eliminar: "Eliminar votação",
     eliminarTitulo: "Eliminar esta votação?",
-    eliminarConfirmar: "A votação sai do canal e da página das votações, e os votos deixam de contar. Quem já a viu, já a viu.",
+    eliminarConfirmar: "A votação sai da comunidade e da página das votações, e os votos deixam de contar. Quem já a viu, já a viu.",
     eliminarDeQuem: (nome: string): string => `Eliminar a votação de ${nome}?`,
   },
   /**
@@ -4481,7 +4707,7 @@ export const pt = {
     ligacao: (l: string): string => `Ligação: ${l}`,
     sincronia: (s: string): string => `Sincronia: ${s}`,
     registo: "O registo também vai: horas, códigos de eventos e o local dos erros.",
-    nuncaVai: "Nunca vai: o texto das mensagens, os nomes dos canais, os endereços de outras pessoas, as chaves, o conteúdo do cofre.",
+    nuncaVai: "Nunca vai: o texto das mensagens, os nomes das comunidades, os endereços de outras pessoas, as chaves, o conteúdo do cofre.",
     contacto: "Podem contactar-me",
     contactoAjuda: "Com isto marcado, vai também o teu endereço, para te podermos responder.",
     enviar: "Enviar",
@@ -4524,13 +4750,13 @@ export const pt = {
     umaContaChega: "Uma conta chega para todos os teus aparelhos.",
     carteiro: {
       titulo: "O servidor é um carteiro que não sabe ler",
-      resumo: "A tua mensagem sai do aparelho fechada num envelope. O servidor só lê a morada do canal e entrega o envelope.",
+      resumo: "A tua mensagem sai do aparelho fechada num envelope. O servidor só lê a morada da comunidade e entrega o envelope.",
       mais: [
         "Noutras apps de conversa, a mensagem chega ao servidor aberta. A empresa guarda o texto, quem escreveu, para quem e quando.",
         "O servidor do Orwell guarda uma cópia fechada para quem estava desligado. A chave que abre o envelope só existe nos aparelhos de quem está na conversa.",
         "A isto chama-se cifra de ponta a ponta. Uma ponta é o teu aparelho. A outra ponta é o aparelho de quem lê. Tudo o que está no meio só vê envelopes.",
       ],
-      desenho: "Noutra app, o servidor abre a mensagem e guarda o texto. No Orwell, o servidor só vê um envelope fechado e a morada do canal.",
+      desenho: "Noutra app, o servidor abre a mensagem e guarda o texto. No Orwell, o servidor só vê um envelope fechado e a morada da comunidade.",
       outraApp: "Outra app",
       orwell: "Orwell",
       ana: "Ana",
@@ -4538,7 +4764,7 @@ export const pt = {
       ola: '"olá"',
       servidor: "servidor",
       leEGuarda: 'lê e guarda "olá"',
-      soAMorada: "vê só a morada do canal",
+      soAMorada: "vê só a morada da comunidade",
       nota: ["A chave que abre o", "envelope só existe nos", "aparelhos da Ana e do Rui."],
     },
     chave: {
@@ -4554,7 +4780,7 @@ export const pt = {
       oTeuAparelho: "o teu aparelho",
       cofre: "cofre",
       chaveDaConta: "chave da conta",
-      chavesDosCanais: "chaves dos canais",
+      chavesDosCanais: "chaves das comunidades",
       mensagensLidas: "mensagens lidas",
       palavraPasse: "palavra-passe",
       abre: "abre",
@@ -4567,12 +4793,12 @@ export const pt = {
       titulo: "O cofre é o único sítio onde o histórico existe",
       resumo: "O teu aparelho abre cada mensagem e guarda-a no cofre, que está cifrado. O servidor guarda o envelope fechado durante uns dias, e depois apaga-o.",
       mais: [
-        "As chaves dos canais mudam a cada mensagem, como uma catraca que só roda para a frente. Quando o aparelho abre uma mensagem, gasta a chave dessa posição.",
+        "As chaves das comunidades mudam a cada mensagem, como uma catraca que só roda para a frente. Quando o aparelho abre uma mensagem, gasta a chave dessa posição.",
         "Por isso não podes pedir outra vez ao servidor uma mensagem que já leste. Se o cofre se perde, as mensagens perdem-se.",
         "A isto chama-se sigilo para a frente. Se alguém roubar as chaves de hoje, não lê o que foi dito ontem.",
         'A pesquisa corre no teu aparelho, dentro do cofre. "Fechar conversa" esconde a conversa. Não a apaga.',
       ],
-      desenho: "O cofre do aparelho guarda as mensagens lidas. O servidor guarda só envelopes fechados, durante uns dias. A chave do canal muda a cada mensagem e não volta atrás.",
+      desenho: "O cofre do aparelho guarda as mensagens lidas. O servidor guarda só envelopes fechados, durante uns dias. A chave da comunidade muda a cada mensagem e não volta atrás.",
       oTeuAparelho: "o teu aparelho",
       cofre: "cofre",
       mensagensEmClaro: "mensagens lidas",
@@ -4583,15 +4809,15 @@ export const pt = {
       catraca: "a chave muda a cada mensagem e só roda para a frente",
     },
     canal: {
-      titulo: "Um canal é um grupo com uma chave que muda",
-      resumo: "Os membros de um canal partilham uma chave. Cada vez que alguém entra ou sai, a chave muda, e a cada mudança chama-se época.",
+      titulo: "Uma comunidade é um grupo com uma chave que muda",
+      resumo: "Os membros de uma comunidade partilham uma chave. Cada vez que alguém entra ou sai, a chave muda, e a cada mudança chama-se época.",
       mais: [
-        "Quem entra num canal não vê a conversa antiga. O convite dá um lugar numa época, e não há chave para as anteriores. O mural e os tickets chegam, porque outros membros os reenviam.",
+        "Quem entra numa comunidade não vê a conversa antiga. O convite dá um lugar numa época, e não há chave para as anteriores. O mural e os tickets chegam, porque outros membros os reenviam.",
         "Expulsar é feito pela cifra. A chave muda, e a pessoa expulsa deixa de a ter. Nem o servidor nem uma app alterada conseguem dar a volta.",
-        "Eliminar o canal não apaga as mensagens. Cada pessoa tem as suas no seu cofre.",
+        "Eliminar a comunidade não apaga as mensagens. Cada pessoa tem as suas no seu cofre.",
         "O protocolo dos grupos é o MLS (RFC 9420). A cifra é pós-quântica híbrida: para partir uma mensagem, é preciso partir as duas metades.",
       ],
-      desenho: "Uma linha de épocas de um canal. O Rui entra na época 3 e lê a partir daí. Não lê as épocas 1 e 2. Quando a Ana sai, a época muda para 5 e a Ana deixa de ler.",
+      desenho: "Uma linha de épocas de uma comunidade. O Rui entra na época 3 e lê a partir daí. Não lê as épocas 1 e 2. Quando a Ana sai, a época muda para 5 e a Ana deixa de ler.",
       tempo: "tempo",
       cadaCirculo: "cada círculo é uma época: uma chave nova para o grupo",
       ruiEntra: "o Rui entra: é o lugar dele",
@@ -4627,16 +4853,16 @@ export const pt = {
     },
     servidor: {
       titulo: "O que o servidor vê",
-      resumo: "O servidor vê envelopes fechados, moradas de canais e endereços sem nome. Não vê o texto, nem quem escreveu, nem a voz.",
+      resumo: "O servidor vê envelopes fechados, moradas de comunidades e conversas, e endereços sem nome. Não vê o texto, nem quem escreveu, nem a voz.",
       mais: [
-        "Sabe: um endereço por conta, a que canais cada conta está ligada, e quantos aparelhos cada conta tem. Vê envelopes com o tamanho arredondado a blocos de 512 bytes, e sabe que alguém escreveu num canal, ao minuto.",
+        "Sabe: um endereço por conta, a que comunidades e conversas cada conta está ligada, e quantos aparelhos cada conta tem. Vê envelopes com o tamanho arredondado a blocos de 512 bytes, e sabe que alguém escreveu numa comunidade ou conversa, ao minuto.",
         "Não sabe: o texto das mensagens, quem escreveu cada mensagem, nomes, fotografias, reacções, menções, anexos, voz e vídeo. Não tem nenhuma palavra-passe, nem um resumo dela.",
         "A fraqueza conhecida: numa conversa privada, os dois endereços fazem parte da morada. Quem tiver a base de dados do servidor vê quem fala com quem, por endereços sem nome. Não vê o que dizem. É a próxima coisa a corrigir no protocolo.",
       ],
-      desenho: "Duas colunas. O que o servidor sabe: endereços, canais, envelopes de tamanho igual, a hora. O que não sabe: o texto, quem escreveu, nomes, voz e vídeo, a palavra-passe.",
+      desenho: "Duas colunas. O que o servidor sabe: endereços, comunidades e conversas, envelopes de tamanho igual, a hora. O que não sabe: o texto, quem escreveu, nomes, voz e vídeo, a palavra-passe.",
       sabe: "Sabe",
       naoSabe: "Não sabe",
-      listaSabe: ["um endereço por conta", "os canais de cada conta", "envelopes de tamanho igual", "a hora, ao minuto"],
+      listaSabe: ["um endereço por conta", "as comunidades e conversas de cada conta", "envelopes de tamanho igual", "a hora, ao minuto"],
       listaNaoSabe: ["o texto", "quem escreveu", "nomes e fotografias", "voz e vídeo", "a palavra-passe"],
     },
   },
@@ -4795,7 +5021,7 @@ export const pt = {
     regraDosPedidos: (regra: "todos" | "amigos-de-amigos" | "ninguem"): string =>
       regra === "todos" ? "Toda a gente" : regra === "amigos-de-amigos" ? "Amigos de amigos" : "Ninguém",
     pedidosNota:
-      "Um pedido de quem não cabe na regra não aparece e não toca. Amigos de amigos são quem partilha um canal ou um amigo contigo.",
+      "Um pedido de quem não cabe na regra não aparece e não toca. Amigos de amigos são quem partilha uma comunidade ou um amigo contigo.",
     mostrarOnline: "Mostrar quando estou online",
     mostrarOnlineNota: 'Desligado, apareces sempre "Invisível" aos outros.',
     /** Help: «Enviar registo», next to «Copiar registo». */
@@ -4881,7 +5107,7 @@ export const pt = {
      */
     semAcesso: "sala-sem-acesso",
     /** Heading of the rooms in the `@` and `#` lists. */
-    seccaoCanais: "Canais",
+    seccaoCanais: "Comunidades",
     /** Label of a room chip: where it goes. */
     irParaSala: (nome: string) => `Abrir a sala ${nome}`,
   },
@@ -4954,12 +5180,12 @@ export const pt = {
     entradaNota: "Tens duas contas? Junta esta à tua conta principal. Esta conta sai deste aparelho.",
     titulo: "Juntar a outra conta",
     lead: "Este aparelho passa a ser da tua conta principal. Esta conta é apagada.",
-    passa: "O que passa: os teus amigos e os teus canais recebem um aviso. Com um toque, adicionam ou convidam a conta principal.",
+    passa: "O que passa: os teus amigos e as tuas comunidades recebem um aviso. Com um toque, adicionam ou convidam a conta principal.",
     naoPassa: "O que não passa: nem histórico, nem perfil, nem preferências.",
     assinado: "Esta conta assina o aviso. Quem o recebe decide.",
-    passos: "Três passos: emparelhar com a conta principal, avisar os contactos e os canais, apagar esta conta.",
+    passos: "Três passos: emparelhar com a conta principal, avisar os contactos e as comunidades, apagar esta conta.",
     comecar: "Começar",
-    avisando: "A app avisa os teus contactos e os teus canais.",
+    avisando: "A app avisa os teus contactos e as tuas comunidades.",
     apagando: "A app apaga esta conta deste aparelho.",
     feitoTitulo: "Contas juntas",
     feito: (principal: string): string => `Este aparelho é agora de ${principal}. Esta conta foi apagada.`,
@@ -4978,8 +5204,8 @@ export const pt = {
       away: "Põe a tua mensagem pessoal. Sem texto, apaga-a.",
       estado: "Põe a tua mensagem pessoal. Sem texto, apaga-a.",
       nick: "Muda o teu nome. Chega na próxima versão.",
-      topic: "Muda o tema do canal. Chega na próxima versão.",
-      kick: "Tira uma pessoa do canal. Chega na próxima versão.",
+      topic: "Muda o tema da comunidade. Chega na próxima versão.",
+      kick: "Tira uma pessoa da comunidade. Chega na próxima versão.",
     },
     meVazio: "Escreve o que fazes depois de /me.",
     estadoPosto: "A tua mensagem pessoal mudou.",
@@ -5018,7 +5244,7 @@ export const pt = {
     minutos: (minutos: number): string => `${minutos} minutos`,
     guardar: "Guardar",
     guardado: "Sala AFK guardada.",
-    semSalasDeVoz: "Este canal não tem salas de voz. Cria uma sala de voz primeiro.",
+    semSalasDeVoz: "Esta comunidade não tem salas de voz. Cria uma sala de voz primeiro.",
   },
 
   /*
@@ -5046,7 +5272,7 @@ export const pt = {
     // The preview summary: label and value, "Motivo: Assédio ou perseguição".
     rotulos: {
       pessoa: "Pessoa denunciada",
-      canal: "Canal",
+      canal: "Comunidade",
       sala: "Sala",
       motivo: "Motivo",
       nota: "Nota",
@@ -5064,7 +5290,7 @@ export const pt = {
     denunciadaPilula: "Denunciada",
     avisoTitulo: "Antes de enviar",
     aPreparar: "A preparar a denúncia…",
-    aviso: "O fundador do canal recebe uma cópia sem o teu nome. Numa conversa pequena, pode adivinhar quem foste.",
+    aviso: "O fundador da comunidade recebe uma cópia sem o teu nome. Numa conversa pequena, pode adivinhar quem foste.",
     continuar: "Continuar",
     voltar: "Voltar",
     enviar: "Enviar denúncia",
@@ -5130,16 +5356,80 @@ export const pt = {
   },
 
   /* O Marketplace (bots oficiais, 12/2026). Ver `screens/marketplace/`. */
+  explore: {
+    title: "Explorar",
+    lead: "Comunidades públicas neste servidor. As mensagens e as salas continuam cifradas.",
+    searchLabel: "Procurar comunidades",
+    sortLabel: "Ordenar comunidades",
+    sort: { tendencias: "Em alta", novas: "Novas", membros: "Mais membros" },
+    members: (n: number): string => (n === 1 ? "Cerca de 1 membro" : `Cerca de ${n} membros`),
+    emptyTitle: "Ainda não há comunidades públicas",
+    emptyBody: "Um fundador ou um administrador pode pôr uma comunidade aqui, nas propriedades da comunidade.",
+    noMatchTitle: "Nenhuma comunidade corresponde",
+    noMatchBody: "Confirma a escrita ou experimenta outra palavra.",
+    errorTitle: "O Explorar não abriu",
+    tryAgain: "Tentar de novo",
+    join: "Entrar",
+    open: "Abrir",
+    joining: "A entrar",
+    close: "Fechar",
+    report: "Denunciar",
+    switchLabel: "Explorar ou Marketplace",
+    /* The properties, Invites tab (1.4.9). The privacy wording lives only in `privacy`. */
+    linksTitle: "Ligações de convite",
+    linksLead: "Uma ligação deixa uma pessoa entrar logo, mesmo sem ninguém da comunidade online.",
+    linkCreate: "Criar ligação de convite",
+    membersVisible: "Quem tiver a ligação pode ver quem são os membros.",
+    linkCopy: "Copiar",
+    linkCopied: "Copiada",
+    linkRemove: "Remover",
+    linkExpires: (data: string): string => `Funciona até ${data}`,
+    linksNone: "Ainda não há ligações de convite.",
+    sectionTitle: "Explorar",
+    statePrivate: "Privada. Esta comunidade não está no Explorar.",
+    statePublic: (data: string): string => `Pública no Explorar desde ${data}.`,
+    stateHidden: "A Orwell escondeu este anúncio.",
+    stateContested: "Quem publicou isto perdeu o cargo ou saiu da comunidade. Publica de novo para o manter no Explorar.",
+    toggle: "Mostrar esta comunidade no Explorar",
+    confirmTitle: "Tornar esta comunidade pública?",
+    privacy:
+      "Todos podem ver, e o servidor pode ler: o nome, a descrição e cerca de quantos membros há. O teu endereço fica guardado com o anúncio, como quem o publicou. Quem tiver a ligação pode ver quem são os membros, e o anúncio mostra a ligação a todos. As mensagens e as salas continuam cifradas.",
+    descriptionLabel: "Descrição para o Explorar",
+    slots: (usadas: number): string => `Tens ${usadas} de 4 comunidades públicas.`,
+    makePublic: "Tornar público",
+    cancel: "Cancelar",
+    removeConfirm: "Tirar do Explorar? O anúncio é apagado do servidor. Os membros ficam.",
+    remove: "Tirar do Explorar",
+    rejected: (n: number): string => (n === 1 ? "1 anúncio foi alterado depois de assinado. Não aparece." : `${n} anúncios foram alterados depois de assinados. Não aparecem.`),
+    /* The person who published the listing loses the role (1.4.11, T61). */
+    signerDemoteTitle: (nome: string): string => `Tirar ${nome} de administrador?`,
+    signerDemoteResign: (nome: string): string => `${nome} publicou esta comunidade no Explorar. Se tirares o cargo, a comunidade é publicada de novo com a tua conta.`,
+    signerDemoteLimit: (nome: string): string =>
+      `${nome} publicou esta comunidade no Explorar. Já tens 4 comunidades públicas. Se tirares o cargo, a comunidade sai do Explorar, a não ser que outro administrador a publique de novo.`,
+    signerExpelResign: (nome: string): string => `${nome} publicou esta comunidade no Explorar. Se expulsares ${nome}, a comunidade é publicada de novo com a tua conta.`,
+    signerExpelLimit: (nome: string): string =>
+      `${nome} publicou esta comunidade no Explorar. Já tens 4 comunidades públicas. Se expulsares ${nome}, a comunidade sai do Explorar, a não ser que outro administrador a publique de novo.`,
+    resigned: "A comunidade continua no Explorar com a tua conta.",
+    /* What a member who does not manage the community sees (1.4.11, T62). */
+    publicNotice: "Esta comunidade é pública no Explorar.",
+    publicBell: (comunidade: string): string => `${comunidade} é agora pública no Explorar. Quem tiver a ligação pode ver quem são os membros.`,
+  },
+
   marketplace: {
     title: "Marketplace",
-    lead: "Junta ferramentas aos teus canais. Um bot é um membro do canal, como uma pessoa. Só lê o que um membro lê. Só podes configurar um bot na app do Orwell.",
+    lead: "Junta ferramentas às tuas comunidades. Um bot é um membro da comunidade, como uma pessoa. Só lê o que um membro lê. Só podes configurar um bot na app do Orwell.",
     sectionsLabel: "Secções do Marketplace",
     sections: { featured: "Em destaque", bots: "Bots", themes: "Temas", emojis: "Emojis", community: "Comunidade" },
     comingSoon: "Em breve",
     soon: {
-      themes: "Temas e cores para a tua conta.",
-      emojis: "Pacotes de emojis e stickers para canais.",
-      community: "Modelos de canal prontos a usar.",
+      emojis: "Pacotes de emojis e stickers para comunidades.",
+      community: "Modelos de comunidade prontos a usar.",
+    },
+    themes: {
+      aurora: { name: "Aurora", what: "Aurora boreal, chuva e vidro colorido por trás da app." },
+      apply: "Aplicar",
+      remove: "Remover",
+      inUse: "Em uso",
     },
     official: "Oficial",
     bots: {
@@ -5155,8 +5445,8 @@ export const pt = {
       connects: "Liga-se a",
       needs: "Precisa de",
       read: {
-        nothing: "Nada no canal",
-        "member-joins": "Quem entra no canal",
+        nothing: "Nada na comunidade",
+        "member-joins": "Quem entra na comunidade",
         "reactions-on-own-message": "As reacções à sua mensagem de regras",
       },
       send: {
@@ -5178,7 +5468,7 @@ export const pt = {
       power: { gerircargos: "O direito de gerir cargos" } as Record<string, string>,
       rate: (n: number): string => `No máximo ${n} mensagens por minuto`,
     },
-    add: "Juntar a um canal",
+    add: "Juntar a uma comunidade",
     needsApp: {
       title: (bot: string): string => `${bot}: só na app do Orwell`,
       body: "Só podes configurar este bot na app do Orwell. Descarrega a app para Windows ou macOS e junta o bot lá.",
@@ -5192,10 +5482,11 @@ export const pt = {
       label: "Os meus bots e os avisos deles",
       empty: "Ainda não há bots neste aparelho. Escolhe um bot para o juntar.",
       notices: "Avisos",
+      runsHere: "Funciona no teu aparelho",
       noticeError: (bot: string): string => `${bot} parou com um erro.`,
-      noticeWaiting: (bot: string): string => `${bot} está à espera de entrar no canal.`,
+      noticeWaiting: (bot: string): string => `${bot} está à espera de entrar na comunidade.`,
       suggest: "Sugerir um bot",
-      suggestHint: "Diz à equipa do Orwell no canal do Orwell.",
+      suggestHint: "Diz à equipa do Orwell na comunidade do Orwell.",
       openSettings: (bot: string): string => `Definições de ${bot}`,
       installedTab: "Instalados",
     },
@@ -5213,12 +5504,12 @@ export const pt = {
       hosted: "Alojar nos nossos servidores",
       hostedHint: "Fica online a tempo inteiro.",
       hostedTip: "Para saber mais, escreve à equipa do Orwell na comunidade oficial.",
-      paid: "Serviço pago",
+      soon: "Em breve",
       photo: "Foto de perfil",
       photoHint: "Os membros vêem esta foto ao lado do nome do bot.",
       choosePhoto: "Escolher uma foto",
       removePhoto: "Tirar a foto",
-      community: "Canal",
+      community: "Comunidade",
       room: "Sala",
       defaultRoom: "A sala principal",
       name: "Nome do bot",
@@ -5259,7 +5550,7 @@ export const pt = {
       role: "Cargo depois de aceitar as regras",
       noRole: "Nenhum cargo",
       roleHint: "Dá ao cargo do bot o direito de gerir cargos, acima deste cargo.",
-      noRoles: "Não podes dar cargos neste canal. O bot não dá cargos.",
+      noRoles: "Não podes dar cargos nesta comunidade. O bot não dá cargos.",
       welcomePreview: "Pré-visualização",
       sampleMember: "Ana",
       cancel: "Cancelar",
@@ -5270,7 +5561,7 @@ export const pt = {
       saving: "A guardar…",
     },
     problems: {
-      channel: "Escolhe um canal.",
+      channel: "Escolhe uma comunidade.",
       rooms: "Escolhe uma sala.",
       name: "Escreve um nome com 12 caracteres ou menos.",
       feeds: "Escreve um endereço web que comece por https:// ou http://.",
@@ -5289,7 +5580,7 @@ export const pt = {
     installed: {
       title: "Neste aparelho",
       lead: "Estes bots funcionam nesta app enquanto estiver aberta. As contas e as chaves deles ficam neste aparelho.",
-      status: { starting: "A arrancar", waiting: "À espera de entrar no canal. Deixa esta app aberta.", running: "A funcionar", stopped: "Parado", off: "Desligado", error: "Erro" },
+      status: { starting: "A arrancar", waiting: "À espera de entrar na comunidade. Deixa esta app aberta.", running: "A funcionar", stopped: "Parado", off: "Desligado", error: "Erro" },
       switchLabel: "Bot ligado",
       edit: "Editar",
       remove: "Remover bot",
@@ -5348,16 +5639,16 @@ export const errosPt: Record<string, FraseDeErro> = {
   "the account check did not pass": "A app não conseguiu preparar a conta. Tenta outra vez.",
   "this network created many accounts today": "Esta rede criou muitas contas hoje. Escreve um código de convite, ou cola uma ligação de convite.",
   "this new account opened all the new channels it can today":
-    "A tua conta é nova. Hoje já abriste todos os canais novos que podes. Tenta outra vez amanhã.",
+    "A tua conta é nova. Hoje já abriste todas as comunidades novas que podes. Tenta outra vez amanhã.",
   "this account created all the channels it can": (detalhe) => {
     if (detalhe["convite"] === true) {
-      return "Não podes criar um link para este canal. A pessoa que o criou já tem o número máximo de canais."
+      return "Não podes criar um link para esta comunidade. A pessoa que a criou já tem o número máximo de comunidades."
     }
-    if (detalhe["contaNova"] === true) return "A tua conta é nova. Nos primeiros 3 dias podes criar 1 canal."
+    if (detalhe["contaNova"] === true) return "A tua conta é nova. Nos primeiros 3 dias podes criar 1 comunidade."
     const maximo = detalhe["maximo"]
     return typeof maximo === "number"
-      ? `Criaste ${maximo} canais. Uma conta não pode criar mais.`
-      : "Criaste o número máximo de canais de uma conta."
+      ? `Criaste ${maximo} comunidades. Uma conta não pode criar mais.`
+      : "Criaste o número máximo de comunidades de uma conta."
   },
   "this account created all the rooms it can": (detalhe) => {
     const max = detalhe["max"]
@@ -5369,6 +5660,27 @@ export const errosPt: Record<string, FraseDeErro> = {
       : "Criaste o número máximo de salas de uma conta. Apaga uma sala para criar outra."
   },
   "the message could not be sent": "A mensagem não saiu. Envia-a outra vez.",
+  /* Explore (1.4.9). */
+  "explore is not available on this server": "Este servidor não tem a página Explorar.",
+  "you may not change this community in explore": "Só o fundador e os administradores podem mudar isto.",
+  "too many public communities": "Já tens 4 comunidades públicas. Tira primeiro uma do Explorar.",
+  "the server refused the explore listing": "O servidor não aceitou o anúncio. Tenta de novo.",
+  "this community cannot be listed": "Esta comunidade não pode estar no Explorar.",
+  "the explore icon is too large": "O ícone é grande de mais para o Explorar.",
+  "the explore listing did not verify": "Este anúncio foi alterado depois de assinado. Não foi aberto.",
+  "too many explore requests": "Demasiados pedidos. Espera um momento e tenta de novo.",
+  "explore is full": "O Explorar está cheio neste servidor.",
+  "the explore description is not valid": "Escreve uma descrição com 300 caracteres ou menos.",
+  "orwell hid this listing": "A Orwell escondeu este anúncio.",
+  "the proof of the role is missing": "Este aparelho ainda não consegue provar o teu cargo. Pede ao fundador que te dê o cargo de novo.",
+  /* Invite links (1.4.9). */
+  "the invite link card did not open": "Esta ligação de convite não abriu. Pede uma ligação nova.",
+  "the invite link is not valid": "Esta não é uma ligação de convite válida. Confirma que a copiaste toda.",
+  "this server does not open invite links": "Este servidor não consegue abrir ligações de convite.",
+  "an administrator's device cannot check invite links yet": "Um administrador usa uma versão antiga da Orwell. As ligações de convite começam a funcionar quando todos os administradores actualizarem.",
+  "the invite link is no longer valid": "Esta ligação de convite não funciona agora. Foi removida, expirou, ou ninguém da comunidade abriu o Orwell desde a última mudança. Pede uma ligação nova.",
+  "this community has too many invite links": "Esta comunidade tem ligações de convite a mais. Remove uma primeiro.",
+  "the server refused the invite link": "O servidor não aceitou a ligação de convite. Tenta de novo.",
   "this new account cannot send images, files or gifs in the common room yet":
     "A tua conta é nova. Na sala comum, podes enviar imagens, ficheiros e GIFs depois de 24 horas.",
   "this new account added all the people it can today":
@@ -5385,13 +5697,19 @@ export const errosPt: Record<string, FraseDeErro> = {
   // The report sheet: the two validations and the copy to the founder.
   "the report needs a note": "Escreve uma nota. O motivo \"Outro\" precisa dela.",
   "the report needs the good-faith confirmation": "Confirma que a denúncia é de boa-fé.",
-  "the founder copy could not be sealed": "Não foi possível cifrar a cópia para o fundador do canal. A denúncia seguiu sem ela.",
+  "the founder copy could not be sealed": "Não foi possível cifrar a cópia para o fundador da comunidade. A denúncia seguiu sem ela.",
   "vault storage is full":
     "O armazenamento deste aparelho está cheio. Apaga imagens ou conversas antigas. Até lá, nada de novo fica guardado aqui.",
   "this is not an enclave account file": "Este ficheiro não é uma conta do Orwell.",
   "an export passphrase is required": "Escolhe uma palavra-passe para o ficheiro exportado.",
   "this platform cannot protect a vault without a passphrase":
     "Este aparelho precisa de uma palavra-passe para proteger o cofre.",
+  "the caption does not match the formatted text": "Não foi possível enviar esta publicação. O texto simples e a formatação não coincidem. Escreve-a de novo.",
+  "a poll cannot carry formatted text": "Uma votação não pode ter formatação. Tira a formatação e tenta de novo.",
+  "the formatted text is not valid": "Não é possível enviar esta formatação. Tira-a e tenta de novo.",
+  "you cannot post in this room": "Não podes publicar nesta sala.",
+  "you cannot do this in this room": "Não podes fazer isto nesta sala. Pede a quem a modera.",
+  "this link is not valid": "Esta ligação não é válida. Usa um endereço que comece por https:// ou http://.",
   "this device cannot shrink images": "Este aparelho não consegue encolher imagens. Escolhe uma mais pequena.",
   "this is not an image this device can read": "Isto não é uma imagem que este aparelho consiga ler.",
   "this image is too large even after compression": "Essa imagem é demasiado grande, mesmo depois de comprimida. Escolhe outra.",
@@ -5412,7 +5730,7 @@ export const errosPt: Record<string, FraseDeErro> = {
   "could not leave every channel, account kept": (detalhe) => {
     const canais = detalhe["canais"]
     const quantos =
-      typeof canais !== "number" || canais < 1 ? "todos os canais" : canais === 1 ? "1 canal" : `${canais} canais`
+      typeof canais !== "number" || canais < 1 ? "todas as comunidades" : canais === 1 ? "1 comunidade" : `${canais} comunidades`
     return `Não foi possível sair de ${quantos}. A conta não foi apagada. Verifica a ligação e tenta outra vez.`
   },
 
@@ -5426,51 +5744,56 @@ export const errosPt: Record<string, FraseDeErro> = {
   "unexpected answer from the server": "O servidor deu uma resposta inesperada. Tenta outra vez.",
 
   /* Channels, invites and members. */
-  "not a member of this channel": "Não és membro deste canal.",
-  "you may not invite in this channel": "O teu papel não te deixa convidar para este canal.",
-  "that person is already in this channel": "Essa pessoa já está neste canal.",
+  "not a member of this channel": "Não és membro desta comunidade.",
+  "you may not invite in this channel": "O teu papel não te deixa convidar para esta comunidade.",
+  "that person is already in this channel": "Essa pessoa já está nesta comunidade.",
   "that person has no invite keys": "Essa pessoa está sem chaves de convite. Pede-lhe que abra a app e tenta outra vez.",
   "no invite key verifies": "Não foi possível adicionar essa pessoa. Nenhuma chave de convite é válida.",
   "that person's invite key expired": "O convite dessa pessoa expirou. Pede-lhe que abra a app e tenta outra vez.",
-  "could not add that person to this channel": "Não foi possível adicionar essa pessoa a este canal.",
+  "could not add that person to this channel": "Não foi possível adicionar essa pessoa a esta comunidade.",
   "a direct conversation has no administration": "Uma conversa a dois não tem administração. As duas pessoas são iguais.",
-  "only an administrator may manage roles": "Só quem administra este canal pode criar, apagar ou atribuir papéis.",
+  "only an administrator may manage roles": "Só quem administra esta comunidade pode criar, apagar ou atribuir papéis.",
   "the role needs an id and a name": "O papel precisa de um identificador e de um nome.",
-  "the admin role is built in": "O cargo de administrador vem com o canal. Não se apaga.",
-  "the founder cannot lose the role": "Quem fundou o canal não pode perder o papel.",
+  "the admin role is built in": "O cargo de administrador vem com a comunidade. Não se apaga.",
+  "the founder cannot lose the role": "Quem fundou a comunidade não pode perder o papel.",
   "that role does not exist in this channel": (detalhe) => {
     const papel = detalhe["role"]
     return typeof papel === "string" && papel !== ""
-      ? `O papel "${papel}" não existe neste canal.`
-      : "Esse papel não existe neste canal."
+      ? `O papel "${papel}" não existe nesta comunidade.`
+      : "Esse papel não existe nesta comunidade."
   },
-  "to leave, forget the channel": 'Não te podes expulsar a ti próprio. Para sair, usa "Sair do canal".',
-  "you may not expel in this channel": "O teu papel não te deixa expulsar neste canal.",
-  "this channel has no recorded founder": "Este canal ainda não tem fundador registado aqui. Uma expulsão não se desfaz.",
-  "the founder cannot be expelled": "Quem fundou o canal não pode ser expulso.",
-  "that person is not in this channel": "Essa pessoa não está neste canal.",
+  "to leave, forget the channel": 'Não te podes expulsar a ti próprio. Para sair, usa "Sair da comunidade".',
+  "you may not expel in this channel": "O teu papel não te deixa expulsar nesta comunidade.",
+  "this channel has no recorded founder": "Esta comunidade ainda não tem fundador registado aqui. Uma expulsão não se desfaz.",
+  "the founder cannot be expelled": "Quem fundou a comunidade não pode ser expulso.",
+  "that person is not in this channel": "Essa pessoa não está nesta comunidade.",
   "to change room, join it": "Para mudares de sala, entra nela.",
   "to leave the call, leave it": 'Para saíres da chamada, usa "Sair da chamada".',
-  "the everyone role is built in": 'O cargo "Toda a gente" vem com o canal. Não se apaga nem se dá a ninguém.',
+  "the everyone role is built in": 'O cargo "Toda a gente" vem com a comunidade. Não se apaga nem se dá a ninguém.',
+  "only the founder may change the founder role": "Só o fundador muda o nome e a cor do cargo de Fundador.",
+  "the founder role is built in": "O cargo de Fundador vem com a comunidade. Não se apaga nem se dá a ninguém.",
+  "the role colour must be a hex code of six digits": "A cor tem de ser um código hex com seis dígitos, como #3366cc.",
+  "the role icon must be a small png image": "O ícone tem de ser uma imagem. Escolhe outra imagem.",
+  "the role icon must be one emoji": "O ícone tem de ser um emoji.",
   "you may not change the permissions of this room": "Não podes mudar as permissões deste lugar.",
   "you may not write in this room": "Não podes escrever nesta sala. Só alguns cargos escrevem aqui.",
   "text does not go in a voice room": "Esta sala é de voz. Aqui não se escreve. Escreve numa sala de texto.",
   "a call does not go in a text room": "Esta sala é de texto. Aqui não há chamadas. Entra numa sala de voz.",
-  "you may not share your screen in this room": "Neste canal, só alguns cargos podem partilhar o ecrã. Pede a um administrador do canal que te dê esta permissão.",
-  "you may not move people in this channel": "O teu papel não te deixa mover pessoas neste canal.",
+  "you may not share your screen in this room": "Nesta comunidade, só alguns cargos podem partilhar o ecrã. Pede a um administrador da comunidade que te dê esta permissão.",
+  "you may not move people in this channel": "O teu papel não te deixa mover pessoas nesta comunidade.",
   "the server was too busy to take the voice order": "O servidor está ocupado. A pessoa não mudou. Tenta outra vez daqui a um minuto.",
   "you may not manage this private room": "O teu cargo não te deixa gerir esta sala privada.",
   "not a private room": "Esta sala não é uma sala privada.",
   "a private room cannot hold private rooms": "Não podes criar uma sala privada dentro de uma sala privada.",
-  "you already administer this channel": "Já administras este canal.",
-  "this channel already has an administrator": "Este canal já tem quem o administre.",
-  "only an administrator may edit this channel": "Só quem administra este canal pode mudar as propriedades e as salas.",
-  "the channel needs a name": "O canal precisa de um nome.",
+  "you already administer this channel": "Já administras esta comunidade.",
+  "this channel already has an administrator": "Esta comunidade já tem quem a administre.",
+  "only an administrator may edit this channel": "Só quem administra esta comunidade pode mudar as propriedades e as salas.",
+  "the channel needs a name": "A comunidade precisa de um nome.",
   "the category needs a name": "A categoria precisa de um nome.",
   "the room needs a name": "A sala precisa de um nome.",
   "the default room cannot be deleted": "A sala por omissão não se elimina. Recebe as mensagens sem sala.",
   "that room id is reserved": "Esse identificador está reservado. Não pode ser uma sala.",
-  "you may not pin in this channel": "O teu papel não te deixa fixar mensagens neste canal.",
+  "you may not pin in this channel": "O teu papel não te deixa fixar mensagens nesta comunidade.",
   "the room has the maximum of pinned messages": (detalhe) => {
     const maximo = detalhe["max"]
     return typeof maximo === "number"
@@ -5480,19 +5803,19 @@ export const errosPt: Record<string, FraseDeErro> = {
   "this room was never published": "Esta sala ainda não foi publicada por ninguém. Não dá para fixar aqui.",
   "the ticket needs a subject": "O ticket precisa de um assunto.",
   "only an attendant or the author may change the ticket":
-    "Só quem atende os tickets deste canal, ou quem abriu este, pode mudar o estado.",
-  "you may not attend tickets in this channel": "O teu papel não te deixa atender tickets neste canal.",
+    "Só quem atende os tickets desta comunidade, ou quem abriu este, pode mudar o estado.",
+  "you may not attend tickets in this channel": "O teu papel não te deixa atender tickets nesta comunidade.",
   "the reply needs text": "A resposta precisa de texto.",
-  "a feed channel cannot be deleted": "O canal de um feed não se elimina. As publicações vivem lá dentro.",
+  "a feed channel cannot be deleted": "Um feed não se elimina. As publicações vivem lá dentro.",
   "a direct conversation cannot be deleted": "Uma conversa a dois não se elimina. Sai-se dela.",
   "the common room belongs to the server": "A sala comum é deste servidor. O servidor decide se ela existe.",
-  "you may not delete this channel": "O teu papel não te deixa eliminar este canal.",
+  "you may not delete this channel": "O teu papel não te deixa eliminar esta comunidade.",
   "only the author or a moderator may delete this message":
-    "Só quem escreveu a mensagem, ou quem modera o canal, a pode eliminar.",
+    "Só quem escreveu a mensagem, ou quem modera a comunidade, a pode eliminar.",
   "only the author or a moderator may close this poll":
-    "Só quem criou a votação, ou quem modera o canal, a pode fechar.",
+    "Só quem criou a votação, ou quem modera a comunidade, a pode fechar.",
   "you may not create polls in this channel":
-    "Não podes criar votações neste canal. Pede a um administrador do canal que te dê esta permissão.",
+    "Não podes criar votações nesta comunidade. Pede a um administrador da comunidade que te dê esta permissão.",
   "a poll goes only in a polls room": "Uma votação só vai numa sala de votações. Abre a sala de votações e cria-a lá.",
   "the reaction emoji is not valid": "Esta reacção não é válida. Escolhe outro emoji.",
   "the app sent a request this version does not read": "A app enviou um pedido que esta versão não lê. Fecha e abre a app.",
@@ -5501,18 +5824,18 @@ export const errosPt: Record<string, FraseDeErro> = {
   "no member online has the older messages":
     "Nenhum outro membro está ligado agora. As mensagens antigas vêm deles. Tenta outra vez quando um membro estiver ligado.",
   "only a closed ticket can be deleted": "Só se elimina um ticket fechado. Fecha-o primeiro.",
-  "you may not moderate in this channel": "O teu cargo não te deixa moderar este canal.",
+  "you may not moderate in this channel": "O teu cargo não te deixa moderar esta comunidade.",
   "the nickname is too long": (detalhe) => {
     const maximo = detalhe["max"]
     return typeof maximo === "number" ? `O apelido tem mais de ${maximo} caracteres.` : "O apelido é longo de mais."
   },
-  "a nickname belongs to a channel": "Um apelido é de um canal. Uma conversa a dois e um feed não têm apelidos.",
+  "a nickname belongs to a channel": "Um apelido é de uma comunidade. Uma conversa a dois e um feed não têm apelidos.",
   "that is not a valid invite link": "Esse link não é válido.",
   "that invite is from another server": "Esse convite é de outro servidor.",
   "could not prepare the entry": "Não foi possível preparar a entrada. Tenta outra vez.",
   "that invite no longer exists": "Esse convite já não existe.",
   "that invite expired": "Esse convite expirou. Pede à outra pessoa que te convide outra vez.",
-  "this device has no seat in this channel": "O servidor recusou. Este aparelho não tem lugar neste canal.",
+  "this device has no seat in this channel": "O servidor recusou. Este aparelho não tem lugar aqui.",
 
   /* Calls and media. */
   "the call could not be set up on this server":
@@ -5523,7 +5846,7 @@ export const errosPt: Record<string, FraseDeErro> = {
     typeof detalhe["aparelho"] === "string" ? `Entraste na chamada em ${detalhe["aparelho"]}.` : "Entraste na chamada noutro aparelho.",
 
   /* Core notices that are not errors, said through the same table (I9). */
-  "you are no longer a member of this channel": "Já não és membro deste canal.",
+  "you are no longer a member of this channel": "Já não és membro desta comunidade.",
   "an invitation to this channel can no longer be opened, a new seat was requested":
     "Este convite já não abre. Pedimos um lugar novo.",
 
@@ -5593,7 +5916,7 @@ export const errosPt: Record<string, FraseDeErro> = {
   "could not leave every channel, nothing was deleted": (detalhe) => {
     const canais = detalhe["canais"]
     const quantos =
-      typeof canais !== "number" || canais < 1 ? "todos os canais" : canais === 1 ? "1 canal" : `${canais} canais`
+      typeof canais !== "number" || canais < 1 ? "todas as comunidades" : canais === 1 ? "1 comunidade" : `${canais} comunidades`
     return `Não foi possível sair de ${quantos}. Esta conta não foi apagada. Verifica a ligação e tenta outra vez.`
   },
   "the account could not be switched":
@@ -5620,26 +5943,26 @@ export const errosPt: Record<string, FraseDeErro> = {
   "unknown ticket state": "Esse estado de ticket não existe.",
   "this channel was recreated": (detalhe) => {
     const nome = detalhe["nome"]
-    const canal = typeof nome === "string" && nome !== "" ? `O canal "${nome}"` : "Este canal"
-    return `${canal} perdeu o estado e foi recriado. Convida outra vez quem lá estava.`
+    const canal = typeof nome === "string" && nome !== "" ? `A comunidade "${nome}"` : "Esta comunidade"
+    return `${canal} perdeu o estado e foi recriada. Convida outra vez quem lá estava.`
   },
   "this channel no longer exists here":
-    "Este canal já não existe no servidor, ou este aparelho perdeu o lugar nele. O que escreves aqui não chega a ninguém. Sai do canal e pede um convite novo.",
+    "Esta comunidade já não existe no servidor, ou este aparelho perdeu o lugar nela. O que escreves aqui não chega a ninguém. Sai da comunidade e pede um convite novo.",
   "some channels could not be read": (detalhe) => {
     const quantos = detalhe["quantos"]
     if (typeof quantos !== "number" || quantos < 1) {
-      return "Não foi possível ler alguns canais neste aparelho. Esses canais ficaram de fora."
+      return "Não foi possível ler algumas comunidades ou conversas neste aparelho. Ficaram de fora."
     }
     return quantos === 1
-      ? "Não foi possível ler 1 canal neste aparelho. Esse canal ficou de fora."
-      : `Não foi possível ler ${quantos} canais neste aparelho. Esses canais ficaram de fora.`
+      ? "Não foi possível ler 1 comunidade ou conversa neste aparelho. Ficou de fora."
+      : `Não foi possível ler ${quantos} comunidades ou conversas neste aparelho. Ficaram de fora.`
   },
   "that invite reached its limit": "Esse convite já foi usado o número máximo de vezes. Pede um convite novo.",
   "this invite link is wrong": "Esta ligação está errada. Pede uma nova a quem te convidou.",
   "too many invite lookups": "Espera um minuto e tenta outra vez.",
   "too many invite requests": "Demasiados pedidos de entrada. Espera um minuto e tenta outra vez.",
   "the server does not open this channel address":
-    "O servidor não abre um canal com esta morada. Usa \"Criar canal\".",
+    "O servidor não abre uma comunidade com esta morada. Usa \"Criar comunidade\".",
   "this server does not open short invite links":
     "Este servidor não abre ligações curtas. Pede a ligação longa a quem te convidou.",
   "this message cannot be reported": "Não podes denunciar esta mensagem.",
@@ -5761,6 +6084,13 @@ export const errosPt: Record<string, FraseDeErro> = {
   "could not read this video": "Este aparelho não consegue ler esse vídeo. Escolhe outro.",
   "a video upload is already in progress": "Já está um vídeo a sair. Espera até acabar.",
   "the video upload failed": "O envio do vídeo parou. A publicação foi apagada. Publica outra vez.",
+  "the video compression was cancelled": "Cancelaste a compressão do vídeo. O vídeo não foi anexado.",
+  "this video cannot be sent safely":
+    "Este vídeo não pode ser enviado com segurança. O Orwell não consegue tirar os dados escondidos, como o local onde foi feito. Exporta-o de novo noutra app e tenta outra vez.",
+  "the original image is too large to send": (detalhe: DetalheDoErro): string =>
+    typeof detalhe["max"] === "number"
+      ? `O original é grande de mais para enviar. O máximo é ${Math.round(detalhe["max"] / 1024)} KB.`
+      : "O original é grande de mais para enviar.",
   "the attachment request failed": "O pedido do ficheiro falhou. Tenta outra vez.",
 
   /* This device's media store (520 to 522). */
@@ -5778,7 +6108,7 @@ export const errosPt: Record<string, FraseDeErro> = {
   "this device is not on the account's list":
     "O servidor não reconhece este aparelho como aparelho da conta. Este aparelho não pode entrar.",
   /* Account state between devices. They are interface programming errors, but they reach the screen if they happen. */
-  "read mark channel is invalid": "A marca de lido não tem um canal válido. A marca não foi guardada.",
+  "read mark channel is invalid": "A marca de lido não tem uma morada válida. A marca não foi guardada.",
   "read mark time is invalid": "A marca de lido não tem uma hora válida. A marca não foi guardada.",
   "preference key is invalid": "O nome desta preferência não é válido. A preferência não foi guardada.",
   "preference value is too long": "Esta preferência é longa demais. A preferência não foi guardada.",
@@ -5786,7 +6116,7 @@ export const errosPt: Record<string, FraseDeErro> = {
     typeof detalhe["tecto"] === "number"
       ? `Esta conta já tem ${detalhe["tecto"]} preferências. A preferência nova não foi guardada.`
       : "Esta conta já tem o máximo de preferências. A preferência nova não foi guardada.",
-  "archive channel is invalid": "Esta conversa não tem um canal válido. A conversa não foi arquivada.",
+  "archive channel is invalid": "Esta conversa não tem uma morada válida. A conversa não foi arquivada.",
 
   /* Device revocation. */
   "device-revoke-no-account-key":
@@ -5808,35 +6138,40 @@ export const errosPt: Record<string, FraseDeErro> = {
       : "O servidor não aceitou a lista de aparelhos nova. Nada mudou. Tenta outra vez.",
   "device-revoke-incomplete": (detalhe) =>
     Array.isArray(detalhe["channels"])
-      ? `O aparelho saiu da conta, mas ainda está em ${detalhe["channels"].length} canais. Revoga outra vez para acabar.`
-      : "O aparelho saiu da conta, mas ainda está em alguns canais. Revoga outra vez para acabar.",
+      ? `O aparelho saiu da conta, mas ainda está em ${detalhe["channels"].length} comunidades. Revoga outra vez para acabar.`
+      : "O aparelho saiu da conta, mas ainda está em algumas comunidades. Revoga outra vez para acabar.",
   "device-revoked": "Este aparelho saiu da conta.",
   "pairing-unfinished": "Este aparelho não acabou de se juntar à conta. Entra outra vez.",
-  "public-room-banned": "Um moderador tirou esta conta do canal do Orwell. Não podes ler nem escrever lá.",
-  "public-room-migration-failed": "Algumas salas do canal do Orwell ainda não passaram. A app tenta outra vez daqui a pouco.",
-  "the public room could not be read": "Não foi possível ler o canal do Orwell agora. A app tenta outra vez sozinha.",
-  "public-room-join-failed": "A app não conseguiu entrar no canal do Orwell agora. Tenta outra vez sozinha.",
+  "public-room-banned": "Um moderador tirou esta conta da comunidade do Orwell. Não podes ler nem escrever lá.",
+  "public-room-migration-failed": "Algumas salas da comunidade do Orwell ainda não passaram. A app tenta outra vez daqui a pouco.",
+  "the public room could not be read": "Não foi possível ler a comunidade do Orwell agora. A app tenta outra vez sozinha.",
+  "public-room-join-failed": "A app não conseguiu entrar na comunidade do Orwell agora. Tenta outra vez sozinha.",
   "the public room refused this send": (detalhe) =>
     detalhe["code"] === "pub-banido"
-      ? "Um moderador tirou esta conta do canal do Orwell. Não podes escrever lá."
+      ? "Um moderador tirou esta conta da comunidade do Orwell. Não podes escrever lá."
       : detalhe["code"] === "pub-ritmo"
         ? "Enviaste mensagens demais. Espera um minuto e tenta outra vez."
         : detalhe["code"] === "pub-grande"
-          ? "Esta mensagem é grande demais para o canal do Orwell. Envia um ficheiro mais pequeno."
+          ? "Esta mensagem é grande demais para a comunidade do Orwell. Envia um ficheiro mais pequeno."
           : detalhe["code"] === "pub-tipo"
-            ? "O canal do Orwell não aceita este tipo de mensagem."
-            : "O canal do Orwell não aceitou esta mensagem. Tenta outra vez.",
-  "public-event-too-large": "Esta mensagem é grande demais para o canal do Orwell. Envia um ficheiro mais pequeno.",
-  "this server has no public room": "Este servidor não tem canal do Orwell.",
+            ? "A comunidade do Orwell não aceita este tipo de mensagem."
+            : "A comunidade do Orwell não aceitou esta mensagem. Tenta outra vez.",
+  "public-event-too-large": "Esta mensagem é grande demais para a comunidade do Orwell. Envia um ficheiro mais pequeno.",
+  "this server has no public room": "Este servidor não tem comunidade do Orwell.",
   "could not join the voice room": "Não conseguiste entrar nesta sala de voz. Tenta outra vez.",
-  "you may not ban this person here": "Não podes banir esta pessoa neste canal.",
-  "this account is banned from this channel": "Esta pessoa está banida deste canal. Um moderador tem de tirar o ban primeiro.",
-  "the server records the founder of the public room": "O servidor regista quem fundou o canal do Orwell. Ninguém o pode reclamar.",
-  "the public room has no seats to repair": "O canal do Orwell não tem lugares para reparar.",
+  "you may not ban this person here": "Não podes banir esta pessoa nesta comunidade.",
+  "this account is banned from this channel": "Esta pessoa está banida desta comunidade. Um moderador tem de tirar o ban primeiro.",
+  "the server records the founder of the public room": "O servidor regista quem fundou a comunidade do Orwell. Ninguém o pode reclamar.",
+  "the public room has no seats to repair": "A comunidade do Orwell não tem lugares para reparar.",
+  "you are timed out in this community": "Estás silenciado nesta comunidade. Podes escrever outra vez quando o silêncio acabar.",
+  "slow mode is on in this room, wait before you write again": "O modo lento está ligado nesta sala. Espera um pouco e envia outra vez.",
+  "you may not time out this person here": "Não podes silenciar esta pessoa nesta comunidade.",
+  "the timeout length is not valid": "Escolhe um silêncio de 1 minuto a 28 dias.",
+  "you may not change slow mode in this room": "Não podes mudar o modo lento nesta sala.",
   "the older messages did not load": "As mensagens antigas não carregaram. Tenta outra vez.",
-  "the public room has no posts or polls": "O canal do Orwell não tem publicações nem votações.",
+  "the public room has no posts or polls": "A comunidade do Orwell não tem publicações nem votações.",
   "friend requests go in a direct conversation, not in the public room":
-    "Envia o pedido de amizade numa conversa directa. O canal do Orwell não o leva.",
+    "Envia o pedido de amizade numa conversa directa. A comunidade do Orwell não o leva.",
   "this account file is from a device that left the account":
     "Este ficheiro já não abre a conta. Usa um mais recente.",
   "this account is full, so the file cannot add a device":
@@ -5845,7 +6180,7 @@ export const errosPt: Record<string, FraseDeErro> = {
     "Este ficheiro não pode juntar um aparelho. Guarda um ficheiro novo noutro aparelho da conta.",
   "the server did not add this device to the account": "O servidor não acrescentou este aparelho à conta. Tenta outra vez.",
   "account-channel-foreign":
-    "O canal da conta tinha um aparelho que não é desta conta. Este aparelho saiu desse canal. O estado volta a passar quando o canal for refeito.",
+    "O grupo de sincronização da conta tinha um aparelho de outra conta. Este aparelho saiu desse grupo. O estado volta a passar quando o grupo for refeito.",
   // Music in the call (phase 9): the call goes on; the person knows what failed.
   "this call server does not carry music": "Este servidor de chamadas ainda não leva música. A chamada continua sem ela.",
   "could not read this audio file": (detalhe) =>
@@ -5868,7 +6203,7 @@ export const errosPt: Record<string, FraseDeErro> = {
     "O macOS não deixa o Orwell usar a câmara. Abre Definições do Sistema › Privacidade e segurança › Câmara, liga o Orwell e abre a app outra vez.",
   "you may not add a bot to this community": "Só quem fundou ou um administrador que pode convidar pessoas pode juntar um bot. Pede-lhe que o junte.",
   "the bot could not be removed": "A app não conseguiu remover o bot. Tenta outra vez.",
-  "a bot does not run in the public community": "Um bot não funciona na comunidade pública do Orwell. Escolhe outro canal.",
+  "a bot does not run in the public community": "Um bot não funciona na comunidade pública do Orwell. Escolhe outra comunidade.",
   "this bot needs the desktop app": "Este bot lê a web. No browser não consegue. Usa a app do Orwell para Windows ou macOS.",
 }
 

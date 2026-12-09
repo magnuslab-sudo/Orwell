@@ -69,10 +69,6 @@ ${marcaSymbol}
 <symbol id="i-win" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5V11.5H3zM12 4.3 21 3V11.5H12zM3 12.5H10.5V19.5L3 18.5zM12 12.5H21V21L12 19.7z"/></symbol>
 <symbol id="i-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M2 14h20M9 21h6M12 17v4"/></symbol>
 <symbol id="i-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/></symbol>
-<symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10H6.5A1.5 1.5 0 0 0 5 11.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H16M12 15V3M8.5 6.5 12 3l3.5 3.5"/></symbol>
-<symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></symbol>
-<symbol id="i-dots" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></symbol>
-<symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></symbol>
 <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
 <symbol id="i-face1" viewBox="0 0 24 24"><g fill="none" stroke="#1d1830" stroke-width="1.7" stroke-linecap="round"><circle cx="8.6" cy="10" r=".9" fill="#1d1830"/><circle cx="15.4" cy="10" r=".9" fill="#1d1830"/><path d="M8.2 14.2q3.8 3.6 7.6 0"/></g></symbol>
 <symbol id="i-face2" viewBox="0 0 24 24"><circle cx="6.4" cy="13.6" r="1.6" fill="#ff6f7d" opacity=".45"/><circle cx="17.6" cy="13.6" r="1.6" fill="#ff6f7d" opacity=".45"/><g fill="#1d1830"><circle cx="8.6" cy="10" r="1"/><circle cx="15.4" cy="10" r="1"/><path d="M8.3 13.6h7.4a3.7 3.7 0 0 1-7.4 0z"/></g></symbol>
@@ -465,26 +461,6 @@ ${sprite}
   </div>
 </section>
 
-<section class="sec inst-sec" id="phone" aria-labelledby="phone-h">
-  <div class="wrap">
-    <div class="sec-head">
-      <h2 class="h2" id="phone-h" data-dx>${esc(t.instTitle)}</h2>
-      <p class="lead">${esc(t.instLead)}</p>
-    </div>
-    <div class="inst" id="inst">
-      ${[["ios", t.instIos, t.instIosSteps], ["android", t.instAndroid, t.instAndroidSteps]].map(([id, [name, where], steps]) => `<article class="inst-os" id="inst-${id}" aria-labelledby="inst-${id}-h">
-        <p class="inst-yours" hidden>${esc(t.instYours)}</p>
-        <h3 id="inst-${id}-h">${esc(name)} <span class="inst-in">${esc(where)}</span></h3>
-        <ol class="inst-steps" id="steps-${id}">
-          ${steps.map(([icon, text]) => `<li><span class="inst-ic" aria-hidden="true">${ic(icon)}</span><span class="inst-t">${esc(text).replace("orwell.pt/app/", '<b class="inst-url">orwell.pt/app/</b>')}</span></li>`).join("\n          ")}
-        </ol>
-      </article>`).join("\n      ")}
-    </div>
-    <p class="inst-cta"><a class="btn btn-p inst-open" href="/app/">${esc(t.instOpen)}</a></p>
-    <p class="inst-note">${ic("bell")}<span>${esc(t.instNote)}</span></p>
-  </div>
-</section>
-
 <section style="background:var(--bg2)" class="sec" id="faq" aria-labelledby="faq-h">
   <div class="wrap">
     <div class="sec-head"><h2 class="h2" id="faq-h" data-dx>${esc(t.faqTitle)}</h2></div>
@@ -521,7 +497,7 @@ ${sprite}
         <div class="pq-ctl no-js-hide" style="display:flex"><button class="toggle" id="pqplay" type="button">${ic("flip")}${esc(t.pqPlay)}</button></div>
       </figure>
     </div>
-      </div></details>` : `<details class="qa"><summary><span>${esc(q)}</span><i aria-hidden="true"></i></summary><div class="ans"><p>${esc(a)}</p></div></details>`).join("")}
+      </div></details>` : `<details class="qa"><summary><span>${esc(q)}</span><i aria-hidden="true"></i></summary><div class="ans"><p>${esc(a)}</p>${q === t.faqAppsQ ? `<p><a href="${t.downloadHref}#phone">${esc(t.faqPhoneLink)}</a></p>` : ""}</div></details>`).join("")}
     </div>
   </div>
 </section>
@@ -534,7 +510,7 @@ ${sprite}
       <a class="plat" href="${t.downloadHref}">${ic("win")}<b>${esc(t.getWin)}</b><span>${esc(t.getAppNote)}</span></a>
       <a class="plat" href="${t.downloadHref}">${ic("mac")}<b>${esc(t.getMac)}</b><span>${esc(t.getAppNote)}</span></a>
       <div class="plat plat-soon" aria-disabled="true">${ic("linux")}<b>${esc(t.getLinux)}</b><span>${esc(t.getSoon)}</span></div>
-      <a class="plat" href="/app/">${ic("phone")}<b>${esc(t.getPhone)}</b><span>${esc(t.getPhoneNote)}</span></a>
+      <a class="plat" href="${t.downloadHref}#phone">${ic("phone")}<b>${esc(t.getPhone)}</b><span>${esc(t.getPhoneNote)}</span></a>
     </div>
     <div class="duo">
       <div><h3>${esc(t.srcTitle)}</h3><p>${esc(t.srcText)}</p><a class="btn btn-s" href="https://github.com/magnuslab-sudo/orwell" target="_blank" rel="noopener noreferrer">${ic("code")}${esc(t.srcCta)}</a></div>

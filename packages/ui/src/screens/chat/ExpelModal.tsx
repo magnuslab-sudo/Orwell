@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { useBridge } from "../../App.js"
 import { ConfirmarDestruicao } from "../../components/ConfirmarDestruicao.js"
 import { useToast } from "../../components/Toast.js"
@@ -27,16 +28,40 @@ export function ExpelModal({
   who,
   channel,
   name,
+  exploreOn = false,
   onClose,
 }: {
   who: string
   channel: string
   /** Already resolved by the shell: the published name, or the abbreviated address. */
   name: string
+  /** The server announces Explore (1.4.11): the sheet checks whether `who` signed the listing. */
+  exploreOn?: boolean
   onClose: () => void
 }): React.JSX.Element {
   const bridge = useBridge()
   const toast = useToast()
+
+  /*
+    Expelling the person who signed the community's Explore listing (1.4.11, Explore plan 1.4):
+    the sheet says so. With a free slot, the listing is published again under this account
+    before the expel; at the cap of 4, the sheet warns that the community leaves Explore.
+  */
+  const [explorar, setExplorar] = useState<"reassinar" | "limite" | null>(null)
+  useEffect(() => {
+    const explore = bridge.explore
+    if (!exploreOn || !explore?.beforeRoleChange) return
+    let vivo = true
+    void (async () => {
+      const estado = await explore.stateOf(channel).catch(() => null)
+      if (!estado || estado.signer !== who || estado.estado === "escondido") return
+      const livres = await explore.freeSlots().catch(() => 0)
+      if (vivo) setExplorar(livres > 0 ? "reassinar" : "limite")
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [bridge, channel, who, exploreOn])
 
   // The sheet is the common one for written text (`ConfirmarDestruicao`), the
   // same as deleting the account: the same card, the same Cancel, the verb in red.
@@ -49,6 +74,9 @@ export function ExpelModal({
       onClose()
       return
     }
+    if (explorar === "reassinar" && (await bridge.explore?.beforeRoleChange?.(channel, who, [])) === "resigned") {
+      toast(strings.explore.resigned)
+    }
     await gesto(channel, who)
     toast(strings.userMenu.expelDone(name))
     onClose()
@@ -57,7 +85,11 @@ export function ExpelModal({
   return (
     <ConfirmarDestruicao
       titulo={strings.userMenu.expelTitle(name)}
-      avisos={[strings.userMenu.expelBody]}
+      avisos={[
+        strings.userMenu.expelBody,
+        ...(explorar === "reassinar" ? [strings.explore.signerExpelResign(name)] : []),
+        ...(explorar === "limite" ? [strings.explore.signerExpelLimit(name)] : []),
+      ]}
       rotuloDoCampo={strings.userMenu.expelConfirmLabel(name)}
       palavra={name}
       verbo={strings.userMenu.expelConfirm}

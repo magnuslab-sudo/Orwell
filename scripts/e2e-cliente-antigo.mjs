@@ -445,7 +445,8 @@ async function veASalaComum(page, timeout = 60_000) {
   const fim = Date.now() + timeout
   while (Date.now() < fim) {
     const texto = await page.locator("body").innerText().catch(() => "")
-    const lista = texto.split("Entrar com um link")[0] ?? ""
+    // The communities column (1.4.11: the paste button that ended it is gone).
+    const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
     if (/\borwell\b/i.test(lista)) return true
     await wait(1000)
   }

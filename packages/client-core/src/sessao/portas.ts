@@ -11,6 +11,7 @@ import type { TipoDoCanal } from "../tipoDoCanal.js"
 import type { SalaPublica } from "../salaPublica.js"
 import type { VozPublica } from "../vozPublica.js"
 import type { GuardaDosGrupos } from "../grupos/guardaDosGrupos.js"
+import type { CofreDoCanal } from "../cofreDoCanal.js"
 import type { CommitNosso, EstadoDaRecuperacao } from "./pecas.js"
 import type { FriendTie, DeviceManifest, EstadoDeConta } from "@enclave/protocol"
 import type { SucessaoRecebida } from "../sucessao.js"
@@ -144,6 +145,16 @@ export interface PortaDaGuarda {
 
 /** The port of the common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`). */
 export interface PortaDaSalaComumMls {
+  // Invite links (1.4.9): see `inviteLinks.ts`.
+  podeEm: (channel: string, address: string, poder: Power) => boolean
+  fundador: (channel: string) => string | undefined
+  enviarPayload: (channel: string, payload: Payload) => Promise<void>
+  commitar: (channel: string, montar: (grupo: GroupSession) => Promise<{ commit: Uint8Array; session: GroupSession } | null>) => Promise<boolean>
+  cofre: () => CofreDoCanal
+  pedirPerfisDe: (channel: string, contas: readonly string[]) => void
+  // Explore (1.4.9): see `explore.ts`.
+  cargosDe: (channel: string, address: string) => string[]
+  nomeDoEspaco: (channel: string) => string | undefined
   announceLocalEpoch: (channel: string, retrato?: "entregue" | "recebido", entramos?: boolean) => void
   await: (kind: ServerFrame["t"], timeoutMs?: number, etiqueta?: string, ref?: string) => Promise<ServerFrame>
   buracos: () => Map<string, { seq: number; tentativas: number; geracao: number; }>

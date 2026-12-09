@@ -11,7 +11,7 @@ import { avisoDeAnimacaoPerdida, compressImage, IMAGE_BUDGETS, type CompressedIm
 import type { MembroDoCanal } from "../chat/RoleEditor.js"
 import { SeccaoCargos } from "./SeccaoCargos.js"
 import { etiquetaDaSeccao, type SeccaoDoCanal, seccaoDoCanalValida, seccoesVisiveis } from "./seccoesDoCanal.js"
-import type { ChannelRole } from "../../bridge.js"
+import type { ChannelRole, EstiloDoCargo } from "../../bridge.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 
@@ -62,6 +62,10 @@ export function RoomProperties({
   official = false,
   souFundador,
   cargoAdmin,
+  cargoFundador,
+  onEditFounder,
+  estilosDosCargos,
+  onEditRoleStyle,
   membros,
   onSetMemberRole,
   seccaoAfk,
@@ -69,6 +73,11 @@ export function RoomProperties({
   seccaoDenuncias,
   geremBans,
   seccaoBanimentos,
+  seccaoConvites,
+  seccaoMembros,
+  geremMembros,
+  seccaoModeracao,
+  moderam,
 }: {
   channel: string
   initial: { name: string; topic?: string | undefined; icon?: string | undefined; iconRef?: string | undefined } | null
@@ -95,7 +104,7 @@ export function RoomProperties({
    */
   roles?: ChannelRole[] | undefined
   mayManageRoles?: boolean
-  onCreateRole?: ((name: string, powers: Power[], colour: string | undefined) => void) | undefined
+  onCreateRole?: ((name: string, powers: Power[], colour: string | undefined, estilo?: EstiloDoCargo) => void) | undefined
   /** Change a role that already exists: the label and the permissions. The
    *  identifier does not change, and that is what prevents rename from becoming
    *  demotion. */
@@ -126,6 +135,12 @@ export function RoomProperties({
   souFundador?: boolean | undefined
   /** The name and color given to the built-in role, or null. See `RoleEditor`. */
   cargoAdmin?: { name: string; colour?: string } | null | undefined
+  /** The Founder role's name and colour (1.4.11), and the change, for the founder only. See `RoleEditor`. */
+  cargoFundador?: { name: string; colour?: string } | null | undefined
+  onEditFounder?: ((name: string, colour: string | undefined) => void) | undefined
+  /** How each role looks (1.4.11), and the change. See `RoleEditor`. */
+  estilosDosCargos?: Readonly<Record<string, EstiloDoCargo>> | undefined
+  onEditRoleStyle?: ((role: string, estilo: EstiloDoCargo) => void) | undefined
   membros?: readonly MembroDoCanal[] | undefined
   onSetMemberRole?: ((address: string, role: string, ter: boolean) => void) | undefined
   /** The AFK room section (2/11/2026), already mounted. See `SeccaoSalaAfk`. */
@@ -141,6 +156,16 @@ export function RoomProperties({
   geremBans?: boolean | undefined
   /** The ban list, already mounted (`SeccaoBanimentos`), for the "Bans" tab. */
   seccaoBanimentos?: React.ReactNode
+  /** Invite links and Explore (1.4.9, `SeccaoConvites`), for the Invites tab. Absent: the old placeholder. */
+  seccaoConvites?: React.ReactNode
+  /** The member list, already mounted (`SeccaoMembros`, 1.4.11), for the "Members" tab. */
+  seccaoMembros?: React.ReactNode
+  /** Manages people here (roles, kick, ban, timeout): shows "Members" to a moderator who cannot edit. */
+  geremMembros?: boolean | undefined
+  /** Timeouts and slow mode, already mounted (`SeccaoModeracao`, 1.4.11), for the "Moderation" tab. */
+  seccaoModeracao?: React.ReactNode
+  /** May time people out or change slow mode: shows "Moderation" to a moderator who cannot edit. */
+  moderam?: boolean | undefined
 }): React.JSX.Element {
   const heading = useId()
   const confirmar = useConfirmar()
@@ -171,6 +196,8 @@ export function RoomProperties({
     temSalas: seccaoAfk !== undefined && seccaoAfk !== null,
     ehFundador: comDenuncias,
     geremBans: geremBans === true && seccaoBanimentos !== undefined && seccaoBanimentos !== null,
+    geremMembros: geremMembros === true && seccaoMembros !== undefined && seccaoMembros !== null,
+    moderam: moderam === true && seccaoModeracao !== undefined && seccaoModeracao !== null,
   })
   const [seccao, setSeccao] = useState<SeccaoDoCanal>(() => seccaoDoCanalValida(seccaoInicial, visiveis))
   // A section that is no longer visible (lost the tab when the panel was open) falls back to General.
@@ -372,28 +399,40 @@ export function RoomProperties({
             onReorderRoles={onReorderRoles}
             souFundador={souFundador}
             cargoAdmin={cargoAdmin}
+            cargoFundador={cargoFundador}
+            onEditFounder={onEditFounder}
+            estilos={estilosDosCargos}
+            onEditStyle={onEditRoleStyle}
             membros={membros}
             onSetMemberRole={onSetMemberRole}
             permissoes={seccaoPermissoes}
           />
         ) : null
       case "membros":
-        return <p className="hint">{strings.roomProperties.membrosBreve}</p>
+        return seccaoMembros ?? null
       case "convites":
-        return <p className="hint">{strings.roomProperties.convitesBreve}</p>
+        return seccaoConvites ?? <p className="hint">{strings.roomProperties.convitesBreve}</p>
       case "moderacao":
         return (
           <>
             {/* Only with the tab open: the section marks as read the ones it shows, and
                 a hidden panel showed nothing to anyone. */}
             {comDenuncias && aberta === "moderacao" && seccaoDenuncias}
-            {mayEdit && <p className="hint">{strings.roomProperties.moderacaoBreve}</p>}
+            {seccaoModeracao}
+            {/* The bans list stays in its own tab; this line points there (1.4.11). */}
+            {visiveis.includes("banimentos") && (
+              <div className="moderacao-banimentos">
+                <p className="hint">{strings.moderacaoDaComunidade.banimentosLink}</p>
+                <Button variant="ghost" type="button" onClick={() => setSeccao("banimentos")}>
+                  {strings.moderacaoDaComunidade.abrirBanimentos}
+                </Button>
+              </div>
+            )}
           </>
         )
       case "banimentos":
-        return seccaoBanimentos ?? null
-      case "eventos":
-        return <p className="hint">{strings.roomProperties.eventosBreve}</p>
+        // Mounted only while open (1.4.11): a ban made in Members, with the sheet open, shows on the next visit.
+        return aberta === "banimentos" ? (seccaoBanimentos ?? null) : null
     }
   }
 

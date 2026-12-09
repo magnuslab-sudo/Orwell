@@ -279,7 +279,7 @@ const dica = (locator) =>
     const depois = getComputedStyle(el, "::after")
     return { texto: depois.content.replace(/^"|"$/g, ""), visivel: Number(depois.opacity) > 0.9 }
   })
-const maisDaColuna = () => pagina.locator(".header-add[aria-label='Criar canal']")
+const maisDaColuna = () => pagina.locator(".header-add[aria-label='Criar comunidade']")
 verificar((await maisDaColuna().count()) === 1 && (await maisDaColuna().getAttribute("aria-disabled")) === null, 'antes, o "+" da coluna está lá, activo')
 await maisDaColuna().click()
 await pagina.getByPlaceholder("geral").first().fill("Primeiro")
@@ -300,8 +300,9 @@ verificar(
   "o hover mostra a razão",
 )
 await maisDaColuna().click({ force: true })
-verificar((await pagina.getByRole("heading", { name: "Criar canal" }).count()) === 0, "clicar não abre a folha de criar canal")
-verificar((await pagina.getByRole("button", { name: "Entrar com um link" }).count()) > 0, '"Entrar com um link" continua')
+verificar((await pagina.getByRole("heading", { name: "Criar comunidade" }).count()) === 0, "clicar não abre a folha de criar canal")
+// 1.4.11: a community is joined only by opening its link; there is no paste button to keep.
+verificar((await pagina.locator("button.join-link").count()) === 0, "nada para colar um link (1.4.11)")
 
 // ------------------------------------------------- 6. the cap on rooms
 console.log("\n6. Salas até ao tecto da conta nova (2 de 3); depois «Nova sala» fica cinzenta, com a razão no hover")

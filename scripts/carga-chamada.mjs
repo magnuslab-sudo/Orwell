@@ -150,7 +150,8 @@ if (COMUM) {
     const dentro = []
     for (const { page } of clientes) {
       const texto = await page.locator("body").innerText()
-      dentro.push(/\borwell\b/i.test(texto.split("Entrar com um link")[0] ?? ""))
+      // The communities column (1.4.11: the paste button that ended it is gone).
+      dentro.push(/\borwell\b/i.test(await page.locator(".sidebar-body").first().innerText().catch(() => texto)))
     }
     const quantas = dentro.filter(Boolean).length
     if (quantas === N) {
@@ -164,7 +165,7 @@ if (COMUM) {
     await anfitriao.waitForTimeout(5000)
   }
 } else {
-await anfitriao.getByRole("button", { name: "Criar canal" }).first().click()
+await anfitriao.getByRole("button", { name: "Criar comunidade" }).first().click()
 await anfitriao.waitForTimeout(1000)
 await anfitriao.getByPlaceholder("geral").first().fill(SALA)
 await anfitriao.keyboard.press("Enter")

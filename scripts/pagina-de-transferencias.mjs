@@ -54,7 +54,34 @@ const TEXTOS = {
       sistema: "Android and iOS",
       meta: `In the phone browser, added to the Home screen. There is no app in the
             stores.`,
-      passos: "See the steps",
+      /* One line per platform with the key step (1.4.11); the full steps are below, in `#phone`. */
+      iphone: "iPhone: Safari › orwell.pt/app/ › Share › Add to Home Screen.",
+      android: "Android: Chrome › orwell.pt/app/ › menu › Install app.",
+      passos: "See the full steps",
+    },
+    /* The phone install steps (moved from the homepage, 09/12/2026). Labels as Safari, Chrome and the app say them. */
+    telefone: {
+      titulo: "Put Orwell on your phone",
+      lead: "There is no app in the app stores. You add the web app to your Home Screen, and it opens in its own window.",
+      teu: "Your phone",
+      ios: ["iPhone and iPad", "in Safari"],
+      android: ["Android", "in Chrome"],
+      passosIos: [
+        "Open Safari and go to orwell.pt/app/. Use this address, not the homepage.",
+        'Tap "Share".',
+        'Tap "Add to Home Screen", then "Add".',
+        "Open Orwell from the new icon.",
+        "Sign in with your other device.",
+        'To get notifications, tap "Turn on" on the notifications card. This needs iOS 16.4 or later.',
+      ],
+      passosAndroid: [
+        "Open Chrome and go to orwell.pt/app/.",
+        "Tap the menu: the three dots next to the address bar.",
+        'Tap "Install app" or "Add to Home screen".',
+        "Open Orwell from the icon and sign in.",
+      ],
+      abrir: "Open orwell.pt/app/",
+      nota: "On an iPhone, notifications only work in the app on the Home Screen.",
     },
     browser: {
       sistema: "Browser",
@@ -121,7 +148,32 @@ const TEXTOS = {
       sistema: "Android e iOS",
       meta: `Pelo browser do telemóvel, posta no ecrã principal. Não há aplicação nas
             lojas.`,
-      passos: "Ver os passos",
+      iphone: "iPhone: Safari › orwell.pt/app/ › Partilhar › Adicionar ao ecrã principal.",
+      android: "Android: Chrome › orwell.pt/app/ › menu › Instalar aplicação.",
+      passos: "Ver todos os passos",
+    },
+    telefone: {
+      titulo: "Põe o Orwell no telemóvel",
+      lead: "Não há app nas lojas. Juntas a app web ao ecrã principal, e ela abre numa janela própria.",
+      teu: "O teu telemóvel",
+      ios: ["iPhone e iPad", "no Safari"],
+      android: ["Android", "no Chrome"],
+      passosIos: [
+        "Abre o Safari e vai a orwell.pt/app/. Usa este endereço, e não a página inicial.",
+        'Toca em "Partilhar".',
+        'Toca em "Adicionar ao ecrã principal" e depois em "Adicionar".',
+        "Abre o Orwell a partir do ícone novo.",
+        "Entra com o teu outro aparelho.",
+        'Para teres avisos, toca em "Ligar" no cartão dos avisos. Precisa do iOS 16.4 ou mais recente.',
+      ],
+      passosAndroid: [
+        "Abre o Chrome e vai a orwell.pt/app/.",
+        "Toca no menu: os três pontos ao lado da barra de endereço.",
+        'Toca em "Instalar app" ou "Adicionar ao ecrã principal".',
+        "Abre o Orwell a partir do ícone e entra.",
+      ],
+      abrir: "Abrir orwell.pt/app/",
+      nota: "Num iPhone, os avisos só funcionam na app do ecrã principal.",
     },
     browser: {
       sistema: "Browser",
@@ -204,11 +256,12 @@ function selector(lingua, rotulo) {
  *   nomeDaVersao: string,
  *   folha: string,
  *   guiao: string,
+ *   folhaDoTelefone?: string,
  *   simbolos: string,
  *   ficheiros: { nome: string, sistema: string, bytes: number, soma: string }[],
  * }} dados
  */
-export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVersao, folha, guiao, simbolos, ficheiros }) {
+export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVersao, folha, guiao, folhaDoTelefone, simbolos, ficheiros }) {
   const t = TEXTOS[lingua]
   if (!t) throw new Error(`Língua desconhecida: ${lingua}`)
   if (!guiao) throw new Error("Falta o guião do site (o `sistema-*.js` de apps/site/dist/assets).")
@@ -248,14 +301,17 @@ export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVers
 
   /*
     Two file-less paths: mobile and browser. Android and iOS labeled as they are,
-    the browser app on the home screen, no store. The steps are on the entry page,
-    in the drawer `#telemovel`, which opens when the link arrives there (`src/gaveta.ts`).
+    the browser app on the home screen, no store. One line per platform with its key
+    step; the full steps are this page's section `#phone` (09/12/2026: they moved here
+    from the homepage).
     */
   const caminhos = `        <ul class="caminhos">
           <li>
             <h3>${t.movel.sistema}</h3>
             <p>${t.movel.meta}</p>
-            <p class="caminho-ligacao"><a href="${t.inicio}#telemovel">${t.movel.passos} <span aria-hidden="true">→</span></a></p>
+            <p class="caminho-passo">${t.movel.iphone}</p>
+            <p class="caminho-passo">${t.movel.android}</p>
+            <p class="caminho-ligacao"><a href="#phone">${t.movel.passos} <span aria-hidden="true">→</span></a></p>
           </li>
           <li>
             <h3>${t.browser.sistema} <span class="caminho-meta">${t.browser.meta}</span></h3>
@@ -263,6 +319,30 @@ export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVers
             <p class="caminho-ligacao"><a href="/app/">${t.browser.abrir} <span aria-hidden="true">→</span></a></p>
           </li>
         </ul>`
+
+  /*
+    The phone install steps (09/12/2026, from the homepage): one ordered list per system,
+    iPhone first. The page's one script (`src/telefone.ts`) writes `data-telefone` on <html>,
+    and `src/telefone.css` then puts that phone's steps first and shows "Your phone" on them.
+    Without the script, both lists in this order. The address is in bold, as the person types it.
+    */
+  const lista = (id, [nome, onde], passos) => `          <article class="telefone-sistema" id="telefone-${id}" aria-labelledby="telefone-${id}-h">
+            <p class="telefone-teu">${t.telefone.teu}</p>
+            <h3 id="telefone-${id}-h">${nome} <span class="caminho-meta">${onde}</span></h3>
+            <ol class="telefone-passos" id="passos-${id}">
+${passos.map((p) => `              <li>${p.replace("orwell.pt/app/", '<b class="mono">orwell.pt/app/</b>')}</li>`).join("\n")}
+            </ol>
+          </article>`
+  const telefone = `      <section class="seccao telefone" id="phone" aria-labelledby="phone-h">
+        <h2 id="phone-h">${t.telefone.titulo}</h2>
+        <p class="seccao-texto">${t.telefone.lead}</p>
+        <div class="telefone-sistemas">
+${lista("ios", t.telefone.ios, t.telefone.passosIos)}
+${lista("android", t.telefone.android, t.telefone.passosAndroid)}
+        </div>
+        <p class="telefone-abrir"><a class="botao botao-forte telefone-botao" href="/app/">${t.telefone.abrir}</a></p>
+        <p class="telefone-nota">${t.telefone.nota}</p>
+      </section>`
 
   /* The steps of the sum, in lines without numbers: the system on the left,
      the command on the right. */
@@ -298,7 +378,7 @@ export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVers
     <link rel="alternate" hreflang="x-default" href="https://orwell.pt${CAMINHOS.en}" />
     <meta property="og:locale" content="${t.locale[0]}" />
     <meta property="og:locale:alternate" content="${t.locale[1]}" />
-    <link rel="stylesheet" href="/assets/${folha}" />
+    <link rel="stylesheet" href="/assets/${folha}" />${folhaDoTelefone ? `\n    <link rel="stylesheet" href="/assets/${folhaDoTelefone}" />` : ""}
     <script type="module" src="/assets/${guiao}"></script>
   </head>
   <body class="editorial">
@@ -341,6 +421,8 @@ ${caminhos}
 ${t.aviso.paragrafos.map((p) => `          <p>\n            ${p}\n          </p>`).join("\n")}
         </div>
       </section>
+
+${telefone}
 
       <section class="seccao confirmar">
         <h2>${t.confirmar.titulo}</h2>

@@ -144,7 +144,7 @@ verificar("o Rui tambem", await esperarCategoria(b.page, true))
 await abrirVisibilidade(a.page)
 const folha = a.page.getByRole("dialog")
 verificar('a folha abre em "Todos", que e o caso normal', await folha.getByLabel("Todos").isChecked())
-verificar("e diz que sao todos os membros do canal", (await folha.getByText("Todos os membros do canal").count()) > 0)
+verificar("e diz que sao todos os membros do canal", (await folha.getByText("Todos os membros da comunidade").count()) > 0)
 
 // -------------------------------------------------- 2. so administracao
 console.log("\n=== CAMINHO 2: so quem administra ===")

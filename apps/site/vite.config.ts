@@ -93,6 +93,12 @@ export default defineConfig({
          * script that is no longer there.
          */
         sistema: resolve(__dirname, "src/sistema.ts"),
+        /**
+         * The downloads page's script since 09/12/2026 (`src/telefone.ts`, with `telefone.css`):
+         * the phone install steps moved there from the homepage. An entry of its own, sharing
+         * nothing with `sistema`, so the pages already served keep finding their files.
+         */
+        telefone: resolve(__dirname, "src/telefone.ts"),
       },
     },
     target: "es2023",

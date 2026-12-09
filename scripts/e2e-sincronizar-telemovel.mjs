@@ -113,9 +113,17 @@ async function cofreDe(page) {
         const pedido = indexedDB.open("enclave", 1)
         pedido.onerror = () => reject(pedido.error)
         pedido.onsuccess = () => {
-          const leitura = pedido.result.transaction("vault", "readonly").objectStore("vault").get("current")
-          leitura.onsuccess = () => resolve(leitura.result ? new TextDecoder().decode(leitura.result) : null)
-          leitura.onerror = () => reject(leitura.error)
+          const base = pedido.result
+          const leitura = base.transaction("vault", "readonly").objectStore("vault").get("current")
+          // Each read opens its own connection: closed again, or a minute of reads leaves dozens open beside the app's.
+          leitura.onsuccess = () => {
+            resolve(leitura.result ? new TextDecoder().decode(leitura.result) : null)
+            base.close()
+          }
+          leitura.onerror = () => {
+            reject(leitura.error)
+            base.close()
+          }
         }
       }),
   )
@@ -125,6 +133,12 @@ async function cofreDe(page) {
   const chave = argon2id(new TextEncoder().encode(FRASE), b64(ficheiro.salt), { t: 3, m: 65_536, p: 4, dkLen: 32 })
   return JSON.parse(new TextDecoder().decode(xchacha20poly1305(chave, b64(ficheiro.nonce)).decrypt(b64(ficheiro.ciphertext))))
 }
+/**
+ * The channel has its group on this device: inline in the vault, or in the group store
+ * (1.3.41; \`temGrupo\` in client-core). A vault opened again moves its groups to the store,
+ * so the JSON alone reads "no groups" after a reopen.
+ */
+const temGrupoNoCofre = (cofre, canal) => cofre?.groups?.[canal] !== undefined || cofre?.gruposNoArmazem?.canais?.[canal] !== undefined
 const corposNoCofre = (cofre, canal) => [...(cofre?.history?.[canal] ?? [])].map((e) => e.payload?.body).filter(Boolean)
 
 /**
@@ -251,6 +265,13 @@ try {
   let tel = await ctxTel.newPage()
   telAgora = tel
   tel.on("pageerror", (e) => erros.push(`telemóvel: ${e.message}`))
+  tel.on("crash", () => {
+    erros.push("telemóvel: a página rebentou")
+    console.log(`  ..  a página do telemóvel rebentou (${passo || "a receber os canais"}); últimas linhas da consola:`)
+    for (const linha of consolaDoTel.slice(-8)) console.log(`  ..    ${linha}`)
+  })
+  const consolaDoTel = []
+  tel.on("console", (m) => consolaDoTel.push(`${m.type()} ${m.text().slice(0, 200)}`))
   await tel.goto(APP, { waitUntil: "domcontentloaded" })
   await irParaEmparelhar(tel)
   await juntarComPalavras(tel, folha, link, FRASE)
@@ -259,11 +280,11 @@ try {
   let cofre = null
   await ate(async () => {
     cofre = await cofreDe(tel)
-    return canais.every((c) => cofre?.groups?.[c] !== undefined)
+    return canais.every((c) => temGrupoNoCofre(cofre, c))
   }, 180_000, 3_000)
   cofre = await cofreDe(tel)
   // Seating every channel on the phone is not what this tests: use the ones it has.
-  const noTelemovel = canais.filter((c) => cofre?.groups?.[c] !== undefined)
+  const noTelemovel = canais.filter((c) => temGrupoNoCofre(cofre, c))
   check("o telemóvel tem canais", noTelemovel.length > 0, `${noTelemovel.length} de ${CANAIS}`)
   await wait(5_000)
   cofre = await cofreDe(tel)
@@ -274,7 +295,10 @@ try {
   passo = "abrir as Configurações"
   // On the phone, Settings is a screen of the "Tu" tab, pushed over its list;
   // its section list is the page itself.
-  await abrirNoTu(tel, "Configurações")
+  // The "Tu" tab straight away: \`abrirNoTu\` first goes back with the browser's Back when it
+  // finds no arrow, which can leave the app for the page before it.
+  await tel.locator(".separadores").getByRole("button", { name: "Tu", exact: true }).click()
+  await tel.locator(".menu-do-tu-entrada", { hasText: "Configurações" }).first().click({ timeout: 10_000 })
   passo = "abrir Ajuda e diagnóstico"
   await tel.getByRole("button", { name: "Ajuda e diagnóstico" }).last().click()
   passo = "carregar em Sincronizar conta"
@@ -291,6 +315,20 @@ try {
     pagina.on("crash", () => erros.push("telemóvel: a página rebentou"))
     telAgora = pagina
     await pagina.goto(APP, { waitUntil: "commit" })
+    /*
+      "Manter sessão iniciada" is off unless the person turns it on (21/11/2026): a reopened
+      page asks for the password, as on a real phone. The opening veil holds 5 s for its tip
+      and a key or tap in that hold only ends the tip (30/11/2026): wait for it to go first.
+    */
+    const campo = pagina.locator('.gate-card input[type="password"]').first()
+    await campo.or(pagina.locator(".separadores")).first().waitFor({ timeout: 120_000 })
+    if (await campo.isVisible().catch(() => false)) {
+      await pagina
+        .waitForFunction(() => !document.querySelector(".abertura-veu") && !document.documentElement.classList.contains("abertura-a-segurar") && !document.documentElement.classList.contains("abertura-a-sair"), null, { timeout: 20_000 })
+        .catch(() => {})
+      await campo.fill(FRASE)
+      await pagina.getByRole("button", { name: "Entrar", exact: true }).click()
+    }
     await appAberta(pagina, 120_000)
     await wait(20_000)
     return pagina
@@ -301,7 +339,8 @@ try {
   console.log(`  ..  primeiro arranque depois do botão: ${primeira.escritas} escritas do cofre, até ${primeira.maximo} ao mesmo tempo, cofre ${Math.round(primeira.bytes / 1024)} KiB`)
   check("nunca duas escritas inteiras do cofre ao mesmo tempo", primeira.maximo <= 1, `máximo ${primeira.maximo}`)
   check("as marcas voltam ao disco logo no primeiro arranque", mortosNoCofre(cofre) >= mortosAntes, `${mortosNoCofre(cofre)} de ${mortosAntes}`)
-  check("todos os canais continuam", noTelemovel.every((c) => cofre?.groups?.[c] !== undefined))
+  const emFalta = noTelemovel.filter((c) => !temGrupoNoCofre(cofre, c))
+  check("todos os canais continuam", emFalta.length === 0, `${emFalta.length} em falta`)
 
   // 5. Once more: nothing left to burst.
   await tel.close()

@@ -13,7 +13,12 @@
  * - Each bot's form has only its own fields, nothing leaves the screen.
  * - "Host on our servers" is greyed out and never chosen; its hint shows on
  *   hover (computer), on focus and on tap.
+ * - Where the bot runs (1.4.11): two cards with an icon each, side by side at
+ *   1280 and stacked at 390; hosting says "Em breve"; the arrow keys never
+ *   choose it. My bots says "Runs on your device" on each bot.
  * - The public Orwell community is never offered to a bot.
+ * - Themes (1.4.11): Aurora is a colour tile; Apply and Remove change the
+ *   theme at once; Settings keeps Dark, Light, System and a line to Themes.
  *
  * jsdom has no layout and no stylesheet. This mounts the real `App` with a
  * stub bridge and the real stylesheet. No server, no account.
@@ -84,7 +89,9 @@ const bridge = {
   localBots: {
     // \`?web\`: the browser page, where bots that read the web cannot run.
     ...(location.search.includes("web") ? { network: false } : {}),
-    list: async () => INSTALADOS, start: ok, install: async () => ({ ok: true, id: "b1" }), details: async () => null, update: ok, setEnabled: ok, remove: ok, on: nada,
+    list: async () => INSTALADOS, start: ok, install: async () => ({ ok: true, id: "b1" }), details: async (id) => (id === "b1"
+      ? { entry: { bot: "rss", channel: LAGAR, rooms: [], name: "Notícias", runtime: "local", settings: { feeds: [{ url: "https://exemplo.pt/feed.xml", intervalMinutes: 15 }], maxItemsPerRead: 5 } } }
+      : { entry: { bot: "welcome", channel: LAGAR, rooms: [], name: "Porteiro", runtime: "local", settings: { welcomeText: "Olá {member}", rulesText: "", acceptEmoji: "✅" } } }), update: ok, setEnabled: ok, remove: ok, on: nada,
   },
   on: {
     message: nada, epoch: nada, status: nada, channels: nada, presence: nada, typing: nada, buzz: nada, callActivity: nada,
@@ -132,6 +139,65 @@ const noOverflow = (page) =>
     const wide = [...document.querySelectorAll(".marketplace-dialog *")].filter((el) => el.getBoundingClientRect().right > innerWidth + 0.5).map((el) => el.tagName + "." + String(el.className).split(" ")[0])
     return { ok: doc.scrollWidth <= innerWidth + 0.5 && (!sheet || sheet.scrollWidth <= sheet.clientWidth + 0.5) && wide.length === 0, wide: wide.slice(0, 4) }
   })
+
+
+/**
+ * The permissions card (12/2026): each group label on its own, apart from its
+ * items, and every bullet and line inside the card's padding. The bullet is a
+ * measurable element (`.marketplace-manifest-bullet`); a list marker drawn
+ * outside its line counts from at least half an em to the left of it.
+ */
+const manifestLayout = (page) =>
+  page.evaluate(() => {
+    const card = [...document.querySelectorAll(".marketplace-manifest")].find((el) => el.getBoundingClientRect().height > 0)
+    if (!card) return { ok: false, problems: ["no permissions card"] }
+    const c = card.getBoundingClientRect()
+    const cs = getComputedStyle(card)
+    const left = c.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft) - 0.5
+    const right = c.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight) + 0.5
+    const problems = []
+    const groups = [...card.querySelectorAll("dt")]
+    if (groups.length === 0) problems.push("no group labels")
+    for (const dt of groups) {
+      const dd = dt.nextElementSibling
+      const items = dd ? [...dd.querySelectorAll("li")] : []
+      const name = dt.textContent.trim()
+      if (items.length === 0) { problems.push(`${name}: no items`); continue }
+      const d = dt.getBoundingClientRect()
+      const ds = getComputedStyle(dt)
+      const first = items[0].getBoundingClientRect()
+      const is = getComputedStyle(items[0])
+      const distinct = Math.abs(Number(ds.fontWeight) - Number(is.fontWeight)) >= 200 || ds.textTransform !== is.textTransform
+      if (!distinct) problems.push(`${name}: label looks like its items (weight ${ds.fontWeight}/${is.fontWeight}, ${ds.textTransform}/${is.textTransform})`)
+      const above = d.bottom <= first.top + 1
+      const column = d.right <= first.left + 1 && Math.abs(d.top - first.top) < 12
+      if (!above && !column) problems.push(`${name}: label is not on its own line above the items nor in its own column`)
+      if (d.left < left || d.right > right) problems.push(`${name}: label leaves the padding`)
+      for (const li of items) {
+        const text = li.textContent.trim()
+        const range = document.createRange()
+        range.selectNodeContents(li)
+        const boxes = [...range.getClientRects()].filter((r) => r.width > 0)
+        const bullet = li.querySelector(".marketplace-manifest-bullet")
+        const ls = getComputedStyle(li)
+        let markerLeft = Infinity
+        if (bullet) markerLeft = bullet.getBoundingClientRect().left
+        else if (ls.listStyleType !== "none" && ls.display === "list-item") {
+          markerLeft = ls.listStylePosition === "outside" ? li.getBoundingClientRect().left - parseFloat(ls.fontSize) / 2 : li.getBoundingClientRect().left
+        }
+        if (markerLeft < left) problems.push(`"${text}": bullet at ${markerLeft.toFixed(1)} < padding ${left.toFixed(1)}`)
+        if (boxes.some((r) => r.left < left || r.right > right)) problems.push(`"${text}": text leaves the padding`)
+      }
+    }
+    return { ok: problems.length === 0, problems }
+  })
+const checkManifest = async (page, label, shot) => {
+  const m = await manifestLayout(page)
+  check(`${label}: permissions: group labels apart, bullets and text inside the card`, m.ok, m.problems.slice(0, 6).join("; "))
+  const card = page.locator(".marketplace-manifest").first()
+  await card.scrollIntoViewIfNeeded().catch(() => {})
+  await card.screenshot({ path: shot }).catch(() => {})
+}
 
 const BOTS = [
   { card: "Feeds RSS", only: ["Endereço do feed 1"], not: ["Repositório 1 (dono/nome)", "Endereço 1"], room: "Sala das notícias" },
@@ -188,7 +254,7 @@ for (const run of RUNS) {
   check(`${run.name}: the Marketplace shows the four bots as tiles`, (await cards.count()) === 4, String(await cards.count()))
   const fundo = await cards.first().evaluate((el) => getComputedStyle(el).backgroundImage)
   check(`${run.name}: a tile has its own colour gradient`, fundo.includes("gradient"), fundo.slice(0, 60))
-  check(`${run.name}: no "Add" button: the tile is the button`, (await page.getByRole("button", { name: "Juntar a um canal" }).count()) === 0)
+  check(`${run.name}: no "Add" button: the tile is the button`, (await page.getByRole("button", { name: "Juntar a uma comunidade" }).count()) === 0)
   await page.screenshot({ path: join(OUT, `${run.name}-marketplace.png`), fullPage: true })
   const pageFits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 0.5)
   check(`${run.name}: the Marketplace fits the width`, pageFits)
@@ -205,13 +271,31 @@ for (const run of RUNS) {
     check(`${run.name}: the page's own column is on the left, beside the tiles`, caixa !== null && caixa.width > 200 && Math.abs(caixa.x - (rail?.width ?? 0)) < 2, JSON.stringify(caixa))
     check(`${run.name}: it lists the installed bots under their community`, (await propria.locator(".marketplace-coluna-grupo").count()) === 1 && (await propria.locator(".marketplace-coluna-grupo").getByRole("button", { name: /^Definições de/ }).count()) === 2)
     check(`${run.name}: and has Suggest a bot`, (await propria.getByRole("button", { name: "Sugerir um bot" }).count()) === 1)
+    check(`${run.name}: each bot in My bots says it runs on your device`, (await propria.locator(".marketplace-bot-linha .marketplace-chip-local").count()) === 2 && (await propria.locator(".marketplace-chip-local").first().innerText()) === "Funciona no teu aparelho")
+    // My bots: the settings of an installed bot show the same permissions card.
+    await tap(propria.getByRole("button", { name: /^Definições de/ }).first())
+    await page.getByRole("dialog").waitFor({ timeout: 5_000 })
+    await settle(page)
+    await checkManifest(page, `${run.name}: My bots settings`, join(OUT, `${run.name}-permissions-my-bots.png`))
+    await page.screenshot({ path: join(OUT, `${run.name}-my-bots-settings.png`), fullPage: true })
+    await tap(page.getByRole("dialog").getByRole("button", { name: "Cancelar" }))
+    await settle(page)
   } else {
     // The phone: no column, the Installed tab holds it.
     check(`${run.name}: no column on the phone`, (await page.locator("aside.marketplace-coluna").count()) === 0)
     await tap(page.getByRole("tab", { name: "Instalados" }))
     await settle(page)
     check(`${run.name}: the Installed tab lists the bots`, (await page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: /^Definições de/ }).count()) === 2)
+    check(`${run.name}: each installed bot says it runs on your device`, (await page.locator(".marketplace-panel:not([hidden]) .marketplace-chip-local").count()) === 2)
+    const fitInstalados = await noOverflow(page)
+    check(`${run.name}: the Installed tab leaves nothing off screen`, fitInstalados.ok, JSON.stringify(fitInstalados.wide))
     await page.screenshot({ path: join(OUT, `${run.name}-instalados.png`) })
+    await tap(page.locator(".marketplace-panel:not([hidden])").getByRole("button", { name: /^Definições de/ }).first())
+    await page.getByRole("dialog").waitFor({ timeout: 5_000 })
+    await settle(page)
+    await checkManifest(page, `${run.name}: My bots settings`, join(OUT, `${run.name}-permissions-my-bots.png`))
+    await tap(page.getByRole("dialog").getByRole("button", { name: "Cancelar" }))
+    await settle(page)
     await tap(page.getByRole("tab", { name: "Bots" }).first())
     await settle(page)
   }
@@ -225,11 +309,12 @@ for (const run of RUNS) {
     const own = (await Promise.all(bot.only.map(has))).every(Boolean)
     const others = (await Promise.all(bot.not.map(has))).some(Boolean)
     check(`${run.name}: ${bot.card}: its own fields and no other bot's`, own && !others && (await has(bot.room)))
-    const communities = await dialog.getByLabel("Canal", { exact: true }).evaluate((s) => [...s.options].map((o) => o.textContent))
+    const communities = await dialog.getByLabel("Comunidade", { exact: true }).evaluate((s) => [...s.options].map((o) => o.textContent))
     check(`${run.name}: ${bot.card}: the public Orwell community is not offered`, communities.length === 1 && !communities.some((n) => /Orwell/i.test(n ?? "")), JSON.stringify(communities))
     const fit = await noOverflow(page)
     check(`${run.name}: ${bot.card}: nothing leaves the screen`, fit.ok, JSON.stringify(fit.wide))
     await page.screenshot({ path: join(OUT, `${run.name}-${bot.card.split(" ")[0].toLowerCase()}.png`), fullPage: true })
+    await checkManifest(page, `${run.name}: ${bot.card} setup`, join(OUT, `${run.name}-permissions-setup-${bot.card.split(" ")[0].toLowerCase()}.png`))
 
     if (bot.card === "Feeds RSS") {
       // Host on our servers: greyed out, its hint on hover, focus and tap; never chosen.
@@ -260,9 +345,57 @@ for (const run of RUNS) {
       check(`${run.name}: the hint shows on tap`, await shown())
       check(`${run.name}: hosted is never chosen`, !(await hosted.isChecked()) && (await dialog.getByRole("radio", { name: /Funcionar neste aparelho/ }).isChecked()))
       await page.screenshot({ path: join(OUT, `${run.name}-hosted-hint.png`) })
+      // 1.4.11: two large cards, side by side on a computer, stacked on a phone; an icon each; "Em breve".
+      const cartoes = page.locator(".marketplace-runtimes .marketplace-runtime")
+      const [a, b] = [await cartoes.nth(0).boundingBox(), await cartoes.nth(1).boundingBox()]
+      const lado = a !== null && b !== null && Math.abs(a.y - b.y) < 2 && b.x >= a.x + a.width - 1
+      const pilha = a !== null && b !== null && Math.abs(a.x - b.x) < 2 && b.y >= a.y + a.height - 1
+      check(`${run.name}: the two runtime cards are ${run.phone ? "stacked" : "side by side"}`, run.phone ? pilha : lado, JSON.stringify({ a, b }))
+      check(`${run.name}: each runtime card has its icon`, (await cartoes.locator(".marketplace-runtime-icone svg").count()) === 2)
+      check(`${run.name}: hosting says "Em breve"`, (await card.locator(".marketplace-badge").innerText()) === "Em breve")
+      const fitCartoes = await noOverflow(page)
+      check(`${run.name}: the runtime cards leave nothing off screen`, fitCartoes.ok, JSON.stringify(fitCartoes.wide))
+      // The keyboard: the arrows move in the group and never choose hosting.
+      const local = dialog.getByRole("radio", { name: /Funcionar neste aparelho/ })
+      await local.focus()
+      await page.keyboard.press("ArrowDown")
+      await page.waitForTimeout(150)
+      check(`${run.name}: ArrowDown moves to hosting, shows its hint, and does not choose it`, (await hosted.evaluate((el) => el === document.activeElement)) && (await shown()) && !(await hosted.isChecked()) && (await local.isChecked()))
+      await page.keyboard.press("ArrowUp")
+      await page.waitForTimeout(150)
+      check(`${run.name}: ArrowUp comes back to this device, still chosen`, (await local.evaluate((el) => el === document.activeElement)) && (await local.isChecked()))
     }
     await tap(dialog.getByRole("button", { name: "Cancelar" }))
     await settle(page)
+  }
+
+  // Themes (1.4.11): a live tab, Aurora as a colour tile, Apply and Remove change this device at once.
+  await tap(page.getByRole("tab", { name: "Temas" }).first())
+  await settle(page)
+  const tema = page.locator('.marketplace-panel:not([hidden]) .marketplace-tile[data-theme-item="aurora"]')
+  check(`${run.name}: Themes shows Aurora as a tile, no "Em breve"`, (await tema.count()) === 1 && (await page.locator(".marketplace-panel:not([hidden]) .marketplace-soon").count()) === 0)
+  const ceu = await tema.evaluate((el) => getComputedStyle(el).backgroundImage)
+  check(`${run.name}: the Aurora tile has its three-colour gradient`, ceu.includes("gradient") && (ceu.match(/rgb\(/g) ?? []).length >= 3, ceu.slice(0, 80))
+  await tap(tema.getByRole("button", { name: /^Aplicar/ }))
+  await settle(page)
+  check(`${run.name}: Apply puts Aurora on at once`, (await page.evaluate(() => document.documentElement.dataset.theme)) === "aurora")
+  check(`${run.name}: the tile says Em uso and offers Remover`, (await tema.getByText("Em uso").count()) === 1 && (await tema.getByRole("button", { name: /^Remover/ }).count()) === 1)
+  const caixaDoTema = await tema.boundingBox()
+  check(`${run.name}: the Aurora tile fits the width`, caixaDoTema !== null && caixaDoTema.x >= 0 && caixaDoTema.x + caixaDoTema.width <= (run.phone ? 390 : 1280) + 0.5 && (await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 0.5)), JSON.stringify(caixaDoTema))
+  await page.screenshot({ path: join(OUT, `${run.name}-temas-aurora.png`), fullPage: true })
+  await tap(tema.getByRole("button", { name: /^Remover/ }))
+  await settle(page)
+  check(`${run.name}: Remove goes back to Dark`, (await page.evaluate(() => document.documentElement.dataset.theme)) === "escuro")
+  await page.screenshot({ path: join(OUT, `${run.name}-temas.png`), fullPage: true })
+  if (!run.phone) {
+    // Settings: Dark, Light, System, and the line to the Marketplace's Themes.
+    await tap(page.getByRole("button", { name: "Configurações" }).first())
+    await settle(page)
+    const chips = await page.locator(".settings-card").filter({ has: page.getByRole("heading", { name: "Tema" }) }).locator(".chip").allTextContents()
+    check(`${run.name}: Settings offers Escuro, Claro, Sistema and no Aurora`, JSON.stringify(chips) === JSON.stringify(["Escuro", "Claro", "Sistema"]), JSON.stringify(chips))
+    await tap(page.getByRole("button", { name: "Mais temas no Marketplace" }))
+    await settle(page)
+    check(`${run.name}: the Settings line opens the Marketplace on Themes`, (await page.getByRole("tab", { name: "Temas" }).first().getAttribute("aria-selected")) === "true" && (await tema.count()) === 1)
   }
 
   // The browser page: a bot that reads the web opens the rule and the downloads, never an error.
@@ -281,6 +414,7 @@ for (const run of RUNS) {
   const cabe = await noOverflow(page)
   check(`${run.name}: browser: the sheet fits`, cabe.ok, JSON.stringify(cabe.wide))
   await page.screenshot({ path: join(OUT, `${run.name}-browser-sheet.png`) })
+  await checkManifest(page, `${run.name}: browser sheet`, join(OUT, `${run.name}-permissions-browser-sheet.png`))
 
   check(`${run.name}: no page errors`, errors.length === 0, errors[0] ?? "")
   await browser.close()

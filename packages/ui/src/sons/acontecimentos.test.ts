@@ -42,6 +42,8 @@ describe("o som de cada entrada do sino", () => {
       "report-decision": null,
       // A role given to me (12/11/2026): the mention family.
       "role-given": "mencao",
+      // A community I am in is public in Explore (1.4.11): the bell only.
+      "explore-public": null,
     }
     for (const [kind, som] of Object.entries(esperado)) {
       expect(somDaNotificacao(kind as AppNotification["kind"]), kind).toBe(som)

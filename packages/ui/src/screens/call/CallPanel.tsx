@@ -23,6 +23,7 @@ import { anfitriaoDoAgente, fontesDeAudioDoAnfitriao } from "../../lib/fontesDeA
 import { estadoDaPessoa, type AvisoDaChamada, type CaminhoDeMedia } from "../../lib/estadoDaChamada.js"
 import { shortName } from "../../lib/format.js"
 import { strings } from "../../strings.js"
+import { formatoDaHora } from "../overlays/SeccaoMembros.js"
 import { MarcaDeChamada } from "../../components/MarcaDeChamada.js"
 import { Vozes } from "../../components/Vozes.js"
 import { CallChip } from "./CallChip.js"
@@ -58,6 +59,7 @@ export function CallPanel({
   localStream,
   screenStream = null,
   semTransmitir = false,
+  caladoAte = null,
   selfLabel,
   selfProfile: perfilProprio,
   selfAddress,
@@ -104,6 +106,12 @@ export function CallPanel({
    * button shows grey with the reason. A share already running keeps its stop button.
    */
   semTransmitir?: boolean | undefined
+  /**
+   * Until when this account is timed out in the call's community (1.4.11), or null. The
+   * microphone, camera and screen buttons stay, greyed out and focusable, with the sentence
+   * on hover, focus and tap; a tap changes nothing. The engine refuses too (`Call.caladoAte`).
+   */
+  caladoAte?: number | null | undefined
   selfLabel: string
   selfProfile: Profile
   /** Our account: our face takes our colour with no photo, as everywhere else (`lib/corDaPessoa.ts`). */
@@ -384,6 +392,9 @@ export function CallPanel({
   const pessoasNaChamada = participants.length + 1
   const cabeNaChamada = pessoasNaChamada <= tecto
   const idDaDicaDoEcra = useId()
+  // Timed out (1.4.11): one sentence for the three buttons and the note under the bar.
+  const idDoSilencio = useId()
+  const fraseDoSilencio = caladoAte !== null && caladoAte !== undefined && caladoAte > Date.now() ? strings.call.silenciadoAte(formatoDaHora(caladoAte)) : null
   /** The tip of the grey screen button, open by a tap (the phone has no hover). Closes by itself. */
   const [dicaDoEcra, setDicaDoEcra] = useState(false)
   useEffect(() => {
@@ -741,11 +752,12 @@ export function CallPanel({
         {onToggleMic && !semVoz && (
           <button
             type="button"
-            className={muted ? "call-btn off" : "call-btn on"}
-            data-tip={soundOff && !micMuted ? strings.call.micBySound : muted ? strings.call.micOn : strings.call.micOff}
+            className={fraseDoSilencio ? "call-btn off bloqueado" : muted ? "call-btn off" : "call-btn on"}
+            data-tip={fraseDoSilencio ?? (soundOff && !micMuted ? strings.call.micBySound : muted ? strings.call.micOn : strings.call.micOff)}
             aria-label={strings.call.micAria(muted)}
             aria-pressed={!muted}
-            onClick={onToggleMic}
+            {...(fraseDoSilencio ? { "aria-disabled": "true" as const, "aria-describedby": idDoSilencio } : {})}
+            onClick={fraseDoSilencio ? undefined : onToggleMic}
           >
             <MicIcon size={20} off={muted} />
           </button>
@@ -770,7 +782,21 @@ export function CallPanel({
         {/* Without `transmitir` (12/11/2026): the button stays, grey, and says why.
             `aria-disabled` and not `disabled`, so it still takes focus and the tip shows on
             hover, on keyboard focus and on tap (a disabled button receives none of these). */}
-        {!porqueNaoPartilha && !semVoz && semTransmitir && !screenStream && (
+        {!porqueNaoPartilha && !semVoz && fraseDoSilencio && !screenStream && (
+          <button
+            type="button"
+            data-ecra="1"
+            className="call-btn bloqueado"
+            data-tip={fraseDoSilencio}
+            data-tip-longa="1"
+            aria-label={strings.call.screenAria(false)}
+            aria-disabled="true"
+            aria-describedby={idDoSilencio}
+          >
+            <ScreenShareIcon size={20} />
+          </button>
+        )}
+        {!porqueNaoPartilha && !semVoz && !fraseDoSilencio && semTransmitir && !screenStream && (
           <>
             <button
               type="button"
@@ -791,7 +817,7 @@ export function CallPanel({
             </span>
           </>
         )}
-        {!porqueNaoPartilha && !semVoz && (!semTransmitir || screenStream) && (
+        {!porqueNaoPartilha && !semVoz && (screenStream || (!fraseDoSilencio && !semTransmitir)) && (
           <button
             type="button"
             data-ecra="1"
@@ -831,11 +857,13 @@ export function CallPanel({
         {hasCamera && !semVoz && (
           <button
             type="button"
-            className={cameraOff ? "call-btn off" : "call-btn on"}
-            data-tip={cameraOff ? strings.call.cameraOn : strings.call.cameraOff}
+            className={fraseDoSilencio ? "call-btn off bloqueado" : cameraOff ? "call-btn off" : "call-btn on"}
+            data-tip={fraseDoSilencio ?? (cameraOff ? strings.call.cameraOn : strings.call.cameraOff)}
             aria-label={cameraOff ? strings.call.cameraOn : strings.call.cameraOff}
             aria-pressed={!cameraOff}
+            {...(fraseDoSilencio ? { "aria-disabled": "true" as const, "aria-describedby": idDoSilencio } : {})}
             onClick={() => {
+              if (fraseDoSilencio) return
               if (onToggleCamera) {
                 onToggleCamera()
                 return
@@ -865,6 +893,11 @@ export function CallPanel({
       {/* Why there's no share button. Written where the button would go. */}
       {porqueNaoPartilha && !semVoz && <p className="call-note">{porqueNaoPartilha}</p>}
       {semVoz && <p className="call-note call-note-afk">{strings.salaAfk.semVozNemTexto}</p>}
+      {fraseDoSilencio && !semVoz && (
+        <p className="call-note" id={idDoSilencio} role="status">
+          {fraseDoSilencio}
+        </p>
+      )}
 
       {folhaDeAudio && (
         <PartilharAudio

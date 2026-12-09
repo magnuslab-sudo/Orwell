@@ -560,6 +560,22 @@ describe("escrever sem ligação", () => {
   })
 })
 
+/** A link in a message, clicked the way `RichText` draws it: the app takes the click. */
+function clicarNaConversa(href: string): void {
+  const ancora = document.createElement("a")
+  ancora.href = href
+  ancora.target = "_blank"
+  ancora.textContent = "o convite"
+  document.body.appendChild(ancora)
+  const travar = (evento: Event): void => evento.preventDefault()
+  document.addEventListener("click", travar)
+  act(() => {
+    ancora.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+  })
+  document.removeEventListener("click", travar)
+  ancora.remove()
+}
+
 describe("à espera de entrada", () => {
   it("um link seguido fica na barra lateral até o canal chegar, e aí dá lugar ao canal", async () => {
     const user = userEvent.setup()
@@ -568,10 +584,9 @@ describe("à espera de entrada", () => {
     await dentro()
     ligar()
 
-    await user.click(screen.getByRole("button", { name: strings.sidebar.joinWithLink }))
-    const janela = screen.getByRole("dialog")
-    await user.type(within(janela).getByRole("textbox"), formatInviteLink("casa.pt", CANAL, CODIGO))
-    await user.click(within(janela).getByRole("button", { name: strings.prompts.confirm }))
+    // An old-style invite received in a conversation and clicked (no paste field since 1.4.11).
+    clicarNaConversa(formatInviteLink("casa.pt", CANAL, CODIGO))
+    await user.click(await screen.findByRole("button", { name: strings.invite.arrivedAccept }))
 
     // The usual toast stays, and the line remains.
     expect(await screen.findByText(strings.chat.joinPending)).toBeTruthy()
@@ -623,10 +638,8 @@ describe("à espera de entrada", () => {
     await dentro()
     ligar()
 
-    await user.click(screen.getByRole("button", { name: strings.sidebar.joinWithLink }))
-    const janela = screen.getByRole("dialog")
-    await user.type(within(janela).getByRole("textbox"), formatInviteLink("casa.pt", CANAL, CODIGO))
-    fireEvent.submit(within(janela).getByRole("textbox").closest("form")!)
+    clicarNaConversa(formatInviteLink("casa.pt", CANAL, CODIGO))
+    await user.click(await screen.findByRole("button", { name: strings.invite.arrivedAccept }))
     await screen.findByText(strings.sidebar.aEsperaDeEntrada)
 
     await user.click(screen.getByRole("button", { name: strings.sidebar.cancelarEspera("sala-nova") }))
@@ -793,8 +806,9 @@ describe("the display name outside the vault (21/11/2026)", () => {
 describe("a primeira vez", () => {
   /*
     The first-steps card ("How to reach someone") left in 1.3.26. Its three ways
-    stay where they always were: Join with a link in the channel list, a friend
-    by address in Friends, and the address in Settings and the profile.
+    stay where they always were, less one: the paste field left in 1.4.11 (a
+    community is joined only by opening its link). A friend by address in
+    Friends, and the address in Settings and the profile.
   */
   it("depois de criar a conta, não há cartão de primeiros passos", async () => {
     const user = userEvent.setup()
@@ -812,7 +826,8 @@ describe("a primeira vez", () => {
     expect(screen.queryByText("Como chegar a alguém")).toBeNull()
     expect(screen.queryByText("How to reach someone")).toBeNull()
     expect(document.querySelector(".primeiros-passos")).toBeNull()
-    expect(screen.getByRole("button", { name: strings.sidebar.joinWithLink })).toBeTruthy()
+    expect(document.querySelector(".join-link")).toBeNull()
+    expect(screen.getAllByRole("button", { name: strings.sidebar.createRoom }).length).toBeGreaterThan(0)
   })
 })
 

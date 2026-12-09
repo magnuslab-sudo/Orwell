@@ -139,6 +139,9 @@ services:
       # arrives after a random delay within the hours in ENCLAVE_DENUNCIA_ATRASO_HORAS
       # (1-6).
       ENCLAVE_DENUNCIAS_DIAS: ${ENCLAVE_DENUNCIAS_DIAS:-90}
+      # Explore, the public directory of communities (apps/server/src/explorar.ts). Deployed
+      # off first (the routes answer explorar-off and hello.ok does not announce it), then on.
+      ENCLAVE_EXPLORAR: ${ENCLAVE_EXPLORAR:-off}
       # Days without subscribers after which a channel's encrypted vault is erased
       # (apps/server/src/config.ts). 90 when empty; 0 turns the sweep off.
       ENCLAVE_COFRE_GC_DIAS: ${ENCLAVE_COFRE_GC_DIAS:-90}

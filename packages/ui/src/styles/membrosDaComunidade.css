@@ -1,0 +1,438 @@
+/* The Members and Moderation tabs of channel properties (1.4.11). Their own
+   sheet, beside `propriedadesDoCanal.css`. The member list is a window: only
+   the rows in view are drawn, each `position: absolute` at its own top inside
+   a box of the full height, so the row height here must stay the one in
+   `SeccaoMembros.tsx` (`ALTURA_DA_LINHA`, 60px). Nothing animates. */
+
+.membros-da-comunidade {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.membros-topo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.membros-procura {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.membros-procura input {
+  width: 100%;
+}
+
+.membros-ordem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.membros-contagem {
+  margin: 0;
+}
+
+.membros-lista {
+  position: relative;
+  height: min(440px, 56vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.membros-lista-altura {
+  position: relative;
+}
+
+.membro-linha {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  box-sizing: border-box;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.membro-cara {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+/* The online dot sits on the corner of the face, like the member column. */
+.membro-ponto {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--flutuante);
+  background: var(--presence-offline);
+}
+
+.membro-ponto.online {
+  background: var(--presence-online);
+}
+
+.membro-texto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.membro-nome {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.membro-etiqueta {
+  flex: none;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-dim);
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.membro-detalhe {
+  font-size: var(--font-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.membro-silenciado {
+  color: var(--danger);
+}
+
+.membro-cargos {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A role as a chip in its own colour: the dot and the name take `--role-tint`. */
+.membro-cargo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 140px;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--role-tint, var(--accent)) 45%, transparent);
+  background: color-mix(in srgb, var(--role-tint, var(--accent)) 12%, transparent);
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.membro-cargo .role-colour-dot {
+  background: var(--role-tint, var(--text-faint));
+}
+
+.membro-cargo-nome {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.membro-cargo-tirar {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.membro-cargo-tirar:hover {
+  color: var(--danger);
+}
+
+.membro-dar-cargo {
+  flex: none;
+  max-width: 130px;
+  font-size: var(--font-xs);
+}
+
+.membro-mais {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.membro-mais:hover,
+.membro-mais:focus-visible {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+/* Phone: the whole row is one button that opens the member's sheet. */
+.membro-abrir {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.membro-abrir .membro-cargos {
+  flex: 0 1 auto;
+  max-width: 40%;
+}
+
+/* The member's sheet. */
+.folha-do-membro-cabeca {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.folha-do-membro-cabeca p {
+  margin: 0;
+}
+
+.folha-do-membro-titulo {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.folha-do-membro-cargos {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* A plain row: not the uppercase field label the sheets use elsewhere. */
+.folha-do-membro-cargos label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: inherit;
+  font-weight: 600;
+  color: var(--role-tint, var(--text));
+  gap: var(--space-2);
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.folha-do-membro-cargos .role-colour-dot {
+  background: var(--role-tint, var(--text-faint));
+}
+
+.folha-do-membro-accoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* Moderation. */
+.moderacao-da-comunidade {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.moderacao-bloco {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.moderacao-bloco h3 {
+  margin: 0;
+  font-size: var(--font-md, 14px);
+}
+
+.moderacao-bloco p {
+  margin: 0;
+}
+
+.moderacao-aviso-versoes {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--presence-away);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--presence-away) 10%, transparent);
+  color: var(--text);
+}
+
+.lista-de-silenciados,
+.lista-do-modo-lento,
+.moderacao-achados {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.lista-de-silenciados li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.lista-de-silenciados .quem {
+  font-weight: 600;
+}
+
+.lista-de-silenciados button {
+  margin-left: auto;
+}
+
+.lista-do-modo-lento .modo-lento-linha {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 40px;
+}
+
+.moderacao-procura {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.moderacao-achado {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.moderacao-achado:hover,
+.moderacao-achado:focus-visible {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.moderacao-banimentos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.moderacao-banimentos p {
+  margin: 0;
+}
+
+.dialogo-do-silencio-escolhas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: 0;
+  border: none;
+}
+
+.dialogo-do-silencio-escolhas label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+
+.dialogo-do-silencio-outra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.dialogo-do-silencio-outra label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+}
+
+.dialogo-do-silencio-outra input {
+  width: 96px;
+}
+
+.dialogo-do-silencio-outra .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.aviso-modo-lento {
+  margin: var(--space-1) 0 0;
+}
+
+@media (max-width: 640px) {
+  .membros-lista {
+    height: calc(88dvh - 240px);
+    min-height: 240px;
+  }
+
+  .membro-linha {
+    padding: 0 var(--space-2);
+  }
+
+  .folha-do-membro-accoes .ghost,
+  .folha-do-membro-accoes .danger {
+    flex: 1 1 calc(50% - var(--space-2));
+  }
+}

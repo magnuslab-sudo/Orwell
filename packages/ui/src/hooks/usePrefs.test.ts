@@ -93,6 +93,8 @@ describe("readPrefs / writePrefs", () => {
       pushFechada: true,
       propostaDeAvisosFechada: true,
       tema: "claro" as const,
+      enviarOriginais: true,
+      previsaoDeVideo: false,
     }
     writePrefs(chosen)
     expect(localStorage.getItem(PREFS_KEY)).toBeTruthy()
@@ -593,5 +595,25 @@ describe("sensibilidade do microfone", () => {
     }
     localStorage.setItem(PREFS_KEY, JSON.stringify({ sensibilidadeAutomatica: false, limiarDoMicrofone: -42.4 }))
     expect(readPrefs()).toMatchObject({ sensibilidadeAutomatica: false, limiarDoMicrofone: -42 })
+  })
+})
+
+describe("enviarOriginais (send originals by default)", () => {
+  it("is off by default, on only for an explicit true", () => {
+    expect(DEFAULT_PREFS.enviarOriginais).toBe(false)
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ enviarOriginais: true }))
+    expect(readPrefs().enviarOriginais).toBe(true)
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ enviarOriginais: "yes" }))
+    expect(readPrefs().enviarOriginais).toBe(false)
+  })
+})
+
+describe("previsaoDeVideo (muted video preview in the feed)", () => {
+  it("is on unless explicitly turned off", () => {
+    expect(DEFAULT_PREFS.previsaoDeVideo).toBe(true)
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ previsaoDeVideo: false }))
+    expect(readPrefs().previsaoDeVideo).toBe(false)
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ previsaoDeVideo: "no" }))
+    expect(readPrefs().previsaoDeVideo).toBe(true)
   })
 })

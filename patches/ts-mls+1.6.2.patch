@@ -98,3 +98,26 @@ index 1dd4413..97cf31f 100644
                      },
                      async keygen() {
                          const signKey = ed25519.utils.randomSecretKey();
+diff --git a/node_modules/ts-mls/dist/src/treemath.js b/node_modules/ts-mls/dist/src/treemath.js
+index 0a28bf0..10a3186 100644
+--- a/node_modules/ts-mls/dist/src/treemath.js
++++ b/node_modules/ts-mls/dist/src/treemath.js
+@@ -74,8 +74,18 @@ export function directPath(nodeIndex, leafWidth) {
+     const r = root(leafWidth);
+     if (nodeIndex === r)
+         return [];
++    // Remendo Orwell (12/2026): a node whose ancestors never meet this tree's root (a
++    // leaf far past the tree's width) climbed for ever, pushing at each step: an iPhone
++    // tab reached 16 GB and died while a device caught up on its communities. A path is
++    // never longer than a tree's height (indices are 32-bit), so a longer one is an error.
++    // A leaf just past the width still meets the root (external commits ask for it).
++    // Ver patches/README.md.
++    if (!Number.isInteger(nodeIndex) || nodeIndex < 0)
++        throw new InternalError("node is not in the tree");
+     const d = [];
+     while (nodeIndex !== r) {
++        if (d.length >= 32)
++            throw new InternalError("node is not in the tree");
+         nodeIndex = parent(nodeIndex, leafWidth);
+         d.push(nodeIndex);
+     }

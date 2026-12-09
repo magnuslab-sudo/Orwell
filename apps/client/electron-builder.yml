@@ -65,6 +65,15 @@ extraResources:
 # `publish` here would try to talk to GitHub.
 publish: null
 
+# Invite links (1.4.11): the web page offers "Open in the Orwell app", an
+# `orwell://` link. This writes the scheme into the macOS Info.plist
+# (CFBundleURLTypes) and the Linux desktop file (x-scheme-handler/orwell); on
+# Windows the packaged app registers it at start (`setAsDefaultProtocolClient`).
+protocols:
+  - name: Orwell
+    schemes:
+      - orwell
+
 mac:
   artifactName: "${productName}-${version}-macos-${arch}.${ext}"
   target:

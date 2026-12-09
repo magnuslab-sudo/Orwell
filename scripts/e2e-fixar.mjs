@@ -69,7 +69,7 @@ const carla = await conta("Carla")
 // Unique name per run: the server only lets you write to a channel where you have
 // a seat or one that has never been used. See `e2e-escrita-buzz.mjs`.
 const SALA = `fixar-${Date.now().toString(36)}`
-await ana.page.getByRole("button", { name: "Criar canal", exact: true }).first().click()
+await ana.page.getByRole("button", { name: "Criar comunidade", exact: true }).first().click()
 await ana.page.locator('input[placeholder="geral"]').fill(SALA)
 await ana.page.getByRole("button", { name: "Confirmar" }).click()
 await wait(6000)
@@ -81,7 +81,7 @@ await wait(6000)
  * and whoever joins is the one who accepts, and accepting has three steps in the
  * UI that are not the button. The helper knows them all and waits for the FACT: the
  * channel in the sidebar of whoever accepted. The first version of this script wrote
- * it by hand, caught the "Join with a link" from the sidebar instead of the invite
+ * it by hand, caught the "Join with a link" (removed in 1.4.11) from the sidebar instead of the invite
  * card, and measured the void.
  */
 const ETIQUETA = etiquetaDe(SALA)

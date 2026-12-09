@@ -216,6 +216,12 @@ export interface ServerConfig {
    * defaults are `DENUNCIAS_DIAS`. See `denuncia.ts`.
    */
   denunciasDias?: number
+  /** Explore, the public directory of communities (1.4.9, `ENCLAVE_EXPLORAR=on`). Off unless said. See `explorar.ts`. */
+  explorar?: boolean
+  /** Listings per account (`ENCLAVE_EXPLORAR_POR_CONTA`, at most and by default 4). */
+  explorarPorConta?: number
+  /** Listings on this server (`ENCLAVE_EXPLORAR_MAXIMO`, 2000). */
+  explorarMaximo?: number
   /**
    * The delay, in hours, before a report copy reaches the founder
    * (`ENCLAVE_DENUNCIA_ATRASO_HORAS`, `1-6`): minimum and maximum, chosen at
@@ -809,6 +815,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     },
     campanhaGofundme: (env.ENCLAVE_CAMPANHA_GOFUNDME ?? "").trim(),
     denunciasDias: readDenunciasDias(env.ENCLAVE_DENUNCIAS_DIAS),
+    explorar: (env.ENCLAVE_EXPLORAR ?? "").trim() === "on",
     denunciaAtrasoHoras: readDenunciaAtrasoHoras(env.ENCLAVE_DENUNCIA_ATRASO_HORAS),
     push: readPush(env),
     salaPublica: readSalaPublica(env),

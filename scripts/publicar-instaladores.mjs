@@ -112,10 +112,13 @@ const assets = await readdir(dist).catch(() => [])
 // By name: since December 2026 the homepage has a stylesheet of its own (`main-<hash>.css`), and
 // the downloads page wears the one the other pages wear, `estilo-<hash>.css`.
 const folha = assets.find((nome) => /^estilo-[\w-]+\.css$/.test(nome))
-// The site script, for the same reason: it puts the visitor's system button first
-// (3 November 2026). Vite gives it the name `sistema-<hash>.js`.
-const guiao = assets.find((nome) => /^sistema-[\w-]+\.js$/.test(nome))
-if (!folha || !guiao) {
+// The page's one script since 09/12/2026, `telefone-<hash>.js` (`apps/site/src/telefone.ts`):
+// the visitor's system button first, and the visitor's phone first in the install steps (`#phone`),
+// with its own stylesheet `telefone-<hash>.css`. `sistema-<hash>.js` stays in the build for the
+// pages already served.
+const guiao = assets.find((nome) => /^telefone-[\w-]+\.js$/.test(nome))
+const folhaDoTelefone = assets.find((nome) => /^telefone-[\w-]+\.css$/.test(nome))
+if (!folha || !guiao || !folhaDoTelefone) {
   console.error(`Não encontrei o CSS ou o guião em ${dist}. Constrói a página primeiro: cd apps/site && npx vite build`)
   process.exit(2)
 }
@@ -285,6 +288,7 @@ const dadosDaPagina = {
   nomeDaVersao,
   folha,
   guiao,
+  folhaDoTelefone,
   simbolos: ["i-marca", "i-secretaria", "i-browser", "i-escudo"].map(simbolo).join("\n        "),
   ficheiros,
 }

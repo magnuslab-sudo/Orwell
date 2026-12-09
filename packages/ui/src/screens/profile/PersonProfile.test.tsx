@@ -123,21 +123,17 @@ describe("PersonProfile — uma página e não uma folha", () => {
     expect(onBack).not.toHaveBeenCalled()
   })
 
-  it("três separadores, numa lista de separadores com nome, e as setas andam entre eles", async () => {
+  it("dois separadores (maqueta, 12/2026), numa lista de separadores com nome, e as setas andam entre eles", async () => {
     const user = userEvent.setup()
-    mount()
+    mount({ posts: [post("p1", { caption: "olá" })] })
     const lista = screen.getByRole("tablist", { name: strings.personProfile.tabsLabel("Ana") })
-    expect(within(lista).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual([
-      strings.personProfile.postsTab,
-      strings.personProfile.friendsTab,
-      strings.personProfile.sharedTab,
-    ])
-    separador(strings.personProfile.postsTab).focus()
+    expect(within(lista).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([strings.profile.postsTab, strings.profile.sobre])
+    separador(strings.profile.postsTab).focus()
     await user.keyboard("{ArrowRight}")
-    expect(separador(strings.personProfile.friendsTab).getAttribute("aria-selected")).toBe("true")
-    expect(document.activeElement).toBe(separador(strings.personProfile.friendsTab))
-    await user.keyboard("{ArrowLeft}{ArrowLeft}")
-    expect(separador(strings.personProfile.sharedTab).getAttribute("aria-selected")).toBe("true")
+    expect(separador(strings.profile.sobre).getAttribute("aria-selected")).toBe("true")
+    expect(document.activeElement).toBe(separador(strings.profile.sobre))
+    await user.keyboard("{ArrowRight}")
+    expect(separador(strings.profile.postsTab).getAttribute("aria-selected")).toBe("true")
   })
 })
 
@@ -159,19 +155,45 @@ describe("PersonProfile — o que se sabe da pessoa", () => {
     expect(await screen.findByText(strings.copiarId.copiado)).toBeTruthy()
   })
 
-  it("os links dela vêem-se em texto, nunca em link", () => {
+  it("os links dela vêem-se em texto, nunca em link (em Sobre)", async () => {
+    const user = userEvent.setup()
     mount({ profile: { ...ana, donations: [{ kind: "IBAN", label: "a horta", value: "PT50 0000" }] } })
+    await user.click(separador(strings.profile.sobre))
     expect(screen.getByText("PT50 0000").tagName).toBe("CODE")
     expect(document.querySelector(".pessoa-links a")).toBeNull()
   })
 
-  it("as publicações da pessoa aparecem em lista, como no perfil próprio, com a conta no separador", () => {
+  it("as publicações da pessoa aparecem na grelha do perfil próprio, com a conta na cabeça", () => {
     mount({ posts: [post("p1", { title: "Serra de São Mamede" }), post("p2", { caption: "só palavras" })] })
 
-    // The same layout: one line per post, with the name it has.
-    expect(screen.getByRole("button", { name: /Serra de São Mamede/ })?.classList.contains("post-row")).toBe(true)
-    expect(separador(strings.personProfile.postsTab).textContent).toContain("2")
-    expect(document.querySelectorAll(".post-list").length).toBe(1)
+    // The same layout: one grid, a text post as a tile opened by a button with its name.
+    expect(screen.getByRole("button", { name: /Serra de São Mamede/ }).classList.contains("post-tile-abrir")).toBe(true)
+    expect(document.querySelectorAll(".filas-do-perfil .texto-ladrilho").length).toBe(2)
+    expect(document.querySelector(".perfil-contas")?.textContent).toContain(`2 ${strings.profile.postPlural}`)
+  })
+
+  it('a cabeça diz "@pega · lugar", e a conta de amigos só quando se sabe', () => {
+    mount({ profile: { ...ana, place: "Évora" }, amigosMostrados: [{ address: "@rui:s", nome: "Rui" }] })
+    expect(document.querySelector(".perfil-pega")?.textContent).toBe("@ana · Évora")
+    expect(document.querySelector(".perfil-contas")?.textContent).toContain(`1 ${strings.profile.friendSingular}`)
+    cleanup()
+    mount({ amigosMostrados: null })
+    expect(document.querySelector(".perfil-contas")?.textContent).not.toContain(strings.profile.friendPlural)
+  })
+
+  it("Mensagem e os gestos de amizade ficam na mesma fila da cabeça", () => {
+    mount({ amizade: { estado: "amigos", pedir: vi.fn(), aceitar: vi.fn(), recusar: vi.fn(), desfazer: vi.fn() } })
+    const fila = document.querySelector(".perfil-cabeca .perfil-botoes") as HTMLElement
+    expect(within(fila).getByRole("button", { name: strings.personProfile.message })).toBeTruthy()
+    expect(within(fila).getByRole("button", { name: strings.userMenu.friendsNow })).toBeTruthy()
+  })
+
+  it("a página Sobre dela desenha o texto formatado do perfil, e não tem botão de editar", async () => {
+    const user = userEvent.setup()
+    mount({ profile: { ...ana, about: { v: 1, blocks: [{ k: "quote", runs: [{ t: "Primeiro caminhar." }] }] } } })
+    await user.click(separador(strings.profile.sobre))
+    expect(screen.getByText("Primeiro caminhar.").closest("blockquote")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: strings.profile.editAbout })).toBeNull()
   })
 
   it("clicar numa publicação abre-a na mesma página, e volta-se de lá", async () => {
@@ -533,7 +555,7 @@ describe("PersonProfile — cancelar, bloqueio, amigos e canais em comum", () =>
     expect(screen.getByRole("status").textContent).toBe(strings.people.blockedState)
   })
 
-  it("a lista que a pessoa mostra está no separador Amigos, sem realce de ninguém", async () => {
+  it("a lista que a pessoa mostra está em Sobre, sem realce de ninguém", async () => {
     const user = userEvent.setup()
     const onOpenAmigo = vi.fn()
     mount({
@@ -544,7 +566,7 @@ describe("PersonProfile — cancelar, bloqueio, amigos e canais em comum", () =>
       ],
       onOpenAmigo,
     })
-    await user.click(separador(strings.personProfile.friendsTab))
+    await user.click(separador(strings.profile.sobre))
     const lista = screen.getByRole("list", { name: strings.personProfile.friendsListLabel("Ana") })
     expect(within(lista).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Rui", "Eu"])
     // No shared channels: no line bears a mark of "also your friend".
@@ -553,28 +575,28 @@ describe("PersonProfile — cancelar, bloqueio, amigos e canais em comum", () =>
     expect(onOpenAmigo).toHaveBeenCalledWith("@rui:s")
   })
 
-  it("sem publicações e com lista, o separador Amigos abre sozinho", () => {
+  it("sem publicações e com lista, Sobre abre sozinho", () => {
     mount({ amigosMostrados: [{ address: "@rui:s", nome: "Rui" }] })
-    expect(separador(strings.personProfile.friendsTab).getAttribute("aria-selected")).toBe("true")
+    expect(separador(strings.profile.sobre).getAttribute("aria-selected")).toBe("true")
     expect(screen.getByText("Rui")).toBeTruthy()
   })
 
-  it("sem lista mostrada, o separador Amigos diz porquê", async () => {
+  it("sem lista mostrada, Sobre diz porquê", async () => {
     const user = userEvent.setup()
     mount({ amigosMostrados: null, amizade: { estado: "amigos", ...gestos } })
-    await user.click(separador(strings.personProfile.friendsTab))
+    await user.click(separador(strings.profile.sobre))
     expect(screen.getByText(strings.personProfile.friendsHidden("Ana"))).toBeTruthy()
     cleanup()
     mount({ amigosMostrados: null, amizade: { estado: "nenhum", ...gestos } })
-    await user.click(separador(strings.personProfile.friendsTab))
+    await user.click(separador(strings.profile.sobre))
     expect(screen.getByText(strings.personProfile.friendsOnlyFriends("Ana"))).toBeTruthy()
   })
 
-  it("Em comum lista os canais partilhados, e abrir um leva lá", async () => {
+  it("Em comum (em Sobre) lista os canais partilhados, e abrir um leva lá", async () => {
     const user = userEvent.setup()
     const onAbrirCanal = vi.fn()
     mount({ canaisEmComum: [{ channel: "!lagar:s", nome: "Lagar" }], onAbrirCanal })
-    await user.click(separador(strings.personProfile.sharedTab))
+    await user.click(separador(strings.profile.sobre))
     const lista = screen.getByRole("list", { name: strings.personProfile.sharedListLabel("Ana") })
     await user.click(within(lista).getByRole("button", { name: "Lagar" }))
     expect(onAbrirCanal).toHaveBeenCalledWith("!lagar:s")
@@ -583,11 +605,11 @@ describe("PersonProfile — cancelar, bloqueio, amigos e canais em comum", () =>
   it("Em comum diz quando está a procurar e quando não há nenhum", async () => {
     const user = userEvent.setup()
     mount({ canaisEmComum: null })
-    await user.click(separador(strings.personProfile.sharedTab))
+    await user.click(separador(strings.profile.sobre))
     expect(screen.getByText(strings.personProfile.sharedLoading)).toBeTruthy()
     cleanup()
     mount({ canaisEmComum: [] })
-    await user.click(separador(strings.personProfile.sharedTab))
+    await user.click(separador(strings.profile.sobre))
     expect(screen.getByText(strings.personProfile.sharedEmpty)).toBeTruthy()
   })
 })

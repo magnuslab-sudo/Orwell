@@ -1,3 +1,5 @@
+import type { EstiloDoCargo } from "../bridge.js"
+
 /**
  * The member list for a channel, organized by role and presence.
  *
@@ -17,6 +19,10 @@ export interface CargoDoMembro {
   label: string
   /** The color of that label, when the role naming it has one. */
   tint?: string | undefined
+  /** This person founded the community (1.4.11): the member list puts a crown next to the name. */
+  fundador?: boolean | undefined
+  /** The icon of the highest role with one (1.4.11), beside the label. */
+  icone?: EstiloDoCargo["icon"] | undefined
   /**
    * Where this person enters the list, when online.
    *

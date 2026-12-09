@@ -38,6 +38,8 @@ import {
   CAPACIDADE_REVOGACAO,
   CAPACIDADE_ULTIMO_USO,
   CAPACIDADE_SALA_PUBLICA,
+  CAPACIDADE_LIGACOES_DE_CONVITE,
+  CAPACIDADE_EXPLORAR,
   CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
   CAPACIDADE_NOMES_DA_SALA_PUBLICA,
   CAPACIDADE_SELO_DO_CONVITE,
@@ -57,6 +59,7 @@ import {
   type RazaoDeRecusaDaEntrada,
   type RazaoDeRecusaDoPush,
 } from "@enclave/protocol"
+import type { PortasDasLigacoes } from "./ligacoes.js"
 import { createHash, createHmac, randomUUID } from "node:crypto"
 import type { WebSocket } from "ws"
 import { ehCommit, ehCommitExterno, lerCabecalhoMls } from "./cabecalho-mls.js"
@@ -646,6 +649,10 @@ export class Gateway {
       // this announcement, a new client does not waste time asking for something
       // this server does not know: it asks members for a seat, as it always did.
       "common-room-groupinfo",
+      // Keeps invite-link cards (1.4.9). See `ligacoes.ts`.
+      CAPACIDADE_LIGACOES_DE_CONVITE,
+      // Explore, the public directory (1.4.9), only when the operator turned it on. See `explorar.ts`.
+      ...(this.config.explorar === true ? [CAPACIDADE_EXPLORAR] : []),
       // Accepts ONE commit per epoch on each channel, rejects the others back to
       // their author with `channel.rejected` `stale-epoch`, and stores only the
       // card for the channel's epoch. A client that sees this can wait for the
@@ -2212,6 +2219,14 @@ export class Gateway {
 
       case "channel.members.get":
         this.#membrosDoCanal(connection, frame.channel)
+        return
+
+      // Invite links that work with nobody online (1.4.9). See `ligacoes.ts`.
+      case "link.put":
+      case "link.card.put":
+      case "link.take":
+      case "link.revoke":
+        await this.store.ligacoes.tratar(this.#portasDasLigacoes(connection), frame)
         return
 
       case "channel.groupinfo.take": {
@@ -4619,6 +4634,21 @@ export class Gateway {
   }
 
   /** Does this connection hold an unexpired temporary seat in this channel? Expired ones are removed here. */
+  #portasDasLigacoes(connection: Connection): PortasDasLigacoes {
+    return {
+      dono: connection,
+      conta: () => connection.address,
+      aparelhoRevogado: (aparelho) => this.store.isDeviceRevoked(connection.address as string, aparelho),
+      sentado: (canal) => this.#isSeated(connection, canal),
+      epochDoCanal: (canal) => this.store.epochDoCanal(canal),
+      fundador: (canal) => this.store.claimantOf(canal),
+      confiavel: () => this.#confiavelParaCommits(connection),
+      dentroDoTecto: (balde, porMinuto) => this.#dentroDoTecto(balde, connection.address as string, porMinuto),
+      lugarTemporario: (canal) => connection.lugaresTemporarios.set(canal, Date.now() + Gateway.LUGAR_TEMPORARIO_MS),
+      enviar: (frame) => this.#send(connection, frame),
+    }
+  }
+
   #temLugarTemporario(connection: Connection, channel: string): boolean {
     const ate = connection.lugaresTemporarios.get(channel)
     if (ate === undefined) return false
@@ -4829,7 +4859,9 @@ export class Gateway {
       frame.kind === "handshake" &&
       this.#temLugarTemporario(connection, frame.channel) &&
       ehCommitExterno(ciphertext, frame.channel)
-    const entradaPeloCartao = !sentado && commitDoCartao
+    // Outside the common room and its voice groups, the card came from an invite link: layer 1 of the link join first (1.4.9).
+    const entradaPeloCartao =
+      !sentado && commitDoCartao && (this.#ehSalaComum(frame.channel) || this.#ehVozPublica(frame.channel) || this.store.ligacoes.commitDeLigacao(connection, frame.channel, ciphertext))
     if (!sentado && !entradaPeloCartao) {
       // Refused by the new-account limit on new channels (1.3.26): said as such to a client that reads it.
       const pelaContaNova = connection.estreiaRecusada === frame.channel && connection.sabeContaNova

@@ -174,6 +174,15 @@ const SO_NA_SECRETARIA: Record<string, string> = {
   */
   openSupport: "só o Electron abre a página de apoio pelo processo principal; no browser, a ligação abre um separador novo",
   /*
+    Invite links opened outside the app (1.4.11): the system hands them to the
+    installed app (`orwell://`, macOS `open-url`, `second-instance`), and the main
+    process passes them to the window. The browser opens them by address
+    (`/app/l/...`), read before the first frame by `apps/web/src/convite-arranque.ts`
+    and given to the App as `startupLink`.
+  */
+  "explore.onLinkOpened":
+    "only the installed app gets invite links from the system (orwell://, open-url, second-instance); the browser reads them from the address at startup (startupLink)",
+  /*
     The proof of work of a new account (1.3.26): the session lives in the main
     process, and the window solves the challenge in its own Web Worker, so these
     two carry the challenge out and the proof back. The browser solves it next to

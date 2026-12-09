@@ -192,6 +192,14 @@ describe("as reacções", () => {
     expect(dobrarEnvolvimento(lista, ANA).get("p1")).toMatchObject({ up: 0, mine: null, minha: "❤️" })
   })
 
+  it("trocar Gosto por Adoro como o compositor o faz (retirar o polegar, depois o novo): aqui fica Adoro, na 1.3.38 sai o polegar", async () => {
+    const antiga = await da1338()
+    // The composer (slice G, usePostActions.reagir): the removal of the old one first, then the new one, same instant.
+    const lista = [r(1, ANA, GOSTO, 1), r(2, ANA, GOSTO, 5, { remove: true }), r(3, ANA, "❤️", 5)]
+    expect(dobrarEnvolvimento(lista, ANA).get("p1")).toMatchObject({ up: 0, mine: null, minha: "❤️" })
+    expect(antiga.dobrarEnvolvimento(lista, ANA).get("p1")).toMatchObject({ up: 0, mine: null })
+  })
+
   it("um emoji fora do conjunto não é reacção, e não tira a que a pessoa tinha", () => {
     const lista = [r(1, ANA, "❤️", 1), r(2, ANA, "🍕", 2)]
     expect(dobrarEnvolvimento(lista, ANA).get("p1")?.minha).toBe("❤️")

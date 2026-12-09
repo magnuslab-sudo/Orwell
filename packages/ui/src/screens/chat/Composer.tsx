@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { bytesQueAindaCabem, caracteresDeDataUrl, FICHEIRO_MAX_BYTES } from "@enclave/client-core"
+import { prepararImagem } from "../../lib/compressao/index.js"
+import { readPrefs } from "../../hooks/usePrefs.js"
 import type { ConnectionState, LinkCard, Profile } from "../../bridge.js"
 import { useBridge } from "../../App.js"
 import type { MessageExtras, OutgoingFile, OutgoingImage } from "../../types.js"
@@ -23,7 +25,6 @@ import {
 import { extensaoDe, formatarBytes, lerComoDataUrl, nomeSeguro } from "../../lib/ficheiros.js"
 import {
   avisoDeAnimacaoPerdida,
-  compressImage,
   IMAGE_BUDGETS,
   orcamentosDaMensagem,
   resumoDaReducao,
@@ -605,7 +606,8 @@ export function Composer({
     void umaAUma(
       async (file, indice) => {
         const orcamento = orcamentos[indice] ?? IMAGE_BUDGETS.chat
-        const imagem = await compressImage(file, orcamento)
+        // Metadata always stripped; resized and re-encoded unless "Send originals" is on (Settings).
+        const imagem = await prepararImagem(file, orcamento, { original: readPrefs().enviarOriginais })
         // The type of the bytes that go out, read from the data URL: a GIF
         // recoded to WebP is no longer a GIF. A file with no type passes intact
         // as `application/octet-stream`, which is not a type to send an image

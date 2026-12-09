@@ -188,7 +188,7 @@ try {
   await criarConta(a, { nome: "Ana", frase: FRASE, servidor: NOME })
   await dentro(a)
 
-  await a.getByRole("button", { name: "Criar canal" }).first().click()
+  await a.getByRole("button", { name: "Criar comunidade" }).first().click()
   await a.locator("form.prompt input").first().fill("adega")
   await a.locator("form.prompt button.primary").first().click()
   await a.getByRole("heading", { name: "adega" }).waitFor({ timeout: 30_000 })
@@ -262,7 +262,7 @@ try {
   check("(a) a entrada do histórico foi substituída, e não empilhada", depois.historia <= 2, `length=${depois.historia}`)
 
   check("o portão diz que há um convite à espera", await b.getByText("Tens um convite à espera. Entra ou cria conta para o abrir.").isVisible())
-  check("e não pergunta nada enquanto não há conta", !(await b.getByText("Convite para um canal").isVisible().catch(() => false)))
+  check("e não pergunta nada enquanto não há conta", !(await b.getByText("Convite para uma comunidade").isVisible().catch(() => false)))
 
   const guardado = await b.evaluate(() => sessionStorage.getItem("enclave.convite-pendente"))
   check("o convite ficou no sessionStorage do separador", typeof guardado === "string" && JSON.parse(guardado).channel === canal)
@@ -273,7 +273,7 @@ try {
   await criarConta(b, { nome: "Bruno", frase: FRASE, servidor: NOME })
   await dentro(b)
 
-  const titulo = b.getByRole("heading", { name: "Convite para um canal" })
+  const titulo = b.getByRole("heading", { name: "Convite para uma comunidade" })
   await titulo.waitFor({ timeout: 60_000 })
   const pergunta = await b.locator(".convite-chegado").innerText()
   if (process.env.ORWELL_CAPTURAS) await b.screenshot({ path: join(process.env.ORWELL_CAPTURAS, "convite-pergunta.png") })
@@ -310,7 +310,7 @@ try {
   await c.goto(segundo.link, { waitUntil: "domcontentloaded" })
   await criarConta(c, { nome: "Carla", frase: FRASE, servidor: NOME })
   await dentro(c)
-  await c.getByRole("heading", { name: "Convite para um canal" }).waitFor({ timeout: 60_000 })
+  await c.getByRole("heading", { name: "Convite para uma comunidade" }).waitFor({ timeout: 60_000 })
   await c.getByRole("button", { name: "Agora não" }).click()
   await c.waitForTimeout(3_000)
   check("(d) recusar não manda invite.redeem", redeC.filter((linha) => linha.startsWith("TRAMA>") && linha.includes("invite.redeem")).length === 0)
@@ -319,34 +319,39 @@ try {
   await c.reload({ waitUntil: "domcontentloaded" })
   await dentro(c)
   await c.waitForTimeout(2_000)
-  check("(d) e recarregar não volta a perguntar", !(await c.getByRole("heading", { name: "Convite para um canal" }).isVisible().catch(() => false)))
+  check("(d) e recarregar não volta a perguntar", !(await c.getByRole("heading", { name: "Convite para uma comunidade" }).isVisible().catch(() => false)))
 
   // ---------------------------------------------------------------------------
-  // 4. The old link, pasted in, still joins. It's the same refused invite: the
-  //    use of it is unspent, and the old form builds with the same pieces.
+  // 4. The same refused invite, received in a conversation and clicked, still
+  //    joins after the yes: the use of it is unspent. Since 1.4.11 there is no
+  //    field to paste a link (a community is joined by opening its link), so the
+  //    old `enclave://` form, which only that field read, is not tried here.
   // ---------------------------------------------------------------------------
-  const urlDois = new URL(segundo.link)
-  const [canalDois, codigoDois] = urlDois.hash.slice(1).split("/")
-  const antigo = `enclave://join/${NOME}/${canalDois}#${codigoDois}`
-  await c.locator("button.join-link").first().click()
-  const campo = c.locator("form.prompt input").first()
-  await campo.waitFor({ timeout: 10_000 })
-  check("o exemplo do campo é um https, e não o esquema antigo", ((await campo.getAttribute("placeholder")) ?? "").startsWith("https://"))
-  await campo.fill(antigo)
-  await c.locator("form.prompt button.primary").first().click()
+  check("não há campo para colar um link (1.4.11)", (await c.locator("button.join-link").count()) === 0)
+  await c.evaluate((endereco) => {
+    const ancora = document.createElement("a")
+    ancora.href = endereco
+    ancora.target = "_blank"
+    ancora.textContent = "o convite"
+    document.body.appendChild(ancora)
+    ancora.click()
+    ancora.remove()
+  }, segundo.link)
+  await c.getByRole("heading", { name: "Convite para uma comunidade" }).waitFor({ timeout: 30_000 }).catch(() => {})
+  await c.getByRole("button", { name: "Entrar", exact: true }).click().catch(() => {})
   await c.getByRole("heading", { name: "adega" }).waitFor({ timeout: 60_000 }).then(
-    () => check("(c) um enclave:// antigo, colado, continua a entrar", true),
-    (erro) => check("(c) um enclave:// antigo, colado, continua a entrar", false, erro.message.split("\n")[0]),
+    () => check("(c) o convite recusado, clicado numa conversa, continua a entrar", true),
+    (erro) => check("(c) o convite recusado, clicado numa conversa, continua a entrar", false, erro.message.split("\n")[0]),
   )
 
   // ---------------------------------------------------------------------------
   // 5. From another server it does not redeem.
   // ---------------------------------------------------------------------------
   const antesDoAlheio = redeC.filter((linha) => linha.startsWith("TRAMA>") && linha.includes("invite.redeem")).length
-  const alheio = `http://localhost:9999/app/convite#${encodeURIComponent("!x:localhost:9999")}/${"Z".repeat(32)}`
-  await c.locator("button.join-link").first().click()
-  await c.locator("form.prompt input").first().fill(alheio)
-  await c.locator("form.prompt button.primary").first().click()
+  // Opened by address on OUR origin (the startup path), for a channel of another server.
+  const alheio = `http://${NOME}/app/convite#${encodeURIComponent("!x:localhost:9999")}/${"Z".repeat(32)}`
+  await c.goto(alheio, { waitUntil: "domcontentloaded" })
+  await dentro(c)
   await c.getByText("Só podes usar convites do teu servidor", { exact: false }).first().waitFor({ timeout: 10_000 }).then(
     () => check("um convite de outro servidor é recusado com a frase certa", true),
     () => check("um convite de outro servidor é recusado com a frase certa", false),
@@ -368,7 +373,7 @@ try {
   await e.goto(forjado, { waitUntil: "domcontentloaded" })
   await criarConta(e, { nome: "Eva", frase: FRASE, servidor: NOME })
   await dentro(e)
-  await e.getByRole("heading", { name: "Convite para um canal" }).waitFor({ timeout: 60_000 })
+  await e.getByRole("heading", { name: "Convite para uma comunidade" }).waitFor({ timeout: 60_000 })
   const perguntaForjada = await e.locator(".convite-chegado").innerText()
   check(
     "nome forjado: a pergunta mostra o nome do link, e diz que pode ser falso",

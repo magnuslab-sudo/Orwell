@@ -255,6 +255,26 @@
   color: var(--text-dim);
 }
 
+/* The Founder row (1.4.11): the name in the colour the founder chose, if any. */
+.role-fixa[data-fixa="fundador"] .role-fixa-nome {
+  color: var(--role-tint, var(--text));
+}
+
+.role-fixa-editar {
+  flex: none;
+  min-height: 44px;
+}
+
+/* The founder's name field and palette, right under the row. */
+.role-fixa-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
 /* The phone's Reorder button: a 44 px target at the end of the title line. */
 .cargos-ordenar {
   align-self: flex-end;
@@ -294,4 +314,60 @@
 
 .role-group.cargos-cartoes .cargo-poder.final {
   border-left: 2px solid var(--warning);
+}
+
+/* A role's icon (1.4.11): one emoji or a small picture, beside the name, at the
+   size of the text it sits in. Decoration: the name says which role it is. */
+.role-icone {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.3em;
+  line-height: 1.15em;
+  text-align: center;
+  vertical-align: -0.2em;
+  object-fit: contain;
+}
+
+.role-icone.grande {
+  width: 2rem;
+  height: 2rem;
+  font-size: 1.5rem;
+  line-height: 2rem;
+  margin-right: 0;
+  vertical-align: middle;
+}
+
+/* The place of the open role (1.4.11): up, down, and the reason when it never moves. */
+.cargos-posicao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cargos-posicao .cargos-motivo {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The custom colour and the icon chooser (1.4.11). */
+.cargos-cor-propria-linha,
+.cargos-icone-linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cargos-cor-propria-linha input {
+  width: 8rem;
+  font-family: var(--font-mono, monospace);
+}
+
+.cargos-icone-actual {
+  display: inline-flex;
+  align-items: center;
+  min-width: 2rem;
+  color: var(--text-dim);
 }

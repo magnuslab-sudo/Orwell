@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { imagemValida } from "../../../testes/imagens.js"
 import { useState } from "react"
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -9,9 +10,13 @@ import { ToastProvider } from "../../components/Toast.js"
 import { ConfirmarProvider } from "../../hooks/useConfirmar.js"
 import { strings } from "../../strings.js"
 import { Social } from "./Social.js"
+import { chaveDaVista } from "../../lib/vistaDoFeed.js"
 import { moradaDeTeste } from "../../../testes/moradas.js"
 
 afterEach(cleanup)
+/* These cases read the List view, card by card. The view switcher (slice C)
+   opens in Focus by default; the List itself is unchanged. */
+beforeEach(() => localStorage.setItem(chaveDaVista("@me:s"), "lista"))
 
 const socialMock = {
   post: vi.fn().mockResolvedValue({ ok: true }),
@@ -188,7 +193,7 @@ describe("Social — pré-visualização de tags", () => {
     const user = userEvent.setup()
     render(<Harness feed={[]} />)
 
-    const textarea = screen.getByPlaceholderText(strings.social.placeholder)
+    const textarea = screen.getByRole("textbox", { name: strings.social.placeholder })
     await user.type(textarea, "amanhã há #praia e #sol")
 
     expect(screen.getByText("#praia")).toBeTruthy()
@@ -234,7 +239,7 @@ describe("Social — gostos e não gostos", () => {
     expect(socialMock.react).toHaveBeenCalledExactlyOnceWith(MURAL_DA_ANA, "p1", "👍", true)
   })
 
-  it("as contagens dizem quantas pessoas votaram em cada sentido", () => {
+  it("o resumo conta todas as reacções, os polegares para baixo antigos incluídos, e não há botão de não gosto (decisão 4)", () => {
     const votos: ChatMessage[] = [
       { channel: MURAL_DA_ANA, seq: 2, sender: "@bru:s", payload: { t: "post.reaction", id: "r1", target: "p1", emoji: "👍", at: 1 } },
       { channel: MURAL_DA_ANA, seq: 3, sender: "@cla:s", payload: { t: "post.reaction", id: "r2", target: "p1", emoji: "👍", at: 1 } },
@@ -242,8 +247,8 @@ describe("Social — gostos e não gostos", () => {
     ]
     render(<Harness feed={[publicacao]} messages={[publicacao, ...votos]} />)
 
-    expect(screen.getByRole("button", { name: strings.social.like }).textContent).toContain("2")
-    expect(screen.getByRole("button", { name: strings.social.dislike }).textContent).toContain("1")
+    expect(screen.getByRole("img", { name: strings.feed.reaccoesTotal(3) })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: strings.social.dislike })).toBeNull()
   })
 })
 
@@ -387,7 +392,7 @@ describe("Social — título da publicação", () => {
     render(<Harness feed={[]} />)
 
     await user.type(screen.getByPlaceholderText(strings.social.titlePlaceholder), "Serra de São Mamede")
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "fomos lá acima")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "fomos lá acima")
     await user.click(screen.getByRole("button", { name: strings.social.publish }))
 
     expect(socialMock.post).toHaveBeenCalledExactlyOnceWith(
@@ -403,7 +408,7 @@ describe("Social — título da publicação", () => {
     socialMock.post.mockClear()
     render(<Harness feed={[]} />)
 
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "só a legenda")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "só a legenda")
     await user.click(screen.getByRole("button", { name: strings.social.publish }))
 
     expect(socialMock.post.mock.calls[0]?.[2]).not.toHaveProperty("title")
@@ -432,8 +437,8 @@ describe("Social — editar e apagar publicações", () => {
     await user.click(screen.getByRole("button", { name: strings.social.postMenu }))
     await user.click(screen.getByRole("menuitem", { name: strings.social.edit }))
 
-    const textarea = screen.getByPlaceholderText<HTMLTextAreaElement>(strings.social.placeholder)
-    expect(textarea.value).toBe("legenda antiga")
+    const textarea = screen.getByRole("textbox", { name: strings.social.placeholder })
+    expect(textarea.textContent).toBe("legenda antiga")
     expect(screen.getByText(strings.social.editingChip)).toBeTruthy()
 
     await user.clear(textarea)
@@ -447,14 +452,14 @@ describe("Social — editar e apagar publicações", () => {
     const user = userEvent.setup()
     render(<Harness feed={[post("p1", "@me:s", { caption: "publicada" })]} />)
 
-    const textarea = screen.getByPlaceholderText<HTMLTextAreaElement>(strings.social.placeholder)
+    const textarea = screen.getByRole("textbox", { name: strings.social.placeholder })
     await user.type(textarea, "rascunho a meio")
     await user.click(screen.getByRole("button", { name: strings.social.postMenu }))
     await user.click(screen.getByRole("menuitem", { name: strings.social.edit }))
-    expect(textarea.value).toBe("publicada")
+    expect(textarea.textContent).toBe("publicada")
 
     await user.click(screen.getByRole("button", { name: strings.social.editCancel }))
-    expect(textarea.value).toBe("rascunho a meio")
+    expect(textarea.textContent).toBe("rascunho a meio")
   })
 
   it("Apagar pede confirmação honesta e envia o pedido de remoção", async () => {
@@ -536,7 +541,7 @@ describe("Social — o vazio explica-se", () => {
  * `scripts/medir-colar-e-comprimir.mjs`.
  */
 describe("Social — colar imagens", () => {
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0, 0, 0, 0])
+  const PNG = imagemValida(45, "image/png")
 
   function imagem(nome: string, bytes: Uint8Array = PNG, tipo = "image/png"): File {
     return new File([bytes as BlobPart], nome, { type: tipo })
@@ -544,8 +549,7 @@ describe("Social — colar imagens", () => {
 
   /** An image with real bytes: the re-wrapping of pasting does not store fake sizes. */
   function imagemPesada(nome: string, bytes: number): File {
-    const conteudo = new Uint8Array(bytes)
-    conteudo.set(PNG.slice(0, 8))
+    const conteudo = imagemValida(bytes, "image/png")
     return new File([conteudo as BlobPart], nome, { type: "image/png" })
   }
 
@@ -558,8 +562,8 @@ describe("Social — colar imagens", () => {
     } as unknown as DataTransfer
   }
 
-  const caixa = (): HTMLTextAreaElement =>
-    screen.getByPlaceholderText(strings.social.placeholder) as HTMLTextAreaElement
+  const caixa = (): HTMLElement =>
+    screen.getByRole("textbox", { name: strings.social.placeholder })
 
   /** Pastes, and returns whether the browser stayed free to paste its own way. */
   function colar(texto: string, ficheiros: File[] = []): boolean {
@@ -568,8 +572,10 @@ describe("Social — colar imagens", () => {
 
   it("colar texto não é travado, e não põe imagem nenhuma no rascunho", async () => {
     render(<Harness feed={[]} />)
-    expect(colar("uma frase colada")).toBe(true)
+    // The editor takes pasted text itself, as plain text (slice D): never blocked, never HTML.
+    colar("uma frase colada")
     await Promise.resolve()
+    expect(caixa().textContent).toBe("uma frase colada")
     expect(document.querySelector(".draft-images")).toBeNull()
   })
 
@@ -644,8 +650,7 @@ describe("Social — colar imagens", () => {
   it("um GIF de 1 MB entra no rascunho intacto e animado (1.3.22)", async () => {
     const user = userEvent.setup()
     socialMock.post.mockClear()
-    const conteudo = new Uint8Array(1_000_000)
-    conteudo.set(new TextEncoder().encode("GIF89a"))
+    const conteudo = imagemValida(1_000_000, "image/gif")
     render(<Harness feed={[]} />)
     colar("", [new File([conteudo as BlobPart], "gato.gif", { type: "image/gif" })])
     await vi.waitFor(() => expect(document.querySelectorAll(".draft-image img")).toHaveLength(1))
@@ -671,8 +676,7 @@ describe("Social — colar imagens", () => {
         bytes: 5_850_000,
       }
       // Under the 1 MiB post cap: it goes still for lack of room, not for weight.
-      const conteudo = new Uint8Array(900_000)
-      conteudo.set(new TextEncoder().encode("GIF89a"))
+      const conteudo = imagemValida(900_000, "image/gif")
       render(<Harness feed={[]} rascunho={{ caption: "", images: [], files: [enorme], links: [] }} />)
       colar("", [new File([conteudo as BlobPart], "gato.gif", { type: "image/gif" })])
       expect(await screen.findByText(strings.common.gifParadoNaMensagem)).toBeTruthy()
@@ -769,15 +773,18 @@ describe("Social — o que se escreve enquanto a publicação sai", () => {
     let acabar: (valor: { ok: boolean }) => void = () => {}
     socialMock.post.mockImplementationOnce(() => new Promise((resolver) => (acabar = resolver)))
     render(<Harness feed={[]} rascunho={{ caption: "a primeira", images: [], links: [] }} />)
-    const caixa = screen.getByPlaceholderText(strings.social.placeholder) as HTMLTextAreaElement
+    const caixa = screen.getByRole("textbox", { name: strings.social.placeholder })
     fireEvent.click(screen.getByRole("button", { name: strings.social.publish }))
     // Still leaving: the person starts the next one.
-    fireEvent.change(caixa, { target: { value: "a segunda, a meio" } })
+    // Typing goes through the editor's model (beforeinput), as a keyboard does.
+    for (const letra of "a segunda, a meio") {
+      fireEvent(caixa, new InputEvent("beforeinput", { inputType: "insertText", data: letra, bubbles: true, cancelable: true }))
+    }
     await act(async () => {
       acabar({ ok: true })
       await Promise.resolve()
     })
-    expect(caixa.value).toBe("a segunda, a meio")
+    expect(caixa.textContent).toContain("a segunda, a meio")
   })
 
   it("sem nada escrito pelo meio, limpa o que foi publicado", async () => {
@@ -786,7 +793,7 @@ describe("Social — o que se escreve enquanto a publicação sai", () => {
       fireEvent.click(screen.getByRole("button", { name: strings.social.publish }))
       await Promise.resolve()
     })
-    expect((screen.getByPlaceholderText(strings.social.placeholder) as HTMLTextAreaElement).value).toBe("")
+    expect(screen.getByRole("textbox", { name: strings.social.placeholder }).textContent).toBe("")
     expect((screen.getByPlaceholderText(strings.social.titlePlaceholder) as HTMLInputElement).value).toBe("")
   })
 })

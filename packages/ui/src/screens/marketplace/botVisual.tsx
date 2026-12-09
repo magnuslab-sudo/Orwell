@@ -1,3 +1,4 @@
+import type { MarketplaceTheme } from "./catalogue.js"
 import type { OfficialBotId } from "@enclave/protocol"
 
 /**
@@ -13,6 +14,32 @@ export const BOT_COLOURS: Record<OfficialBotId, readonly [string, string]> = {
   github: ["#6d28d9", "#4c1d95"],
   uptime: ["#047857", "#065f46"],
   welcome: ["#1d4ed8", "#be185d"],
+}
+
+/**
+ * The colours of a theme's tile (1.4.11): the theme's own sky, dark enough for
+ * white text (AA) on every stop. `--tile-via` is the middle stop.
+ */
+export const THEME_COLOURS: Record<MarketplaceTheme, readonly [string, string, string]> = {
+  aurora: ["#0f766e", "#6d28d9", "#be185d"],
+}
+
+/** The CSS custom properties of a theme's tile. */
+export function themeTileStyle(theme: MarketplaceTheme): React.CSSProperties {
+  const [from, via, to] = THEME_COLOURS[theme]
+  return { "--tile-from": from, "--tile-via": via, "--tile-to": to } as React.CSSProperties
+}
+
+/** The theme's white glyph: a sky with a band of light. Decorative. */
+export function ThemeGlyph({ size = 28 }: { size?: number }): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable={false}>
+      <path d="M3 15c3-6 6-9 9-9s5 2 9 0" />
+      <path d="M3 19c3-4 6-6 9-6s5 1.5 9 0" />
+      <circle cx="18" cy="5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="6" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  )
 }
 
 /** The CSS custom properties a tile and the setup header read. */

@@ -49,7 +49,12 @@ export function BotTile({ item, onOpen }: { item: BotItem; onOpen: () => void })
 /**
  * The bot's permissions manifest: what it reads, what it sends, where it
  * connects, what it needs, where it runs. The same data the bot host enforces
- * (see `officialBots.ts`). Shown in the setup and in the sheets, as a card.
+ * (see `officialBots.ts`). The one card for every place that shows a bot's
+ * permissions: the setup, the settings of an installed bot, the info sheets.
+ *
+ * Each group is a `dt` label on its own (semibold), with its items in a list
+ * below it (phone) or in a second column (computer). The bullet is an element
+ * inside the item, so it stays inside the card's padding.
  */
 export function BotManifest({ manifest }: { manifest: OfficialBotManifest }): React.JSX.Element {
   const text = strings.marketplace
@@ -70,7 +75,10 @@ export function BotManifest({ manifest }: { manifest: OfficialBotManifest }): Re
             <dd>
               <ul>
                 {values.map((value) => (
-                  <li key={value}>{value}</li>
+                  <li key={value}>
+                    <span className="marketplace-manifest-bullet" aria-hidden="true" />
+                    <span>{value}</span>
+                  </li>
                 ))}
               </ul>
             </dd>

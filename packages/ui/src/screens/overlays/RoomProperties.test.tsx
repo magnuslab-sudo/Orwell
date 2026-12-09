@@ -33,7 +33,7 @@ function montar(extra: Partial<React.ComponentProps<typeof RoomProperties>> = {}
 }
 
 describe("as secções que se vêem", () => {
-  it("quem administra e gere banimentos vê as oito, pela ordem do pedido", () => {
+  it("quem administra e gere banimentos vê as sete, pela ordem do pedido", () => {
     expect(seccoesVisiveis({ mayEdit: true, gereCargos: true, temSalas: true, ehFundador: false, geremBans: true })).toEqual(IDS_DAS_SECCOES_DO_CANAL)
   })
 
@@ -49,6 +49,23 @@ describe("as secções que se vêem", () => {
     expect(screen.getByText(strings.roomProperties.readOnly)).toBeTruthy()
   })
 
+  it("a aba Eventos já não existe (1.4.11): nem na lista, nem nas frases", () => {
+    expect(IDS_DAS_SECCOES_DO_CANAL).not.toContain("eventos")
+    expect("eventos" in strings.roomProperties.seccoes).toBe(false)
+    expect("eventosBreve" in strings.roomProperties).toBe(false)
+    montar()
+    expect(screen.queryByRole("tab", { name: "Events" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Eventos" })).toBeNull()
+  })
+
+  it("um moderador que não edita vê Membros e Moderação (1.4.11)", () => {
+    expect(seccoesVisiveis({ mayEdit: false, gereCargos: false, temSalas: false, ehFundador: false, geremMembros: true, moderam: true })).toEqual([
+      "geral",
+      "membros",
+      "moderacao",
+    ])
+  })
+
   it("o fundador vê a Moderação, onde estão as denúncias, mesmo sem poder editar", () => {
     expect(seccoesVisiveis({ mayEdit: false, gereCargos: false, temSalas: false, ehFundador: true })).toEqual(["geral", "moderacao"])
   })
@@ -58,8 +75,6 @@ describe("as secções que se vêem", () => {
     expect(screen.queryByText("as denúncias")).toBeNull()
     await userEvent.click(screen.getByRole("tab", { name: s().moderacao }))
     expect(screen.getByText("as denúncias")).toBeTruthy()
-    // Those who cannot edit do not see the line for what does not yet exist.
-    expect(screen.queryByText(strings.roomProperties.moderacaoBreve)).toBeNull()
   })
 
   it("quem não é fundador não vê as denúncias, mesmo com a secção montada", async () => {
@@ -84,7 +99,7 @@ describe("mudar de secção", () => {
   it("abre em Geral, com o nome, e a coluna diz qual está aberta", () => {
     montar()
     const lista = screen.getByRole("tablist", { name: strings.roomProperties.seccoesLabel })
-    expect(within(lista).getAllByRole("tab")).toHaveLength(7)
+    expect(within(lista).getAllByRole("tab")).toHaveLength(6)
     expect(screen.getByRole("tab", { name: s().geral }).getAttribute("aria-selected")).toBe("true")
     expect(screen.getByRole("tabpanel").textContent).toContain(strings.roomProperties.lead)
   })
@@ -111,17 +126,23 @@ describe("mudar de secção", () => {
     expect(onSubmit).toHaveBeenCalledWith({ name: "Contio novo" })
   })
 
-  it("as secções sem conteúdo dizem o que lá vai haver", async () => {
-    montar()
-    for (const [aba, frase] of [
-      [s().membros, strings.roomProperties.membrosBreve],
-      [s().convites, strings.roomProperties.convitesBreve],
-      [s().moderacao, strings.roomProperties.moderacaoBreve],
-      [s().eventos, strings.roomProperties.eventosBreve],
-    ] as const) {
-      await userEvent.click(screen.getByRole("tab", { name: aba }))
-      expect(screen.getByRole("tabpanel").textContent).toBe(frase)
-    }
+  it("Convites ainda diz o que lá vai haver; Membros e Moderação mostram as secções montadas (1.4.11)", async () => {
+    montar({ seccaoMembros: <p>a lista dos membros</p>, seccaoModeracao: <p>silêncios e modo lento</p> })
+    await userEvent.click(screen.getByRole("tab", { name: s().convites }))
+    expect(screen.getByRole("tabpanel").textContent).toBe(strings.roomProperties.convitesBreve)
+    await userEvent.click(screen.getByRole("tab", { name: s().membros }))
+    expect(screen.getByRole("tabpanel").textContent).toBe("a lista dos membros")
+    await userEvent.click(screen.getByRole("tab", { name: s().moderacao }))
+    expect(screen.getByRole("tabpanel").textContent).toContain("silêncios e modo lento")
+  })
+
+  it("a Moderação aponta para Banimentos, e o botão abre essa aba", async () => {
+    montar({ seccaoModeracao: <p>silêncios</p>, geremBans: true, seccaoBanimentos: <p>a lista dos banidos</p> })
+    await userEvent.click(screen.getByRole("tab", { name: s().moderacao }))
+    expect(screen.getByRole("tabpanel").textContent).toContain(strings.moderacaoDaComunidade.banimentosLink)
+    await userEvent.click(screen.getByRole("button", { name: strings.moderacaoDaComunidade.abrirBanimentos }))
+    expect(screen.getByRole("tab", { name: s().banimentos }).getAttribute("aria-selected")).toBe("true")
+    expect(screen.getByRole("tabpanel").textContent).toBe("a lista dos banidos")
   })
 
   it("as setas andam pelas secções, e o foco vai com elas", async () => {
@@ -133,11 +154,11 @@ describe("mudar de secção", () => {
     expect(salas.getAttribute("aria-selected")).toBe("true")
     expect(document.activeElement).toBe(salas)
     await userEvent.keyboard("{End}")
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: s().eventos }))
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: s().moderacao }))
     await userEvent.keyboard("{ArrowDown}")
     expect(document.activeElement).toBe(geral)
     await userEvent.keyboard("{ArrowUp}")
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: s().eventos }))
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: s().moderacao }))
     // Only the open one is in Tab order.
     expect(screen.getAllByRole("tab").filter((aba) => aba.tabIndex === 0)).toHaveLength(1)
   })

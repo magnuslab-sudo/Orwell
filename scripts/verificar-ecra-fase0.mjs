@@ -55,7 +55,7 @@ const enderecoVisivel = /@?[a-z]+-[a-z]+-[a-z]+-[a-z]+/.test(textoDepois)
 check("o endereço de quatro palavras está no ecrã", enderecoVisivel)
 
 // --- Join a channel -------------------------------------------------------
-await page.getByRole("button", { name: "Criar canal" }).first().click()
+await page.getByRole("button", { name: "Criar comunidade" }).first().click()
 await page.waitForTimeout(1000)
 // Typed not `fill`: the button only wakes up when the field emits changes one
 // by one, and a `fill` that skips that path leaves it disabled.

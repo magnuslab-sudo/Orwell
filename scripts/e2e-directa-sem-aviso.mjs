@@ -399,7 +399,7 @@ async function correr(motor) {
   // ------------------------------------------------------ 3. no nudge in a group channel
   const SALA = `verif-${Date.now().toString(36)}`
   await a.getByRole("button", { name: "Comunidades", exact: true }).first().click()
-  await a.getByRole("button", { name: "Criar canal", exact: true }).first().click()
+  await a.getByRole("button", { name: "Criar comunidade", exact: true }).first().click()
   await a.locator('input[placeholder="geral"]').fill(SALA)
   await a.getByRole("button", { name: "Confirmar" }).click()
   await ate(async () => (await a.locator(".chat-composer").count()) > 0, 30_000)

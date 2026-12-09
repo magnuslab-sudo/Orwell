@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Session } from "./session.js"
 import { Vault, type VaultBackend } from "./vault.js"
+import { captionDoRich } from "@enclave/protocol"
 
 /**
  * The feed as seen from outside: what reaches those who FOLLOW, and what stays
@@ -947,5 +948,65 @@ describe("a lista de amigos mostrada", () => {
       new Map(muitos.map((peer) => [peer, { peer, channel: "!x:localhost:8448", link: "amigos" as const, at: 0, severed: false }])),
     )
     await expect(ana.session.setShownFriends(muitos)).rejects.toThrow("too many friends to show")
+  })
+})
+
+/** The formatted text of a post (slice D): written from 1.4.x, read since 1.3.39. */
+describe("uma publicação formatada", () => {
+  const rico = {
+    v: 1 as const,
+    blocks: [
+      { k: "title" as const, runs: [{ t: "Título" }] },
+      { k: "p" as const, runs: [{ t: "Um " }, { t: "negrito", m: ["b" as const] }, { t: " azul", c: "blue" as const }] },
+    ],
+  }
+
+  it("chega com `rich` a quem segue, e a legenda é a leitura simples do mesmo texto", async () => {
+    const { ana, bento, feed } = await feedComUmSeguidor()
+    const legenda = captionDoRich(rico)
+    await ana.session.post(legenda, [], { rich: rico })
+    await settle(80)
+    const chegou = bento.session.history(feed).find((e) => (e.payload as { t?: string }).t === "post")
+    expect((chegou?.payload as { rich?: unknown }).rich).toEqual(rico)
+    expect((chegou?.payload as { caption?: string }).caption).toBe(legenda)
+  })
+
+  it("recusa uma legenda que não é a do texto formatado: o mesmo post não pode dizer duas coisas", async () => {
+    const { ana } = await feedComUmSeguidor()
+    await expect(ana.session.post("outra coisa", [], { rich: rico })).rejects.toThrow("the caption does not match the formatted text")
+  })
+
+  it("recusa formatação numa votação", async () => {
+    const { ana } = await feedComUmSeguidor()
+    await expect(
+      ana.session.post(captionDoRich(rico), [], { rich: rico, poll: { question: "Sim?", options: ["Sim", "Não"] } }),
+    ).rejects.toThrow("a poll cannot carry formatted text")
+  })
+
+  it("editar com `rich` mantém a formatação; editar sem ela leva-a", async () => {
+    const { ana, bento, feed } = await feedComUmSeguidor()
+    const id = await ana.session.post("simples")
+    await settle(80)
+    await ana.session.editPost(id, captionDoRich(rico), rico)
+    await settle(80)
+    const edicao = bento.session.history(feed).find((e) => (e.payload as { t?: string }).t === "edit")
+    expect((edicao?.payload as { rich?: unknown }).rich).toEqual(rico)
+    await expect(ana.session.editPost(id, "não bate", rico)).rejects.toThrow("the caption does not match the formatted text")
+  })
+
+  it("um comentário pode responder a outro (`parent`)", async () => {
+    const { ana, bento, feed } = await feedComUmSeguidor()
+    const id = await ana.session.post("conversa")
+    await settle(80)
+    await bento.session.commentOnPost(feed, id, "primeiro")
+    await settle(80)
+    const primeiro = ana.session.history(feed).find((e) => (e.payload as { t?: string }).t === "post.comment")
+    const pai = (primeiro?.payload as { id: string }).id
+    await ana.session.commentOnPost(feed, id, "resposta", { parent: pai })
+    await settle(80)
+    const resposta = bento.session
+      .history(feed)
+      .find((e) => (e.payload as { t?: string; body?: string }).t === "post.comment" && (e.payload as { body?: string }).body === "resposta")
+    expect((resposta?.payload as { parent?: string }).parent).toBe(pai)
   })
 })

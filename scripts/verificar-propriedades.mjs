@@ -39,7 +39,7 @@ async function abrir(indice) {
 async function esperarSala(page, limiteSegundos = 120) {
   const limite = Date.now() + limiteSegundos * 1000
   for (;;) {
-    const lista = (await page.locator("body").innerText()).split("Entrar com um link")[0] ?? ""
+    const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
     if (/\borwell\b/i.test(lista)) return true
     if (Date.now() > limite) return false
     await page.waitForTimeout(3000)
@@ -96,15 +96,14 @@ console.log(`  guardado: "${NOME_NOVO}" + icone`)
 console.log("\na conta 1 esta a ver o quê?")
 for (let s = 5; s <= 30; s += 5) {
   await b.page.waitForTimeout(5000)
-  const texto = await b.page.locator("body").innerText()
-  const lista = texto.split("Entrar com um link")[0] ?? ""
+  const lista = await b.page.locator(".sidebar-body").first().innerText().catch(() => "")
   const temNome = lista.includes(NOME_NOVO)
   const temImagem = await b.page.locator(".room-icon img").count()
   console.log(`  ${s}s: nome novo ${temNome ? "SIM" : "nao"} | imagens de canal no ecra: ${temImagem}`)
 }
 
 console.log("\n=== e a conta 0 (quem mudou) ===")
-const listaA = (await a.page.locator("body").innerText()).split("Entrar com um link")[0] ?? ""
+const listaA = await a.page.locator(".sidebar-body").first().innerText().catch(() => "")
 console.log(`  nome novo: ${listaA.includes(NOME_NOVO) ? "SIM" : "nao"}`)
 console.log(`  imagens de canal no ecra: ${await a.page.locator(".room-icon img").count()}`)
 

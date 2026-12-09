@@ -1,4 +1,4 @@
-import { dataValida } from "../lib/format.js"
+import { dataValida, localeDaLingua } from "../lib/format.js"
 import type { AvisoDeActualizacao as Aviso } from "../bridge.js"
 import { strings } from "../strings.js"
 import { Button } from "./Button.js"
@@ -43,7 +43,7 @@ export function AvisoDeActualizacao({
     signature, GitHub and the wait, which is the whole point of waiting.
   */
   if (aviso.emVerificacaoAte !== undefined) {
-    const quando = (dataValida(aviso.emVerificacaoAte) ? new Date(aviso.emVerificacaoAte).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) : "—")
+    const quando = (dataValida(aviso.emVerificacaoAte) ? new Date(aviso.emVerificacaoAte).toLocaleString(localeDaLingua(), { dateStyle: "long", timeStyle: "short" }) : "—")
     return (
       <div className="aviso-versao" role="status" aria-live="polite">
         <h2 className="aviso-versao-titulo">{strings.actualizacao.titulo}</h2>

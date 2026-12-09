@@ -118,6 +118,54 @@
  *  P5. The founder deletes the other side's comment: the tombstone lands on both.
  *  P6. Neither side goes deaf: both read each other in the text room afterwards.
  *
+ * **The Founder role's name and colour (1.4.11), `--fundador`.** Old cores 1.4.5, 1.4.8
+ * and 1.4.9 (the field at this release):
+ *
+ *   E2E_VERSOES=1.4.5,1.4.8,1.4.9 E2E_CORE_145=<worktree at abf6608f> E2E_CORE_148=<worktree at d7959148> \
+ *     E2E_CORE_149=<worktree at b0e6be32> node scripts/e2e-mixed-versions.mjs --fundador
+ *
+ * For each old version, on a fresh server: Ana (this core) founds and seats Bruno (the OLD
+ * core) and Carla (this core); Bruno gets `admin`.
+ *  F1. Ana renames and recolours the Founder role: Carla reads it; the old core stores the
+ *      record and lists no role called "@fundador" (it shows the default name).
+ *  F2. Nobody is deaf: the old core writes a line and a role, this core reads both; this
+ *      core writes, the old core reads. The three digests agree (no divergence).
+ *  F3. The old core, as admin, sends the same change by hand: Ana and Carla keep the
+ *      founder's choice (the old core has no check; it may keep its own copy, and shows
+ *      no founder name anyway). Ana and Carla still agree, and both still read Bruno.
+ *
+ * **How each role looks (1.4.11), `--cargos`.** Same old cores and command as `--fundador`.
+ * For each old version, on a fresh server: Ana (this core) founds and seats Bruno (the OLD core,
+ * `admin`) and Carla (this core), and defines "guia" (mentionable, amber).
+ *  C1. Ana styles the Founder role (hex, emoji, hoist off, mentionable), `admin` (a PNG icon) and
+ *      "guia": Carla reads all three; the old core stores the records with their dates, keeps
+ *      every byte of a style without an image, and lists no style record as a role.
+ *  C2. Nobody is deaf, both ways; the old admin edits "guia" and wipes no style (the style is
+ *      a separate record the old core never writes). The three digests agree.
+ *  C3. The old admin forges the Founder role's style by hand: Ana and Carla keep the founder's.
+ *  C4. Dora (OLD) joins after the styles exist: she gets the role with its power, reads and
+ *      writes; only style records may differ (the stated limit: a PNG style does not verify on
+ *      an old core), and every other role record agrees.
+ *
+ * **Timeouts and slow mode (1.4.11), `--moderacao`.** Old cores 1.4.5 to 1.4.9 (the field):
+ *
+ *   E2E_VERSOES=1.4.5,1.4.6,1.4.8,1.4.9 E2E_CORE_145=<worktree at abf6608f> E2E_CORE_146=<worktree at a2ee63c4> \
+ *     E2E_CORE_148=<worktree at d7959148> E2E_CORE_149=<worktree at b0e6be32> node scripts/e2e-mixed-versions.mjs --moderacao
+ *
+ * Three accounts per round: Ana, Bruno and Carla; Carla is always on this core.
+ * Round "old member" (Ana founds on this core, Bruno on the old core):
+ *  M1. Ana times Bruno out. Carla holds it; Bruno's old app ignores it and writes:
+ *      Carla drops the line, Bruno keeps his own, and nobody's roles change.
+ *  M2. Ana lifts it; Bruno writes and Carla reads him.
+ *  M3. Ana turns on slow mode (5 s) in the default room. Bruno's old app sends two
+ *      lines at once: Carla keeps the first and drops the second.
+ *  M4. Nobody is deaf: Bruno reads Ana and Carla after all this.
+ * Round "old founder" (Ana founds on the old core, Bruno and Carla on this one):
+ *  M5. Ana makes Bruno admin. Bruno sets slow mode (60 s); Ana's old app renames the
+ *      room (a `channel.meta` without the field): Carla still holds slow mode.
+ *  M6. Bruno times Carla out: Carla's app refuses to write; Ana's old app keeps
+ *      Carla's roles as they were; Bruno lifts it and Carla writes; Ana reads her.
+ *
  * ALL LOCAL AND DISPOSABLE: `servidor-descartavel.mjs` (the web is not used),
  * ports 8768 and 8769 (`E2E_PORTA_DA_FRENTE`, `E2E_PORTA_DO_SERVIDOR`), one
  * server per round, 127.0.0.1 only.
@@ -127,7 +175,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import * as current from "@enclave/client-core"
-import { moradaDeSala, toBase64 } from "@enclave/protocol"
+import { captionDoRich, moradaDeSala, toBase64 } from "@enclave/protocol"
 import { verificador } from "./fase7-comum.mjs"
 import { levantarServidor } from "./servidor-descartavel.mjs"
 
@@ -149,6 +197,16 @@ const SALAS_PRIVADAS = process.argv.includes("--salas-privadas")
 const DEVICES = process.argv.includes("--devices")
 const ROOMS = process.argv.includes("--rooms")
 const POLLS = process.argv.includes("--polls")
+/*
+  `--salas-de-feed` (feed slice J): a community feed room is a TEXT room with
+  `layout: "feed"`. This core posts in it (a formatted post with `room`), pins
+  it as staff, and older cores must keep working in the same channel: they see
+  the room as a text room, are not deaf, and read and write in the other room.
+*/
+const SALAS_DE_FEED = process.argv.includes("--salas-de-feed")
+const FUNDADOR = process.argv.includes("--fundador")
+const CARGOS = process.argv.includes("--cargos")
+const MODERACAO = process.argv.includes("--moderacao")
 const VERSIONS = (process.env.E2E_VERSOES ?? "1.3.36,1.3.39")
   .split(",")
   .map((v) => v.trim())
@@ -389,10 +447,20 @@ async function pollsRound(version, round) {
   await oldOne.session.send(channel, replyIn(`c-old-${v}`, `comentário velho ${tag}`, "votos", `p-new-${v}`))
   check(`${tag}: P3 this core reads the old app's comment`, await until(() => onScreen(newOne, channel, `c-old-${v}`)?.payload?.replyTo === `p-new-${v}`))
 
-  // P4. The old app has no gate: a poll in the text room reads as text here; in the polls room, a poll.
-  //     1.4.9 has the gate (`ERRO_VOTACAO_FORA_DA_SALA`): it plays an altered app (the gate answered away).
+  // P4. An app without the gate (1.4.5 to 1.4.8): a poll in the text room reads as text here; in
+  // the polls room, a poll. 1.4.9 has the gate (`ERRO_VOTACAO_FORA_DA_SALA`): once its cut minute
+  // (2026-12-08 20:00 UTC) has passed it refuses that poll itself, with the same sentence; then it
+  // plays an altered app (the gate answered away), so this core is the one that judges.
   const comPortao = typeof oldOne.core.mod.ERRO_VOTACAO_FORA_DA_SALA === "string"
-  if (comPortao) oldOne.session.roomRefusal = () => null
+  if (comPortao) {
+    const corteDoVelho = oldOne.core.mod.Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO
+    if (typeof corteDoVelho === "number" && corteDoVelho <= Date.now() / 60_000) {
+      let recusadaNoVelho = ""
+      await oldOne.session.send(channel, pollIn(`p-old-geral-recusada-${v}`, `Recusada ${tag}?`, "geral")).catch((e) => (recusadaNoVelho = String(e?.message)))
+      check(`${tag}: P4 the old app (with the gate) refuses a poll in the text room`, recusadaNoVelho === current.ERRO_VOTACAO_FORA_DA_SALA && onScreen(newOne, channel, `p-old-geral-recusada-${v}`) === undefined, recusadaNoVelho)
+    }
+    oldOne.session.roomRefusal = () => null
+  }
   await oldOne.session.send(channel, pollIn(`p-old-geral-${v}`, `Fora ${tag}?`, "geral"))
   await oldOne.session.send(channel, pollIn(`p-old-votos-${v}`, `Dentro ${tag}?`, "votos"))
   check(`${tag}: P4 the old app's poll in the polls room is a poll here`, await until(() => onScreen(newOne, channel, `p-old-votos-${v}`)?.payload?.poll?.question === `Dentro ${tag}?`))
@@ -421,6 +489,293 @@ async function pollsRound(version, round) {
   srv = null
   await wait(500)
 }
+
+async function feedRoomsRound(version, round) {
+  const first = round === "old first" ? cores[version] : cores.current
+  const second = round === "old first" ? cores.current : cores[version]
+  const tag = `${version} ${round}`
+  console.log(`\n=== feed rooms ${tag}: Ana on ${first.label} founds, Bruno on ${second.label} ===`)
+  srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-versions-feed-rooms" })
+  const ana = await account(first, "Ana", srv)
+  const bruno = await account(second, "Bruno", srv)
+  check(`${tag}: Ana and Bruno are friends`, await befriend(ana, bruno))
+  const channel = moradaDeSala(srv.NOME)
+  await ana.session.createSpaceChannel(channel, "feed")
+  await until(() => ana.session.founderOf(channel) === ana.address, 30_000)
+  await ana.session.upsertRoom(channel, { room: "mural", name: "mural", kind: "text", layout: "feed", position: 100 })
+  await ana.session.upsertRoom(channel, { room: "texto", name: "texto", kind: "text", position: 200 })
+  await ana.session.seat(channel, bruno.address)
+  check(`${tag}: Bruno is seated`, await until(() => bruno.session.channels.includes(channel)))
+  const knowsRooms = (who) => who.session.roomsOf(channel).some((r) => r.room === "mural") && who.session.roomsOf(channel).some((r) => r.room === "texto")
+  check(`${tag}: both know the feed room and the text room`, (await until(() => knowsRooms(ana))) && (await until(() => knowsRooms(bruno))))
+  const [oldOne, newOne] = round === "old first" ? [ana, bruno] : [bruno, ana]
+  check(`${tag}: the old core reads the feed room as a text room`, oldOne.session.roomsOf(channel).find((r) => r.room === "mural")?.kind === "text")
+  check(`${tag}: this core reads its layout`, newOne.session.roomsOf(channel).find((r) => r.room === "mural")?.layout === "feed")
+
+  // A formatted post in the feed room, from this core.
+  const rich = { v: 1, blocks: [{ k: "p", runs: [{ t: "olá " }, { t: "mural", m: ["b"] }] }] }
+  const id = await newOne.session.postNaSala(channel, "mural", captionDoRich(rich), [], { rich })
+  const postIn = (who) =>
+    who.session.history(channel).find((e) => e.payload?.t === "post" && e.payload?.id === id)
+  check(`${tag}: the post is in the channel with its room`, await until(() => postIn(newOne)?.payload?.room === "mural"))
+  // Staff: the founder pins; a member is refused before the send.
+  if (newOne === ana) {
+    await ana.session.accaoNaSalaDeFeed(channel, "mural", id, { pin: { pinned: true } })
+    const fixada = () => current.dobrarSalaDeFeed(ana.session.history(channel), (quem, poder) => ana.session.permissoesEm(channel, quem, { sala: "mural" }).includes(poder)).fixadas.has(id)
+    check(`${tag}: the founder's pin counts`, await until(fixada))
+  } else {
+    let recusa = ""
+    await newOne.session.accaoNaSalaDeFeed(channel, "mural", id, { pin: { pinned: true } }).catch((e) => (recusa = String(e?.message)))
+    check(`${tag}: a member without the power is refused`, recusa === "you cannot do this in this room", recusa)
+  }
+  // The old core is not deaf after all of that: lines both ways in the text room.
+  await newOne.session.send(channel, lineIn(`novo depois do mural ${tag}`, "texto"))
+  check(`${tag}: the old core reads the new one after the feed room acts`, await until(() => hears(oldOne, channel, `novo depois do mural ${tag}`)))
+  await oldOne.session.send(channel, lineIn(`velho depois do mural ${tag}`, "texto"))
+  check(`${tag}: the new core reads the old one`, await until(() => hears(newOne, channel, `velho depois do mural ${tag}`)))
+  check(`${tag}: the old core still has the channel and both rooms`, oldOne.session.channels.includes(channel) && knowsRooms(oldOne))
+
+  for (const s of open.splice(0)) s.disconnect()
+  srv.fechar()
+  srv = null
+  await wait(500)
+}
+
+/** The level-0 digest differences between two accounts, read with THIS core's digest (the vault format is shared). */
+function divergem(a, b, channel) {
+  const resumo = (conta) => current.resumoDoCanal(conta.vault.contents, channel, { membros: conta.session.membersOf(channel).map(String), proprio: conta.address })
+  return current.tiposDiferentes(resumo(a), resumo(b))
+}
+
+/** The Founder role round (`--fundador`): steps F1 to F3 of the header. */
+async function fundadorRound(version) {
+  const tag = `${version} founder role`
+  console.log(`\n=== ${tag}: Ana and Carla on ${cores.current.label}, Bruno on ${version} ===`)
+  srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-versions-fundador" })
+  const ana = await account(cores.current, "Ana", srv)
+  const bruno = await account(cores[version], "Bruno", srv)
+  const carla = await account(cores.current, "Carla", srv)
+  check(`${tag}: Ana and Bruno are friends`, await befriend(ana, bruno))
+  check(`${tag}: Ana and Carla are friends`, await befriend(ana, carla))
+  const channel = moradaDeSala(srv.NOME)
+  await ana.session.createSpaceChannel(channel, "clube")
+  await until(() => ana.session.founderOf(channel) === ana.address, 30_000)
+  await ana.session.seat(channel, bruno.address)
+  await ana.session.seat(channel, carla.address)
+  check(`${tag}: Bruno and Carla are seated`, (await until(() => bruno.session.channels.includes(channel))) && (await until(() => carla.session.channels.includes(channel))))
+  await ana.session.assignRoles(channel, bruno.address, ["admin"])
+  check(`${tag}: the old core knows it is admin`, await until(() => bruno.session.rolesFor(channel, bruno.address).includes("admin")))
+
+  // F1. The founder customises the role.
+  await ana.session.setFounderRole(channel, { name: "Chefe", colour: "ambar" })
+  const escolha = (who) => JSON.stringify(who.session.founderRole(channel))
+  check(`${tag}: F1 Carla reads the founder's choice`, await until(() => escolha(carla) === JSON.stringify({ name: "Chefe", colour: "ambar" })))
+  const registo = (who) => who.vault.contents.channelRoles?.[channel]?.[current.CARGO_FUNDADOR]
+  check(`${tag}: F1 the old core stores the record as it came`, await until(() => registo(bruno)?.at === registo(ana)?.at && registo(bruno)?.payload?.name === "Chefe"))
+  check(`${tag}: F1 the old core lists no role called @fundador`, !bruno.session.rolesOf(channel).some((papel) => papel.role === current.CARGO_FUNDADOR), JSON.stringify(bruno.session.rolesOf(channel)))
+
+  // F2. Nobody is deaf, both ways, with text and with state.
+  await bruno.session.send(channel, line(`velho ${tag}`))
+  await bruno.session.defineRole(channel, { role: "guia", name: "Guia", powers: [] })
+  await ana.session.send(channel, line(`novo ${tag}`))
+  check(`${tag}: F2 Ana reads the old core`, await until(() => hears(ana, channel, `velho ${tag}`)))
+  check(`${tag}: F2 Carla reads the old core`, await until(() => hears(carla, channel, `velho ${tag}`)))
+  check(`${tag}: F2 the old core reads Ana`, await until(() => hears(bruno, channel, `novo ${tag}`)))
+  check(`${tag}: F2 the old core's role reaches this core`, await until(() => ana.session.rolesOf(channel).some((p) => p.role === "guia") && carla.session.rolesOf(channel).some((p) => p.role === "guia")))
+  let iguais = false
+  await until(() => (iguais = divergem(ana, bruno, channel).length === 0 && divergem(ana, carla, channel).length === 0), 30_000)
+  check(`${tag}: F2 no divergence between the three`, iguais, `${divergem(ana, bruno, channel).join(",")} / ${divergem(ana, carla, channel).join(",")}`)
+
+  // F3. The old admin sends the change by hand.
+  await bruno.session.send(channel, { t: "role.define", role: current.CARGO_FUNDADOR, name: "Bruno manda", colour: "vermelho", powers: [], position: 0, removed: true, definedAt: Date.now() + 60_000 })
+  await bruno.session.send(channel, line(`depois da forja ${tag}`))
+  check(`${tag}: F3 Ana and Carla read Bruno after it`, (await until(() => hears(ana, channel, `depois da forja ${tag}`))) && (await until(() => hears(carla, channel, `depois da forja ${tag}`))))
+  check(`${tag}: F3 Ana keeps the founder's choice`, escolha(ana) === JSON.stringify({ name: "Chefe", colour: "ambar" }), escolha(ana))
+  check(`${tag}: F3 Carla keeps the founder's choice`, escolha(carla) === JSON.stringify({ name: "Chefe", colour: "ambar" }), escolha(carla))
+  check(`${tag}: F3 Ana and Carla still agree`, divergem(ana, carla, channel).length === 0, divergem(ana, carla, channel).join(","))
+  await ana.session.send(channel, line(`fim ${tag}`))
+  check(`${tag}: F3 the old core still reads Ana`, await until(() => hears(bruno, channel, `fim ${tag}`)))
+
+  for (const s of open.splice(0)) s.disconnect()
+  await srv.fechar()
+  srv = null
+  await wait(500)
+}
+
+/** The timeouts and slow mode round (`--moderacao`): steps M1 to M6 of the header. */
+async function moderacaoRound(version, round) {
+  const tag = `${version} ${round}`
+  const old = cores[version]
+  const novo = cores.current
+  console.log(`\n=== moderacao ${tag} ===`)
+  srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-versions-moderacao" })
+  const ana = await account(round === "old founder" ? old : novo, "Ana", srv)
+  const bruno = await account(round === "old member" ? old : novo, "Bruno", srv)
+  const carla = await account(novo, "Carla", srv)
+  check(`${tag}: Ana and Bruno are friends`, await befriend(ana, bruno))
+  check(`${tag}: Ana and Carla are friends`, await befriend(ana, carla))
+  const channel = moradaDeSala(srv.NOME)
+  await ana.session.createSpaceChannel(channel, "moderacao")
+  await until(() => ana.session.founderOf(channel) === ana.address, 30_000)
+  await ana.session.seat(channel, bruno.address)
+  await ana.session.seat(channel, carla.address)
+  check(`${tag}: Bruno and Carla are seated`, await until(() => bruno.session.channels.includes(channel) && carla.session.channels.includes(channel), 90_000))
+  const everyoneHears = async (body) => {
+    const ok = await until(() => [ana, bruno, carla].every((who) => hears(who, channel, body)), 60_000)
+    return ok
+  }
+  await ana.session.send(channel, line(`ola ${tag}`))
+  check(`${tag}: everyone reads Ana`, await everyoneHears(`ola ${tag}`))
+
+  if (round === "old member") {
+    // M1. Ana times out the old app.
+    await ana.session.moderacao.silenciar(channel, bruno.address, Date.now() + 600_000)
+    check(`${tag}: M1 Carla holds the timeout`, await until(() => carla.session.moderacao.silenciadoAte(channel, bruno.address) !== null, 30_000))
+    await bruno.session.send(channel, line(`silenciado escreve ${tag}`))
+    await carla.session.send(channel, line(`marca da Carla ${tag}`))
+    check(`${tag}: M1 the old app is not deaf (reads Carla after the timeout)`, await until(() => hears(bruno, channel, `marca da Carla ${tag}`)))
+    check(`${tag}: M1 Ana reads Carla's mark`, await until(() => hears(ana, channel, `marca da Carla ${tag}`)))
+    check(`${tag}: M1 Carla dropped the timed-out line`, !hears(carla, channel, `silenciado escreve ${tag}`))
+    check(`${tag}: M1 Ana dropped it too`, !hears(ana, channel, `silenciado escreve ${tag}`))
+    check(`${tag}: M1 the old app keeps its own line`, hears(bruno, channel, `silenciado escreve ${tag}`))
+    check(`${tag}: M1 nobody's roles changed on the old app`, bruno.session.rolesFor(channel, bruno.address).length === 0 && bruno.session.founderOf(channel) === ana.address)
+    // M2. Lifted.
+    await ana.session.moderacao.silenciar(channel, bruno.address, null)
+    check(`${tag}: M2 Carla holds the lift`, await until(() => carla.session.moderacao.silenciadoAte(channel, bruno.address) === null, 30_000))
+    await bruno.session.send(channel, line(`de volta ${tag}`))
+    check(`${tag}: M2 Carla reads Bruno again`, await until(() => hears(carla, channel, `de volta ${tag}`)))
+    // M3. Slow mode; the old app sends two lines at once.
+    await ana.session.moderacao.definirModoLento(channel, "", 5)
+    check(`${tag}: M3 Carla holds slow mode`, await until(() => carla.session.moderacao.modoLento(channel, "") === 5, 30_000))
+    // Slow mode counts from Bruno's last line ("de volta"): let it pass first.
+    await wait(6_500)
+    await bruno.session.send(channel, line(`lenta um ${tag}`))
+    await bruno.session.send(channel, line(`lenta dois ${tag}`))
+    await ana.session.send(channel, line(`depois das lentas ${tag}`))
+    check(`${tag}: M3 Carla keeps the first`, await until(() => hears(carla, channel, `lenta um ${tag}`)))
+    check(`${tag}: M3 Carla reads Ana after`, await until(() => hears(carla, channel, `depois das lentas ${tag}`)))
+    check(`${tag}: M3 Carla dropped the second`, !hears(carla, channel, `lenta dois ${tag}`))
+    // M4. Nobody is deaf.
+    check(`${tag}: M4 the old app reads Ana after`, await until(() => hears(bruno, channel, `depois das lentas ${tag}`)))
+  } else {
+    // M5. The old founder makes Bruno admin; Bruno sets slow mode; the old founder renames the room.
+    await ana.session.assignRoles(channel, bruno.address, ["admin"])
+    check(`${tag}: M5 Bruno is admin`, await until(() => bruno.session.moderacao.podeModoLento(channel, ""), 30_000))
+    await bruno.session.moderacao.definirModoLento(channel, "", 60)
+    check(`${tag}: M5 Carla holds slow mode`, await until(() => carla.session.moderacao.modoLento(channel, "") === 60, 30_000))
+    await ana.session.upsertRoom(channel, { room: "", name: `geral nova ${version}`, kind: "text", position: -1 })
+    check(`${tag}: M5 Carla sees the rename`, await until(() => carla.session.roomsOf(channel).some((r) => r.name === `geral nova ${version}`), 30_000))
+    check(`${tag}: M5 the rename did not turn slow mode off`, carla.session.moderacao.modoLento(channel, "") === 60)
+    await ana.session.send(channel, line(`fundador velho escreve ${tag}`))
+    check(`${tag}: M5 Carla reads the old founder`, await until(() => hears(carla, channel, `fundador velho escreve ${tag}`)))
+    // M6. Bruno times Carla out.
+    await bruno.session.moderacao.silenciar(channel, carla.address, Date.now() + 600_000)
+    check(`${tag}: M6 Carla's app holds it`, await until(() => carla.session.moderacao.silenciadoAte(channel, carla.address) !== null, 30_000))
+    let refused = ""
+    await carla.session.send(channel, line(`nao sai ${tag}`)).catch((e) => (refused = String(e?.message)))
+    check(`${tag}: M6 Carla's app refuses to write`, refused === current.ERRO_SILENCIADO, refused)
+    await wait(2_000)
+    check(`${tag}: M6 the old founder keeps Carla's roles as they were`, ana.session.rolesFor(channel, carla.address).length === 0 && ana.session.rolesFor(channel, bruno.address).includes("admin"))
+    await bruno.session.moderacao.silenciar(channel, carla.address, null)
+    check(`${tag}: M6 the lift lands`, await until(() => carla.session.moderacao.silenciadoAte(channel, carla.address) === null, 30_000))
+    await wait(61_000)
+    await carla.session.send(channel, line(`livre outra vez ${tag}`))
+    check(`${tag}: M6 the old founder reads Carla`, await until(() => hears(ana, channel, `livre outra vez ${tag}`)))
+  }
+  await carla.session.send(channel, line(`fim ${tag}`)).catch(() => {})
+  await ana.session.send(channel, line(`fim da Ana ${tag}`))
+  check(`${tag}: nobody is deaf at the end`, await until(() => hears(bruno, channel, `fim da Ana ${tag}`) && hears(carla, channel, `fim da Ana ${tag}`)))
+
+  for (const s of open.splice(0)) s.disconnect()
+  await srv.fechar()
+  srv = null
+  await wait(500)
+}
+
+/** The role style round (`--cargos`): steps C1 to C4 of the header. */
+async function cargosRound(version) {
+  const tag = `${version} role style`
+  console.log(`\n=== ${tag}: Ana and Carla on ${cores.current.label}, Bruno and Dora on ${version} ===`)
+  srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-versions-cargos" })
+  const ana = await account(cores.current, "Ana", srv)
+  const bruno = await account(cores[version], "Bruno", srv)
+  const carla = await account(cores.current, "Carla", srv)
+  check(`${tag}: Ana and Bruno are friends`, await befriend(ana, bruno))
+  check(`${tag}: Ana and Carla are friends`, await befriend(ana, carla))
+  const channel = moradaDeSala(srv.NOME)
+  await ana.session.createSpaceChannel(channel, "clube")
+  await until(() => ana.session.founderOf(channel) === ana.address, 30_000)
+  await ana.session.seat(channel, bruno.address)
+  await ana.session.seat(channel, carla.address)
+  check(`${tag}: Bruno and Carla are seated`, (await until(() => bruno.session.channels.includes(channel))) && (await until(() => carla.session.channels.includes(channel))))
+  await ana.session.assignRoles(channel, bruno.address, ["admin"])
+  check(`${tag}: the old core knows it is admin`, await until(() => bruno.session.rolesFor(channel, bruno.address).includes("admin")))
+  await ana.session.defineRole(channel, { role: "guia", name: "Guia", powers: ["mencionavel"], colour: "ambar" })
+  check(`${tag}: the old core has the role`, await until(() => bruno.session.rolesOf(channel).some((p) => p.role === "guia")))
+
+  // C1. Styles for the Founder role, admin (with a PNG) and a declared role.
+  const estilos = {
+    [current.CARGO_FUNDADOR]: { colourHex: "#ff8800", icon: { emoji: "👑" }, hoist: false, mentionable: true },
+    admin: { icon: { image: PNG_1X1 }, hoist: true, mentionable: true },
+    guia: { colourHex: "#3366cc", icon: { emoji: "🌱" }, hoist: false, mentionable: false },
+  }
+  for (const [role, estilo] of Object.entries(estilos)) await ana.session.setRoleStyle(channel, role, estilo)
+  const vistos = (who) => JSON.stringify(who.session.roleStyles(channel))
+  check(`${tag}: C1 Carla reads the three styles`, await until(() => vistos(carla) === JSON.stringify(ana.session.roleStyles(channel)) && Object.keys(carla.session.roleStyles(channel)).length === 3), vistos(carla))
+  const registo = (who, role) => who.vault.contents.channelRoles?.[channel]?.[current.idDoEstilo(role)]
+  check(`${tag}: C1 the old core stores the style records with their dates`, await until(() => Object.keys(estilos).every((role) => registo(bruno, role)?.at === registo(ana, role)?.at)))
+  check(`${tag}: C1 the old core keeps every byte of a style without an image`, registo(bruno, "guia")?.payload?.name === registo(ana, "guia")?.payload?.name)
+  check(`${tag}: C1 the old core lists no style record as a role`, !bruno.session.rolesOf(channel).some((p) => p.role.startsWith("@e:")), JSON.stringify(bruno.session.rolesOf(channel)))
+
+  // C2. Nobody is deaf; the old admin edits the role and wipes nothing.
+  await bruno.session.send(channel, line(`velho ${tag}`))
+  await bruno.session.defineRole(channel, { role: "guia", name: "Guia velho", powers: ["mencionavel"], colour: "verde" })
+  await ana.session.send(channel, line(`novo ${tag}`))
+  check(`${tag}: C2 Ana reads the old core`, await until(() => hears(ana, channel, `velho ${tag}`)))
+  check(`${tag}: C2 Carla reads the old core`, await until(() => hears(carla, channel, `velho ${tag}`)))
+  check(`${tag}: C2 the old core reads Ana`, await until(() => hears(bruno, channel, `novo ${tag}`)))
+  check(`${tag}: C2 the old edit reaches this core`, await until(() => ana.session.rolesOf(channel).find((p) => p.role === "guia")?.name === "Guia velho" && carla.session.rolesOf(channel).find((p) => p.role === "guia")?.name === "Guia velho"))
+  check(`${tag}: C2 the old edit wipes no style`, vistos(ana) === vistos(carla) && ana.session.roleStyles(channel).guia?.colourHex === "#3366cc", vistos(ana))
+  let iguais = false
+  await until(() => (iguais = divergem(ana, bruno, channel).length === 0 && divergem(ana, carla, channel).length === 0), 30_000)
+  check(`${tag}: C2 no divergence between the three`, iguais, `${divergem(ana, bruno, channel).join(",")} / ${divergem(ana, carla, channel).join(",")}`)
+
+  // C3. The old admin forges the Founder role's style by hand.
+  await bruno.session.send(channel, { ...current.registoDoEstilo(current.CARGO_FUNDADOR, { colourHex: "#000000", hoist: true, mentionable: false }, Date.now() + 60_000) })
+  await bruno.session.send(channel, line(`depois da forja ${tag}`))
+  check(`${tag}: C3 Ana and Carla read Bruno after it`, (await until(() => hears(ana, channel, `depois da forja ${tag}`))) && (await until(() => hears(carla, channel, `depois da forja ${tag}`))))
+  check(`${tag}: C3 Ana keeps the founder's style`, ana.session.roleStyles(channel)[current.CARGO_FUNDADOR]?.colourHex === "#ff8800", vistos(ana))
+  check(`${tag}: C3 Carla keeps the founder's style`, carla.session.roleStyles(channel)[current.CARGO_FUNDADOR]?.colourHex === "#ff8800", vistos(carla))
+  check(`${tag}: C3 Ana and Carla still agree`, divergem(ana, carla, channel).length === 0, divergem(ana, carla, channel).join(","))
+
+  // C4. An old member joins after the styles exist (Welcome portrait).
+  const dora = await account(cores[version], "Dora", srv)
+  check(`${tag}: Ana and Dora are friends`, await befriend(ana, dora))
+  await ana.session.seat(channel, dora.address)
+  check(`${tag}: C4 Dora (old) is seated`, await until(() => dora.session.channels.includes(channel)))
+  check(`${tag}: C4 Dora has the role with its power`, await until(() => dora.session.rolesOf(channel).find((p) => p.role === "guia")?.powers.includes("mencionavel") === true), JSON.stringify(dora.session.rolesOf(channel)))
+  await dora.session.send(channel, line(`dora ${tag}`))
+  await ana.session.send(channel, line(`para a dora ${tag}`))
+  check(`${tag}: C4 Ana reads Dora`, await until(() => hears(ana, channel, `dora ${tag}`)))
+  check(`${tag}: C4 Dora reads Ana`, await until(() => hears(dora, channel, `para a dora ${tag}`)))
+  // Messages from before her seat are not hers to read (forward secrecy): only state counts here.
+  const deDora = () => divergem(ana, dora, channel).filter((tipo) => tipo !== "mensagem")
+  await until(() => deDora().length === 0, 30_000)
+  console.log(`  ${tag}: C4 state digest types that differ between Ana and Dora: [${deDora().join(",")}] (the stated limit: a style with a PNG does not verify on an old core)`)
+  check(`${tag}: C4 nothing but a style record differs`, deDora().every((tipo) => tipo === "cargo"), deDora().join(","))
+  const semEstilos = (who) => JSON.stringify(Object.entries(who.vault.contents.channelRoles?.[channel] ?? {}).filter(([id]) => !id.startsWith("@e:")).map(([id, e]) => [id, e.at]).sort())
+  check(`${tag}: C4 every role record but style records agrees`, semEstilos(ana) === semEstilos(dora), `${semEstilos(ana)} / ${semEstilos(dora)}`)
+  const estilosDeDora = Object.keys(dora.vault.contents.channelRoles?.[channel] ?? {}).filter((id) => id.startsWith("@e:")).length
+  console.log(`  ${tag}: C4 Dora holds ${estilosDeDora} of 3 style records`)
+
+  for (const s of open.splice(0)) s.disconnect()
+  await srv.fechar()
+  srv = null
+  await wait(500)
+}
+
+/** A 1x1 PNG, base64url, for the admin role's icon in `--cargos`. */
+const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg"
 
 const deviceKeyOf = (device) => toBase64(device.session.identity.deviceSigningPublicKey)
 async function deviceList(device) {
@@ -1015,8 +1370,12 @@ try {
     for (const [version] of OLD) for (const round of ["old first", "new first"]) await pollsRound(version, round)
   }
   if (DEVICES) for (const [version] of OLD) await deviceRounds(version)
+  if (SALAS_DE_FEED) for (const [version] of OLD) for (const round of ["old first", "new first"]) await feedRoomsRound(version, round)
+  if (FUNDADOR) for (const [version] of OLD) await fundadorRound(version)
+  if (CARGOS) for (const [version] of OLD) await cargosRound(version)
+  if (MODERACAO) for (const [version] of OLD) for (const round of ["old member", "old founder"]) await moderacaoRound(version, round)
   if (SALA_PUBLICA) await salaPublica()
-  for (const [version] of POLLS || ROOMS || DEVICES || SALAS_PRIVADAS || SALA_PUBLICA || VERSAO_MINIMA ? [] : OLD) {
+  for (const [version] of FUNDADOR || CARGOS || MODERACAO || POLLS || ROOMS || DEVICES || SALAS_PRIVADAS || SALA_PUBLICA || VERSAO_MINIMA || SALAS_DE_FEED ? [] : OLD) {
     for (const round of ["old first", "new first"]) {
       const first = round === "old first" ? cores[version] : cores.current
       const second = round === "old first" ? cores.current : cores[version]

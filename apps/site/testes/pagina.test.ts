@@ -81,7 +81,8 @@ const VERSOES = [
     umGuiao: "Esta página só corre guiões desta origem",
     hierarquia: {
       tem: [/\bcomunidades?\b/i, /\bsalas\b/i],
-      naoTem: /\b(?:entra(?:r)? n[ou]m?|cria(?:r)? um|o teu|um) servidor(?:es)?\b/i,
+      // And never "canal": the word is "comunidade" (1.4.11).
+      naoTem: /\b(?:entra(?:r)? n[ou]m?|cria(?:r)? um|o teu|um) servidor(?:es)?\b|\bcana(?:l|is)\b/i,
     },
     titulo: "O teu grupo merece um sítio só dele.",
     alternativa: "alternativa europeia ao Discord",
@@ -90,7 +91,7 @@ const VERSOES = [
     descarregar: "Descarregar",
     emb: {
       candidatar: "Candidatar a minha comunidade",
-      como: 'entra no canal Orwell e escreve "quero ser embaixador"',
+      como: 'entra na comunidade Orwell e escreve "quero ser embaixador"',
       responde: "Respondemos lá.",
       versao: "O Orwell está na versão %VERSAO%. Ainda há coisas por fazer",
     },

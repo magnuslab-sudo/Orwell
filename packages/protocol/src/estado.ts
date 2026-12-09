@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { CorpoDaDenuncia, IdDaCaixa, ITENS_POR_DENUNCIA_MAX, MOTIVOS, NOTA_MAX, type Motivo } from "./denuncia.js"
+import { RichDoc } from "./rich.js"
 
 /**
  * The ACCOUNT state that moves between its devices (phase 5, F13).
@@ -343,6 +344,9 @@ export const PerfilDaConta = z.object({
     .array(z.object({ kind: z.string().max(24), label: z.string().max(48), value: z.string().max(256) }))
     .max(8),
   avatarDataUrl: z.string().max(PERFIL_RETRATO_MAX_CARACTERES).optional(),
+  /** The place and the About page (12/2026), as in the `profile` payload. An older guest drops them. */
+  place: z.string().max(64).optional().catch(undefined),
+  about: RichDoc.optional().catch(undefined),
   updatedAt: Timestamp,
   /**
    * The profile has a portrait, but this snapshot does not carry it (A-080): the

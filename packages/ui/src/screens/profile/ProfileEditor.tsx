@@ -262,6 +262,23 @@ export function ProfileEditor({
         {/* The difference from status, shown below the field, labeled "Bio". */}
         <p className="field-note">{strings.profileEditor.bioNote}</p>
 
+        {/* "@handle · place" under the name (profile mockup, 12/2026). Free text, never a location fix. */}
+        <Field
+          label={
+            <>
+              {strings.profileEditor.place} <span className="optional">{strings.profileEditor.optional}</span>
+            </>
+          }
+        >
+          <input
+            value={draft.place ?? ""}
+            maxLength={64}
+            placeholder={strings.profileEditor.placePlaceholder}
+            onChange={(event) => patch({ place: event.target.value })}
+          />
+        </Field>
+        <p className="field-note">{strings.profileEditor.placeNote}</p>
+
         <Field
           label={
             <>

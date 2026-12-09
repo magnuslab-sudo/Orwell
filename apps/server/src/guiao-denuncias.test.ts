@@ -193,6 +193,67 @@ describe("denuncias.mjs: listar e ler", () => {
   })
 })
 
+describe("denuncias.mjs: a report of an Explore listing (T34, 1.4.11)", () => {
+  const ANUNCIO = JSON.stringify({ corpo: JSON.stringify({ v: 1, canal: CANAL, nome: "Clube-Zq4", descricao: "texto do anuncio" }), aparelho: "A", ck: "B", cert: "C", as: "D" })
+
+  async function denunciarAnuncio(): Promise<void> {
+    await arquivo.guardar({
+      v: 1,
+      recebida: "2026-12-08T10:00:00.000Z",
+      denunciante: CARLA,
+      prioridade: prioridadeDe(5),
+      art18: false,
+      estado: "aberta",
+      verificacao: { geral: "verificada", itens: [] },
+      anuncio: ANUNCIO,
+      corpo: {
+        v: 1,
+        motivo: 5,
+        nota: "",
+        boaFe: true,
+        canal: CANAL,
+        denunciado: BRUNO,
+        alvo: { tipo: "anuncio", resumo: "x".repeat(43), em: 1 },
+        itens: [],
+        denunciada: -1,
+        versao: "1.4.11",
+        fundador: null,
+      },
+    } as never)
+    await arquivo.escreverFila()
+    comStore((store) => store.explorar.guardar({ channel: CANAL, signer: BRUNO, anuncio: ANUNCIO, prova: "[]", em: 1 }, Date.now()))
+  }
+
+  it("ler prints the listing that was reported", async () => {
+    await denunciarAnuncio()
+    const { codigo, saida } = correr(["ler", "1"])
+    expect(codigo, saida).toBe(0)
+    expect(saida).toContain("Clube-Zq4")
+    expect(saida).toContain("texto do anuncio")
+  })
+
+  it("fechar --decisao escondida hides the listing (it keeps its slot) and puts the decision in the reporter's inbox, only for apps that read it", async () => {
+    await denunciarAnuncio()
+    const { codigo, saida } = correr(["fechar", "1", "--decisao", "escondida"])
+    expect(codigo, saida).toBe(0)
+    expect(comStore((store) => store.explorar.anuncioDe(CANAL)?.estado)).toBe("escondido")
+    expect(comStore((store) => store.explorar.contarDe(BRUNO, ""))).toBe(1)
+    expect((await arquivo.ler(1))?.decisao).toBe("escondida")
+    const esperado: ItemDaCaixa = { tipo: "decisao", id: "d-1", denuncia: 1, decisao: "escondida", canal: CANAL, dia: "2026-12-08" }
+    // An app from before 1.4.11 cannot read this decision: its whole inbox would fail. It never gets it.
+    expect(await caixa.levantar(CARLA, [])).toEqual([])
+    expect(await caixa.levantar(CARLA, [], Date.now(), ["escondida"])).toEqual([esperado])
+  })
+
+  it("escondida is only for a listing: a report of a message is refused and nothing is written", async () => {
+    await denunciar(4)
+    const { codigo } = correr(["fechar", "1", "--decisao", "escondida"])
+    expect(codigo).not.toBe(0)
+    expect((await arquivo.ler(1))?.estado).toBe("aberta")
+    expect(await caixa.levantar(CARLA, [], Date.now(), ["escondida"])).toEqual([])
+  })
+})
+
 describe("denuncias.mjs: fechar", () => {
   it("fechar muda o estado e deposita a decisão, lida de volta pelo servidor", async () => {
     await denunciar(4)

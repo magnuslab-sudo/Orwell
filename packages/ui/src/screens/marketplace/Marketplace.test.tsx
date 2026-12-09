@@ -98,7 +98,7 @@ describe("the Marketplace", () => {
     }
   })
 
-  it("Featured and Bots show the four official bots; the other tabs say Em breve, with nothing to press", () => {
+  it("Featured and Bots show the four official bots; Emojis and Community say Em breve, with nothing to press (Themes is live since 1.4.11)", () => {
     renderMarketplace()
     const visible = () => screen.getByRole("tabpanel")
     const tiles = (): string[] => [...visible().querySelectorAll(".marketplace-tile-name")].map((n) => n.textContent ?? "")
@@ -111,9 +111,8 @@ describe("the Marketplace", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Bots" }))
     expect(tiles()).toHaveLength(4)
     const soon: Record<string, string> = {
-      Temas: "Temas e cores para a tua conta.",
-      Emojis: "Pacotes de emojis e stickers para canais.",
-      Comunidade: "Modelos de canal prontos a usar.",
+      Emojis: "Pacotes de emojis e stickers para comunidades.",
+      Comunidade: "Modelos de comunidade prontos a usar.",
     }
     for (const [tab, sentence] of Object.entries(soon)) {
       fireEvent.click(screen.getByRole("tab", { name: tab }))
@@ -132,7 +131,7 @@ describe("the Marketplace", () => {
     expect(document.getElementById(tile.getAttribute("aria-describedby")!)?.textContent).toBe("Dá as boas-vindas a quem entra. Dá um cargo a quem aceita as regras.")
     expect(within(tile).getByText("Oficial")).toBeTruthy()
     // No separate "Add" button anywhere: the tile itself opens the bot.
-    expect(screen.queryAllByRole("button", { name: "Juntar a um canal" })).toHaveLength(0)
+    expect(screen.queryAllByRole("button", { name: "Juntar a uma comunidade" })).toHaveLength(0)
     // The keyboard: the tile takes focus, and Enter opens the setup.
     tile.focus()
     expect(document.activeElement).toBe(tile)
@@ -140,7 +139,7 @@ describe("the Marketplace", () => {
     const dialog = screen.getByRole("dialog")
     const manifest = within(dialog).getByRole("region", { name: "Permissões" })
     const text = manifest.textContent ?? ""
-    for (const part of ["Lê", "Quem entra no canal", "Envia", "Um cargo, a quem aceita as regras", "No máximo 20 mensagens por minuto", "Liga-se a", "Nada fora do Orwell", "Precisa de", "O direito de gerir cargos", "Funciona", "No teu aparelho, enquanto a app estiver aberta", "Um bot alojado é um membro com as chaves nesse servidor."]) {
+    for (const part of ["Lê", "Quem entra na comunidade", "Envia", "Um cargo, a quem aceita as regras", "No máximo 20 mensagens por minuto", "Liga-se a", "Nada fora do Orwell", "Precisa de", "O direito de gerir cargos", "Funciona", "No teu aparelho, enquanto a app estiver aberta", "Um bot alojado é um membro com as chaves nesse servidor."]) {
       expect(text).toContain(part)
     }
     // The panel's groups, each with its title, and the header tile in the bot's colour.
@@ -176,7 +175,7 @@ describe("the Marketplace", () => {
     expect(within(dialog).getByRole("group", { name: "Foto de perfil" })).toBeTruthy()
     const name = within(dialog).getByLabelText("Nome do bot") as HTMLInputElement
     expect(name.value).toBe("Notícias")
-    expect([...(within(dialog).getByLabelText("Canal") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Equipa"])
+    expect([...(within(dialog).getByLabelText("Comunidade") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Equipa"])
     const room = within(dialog).getByLabelText("Sala das notícias") as HTMLSelectElement
     expect([...room.options].map((o) => o.textContent)).toEqual(["A sala principal", "geral", "avisos"])
 
@@ -249,8 +248,9 @@ describe("the Marketplace", () => {
     expect(hosted.getAttribute("aria-disabled")).toBe("true")
     expect(hosted.disabled).toBe(false)
     expect(card.className).toContain("unavailable")
-    expect(card.textContent).toContain("Serviço pago")
-    expect(card.textContent).not.toContain("Em breve")
+    // 1.4.11 (owner): "Coming soon", not "Paid service".
+    expect(card.textContent).toContain("Em breve")
+    expect(card.textContent).not.toContain("Serviço pago")
     const tip = "Para saber mais, escreve à equipa do Orwell na comunidade oficial."
     // The screen reader reads the hint with the option.
     const described = hosted.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent).join(" ")
@@ -301,7 +301,7 @@ describe("the Marketplace", () => {
     fireEvent.click(within(list).getByRole("button", { name: "Definições de Notícias" }))
     const dialog = await screen.findByRole("dialog", { name: "Editar Notícias" })
     expect((within(dialog).getByLabelText("Endereço do feed 1") as HTMLInputElement).value).toBe("https://example.org/feed.xml")
-    expect((within(dialog).getByLabelText("Canal") as HTMLSelectElement).disabled).toBe(true)
+    expect((within(dialog).getByLabelText("Comunidade") as HTMLSelectElement).disabled).toBe(true)
     expect(within(dialog).queryByRole("radio")).toBeNull()
     expect(dialog.querySelector("img.marketplace-photo-preview")?.getAttribute("src")).toBe("data:image/png;base64,AAAA")
     fireEvent.change(within(dialog).getByLabelText("Nome do bot"), { target: { value: "Jornal" } })
@@ -457,7 +457,7 @@ describe("each bot has its own form (1.4.8)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Boas-vindas e regras" }))
     const role = screen.getByLabelText("Cargo depois de aceitar as regras") as HTMLSelectElement
     expect(role.disabled).toBe(true)
-    expect(screen.getByText("Não podes dar cargos neste canal. O bot não dá cargos.")).toBeTruthy()
+    expect(screen.getByText("Não podes dar cargos nesta comunidade. O bot não dá cargos.")).toBeTruthy()
   })
 })
 
@@ -532,12 +532,12 @@ describe("the Marketplace model", () => {
     expect(MARKETPLACE_SECTIONS.map((s) => [s.id, s.scope, s.status])).toEqual([
       ["featured", "mixed", "live"],
       ["bots", "community", "live"],
-      ["themes", "account", "coming-soon"],
+      ["themes", "account", "live"],
       ["emojis", "community", "coming-soon"],
       ["community", "community", "coming-soon"],
     ])
     expect(itemsOf("featured").map((i) => i.id)).toEqual(["bot:rss", "bot:github", "bot:uptime", "bot:welcome"])
-    expect(itemsOf("featured", MARKETPLACE_ITEMS.map((i) => ({ ...i, featured: i.bot === "github" }))).map((i) => i.id)).toEqual(["bot:github"])
+    expect(itemsOf("featured", MARKETPLACE_ITEMS.map((i) => ({ ...i, featured: i.kind === "bot" && i.bot === "github" }))).map((i) => i.id)).toEqual(["bot:github"])
     expect(MARKETPLACE_ITEMS.every((i) => i.entitlement.kind === "free")).toBe(true)
   })
 })
@@ -545,3 +545,60 @@ describe("the Marketplace model", () => {
 function text(problem: string): string {
   return { url: "Escreve um endereço web que comece por https:// ou http://." }[problem]!
 }
+
+describe("where the bot runs (1.4.11): two cards", () => {
+  it("one radio group with a name; each card has an icon, a title and one line, and is read with its state", () => {
+    renderMarketplace()
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
+    const dialog = screen.getByRole("dialog")
+    const grupo = within(dialog).getByRole("group", { name: "Onde o bot funciona" })
+    expect(grupo.tagName).toBe("FIELDSET")
+    const radios = within(grupo).getAllByRole("radio") as HTMLInputElement[]
+    expect(radios).toHaveLength(2)
+    // One group for the arrow keys: the same name.
+    expect(new Set(radios.map((r) => r.name)).size).toBe(1)
+    const cartoes = radios.map((r) => r.closest("label")!)
+    expect(cartoes.map((c) => c.getAttribute("data-runtime"))).toEqual(["local", "hosted"])
+    for (const cartao of cartoes) {
+      expect(cartao.className).toContain("marketplace-runtime")
+      expect(cartao.querySelector(".marketplace-runtime-icone svg")).toBeTruthy()
+      expect(cartao.querySelector(".marketplace-runtime-icone")?.getAttribute("aria-hidden")).toBe("true")
+      expect(cartao.querySelector(".marketplace-runtime-title")?.textContent).toBeTruthy()
+      expect(cartao.querySelector(".hint")?.textContent).toBeTruthy()
+    }
+    // A screen reader reads the name and the state.
+    expect(within(grupo).getByRole("radio", { name: /Funcionar neste aparelho/, checked: true })).toBe(radios[0])
+    expect(within(grupo).getByRole("radio", { name: /Alojar nos nossos servidores/, checked: false })).toBe(radios[1])
+    // The hosting card: the badge, greyed out, never chosen.
+    const badge = cartoes[1]!.querySelector(".marketplace-badge")
+    expect(badge?.textContent).toBe("Em breve")
+    expect(cartoes[0]!.querySelector(".marketplace-badge")).toBeNull()
+  })
+
+  it("the arrow keys never choose hosting: a change to it is put back", () => {
+    renderMarketplace()
+    fireEvent.click(screen.getByRole("button", { name: "Feeds RSS" }))
+    const dialog = screen.getByRole("dialog")
+    const local = within(dialog).getByRole("radio", { name: /Funcionar neste aparelho/ }) as HTMLInputElement
+    const hosted = within(dialog).getByRole("radio", { name: /Alojar nos nossos servidores/ }) as HTMLInputElement
+    // What a browser does on ArrowDown in a radio group: move the focus and dispatch a click
+    // on the next radio (jsdom has no arrow navigation; the real key is in check-marketplace.mjs).
+    local.focus()
+    fireEvent.keyDown(local, { key: "ArrowDown" })
+    hosted.focus()
+    fireEvent.click(hosted)
+    expect(hosted.checked).toBe(false)
+    expect(local.checked).toBe(true)
+  })
+
+  it("My bots: each bot's card says it runs on your device", async () => {
+    renderMarketplace()
+    fireEvent.click(screen.getByRole("button", { name: "Disponibilidade" }))
+    fireEvent.change(screen.getByLabelText("Endereço 1"), { target: { value: "https://example.org/" } })
+    fireEvent.click(screen.getByRole("button", { name: "Juntar o bot" }))
+    const list = await screen.findByRole("complementary", { name: "Os meus bots e os avisos deles" })
+    const linha = list.querySelector(".marketplace-bot-linha")!
+    const chip = linha.querySelector(".marketplace-chip-local")
+    expect(chip?.textContent).toBe("Funciona no teu aparelho")
+  })
+})

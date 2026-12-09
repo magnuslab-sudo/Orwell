@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useState } from "react"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { EnclaveBridge } from "../../bridge.js"
@@ -8,10 +8,14 @@ import { ToastProvider } from "../../components/Toast.js"
 import { ConfirmarProvider } from "../../hooks/useConfirmar.js"
 import { strings } from "../../strings.js"
 import { Social } from "./Social.js"
+import { chaveDaVista } from "../../lib/vistaDoFeed.js"
 
 /** The compositor with a video: the video review from 26/10/2026 (finding 5 and recommendation 11). */
 
 afterEach(cleanup)
+/* These cases read the List view, card by card. The view switcher (slice C)
+   opens in Focus by default; the List itself is unchanged. */
+beforeEach(() => localStorage.setItem(chaveDaVista("@me:s"), "lista"))
 
 function videoNoRascunho(bytes: number): VideoNoRascunho {
   return {
@@ -63,7 +67,7 @@ function montar(video: VideoNoRascunho) {
 describe("Social — o vídeo no compositor", () => {
   it("dois Ctrl+Enter seguidos publicam uma vez só (achado 5)", async () => {
     const { publicar } = montar(videoNoRascunho(3_200_000))
-    const legenda = screen.getByPlaceholderText(strings.social.placeholder)
+    const legenda = screen.getByRole("textbox", { name: strings.social.placeholder })
     await act(async () => {
       fireEvent.keyDown(legenda, { key: "Enter", ctrlKey: true })
       fireEvent.keyDown(legenda, { key: "Enter", ctrlKey: true })

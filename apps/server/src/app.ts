@@ -14,6 +14,7 @@ import { MotorDeMedia } from "./media.js"
 import { ORCAMENTO_DE_VIDEO_MBPS, linhaDaSaida } from "./orcamento-de-saida.js"
 import { VigiaDaQuota } from "./quota-mensal.js"
 import { registarDenuncias } from "./denuncia.js"
+import { registarExplorar } from "./explorar.js"
 import { registarBugs } from "./bugs.js"
 import { NoncesVistos } from "./pedido-assinado.js"
 import { registarRelatos } from "./relato.js"
@@ -313,6 +314,8 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
   // Reports (`denuncia.ts`): files in `<dados>/denuncias/`, outside the database.
   const pararDenuncias = registarDenuncias(app, { store, config, nonces })
   const pararBugs = registarBugs(app, { store, config, nonces })
+  // Explore (1.4.9), the public directory of communities: see `explorar.ts`.
+  const pararExplorar = registarExplorar(app, { store, config, nonces })
 
   // Superseded welcomes are dead weight that used to be re-delivered for
   // ever; clear them at boot and hourly. Milliseconds since 1.3.26 (it was most of
@@ -418,6 +421,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
       if (cofreSweep) clearInterval(cofreSweep)
       pararRelatos()
       pararDenuncias()
+      pararExplorar()
       pararBugs()
       await app.close()
       // The worker is a SUBPROCESS, and a subprocess nobody closes stays alive.

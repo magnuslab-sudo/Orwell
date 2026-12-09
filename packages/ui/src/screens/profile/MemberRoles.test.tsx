@@ -263,12 +263,12 @@ describe("MemberRoles — o que a cifra garante", () => {
     render(seccao({ mine: ["convidado"], mayManage: false }))
 
     const cartao = screen.getByText("Convidado").closest("li")
-    expect(cartao?.textContent).toContain("Só acesso ao canal")
+    expect(cartao?.textContent).toContain("Só acesso à comunidade")
     expect(cartao?.textContent).not.toContain("Garantido")
   })
 
   it("a nota sobre o que a cifra garante viaja com os papéis", () => {
     render(seccao({ mine: ["moderador"], mayManage: false }))
-    expect(screen.getByText(/Quem é expulso deixa de ler o canal/)).toBeTruthy()
+    expect(screen.getByText(/Quem é expulso deixa de ler a comunidade/)).toBeTruthy()
   })
 })

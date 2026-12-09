@@ -10,6 +10,7 @@ import {
 import type { ConviteLido } from "./conviteDeArranque.js"
 import { CAMINHO_DA_MENSAGEM, lerLigacaoDaMensagem, type AlvoDaMensagem } from "./ligacaoDaMensagem.js"
 import { CAMINHO_CURTO_DO_AMIGO, eCaminhoDeAmigo, lerLigacaoDeAmigo } from "./ligacaoDeAmigo.js"
+import { lerLigacao } from "@enclave/protocol"
 
 /**
  * A link to this app, clicked inside this app (1.3.25).
@@ -35,6 +36,11 @@ export type LigacaoInterna =
   /** The short link, in the core's canonical form, to resolve after the gate. */
   | { tipo: "convite-curto"; curta: string }
   | { tipo: "convite-invalido" }
+  /**
+   * An invite link of 1.4.9 and later (`/l/<channel>#<id>.<secret>`, or under `/app/`):
+   * opening it joins at once (1.4.11). The full link, secret included, for the core.
+   */
+  | { tipo: "ligacao"; url: string }
   | { tipo: "amigo"; address: string }
   | { tipo: "amigo-invalido" }
   | { tipo: "mensagem"; alvo: AlvoDaMensagem }
@@ -84,7 +90,10 @@ export function lerLigacaoInterna(href: string, servidor: string): LigacaoIntern
       ? { tipo: "convite-curto", curta: formatShortInviteLink(lida.server, lida.codigoCurto, lida.code) }
       : { tipo: "convite-invalido" }
   }
-  if (caminho === INVITE_PATH) {
+  if (/\/l\/[^/]+$/.test(caminho)) {
+    return lerLigacao(href) && !url.search ? { tipo: "ligacao", url: href } : { tipo: "convite-invalido" }
+  }
+    if (caminho === INVITE_PATH) {
     const convite = parseInviteLink(href)
     return convite ? { tipo: "convite", convite } : { tipo: "convite-invalido" }
   }

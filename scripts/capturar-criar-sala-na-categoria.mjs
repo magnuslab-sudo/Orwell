@@ -44,7 +44,7 @@ await page.goto(APP, { waitUntil: "domcontentloaded" })
 await criarContaEEntrar(page, { nome: "Ana", frase: `criar-sala-${MARCA}`, servidor: SERVIDOR, timeout: 30_000 })
 
 // A channel of our own, so this account organizes its rooms.
-await page.getByRole("button", { name: "Criar canal" }).first().click()
+await page.getByRole("button", { name: "Criar comunidade" }).first().click()
 await page.getByRole("dialog").getByLabel("Nome").fill(`Lagar ${MARCA}`)
 await page.getByRole("dialog").getByRole("button", { name: "Criar" }).click()
 await page.waitForTimeout(3000)

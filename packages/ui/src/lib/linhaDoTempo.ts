@@ -38,6 +38,8 @@ const FILTRO_DO_TIPO: Record<AppNotification["kind"], Exclude<FiltroDoSino, "tud
   "role-given": null,
   // A device joined the account (1.3.26): only in "All".
   "device-new": null,
+  // A community I am in is public in Explore (1.4.11): only in "All".
+  "explore-public": null,
 }
 
 export function filtroDoTipo(kind: AppNotification["kind"]): Exclude<FiltroDoSino, "tudo"> | null {

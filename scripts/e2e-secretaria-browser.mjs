@@ -22,7 +22,7 @@
  * temporary data folder (`secretaria.mjs`). Everything local and disposable.
  */
 import { chromium } from "playwright"
-import { criarConta } from "./conta.mjs"
+import { criarConta, passarOFicheiroDaConta } from "./conta.mjs"
 import { aceitarConvite, convidar } from "./convite.mjs"
 import { abrirCanal, abrirDirecta, aceitarAmizade, ate, contasDoServidor, criarCanal, dentro, dizer, entrarNaVoz, escutar, espera, ouviu, pedirAmizade, portaoPronto, verificador } from "./fase7-comum.mjs"
 import { abrirSecretaria } from "./secretaria.mjs"
@@ -58,7 +58,9 @@ try {
   await ana.addInitScript(INSTRUMENTAR, "")
   await ana.reload()
   let t0 = Date.now()
-  await criarConta(ana, { nome: "Ana", frase: FRASE, servidor: srv.NOME })
+  // In the desktop app the account file is saved by a system dialog, not a download: "later" (16/11/2026 step).
+  await criarConta(ana, { nome: "Ana", frase: FRASE, servidor: srv.NOME, ficheiro: false })
+  await passarOFicheiroDaConta(ana, { guardar: false })
   await dentro(ana)
   check("a Ana cria conta na app de secretária", true, `${Date.now() - t0} ms`)
 

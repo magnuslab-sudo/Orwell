@@ -1,0 +1,50 @@
+/* Compression at upload: one row per photo or video (`components/EstadoDaCompressao.tsx`). */
+.estado-da-compressao {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.estado-da-compressao-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text);
+}
+
+.estado-da-compressao-nome {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.estado-da-compressao-linha {
+  color: var(--text-dim);
+}
+
+.estado-da-compressao-barra {
+  flex: 1 1 120px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.estado-da-compressao-cheio {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-fast) var(--ease);
+}
+
+.estado-da-compressao-botoes {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}

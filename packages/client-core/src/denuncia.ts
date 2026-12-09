@@ -213,7 +213,8 @@ export async function lerCaixa(
 ): Promise<ItemDaCaixa[]> {
   const resposta = await enviarPedidoAssinado<unknown>(
     origem,
-    assinarPedido(identidade, ROTAS_DA_DENUNCIA.caixa, { vistos: [...vistos] }),
+    // "escondida" (1.4.11): this app reads the decision on a reported Explore listing.
+    assinarPedido(identidade, ROTAS_DA_DENUNCIA.caixa, { vistos: [...vistos], decisoes: ["escondida"] }),
     buscar,
   )
   const lida = RespostaDaCaixa.safeParse(resposta)

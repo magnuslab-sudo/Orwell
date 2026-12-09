@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { mensagemDoPedido, PedidoAssinado, ROTAS_DA_DENUNCIA } from "./denuncia.js"
+import { CorpoDaDenuncia, mensagemDoPedido, PedidoAssinado, ROTAS_DA_DENUNCIA } from "./denuncia.js"
 
 describe("pedido assinado", () => {
   it("mensagemDoPedido é determinista e muda com cada campo", () => {
@@ -45,5 +45,29 @@ describe("pedido assinado", () => {
     expect(PedidoAssinado.safeParse(pedido).success).toBe(true)
     expect(PedidoAssinado.safeParse({ ...pedido, nonce: "n".repeat(21) }).success).toBe(false)
     expect(PedidoAssinado.safeParse({ ...pedido, v: 2 }).success).toBe(false)
+  })
+})
+
+describe("report target: an Explore listing (T09, 1.4.9)", () => {
+  const corpo = (alvo: unknown) => ({
+    v: 1,
+    motivo: 1,
+    nota: "",
+    boaFe: true,
+    canal: "!c:enclave.test",
+    denunciado: "@a:enclave.test",
+    alvo,
+    itens: [],
+    denunciada: -1,
+    versao: "1.4.9",
+    fundador: null,
+    copia: null,
+  })
+  it("accepts target anuncio; the old targets still parse; an unknown one fails", () => {
+    expect(CorpoDaDenuncia.safeParse(corpo({ tipo: "anuncio", resumo: "a".repeat(43), em: 1 })).success).toBe(true)
+    expect(CorpoDaDenuncia.safeParse(corpo({ tipo: "pessoa" })).success).toBe(true)
+    expect(CorpoDaDenuncia.safeParse(corpo({ tipo: "mensagem", id: "x" })).success).toBe(true)
+    expect(CorpoDaDenuncia.safeParse(corpo({ tipo: "sala" })).success).toBe(false)
+    expect(CorpoDaDenuncia.safeParse(corpo({ tipo: "anuncio", resumo: "curto", em: 1 })).success).toBe(false)
   })
 })

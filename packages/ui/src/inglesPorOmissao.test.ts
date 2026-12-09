@@ -26,7 +26,8 @@ describe("datas e horas na língua da interface", () => {
     expect(formatRelative(AGORA - 2 * 3_600_000, AGORA)).toBe("2 h ago")
     expect(formatRelative(AGORA - 26 * 3_600_000, AGORA)).toBe("yesterday")
     expect(formatStamp(Date.now())).toMatch(/^today, /)
-    expect(formatTime(AGORA)).toBe(new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" }).format(AGORA))
+    expect(formatTime(AGORA)).toBe(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(AGORA))
+    expect(formatTime(AGORA)).not.toMatch(/AM|PM/)
   })
 
   it("em português, como antes", () => {

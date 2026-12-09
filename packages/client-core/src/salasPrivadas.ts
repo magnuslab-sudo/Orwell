@@ -64,6 +64,11 @@ export interface AnfitriaoDasSalas {
   salaComum(): string | null
   /** The live vault contents. Writes go through `gravarEmBreve`. */
   conteudo(): VaultContents
+  /**
+   * Whether the vault is open (1.4.11). A revoked device locks and erases it while the shell
+   * may still draw once: the reads below then answer "nothing" instead of throwing. Absent: open.
+   */
+  aberto?(): boolean
   gravarEmBreve(): void
   tenhoGrupo(canal: string): boolean
   /** The permission state of a channel, as stored, never composed (see `estadoDoFilho`). */
@@ -153,8 +158,13 @@ export class SalasPrivadas {
 
   // ------------------------------------------------------------------ reading
 
+  /** The contents for a read, or nothing with the vault locked (see `aberto`). Writes use `conteudo`. */
+  #lido(): Partial<VaultContents> {
+    return this.#h.aberto?.() === false ? {} : this.#h.conteudo()
+  }
+
   #guardado(canal: string): FilhoGuardado | undefined {
-    return this.#h.conteudo().filhos?.[canal]
+    return this.#lido().filhos?.[canal]
   }
 
   /** Whether this channel is a child group this device knows as such. */
@@ -171,7 +181,7 @@ export class SalasPrivadas {
 
   /** The live children of a parent held on this device. */
   filhosDe(pai: string): string[] {
-    const filhos = this.#h.conteudo().filhos ?? {}
+    const filhos = this.#lido().filhos ?? {}
     return Object.keys(filhos).filter((filho) => filhos[filho]!.meta.parent === pai && !filhos[filho]!.meta.removed && this.#h.tenhoGrupo(filho))
   }
 
@@ -314,7 +324,7 @@ export class SalasPrivadas {
   }
 
   #porNascer(filho: string): NonNullable<VaultContents["filhosPorNascer"]>[string] | undefined {
-    return this.#h.conteudo().filhosPorNascer?.[filho]
+    return this.#lido().filhosPorNascer?.[filho]
   }
 
   #juntarAoPorNascer(filho: string, sala: SalaDoFilho): void {
@@ -368,7 +378,7 @@ export class SalasPrivadas {
 
   /** The rooms reserved under a parent and not yet made, for this device's sidebar. */
   adiadosDe(pai: string): { filho: string; salas: readonly SalaDoFilho[]; category?: string }[] {
-    return Object.entries(this.#h.conteudo().filhosPorNascer ?? {})
+    return Object.entries(this.#lido().filhosPorNascer ?? {})
       .filter(([, p]) => p.pai === pai)
       .map(([filho, p]) => ({ filho, salas: p.salas, ...(p.category !== undefined ? { category: p.category } : {}) }))
   }

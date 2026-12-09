@@ -308,7 +308,7 @@ try {
   await criarConta(ines.page, { nome: "Inês", servidor: NOME })
   await dentro(ines.page)
 
-  await ines.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await ines.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await ines.page.locator("form.prompt input").first().fill("Oficina")
   await ines.page.locator("form.prompt button.primary").first().click()
   await ines.page.getByRole("heading", { name: "Oficina" }).waitFor({ timeout: 30_000 })
@@ -342,7 +342,7 @@ try {
     await pessoa.page.goto(link, { waitUntil: "domcontentloaded" })
     await criarConta(pessoa.page, { nome, servidor: NOME })
     await dentro(pessoa.page)
-    await pessoa.page.getByRole("heading", { name: "Convite para um canal" }).waitFor({ timeout: 60_000 })
+    await pessoa.page.getByRole("heading", { name: "Convite para uma comunidade" }).waitFor({ timeout: 60_000 })
     await pessoa.page.getByRole("button", { name: "Entrar", exact: true }).click()
     await pessoa.page.getByRole("heading", { name: "Oficina" }).waitFor({ timeout: 60_000 })
     await sala(pessoa.page, "conversa").click()

@@ -31,7 +31,9 @@ export function usePostActions(
   apuramentos?: Map<string, Apuramento>,
 ): {
   vote: (post: ChatMessage, choice: Vote) => void
-  comment: (post: ChatMessage, body: string) => void
+  /** React to the post, or to one of its comments (`comentario` = the comment id). */
+  reagir: (post: ChatMessage, emoji: string, comentario?: string) => void
+  comment: (post: ChatMessage, body: string, parent?: string) => void
   deleteComment: (post: ChatMessage, id: string) => void
   votar: (post: ChatMessage, opcao: number) => void
 } {
@@ -52,10 +54,41 @@ export function usePostActions(
       .catch(() => toast(strings.social.voteFailed, "error"))
   }
 
-  const comment = (post: ChatMessage, body: string): void => {
+  /**
+   * One reaction per person per post or comment, from the fixed seven.
+   *
+   * The same emoji again takes it back. Another one replaces it, and the order
+   * of the two messages matters: the removal of the old one goes FIRST, then
+   * the new one. Readers from 1.3.39 keep the latest act of each person, so
+   * they end with the new one; readers up to 1.3.38 count only thumbs, so the
+   * removal is what takes the old Like away from them.
+   */
+  const reagir = (post: ChatMessage, emoji: string, comentario?: string): void => {
+    const alvoDoPost = post.payload.id
+    if (!alvoDoPost) return
+    const envolvimento = engagement.get(alvoDoPost)
+    const actual = comentario
+      ? (envolvimento?.comments.find((c) => c.id === comentario)?.reaccoes.find((f) => f.minha)?.emoji ?? null)
+      : (envolvimento?.minha ?? null)
+    const alvo = comentario ?? alvoDoPost
+    const igual = actual !== null && actual.replace("\uFE0F", "") === emoji.replace("\uFE0F", "")
+    const enviar = async (): Promise<void> => {
+      if (igual) {
+        await bridge.social.react(post.channel, alvo, actual, true)
+        return
+      }
+      if (actual !== null) await bridge.social.react(post.channel, alvo, actual, true)
+      await bridge.social.react(post.channel, alvo, emoji, false)
+    }
+    void enviar().catch(() => toast(strings.social.voteFailed, "error"))
+  }
+
+  const comment = (post: ChatMessage, body: string, parent?: string): void => {
     const target = post.payload.id
     if (!target) return
-    void bridge.social.comment(post.channel, target, body).catch(() => toast(strings.social.commentFailed, "error"))
+    // A reply carries its parent; a top-level comment is the call it always was.
+    const enviado = parent ? bridge.social.comment(post.channel, target, body, { parent }) : bridge.social.comment(post.channel, target, body)
+    void enviado.catch(() => toast(strings.social.commentFailed, "error"))
   }
 
   /**
@@ -100,5 +133,5 @@ export function usePostActions(
       .catch(() => toast(strings.votacao.votoFalhou, "error"))
   }
 
-  return { vote, comment, deleteComment, votar }
+  return { vote, reagir, comment, deleteComment, votar }
 }

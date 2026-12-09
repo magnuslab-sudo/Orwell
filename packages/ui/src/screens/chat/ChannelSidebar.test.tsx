@@ -1458,11 +1458,16 @@ describe("ChannelSidebar — o sinal de transmissão nas salas de voz", () => {
   })
 })
 
-describe("ChannelSidebar: o canal oficial já não se junta pela coluna (12/11/2026)", () => {
-  it('ao lado de "Entrar com um link" não há botão do canal oficial', () => {
+describe("ChannelSidebar: nada para colar (1.4.11)", () => {
+  /*
+    The paste dialog left (08/12: a community is joined only by opening its link). The
+    official community has no button in the column either (09/12/2026): it is chosen at
+    sign-up. App.salaComum.test.tsx checks the column for it.
+  */
+  it("não há botão nem campo para colar um link", () => {
     render(sidebar({ rooms: [], active: null }))
-    expect(screen.getByRole("button", { name: strings.sidebar.joinWithLink })).toBeTruthy()
-    expect(screen.queryByRole("button", { name: strings.sidebar.entrarNoCanalOficial })).toBeNull()
+    expect(document.querySelector(".join-link")).toBeNull()
+    expect(screen.queryByRole("textbox")).toBeNull()
   })
 })
 
@@ -1534,9 +1539,9 @@ describe("a sala de votações é uma sala como as outras", () => {
 })
 
 /**
- * The `+` of a category (1.3.25): a room created already in that category.
- * Only for whoever organizes rooms, the same rule as "New room". At the right
- * end of the header since 1.3.26, like the column header's `+`.
+ * The `+` of a category (1.3.25, the owner): a room created already in that
+ * category. Only for whoever organizes rooms, the same rule as "New room". At the
+ * right end of the header since 1.3.26 (the owner), like the column header's `+`.
  */
 describe("ChannelSidebar — criar sala numa categoria", () => {
   it("com quem organize, o + à direita do nome cria a sala naquela categoria", async () => {

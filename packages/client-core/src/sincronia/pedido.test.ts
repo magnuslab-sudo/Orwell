@@ -58,6 +58,8 @@ class Rede {
   versoes = new Map<string, number>()
   /** Accounts left out of `membros` (they left the channel, or were never in it). */
   foraDosMembros = new Set<string>()
+  /** Signals from this node are lost this many times (a newcomer's first signal, before the others are at its epoch). */
+  perderSinais = new Map<No, number>()
 
   criar(nome: string, indice: number): No {
     const privada = new Uint8Array(32).fill(indice + 1)
@@ -83,6 +85,11 @@ class Rede {
       ancora: () => rede.seq,
       enviarSinal: (_canal, sinal) => {
         no.sinais.push(sinal)
+        const perder = rede.perderSinais.get(no) ?? 0
+        if (perder > 0) {
+          rede.perderSinais.set(no, perder - 1)
+          return
+        }
         rede.#entregar(no, (outro) => outro.anti.aoSinal({ channel: CANAL, from: eu.address, sinal }))
       },
       enviarRelatos: async (_canal, relatos: RelatosNoFio) => {
@@ -546,6 +553,63 @@ describe("perfis relatados por um terceiro (3/11/2026, a sala comum)", () => {
     // The swapped name does not verify; David's device is not in the tree; ours does not accept itself from anyone.
     expect(carla.anti.estatisticas.relatosRecusados).toEqual({ autoria: 1, aparelho: 1, tipo: 1 })
     expect(carla.anti.estatisticas.perfisAplicados).toBe(1)
+  })
+})
+
+describe("a profile request nobody answered (1.4.11)", () => {
+  /*
+    A newcomer that joined by an external commit asks for profiles at once. The members
+    may not be at its epoch yet: they cannot open the signal, and it is lost. The request
+    was spent (the cap is one a minute, each account remembered for ten), so a profile only
+    a relay can give (a member who left, still in the tree) stayed missing for minutes.
+  */
+  const antes = AntiEntropia.REPETIR_SEM_RESPOSTA_MS
+  beforeEach(() => {
+    AntiEntropia.REPETIR_SEM_RESPOSTA_MS = 40
+  })
+  afterEach(() => {
+    AntiEntropia.REPETIR_SEM_RESPOSTA_MS = antes
+  })
+  const espera = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it("is sent again when no relay came, and the relay then arrives", async () => {
+    const rede = new Rede()
+    rede.perfisATerceiros = true
+    const ze = rede.criar("ze", 3)
+    const ana = rede.criar("ana", 0)
+    rede.criar("bruno", 1)
+    const bruno = rede.nos[2]!
+    const doBruno = comAutoria(CANAL, { t: "profile", displayName: "Bruno", donations: [], updatedAt: 5 } as never, bruno.eu) as unknown as Record<string, unknown>
+    rede.paraRelatar.set("ana", [{ s: -1, a: bruno.eu.address, p: doBruno }])
+    rede.perderSinais.set(ze, 1)
+    expect(await ze.anti.pedirPerfis(CANAL, [bruno.eu.address])).toBe(true)
+    await espera(400)
+    expect(ze.sinais.filter((sinal) => corpoDe(sinal)["k"] === "pp")).toHaveLength(2)
+    expect(ze.anti.estatisticas.perfisAplicados).toBe(1)
+    void ana
+  })
+
+  it("is not sent again when a relay answered it, and at most twice more when nobody can", async () => {
+    const rede = new Rede()
+    rede.perfisATerceiros = true
+    const ze = rede.criar("ze", 3)
+    const ana = rede.criar("ana", 0)
+    const carla = rede.criar("carla", 1)
+    const daCarla = comAutoria(CANAL, { t: "profile", displayName: "Carla", donations: [], updatedAt: 5 } as never, carla.eu) as unknown as Record<string, unknown>
+    rede.paraRelatar.set("ana", [{ s: -1, a: carla.eu.address, p: daCarla }])
+    expect(await ze.anti.pedirPerfis(CANAL, [carla.eu.address])).toBe(true)
+    await espera(400)
+    expect(ze.sinais.filter((sinal) => corpoDe(sinal)["k"] === "pp")).toHaveLength(1)
+
+    const vazia = new Rede()
+    vazia.perfisATerceiros = true
+    const eva = vazia.criar("eva", 3)
+    vazia.criar("rui", 0)
+    vazia.perderSinais.set(eva, 99)
+    expect(await eva.anti.pedirPerfis(CANAL, ["@ninguem:orwell.test"])).toBe(true)
+    await espera(600)
+    expect(eva.sinais.filter((sinal) => corpoDe(sinal)["k"] === "pp")).toHaveLength(3)
+    void ana
   })
 })
 

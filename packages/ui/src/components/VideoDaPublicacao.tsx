@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { videoAceite } from "@enclave/protocol"
+import { EVENTO_VIDEO_A_TOCAR } from "./PrevisaoDeVideo.js"
 import { BridgeContext } from "../App.js"
 import { useImagemPequena } from "../hooks/useMedia.js"
 import { nomeSeguro } from "../lib/ficheiros.js"
@@ -138,6 +139,8 @@ export function VideoDaPublicacao({ item }: { item: MediaItem }): React.JSX.Elem
 
   /** This player takes the turn: the one playing stops and gives its bytes back. */
   const tomarAVez = (): void => {
+    // A muted preview elsewhere gives way to a video played with sound.
+    window.dispatchEvent(new Event(EVENTO_VIDEO_A_TOCAR))
     if (aberto && aberto.dono !== donoRef.current) aberto.parar()
     aberto = {
       dono: donoRef.current,

@@ -334,6 +334,19 @@ export interface Prefs {
    * the old line. See `client-core/src/audio/README.md`.
    */
   limiarDoMicrofone: number
+  /**
+   * "Send originals by default" (8/12/2026). Off by default: photos and videos
+   * are compressed on this device before they go (`lib/compressao/`). On, the
+   * composer starts each item as "send original", still without metadata.
+   * Per device: it is about this device's data plan and storage.
+   */
+  enviarOriginais: boolean
+  /**
+   * Muted video preview in the feed (decision 1, 30/11/2026): on by
+   * default, a switch here turns it off. Only bytes already on this device
+   * play; under reduced motion a preview never starts by itself (decision 2).
+   */
+  previsaoDeVideo: boolean
 }
 
 /** The factory default for manual sensitivity: below a normal voice (-30 to -20 dBFS), above a quiet room. */
@@ -429,6 +442,8 @@ export const DEFAULT_PREFS: Prefs = {
   opacidadeDaOverlay: 0.45,
   sensibilidadeAutomatica: true,
   limiarDoMicrofone: LIMIAR_POR_OMISSAO,
+  enviarOriginais: false,
+  previsaoDeVideo: true,
 }
 
 /**
@@ -672,6 +687,10 @@ export function readPrefs(storage: Pick<Storage, "getItem"> = localStorage): Pre
         parsed.limiarDoMicrofone <= LIMIAR_MAXIMO
           ? Math.round(parsed.limiarDoMicrofone)
           : LIMIAR_POR_OMISSAO,
+      // Off unless explicitly on: reading junk must not send full-size files.
+      enviarOriginais: parsed?.enviarOriginais === true,
+      // On unless explicitly off.
+      previsaoDeVideo: parsed?.previsaoDeVideo !== false,
     }
   } catch {
     return DEFAULT_PREFS
@@ -762,6 +781,10 @@ export function usePrefs(): {
   setNotifications: (notifications: boolean) => void
   setNotifyPreview: (notifyPreview: boolean) => void
   setSounds: (sounds: boolean) => void
+  /** "Send originals" for photos and videos (`lib/compressao/`). */
+  setEnviarOriginais: (enviarOriginais: boolean) => void
+  /** Muted video preview in the feed. */
+  setPrevisaoDeVideo: (previsaoDeVideo: boolean) => void
   setSoundVolume: (soundVolume: number) => void
   /** How loud everyone is in a call, from 0 to 2. */
   setOutputVolume: (outputVolume: number) => void
@@ -841,6 +864,8 @@ export function usePrefs(): {
   const setNotifications = useCallback((notifications: boolean) => choose({ notifications }), [choose])
   const setNotifyPreview = useCallback((notifyPreview: boolean) => choose({ notifyPreview, conteudoDosAvisosEscolhido: true }), [choose])
   const setSounds = useCallback((sounds: boolean) => choose({ sounds }), [choose])
+  const setEnviarOriginais = useCallback((enviarOriginais: boolean) => choose({ enviarOriginais }), [choose])
+  const setPrevisaoDeVideo = useCallback((previsaoDeVideo: boolean) => choose({ previsaoDeVideo }), [choose])
   const setSoundVolume = useCallback((soundVolume: number) => choose({ soundVolume }), [choose])
   const setOutputVolume = useCallback((outputVolume: number) => choose({ outputVolume }), [choose])
 
@@ -849,6 +874,8 @@ export function usePrefs(): {
     setNotifications,
     setNotifyPreview,
     setSounds,
+    setEnviarOriginais,
+    setPrevisaoDeVideo,
     setSoundVolume,
     setOutputVolume,
     setMediaPref: choose,

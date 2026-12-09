@@ -96,6 +96,7 @@ export function MemberRoles({
   mine,
   mayManage,
   founder,
+  founderRole = null,
   admin,
   onToggle,
 }: {
@@ -109,6 +110,8 @@ export function MemberRoles({
   mayManage: boolean
   /** This person founded the channel: the core refuses to touch their roles. */
   founder: boolean
+  /** The name and colour the founder gave the Founder role (1.4.11). Null: the default sentence. */
+  founderRole?: { name: string; colour?: string } | null | undefined
   /** This person has the built-in `admin` role. */
   admin: boolean
   onToggle: (role: string, ter: boolean) => void
@@ -155,7 +158,11 @@ export function MemberRoles({
           themselves and steps down from the person's menu, which is where that
           gesture has always lived, two paths to the same state would split on
           the first change. */}
-      {founder && <p className="member-role-badge">{strings.memberRoles.founder}</p>}
+      {founder && (
+        <p className="member-role-badge" data-cargo="fundador" style={tintaDoPapel(hexDaCor(founderRole?.colour))}>
+          {founderRole?.name.trim() ? strings.memberRoles.founderNamed(founderRole.name.trim()) : strings.memberRoles.founder}
+        </p>
+      )}
       {admin && <p className="member-role-badge">{strings.memberRoles.admin}</p>}
 
       {/* The list of what the person HAS, which answers the screen's question. */}

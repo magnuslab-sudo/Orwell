@@ -20,6 +20,7 @@ conhecemPermissoes
 directory
 gruposNoArmazem
 lastSeq
+membrosDesde
 muraisDosOutros
 permissoesAnunciadas
 reenviadoPara

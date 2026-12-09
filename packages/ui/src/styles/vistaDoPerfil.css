@@ -1,0 +1,324 @@
+/* ------------------------------------------------------------ profile (approved mockup, 12/2026) */
+
+/*
+  The profile head, the two tabs (Posts, About) and the About page, for your
+  own profile and another person's page alike (`CabecaDoPerfil.tsx`,
+  `ProfileBody.tsx`, `SobreDoPerfil.tsx`). Wide: the portrait, the facts and
+  the buttons on one row, the grid at full width below. Phone (640 px and
+  less): the portrait beside the name, the handle and the counts; the bio and
+  the buttons below at full width; 44 px targets.
+*/
+
+.profile-scroll > .perfil-cabeca,
+.profile-scroll > .perfil-separadores,
+.profile-scroll > .profile-painel,
+.pessoa-corpo > .perfil-cabeca,
+.pessoa-corpo > .perfil-separadores,
+.pessoa-corpo > .profile-painel {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.perfil-cabeca {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 20px;
+}
+
+.perfil-avatar {
+  width: 112px;
+  height: 112px;
+  font-size: 40px;
+}
+
+.perfil-factos {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.perfil-factos h1,
+.perfil-factos h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--titulo);
+  overflow-wrap: anywhere;
+}
+
+.perfil-pega,
+.perfil-contas {
+  margin: 0;
+  font-size: 14px;
+  color: var(--secundario);
+}
+
+.perfil-contas strong {
+  font-weight: 600;
+  color: var(--titulo);
+}
+
+.perfil-bio {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.perfil-botoes {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
+.perfil-botoes button {
+  min-height: 44px;
+}
+
+/* The person page's action well, on the head's row: just the buttons. */
+.perfil-botoes .pessoa-accoes {
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.perfil-botoes .pessoa-mais {
+  margin-left: 0;
+}
+
+/* The two tabs. */
+.perfil-separadores {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.perfil-separador {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--secundario);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.perfil-separador:hover {
+  color: var(--titulo);
+}
+
+.perfil-separador.on {
+  border-bottom-color: var(--acento);
+  color: var(--titulo);
+  font-weight: 600;
+}
+
+/* The grid takes the whole width of the page (the old 640 px column was for squares). */
+.post-grid.filas-do-perfil {
+  max-width: none;
+}
+
+/* The About page: a reading column, like a blog post. */
+.perfil-sobre {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.perfil-sobre-topo {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.perfil-sobre-botoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.perfil-sobre-vazio {
+  text-align: center;
+  padding: 24px 0;
+}
+
+.sobre-pagina .texto-rico {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  font-size: 17px;
+  line-height: 1.7;
+  color: var(--texto);
+}
+
+.sobre-pagina p,
+.sobre-pagina ul,
+.sobre-pagina ol,
+.sobre-pagina blockquote,
+.sobre-pagina h4 {
+  margin: 0;
+}
+
+.sobre-pagina ul,
+.sobre-pagina ol {
+  padding-left: 22px;
+}
+
+.sobre-pagina .rico-titulo {
+  font-family: var(--fonte-serifa);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--titulo);
+}
+
+/* The first heading is the page's title. */
+.sobre-pagina .texto-rico > .rico-titulo:first-child {
+  font-size: 40px;
+  line-height: 1.15;
+}
+
+.sobre-pagina .rico-grande {
+  font-size: 21px;
+  line-height: 1.5;
+}
+
+.sobre-pagina .rico-citacao {
+  padding: 4px 0 4px 20px;
+  border-left: 3px solid var(--acento);
+  font-family: var(--fonte-serifa);
+  font-size: 22px;
+  font-style: italic;
+  line-height: 1.4;
+  color: var(--titulo);
+}
+
+.perfil-sobre-seccao {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.perfil-sobre-seccao h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--secundario);
+}
+
+.perfil-sobre-seccao .pessoa-nota-vazia {
+  padding: 0;
+  text-align: left;
+}
+
+@media (max-width: 640px) {
+  .perfil-cabeca {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 4px 14px;
+    align-items: center;
+  }
+
+  .perfil-cabeca > .perfil-avatar {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    width: 72px;
+    height: 72px;
+    font-size: 28px;
+  }
+
+  /* The facts take part in the head's grid: name, handle and counts beside the portrait, the rest below. */
+  .perfil-factos {
+    display: contents;
+  }
+
+  .perfil-factos > .perfil-nome-linha {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .perfil-factos > .perfil-pega {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .perfil-factos > .perfil-contas {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .perfil-factos > p,
+  .perfil-factos > div,
+  .perfil-cabeca > .perfil-botoes {
+    grid-column: 1 / -1;
+  }
+
+  .perfil-factos h1,
+  .perfil-factos h2 {
+    font-size: 20px;
+  }
+
+  .perfil-pega,
+  .perfil-contas {
+    font-size: 13px;
+  }
+
+  .perfil-bio {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+
+  .perfil-botoes,
+  .perfil-botoes .pessoa-accoes {
+    width: 100%;
+    margin-top: 6px;
+  }
+
+  .perfil-botoes .pessoa-accoes {
+    margin-top: 0;
+  }
+
+  .perfil-botoes button {
+    flex: 1 1 0;
+  }
+
+  .perfil-botoes .pessoa-mais {
+    flex: none;
+    min-width: 44px;
+  }
+
+  .perfil-separadores {
+    gap: 0;
+    padding: 0 8px;
+  }
+
+  .perfil-separador {
+    flex: 1 1 0;
+  }
+
+  .sobre-pagina .texto-rico > .rico-titulo:first-child {
+    font-size: 30px;
+  }
+}
+
+/* The friends and the channels in common, under the About page: full width of the column. */
+.perfil-sobre-seccao .post-list {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}

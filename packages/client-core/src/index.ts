@@ -32,6 +32,7 @@ export * from "./session.js"
 export { PausaDaLigacao } from "./pausaDaLigacao.js"
 export * from "./sucessao.js"
 export * from "./tickets.js"
+export * from "./salaDeFeed.js"
 export * from "./roomKindRule.js"
 export * from "./tipoDoCanal.js"
 export * from "./transmissaoDaPresenca.js"
@@ -39,6 +40,23 @@ export * from "./vault.js"
 export * from "./grupos/armazemDeGrupos.js"
 export * from "./caixaDeSaida.js"
 export { antigasNaSala } from "./sessao/antigasDaSala.js"
+export { CARGO_FUNDADOR, ERRO_SO_O_FUNDADOR_MUDA_O_CARGO, type AparenciaDoFundador } from "./sessao/cargoDoFundador.js"
+export {
+  EMOJI_MAXIMO,
+  ERRO_COR_DO_CARGO,
+  ERRO_EMOJI_DO_CARGO,
+  ERRO_ICONE_DO_CARGO,
+  ESTILO_POR_OMISSAO,
+  ICONE_BYTES_MAXIMO,
+  ICONE_LADO_MAXIMO,
+  eUmEmoji,
+  idDoEstilo,
+  pngSemMetadados,
+  registoDoEstilo,
+  type EstiloDoCargo,
+  type IconeDoCargo,
+} from "./sessao/estiloDoCargo.js"
+export { ERRO_DURACAO_DO_SILENCIO, ERRO_MODO_LENTO, ERRO_NAO_PODE_MODO_LENTO, ERRO_NAO_PODE_SILENCIAR, ERRO_SILENCIADO, type Silenciado } from "./sessao/moderacao.js"
 export * from "./grupos/migracao.js"
 export * from "./votos.js"
 export * from "./videos.js"

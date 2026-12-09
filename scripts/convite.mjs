@@ -112,7 +112,7 @@ export async function aceitarConvite(convidado, etiqueta, { espera = 30_000 } = 
    */
   const entrar = convidado.locator(`${CARTAO} .pedido-accoes button.primary`).first()
   // A friend invited by address is seated at once: the card says so, with no button (12/2026).
-  const jaDentro = convidado.locator(CARTAO, { hasText: "Já estás neste canal." }).first()
+  const jaDentro = convidado.locator(CARTAO, { hasText: "Já estás nesta comunidade." }).first()
   if (!(await entrar.or(jaDentro).first().waitFor({ timeout: espera }).then(() => true, () => false))) return false
   if (await entrar.isVisible()) await entrar.click()
 

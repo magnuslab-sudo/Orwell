@@ -1,5 +1,5 @@
 import type { Power } from "@enclave/protocol"
-import type { ChannelRole } from "../../bridge.js"
+import type { ChannelRole, EstiloDoCargo } from "../../bridge.js"
 import { type MembroDoCanal, RoleEditor } from "../chat/RoleEditor.js"
 
 /**
@@ -12,13 +12,19 @@ import { type MembroDoCanal, RoleEditor } from "../chat/RoleEditor.js"
  */
 export interface PropsDaSeccaoCargos {
   roles: readonly ChannelRole[]
-  onCreateRole: (name: string, powers: Power[], colour: string | undefined) => void
+  onCreateRole: (name: string, powers: Power[], colour: string | undefined, estilo?: EstiloDoCargo) => void
   onEditRole: (role: string, name: string, powers: Power[], colour: string | undefined) => void
   onDeleteRole: (role: string) => void
   /** Change the role order. Missing: the list shows the order but does not change it. */
   onReorderRoles?: ((ordem: string[]) => Promise<unknown> | void) | undefined
   souFundador?: boolean | undefined
   cargoAdmin?: { name: string; colour?: string } | null | undefined
+  /** The Founder role's name and colour (1.4.11), and the change, for the founder only. See `RoleEditor`. */
+  cargoFundador?: { name: string; colour?: string } | null | undefined
+  onEditFounder?: ((name: string, colour: string | undefined) => void) | undefined
+  /** How each role looks (1.4.11), and the change. See `RoleEditor`. */
+  estilos?: Readonly<Record<string, EstiloDoCargo>> | undefined
+  onEditStyle?: ((role: string, estilo: EstiloDoCargo) => void) | undefined
   membros?: readonly MembroDoCanal[] | undefined
   onSetMemberRole?: ((address: string, role: string, ter: boolean) => void) | undefined
   /**
@@ -45,6 +51,10 @@ export function SeccaoCargos({
   onReorderRoles,
   souFundador,
   cargoAdmin,
+  cargoFundador,
+  onEditFounder,
+  estilos,
+  onEditStyle,
   membros,
   onSetMemberRole,
   permissoes,
@@ -59,6 +69,10 @@ export function SeccaoCargos({
         onReorder={onReorderRoles}
         souFundador={souFundador}
         admin={cargoAdmin ?? null}
+        fundador={cargoFundador ?? null}
+        onEditFounder={onEditFounder}
+        estilos={estilos}
+        onEditStyle={onEditStyle}
         membros={membros}
         onSetMemberRole={onSetMemberRole}
       />

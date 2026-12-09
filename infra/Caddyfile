@@ -132,6 +132,13 @@
 	@amigo path /a /a/
 	redir @amigo /app/a 302
 
+	# The invite link of 1.4.9 and later, `/l/<channel>#<id>.<secret>` (the form
+	# Explore copies): the app reads it at `/app/l/<channel>` and joins (1.4.11).
+	# Same rule as above: the fragment, which holds the secret, never reaches this
+	# server and survives the redirect.
+	@ligacaoDeConvite path_regexp ligacaoDeConvite ^/l/([^/]+)$
+	redir @ligacaoDeConvite /app/l/{re.ligacaoDeConvite.1} 302
+
 	# The site in two languages: English at the root and Portuguese at /pt/.
 	#
 	# The old Portuguese names lived at the root and there are shared links to them.

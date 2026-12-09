@@ -25,7 +25,7 @@ import type {
   Ticket,
   TicketLine,
 } from "@enclave/client-core"
-import type { AvisoDeSuspensao, CorpoDoBug, FriendTie, InviteTie, PinnedMessage, Power, TipoDeAparelho } from "@enclave/protocol"
+import type { AvisoDeSuspensao, CorpoDoBug, FriendTie, InviteTie, PinnedMessage, Power, RichDoc, TipoDeAparelho } from "@enclave/protocol"
 import type { MessageExtras } from "./types.js"
 
 /** How this device takes a new version (Windows): ask first, or by itself. */
@@ -151,6 +151,21 @@ export interface ChannelRole {
   position?: number
 }
 
+/**
+ * How a role looks (1.4.11), beyond its name and palette colour. See
+ * `EstiloDoCargo` in the core (`sessao/estiloDoCargo.ts`).
+ */
+export interface EstiloDoCargo {
+  /** A custom colour, `#rrggbb`. It wins over the palette colour. */
+  colourHex?: string
+  /** One emoji, or a small PNG (base64url) made on the device. */
+  icon?: { emoji: string } | { image: string }
+  /** Show the members of this role apart from online members. True when nothing was said. */
+  hoist: boolean
+  /** Anyone may mention this role. Read only for `admin` and the Founder role: a declared role says it with `mencionavel`. */
+  mentionable: boolean
+}
+
 /** A permission overlay on a room or category (1.2). See `Sobreposicao` in the protocol. */
 export interface SobreposicaoDaSala {
   role: string
@@ -243,6 +258,13 @@ export interface Profile {
   statusText?: string
   bio?: string
   email?: string
+  /** Where the person is, in their words ("Lisbon"): after the handle (profile mockup, 12/2026). */
+  place?: string
+  /**
+   * The About page (12/2026): a `RichDoc`, the same typed tree a post carries,
+   * separate from the short `bio`. Read with `lerRich`, never trusted as is.
+   */
+  about?: unknown
   donations: DonationLink[]
   avatarDataUrl?: string
   /**
@@ -281,6 +303,23 @@ export interface StartupFriend {
   forget: () => void
 }
 
+/**
+ * The invite link the web page opened with (`/app/l/<channel>#<id>.<secret>`, 1.4.11).
+ *
+ * Read and cleared from the address by the host before the first frame
+ * (`apps/web/src/convite-arranque.ts`), and kept in the tab until the join, so it
+ * survives account creation. Only the web passes it; the installed app gets links
+ * from the system through `explore.onLinkOpened`.
+ */
+export interface StartupLink {
+  /** The full link, secret included. Never written to a log. */
+  link: string | null
+  /** The page was opened by a link that cannot be read. */
+  invalid: boolean
+  /** Clear what the host stored. Called when the join starts, or the link is refused. */
+  forget: () => void
+}
+
 /** A link card, as composed by the sender. Readers never fetch anything. */
 export interface LinkCard {
   url: string
@@ -311,6 +350,8 @@ export interface PostExtras {
    * protocol.
    */
   poll?: { question: string; options: string[] }
+  /** The formatted text; the caption must be `captionDoRich(rich)`. See `rich.ts` in the protocol. */
+  rich?: RichDoc
 }
 
 /**
@@ -1109,6 +1150,29 @@ export interface EnclaveBridge {
      * Optional: an old host does not bring it.
      */
     adminRole?: (channel: string) => { name: string; colour?: string } | null
+    /**
+     * The name and colour the founder gave the Founder role (1.4.11), or null
+     * (the UI then says "Founder", no colour). An empty `name` with a colour is
+     * the default word in that colour. Optional: an old host does not bring it.
+     */
+    founderRole?: (channel: string) => { name: string; colour?: string } | null
+    /**
+     * Rename and recolour the Founder role. Only the founder; every receiving
+     * device checks it again. An empty name goes back to the default word.
+     */
+    setFounderRole?: (channel: string, name: string, colour: string | undefined) => Promise<{ ok: boolean }>
+    /**
+     * How each styled role looks (1.4.11), by role id, `admin` and the Founder
+     * role (`@fundador`) included: a custom colour, an icon, hoist and, for those
+     * two, mentionable. A role with no entry has the defaults. Optional: an old
+     * host does not bring it.
+     */
+    roleStyles?: (channel: string) => Record<string, EstiloDoCargo>
+    /**
+     * Set how a role looks. The Founder role's only by the founder; others by who
+     * may manage the role. Every receiving device checks it again.
+     */
+    setRoleStyle?: (channel: string, role: string, estilo: EstiloDoCargo) => Promise<{ ok: boolean }>
     /** The roles of a person in this channel, by identifier. */
     rolesFor: (channel: string, address: string) => string[]
     /** Give someone the set of roles they now have. Empty list is no roles. */
@@ -1322,6 +1386,15 @@ export interface EnclaveBridge {
      * not count, as before phase 3.
      */
     mayModerate?: (channel: string, address: string) => boolean
+    /** A post in a community feed room (slice J). See `postNaSala` in the core. */
+    postNaSala?: (channel: string, room: string, caption: string, tags: string[], extras?: { rich?: RichDoc; media?: PostMedia[] }) => Promise<string>
+    /** A staff act on a post of a feed room: pin, hide, lock comments. Judged again by every receiver. */
+    accaoNaSalaDeFeed?: (
+      channel: string,
+      room: string,
+      target: string,
+      accao: { pin: { pinned: boolean } } | { mod: { action: "hide" | "unhide" | "lock-comments" | "unlock-comments" } },
+    ) => Promise<void>
     /**
      * The nicknames for this channel, by address (phase 3). Absent means none.
      *
@@ -1374,6 +1447,35 @@ export interface EnclaveBridge {
     bans?: (channel: string) => readonly { address: string; at: number; by: string }[]
     /** Whether this account may see and lift the bans here (`banir`). Absent means "cannot". */
     mayManageBans?: (channel: string) => boolean
+    /**
+     * Moderation that devices enforce (1.4.11): timeouts and slow mode in a
+     * community. Each receiving device drops what breaks them; the server
+     * cannot. An older host does not bring these, and the interface treats
+     * absence as "cannot" (the Moderation tab then shows only the bans link).
+     */
+    moderacao?: {
+      /** Whether this account may time out this person here (`silenciar`, the person below). */
+      podeSilenciar: (channel: string, address: string) => boolean
+      /** Whether this account may see and lift timeouts here (`silenciar`). */
+      geresSilencios: (channel: string) => boolean
+      /** The people timed out here now, the one that ends first on top. */
+      silenciados: (channel: string) => readonly { address: string; ate: number; por: string }[]
+      /** Until when this person is timed out here (ms since epoch), or null. */
+      silenciadoAte: (channel: string, address: string) => number | null
+      /** Time out until `ate` (ms since epoch), or lift the timeout with null. */
+      silenciar: (channel: string, address: string, ate: number | null) => Promise<{ ok: boolean }>
+      /** Whether this account may change slow mode in this room (`gerirsalas` there). */
+      podeModoLento: (channel: string, room: string) => boolean
+      /** Seconds between two messages of one person in this room. 0 is off. */
+      modoLento: (channel: string, room: string) => number
+      definirModoLento: (channel: string, room: string, segundos: number) => Promise<{ ok: boolean }>
+      /** When this account may write again in this room under slow mode, or null. */
+      proximaMensagem: (channel: string, room: string) => number | null
+      /** Whether this account may give (`ter`) or take one role from this person (only roles below one's own). */
+      podeDarCargo: (channel: string, address: string, role: string, ter: boolean) => boolean
+      /** When this device first saw this person here; `antes` when they were already there at its first look. */
+      entrouEm: (channel: string, address: string) => { em: number; antes: boolean } | null
+    }
     /**
      * Ask someone's client to move to a different voice room.
      *
@@ -1636,6 +1738,12 @@ export interface EnclaveBridge {
    * opens (`start`, only in the tab that owns the vault) and stops them when it
    * closes. Optional: a host without it shows the Marketplace read only.
    */
+  /**
+   * Explore, the public directory of communities, and invite links that work with nobody online
+   * (1.4.9). Optional: a host or a server without it draws no Explore tab. Every listing was
+   * verified on the device before it reaches the interface.
+   */
+  explore?: ExploreBridge
   localBots?: {
     /** False in a browser: bots that read the web need the desktop app. Absent: true. */
     network?: boolean
@@ -1682,7 +1790,7 @@ export interface EnclaveBridge {
     acceptFollower: (address: string) => Promise<{ ok: boolean }>
     feedChannel: () => Promise<string>
     /** Amend a post's caption; readers only honour the author's own edits. */
-    edit: (id: string, caption: string) => Promise<{ ok: boolean }>
+    edit: (id: string, caption: string, rich?: RichDoc) => Promise<{ ok: boolean }>
     /** Ask readers' devices to drop a post. A request, never an erasure. */
     remove: (id: string) => Promise<{ ok: boolean }>
     /**
@@ -1695,7 +1803,8 @@ export interface EnclaveBridge {
      */
     react: (channel: string, target: string, emoji: string, remove?: boolean) => Promise<{ ok: boolean }>
     /** A comment on a post, for the same channel and for the same reason. */
-    comment: (channel: string, target: string, body: string) => Promise<{ ok: boolean }>
+    /** A comment; `parent` makes it a reply to another comment of the same post. */
+    comment: (channel: string, target: string, body: string, extras?: { parent?: string }) => Promise<{ ok: boolean }>
     /**
      * Delete a comment of ours. The channel comes first for the usual reason: the
      * comment is in the feed of who posted, and that is where it must be deleted.
@@ -2274,4 +2383,69 @@ export interface EnclaveBridge {
     /** The manual sensitivity slider, in dBFS, from -80 to 0. */
     limiarDoMicrofone?: number
   }) => void
+}
+
+/** One verified listing of Explore, as the core gives it (`sessao/explore.ts`). */
+export interface ExploreListing {
+  canal: string
+  nome: string
+  descricao: string
+  icone?: { sha: string; tipo: string }
+  /** The server's count, approximate: shown as "About N members". */
+  membros: number
+  novos7d: number
+  publicadoEm: number
+  autor: string
+  /** Opaque to the interface: handed back to `join`. */
+  anuncio: unknown
+  segredo: string
+  linkId: string
+}
+
+export interface ExploreState {
+  estado: "visivel" | "contestado" | "escondido"
+  signer: string
+  publicadoEm: number
+}
+
+export interface InviteLinkInfo {
+  linkId: string
+  por: string
+  em: number
+  expira: number
+  revogada: boolean
+}
+
+export interface ExploreBridge {
+  available: () => Promise<boolean>
+  index: () => Promise<{ listings: ExploreListing[]; rejected: number }>
+  /** Joins at once, by the listing's invite link. Returns the channel. */
+  join: (listing: ExploreListing) => Promise<string>
+  canManage: (channel: string) => Promise<boolean>
+  stateOf: (channel: string) => Promise<ExploreState | null>
+  freeSlots: () => Promise<number>
+  publish: (channel: string, choice: { description: string }) => Promise<{ ok: boolean }>
+  withdraw: (channel: string) => Promise<{ ok: boolean }>
+  /** Invite links of a community (1.4.9). The URL carries its secret in the fragment only. */
+  linkCreate: (channel: string) => Promise<string>
+  linkJoin: (url: string) => Promise<string>
+  linkRevoke: (channel: string, linkId: string) => Promise<{ ok: boolean }>
+  links: (channel: string) => Promise<InviteLinkInfo[]>
+  /**
+   * Installed app only (1.4.11): invite links the system hands to the app
+   * (`orwell://`, macOS `open-url`, a second launch). The handler gets the https
+   * form; links that arrived before the window listened come right after the
+   * subscription. The browser reads its link from the address (`StartupLink`).
+   */
+  onLinkOpened?: (handler: (url: string) => void) => () => void
+  /** Report a listing (target `anuncio`): reason 1-8, note, good faith. */
+  report: (listing: ExploreListing, choice: { motivo: number; nota: string; boaFe: boolean }) => Promise<{ ok: boolean }>
+  /**
+   * Before this device removes the admin role from `who`, or expels `who` (`roles` empty, 1.4.11):
+   * when `who` signed the listing, publish it again under this account. "limit": this account
+   * already has 4; the listing leaves Explore unless another administrator publishes it again.
+   */
+  beforeRoleChange?: (channel: string, who: string, roles: readonly string[]) => Promise<"resigned" | "limit" | "none">
+  /** The listed communities among `channels`, in one request (at most 50, 1.4.11). Private ones are absent. */
+  listedStates?: (channels: readonly string[]) => Promise<Record<string, ExploreState>>
 }

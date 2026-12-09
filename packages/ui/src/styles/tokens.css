@@ -151,6 +151,13 @@
   --aviso-chamada-tinta: var(--tinta-acento);
   --aviso-ligacao: var(--warning);
   --aviso-ligacao-tinta: var(--tinta-acento);
+  /* Text-post tiles (profile mockup, 12/2026): the ground is a tint of one of
+     the 12 colours (`--cor-do-chao`) over this base. Dark here: a deep tint
+     under light ink. `tokens.contraste.test.ts` measures the ink on every tint. */
+  --chao-base: #0d1114;
+  --chao-mistura: 22%;
+  --tinta-no-chao: #f1f5f4;
+  --tinta-no-chao-suave: #c4ccd0;
 
   /* Depth: three tiers. The message actions; menus; sheets. */
   --sombra-1: 0 1px 2px rgb(var(--sombra-cor) / calc(0.3 * var(--sombra-forca))),
@@ -227,6 +234,8 @@
      reaction chips, the messages and the box. See `fontes.css`. */
   --fonte-com-emoji: "Inter Variable", "Inter", "Noto Sans JP", "Orwell Emoji", system-ui, -apple-system,
     "Segoe UI", sans-serif;
+  /* The display serif: text-post tiles and the About page (profile mockup, 12/2026). */
+  --fonte-serifa: "Fraunces Variable", Georgia, "Times New Roman", serif;
 
   /* The side of the opening signal (the ring); the mark takes up half. */
   --abertura-lado: 112px;
@@ -326,6 +335,10 @@
   --aviso-toque: var(--rosa);
   --aviso-chamada-tinta: var(--tinta);
   --aviso-ligacao-tinta: var(--tinta);
+  --chao-base: #ffffff;
+  --chao-mistura: 14%;
+  --tinta-no-chao: #060607;
+  --tinta-no-chao-suave: #3d4046;
 }
 
 @media (prefers-color-scheme: light) {
@@ -378,5 +391,9 @@
     --aviso-toque: var(--rosa);
     --aviso-chamada-tinta: var(--tinta);
     --aviso-ligacao-tinta: var(--tinta);
+    --chao-base: #ffffff;
+    --chao-mistura: 14%;
+    --tinta-no-chao: #060607;
+    --tinta-no-chao-suave: #3d4046;
   }
 }

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { EmChamadaContext } from "./components/PrevisaoDeVideo.js"
 import { copiarTexto } from "./lib/copiar.js"
 import {
   CHAVES_DA_RECUSA_DO_SISTEMA,
@@ -32,9 +33,9 @@ import type { StartupPairing } from "./lib/emparelhamentoDeArranque.js"
 import { ConviteChegado } from "./screens/overlays/ConviteChegado.js"
 import { CARGO_TODOS, comSoLeitura, eMoradaOpaca, moradaDeSala, parseServerName, podeVotar as podeVotarPelaIdade, soLeituraDe, type AvisoDeSuspensao, type Power } from "@enclave/protocol"
 import { candidatoDeCargo, candidatoDeSala } from "./lib/etiquetas.js"
-import type { Activity, ChannelRoom, ConnectionState, EnclaveBridge, LocalBotStatus, Profile, StartupFriend } from "./bridge.js"
+import type { Activity, ChannelRoom, ConnectionState, EnclaveBridge, EstiloDoCargo, LocalBotStatus, Profile, StartupFriend, StartupLink } from "./bridge.js"
 import type { ChatMessage, MessageExtras, SocialDraft, Stage, View } from "./types.js"
-import { BugIcon, ChatIcon, CoffeeIcon, FeedIcon, FriendsIcon, GearIcon, MarketplaceIcon, MenuIcon, OrwellMark, PersonIcon } from "./icons.js"
+import { BugIcon, ChatIcon, CoffeeIcon, CompassIcon, FeedIcon, FriendsIcon, GearIcon, MarketplaceIcon, MenuIcon, OrwellMark, PersonIcon } from "./icons.js"
 import { AvisosDoCarril, classeDoBotaoDoCarril, descricaoDoCarril, GlifoSemLigacao } from "./components/AvisosDoCarril.js"
 import { useAmizade, estadoDaAmizade } from "./hooks/useAmizade.js"
 import { useLacosDeAmizade } from "./hooks/useLacosDeAmizade.js"
@@ -92,8 +93,7 @@ import { comentariosDasVotacoes, type ComentarioListado, type FioDaVotacao } fro
 import type { ComentarioPendente } from "./screens/chat/ComentariosDaVotacao.js"
 import { useLigacaoDeMensagem } from "./hooks/useLigacaoDeMensagem.js"
 import { useLigacoesInternas } from "./hooks/useLigacoesInternas.js"
-import type { LigacaoInterna } from "./lib/ligacaoInterna.js"
-import { lerLigacaoDeAmigo } from "./lib/ligacaoDeAmigo.js"
+import { lerLigacaoInterna, type LigacaoInterna } from "./lib/ligacaoInterna.js"
 import { membrosDaSala } from "./lib/membrosDaSala.js"
 import {
   admiteAdministracao,
@@ -161,6 +161,8 @@ import { AvisoDoEnvioDaApp } from "./components/BarraDoHistorico.js"
 import { comentariosPorAtender, engagementOf } from "./screens/social/engagement.js"
 import { ehCanalOficial, ehSalaDeAnuncios, NOME_CANAL_OFICIAL } from "./lib/oficial.js"
 import { corDosPapeis, hexDaCor } from "./lib/roleColours.js"
+import { rotuloDoFundador } from "./lib/fundador.js"
+import { CARGO_FUNDADOR as CARGO_FUNDADOR_UI, cargosParaMencionar, grupoDoMembro, tintaDoCargo } from "./lib/estiloDoCargo.js"
 import { reloadPage } from "./lib/reloadPage.js"
 import { linguaActual, strings, translateError, traduzirErro } from "./strings.js"
 import { AvisoDeActualizacao } from "./components/AvisoDeActualizacao.js"
@@ -200,8 +202,11 @@ import { activeAccountId, forgetAccountName, rememberAccountName } from "./lib/a
 import { CartaoDeAparelhoNovo } from "./components/CartaoDeAparelhoNovo.js"
 import { PropostaDeAvisos } from "./components/PropostaDeAvisos.js"
 import { APARELHOS_MUDARAM, FICHEIRO_GUARDADO, ficheiroPorTratar, marcarFicheiroTratado } from "./lib/ficheiroDaConta.js"
+import { SalaDeFeed } from "./screens/social/SalaDeFeed.js"
 import { Social } from "./screens/social/Social.js"
 import { Marketplace } from "./screens/marketplace/Marketplace.js"
+import { Explorar } from "./screens/explorar/Explorar.js"
+import { SeccaoConvites } from "./screens/overlays/SeccaoConvites.js"
 import { SUPPORT_LINK } from "./lib/support.js"
 import type { MarketplaceCommunity } from "./screens/marketplace/AddBotDialog.js"
 import { assignableRoles } from "./screens/marketplace/botSetup.js"
@@ -249,6 +254,7 @@ import {
   unreadCountOf,
   type AppNotification,
 } from "./lib/notifications.js"
+import { jaAvisadoDoExplorar, marcarAvisadoDoExplorar } from "./lib/avisoDoExplorar.js"
 import { mencionaMe } from "./lib/mentions.js"
 import { deQuemBloqueei, semBloqueados } from "./lib/bloqueados.js"
 import { recordDiagnostic } from "./lib/diagnostics.js"
@@ -306,6 +312,7 @@ import { TicketsScreen } from "./screens/tickets/TicketsScreen.js"
 import { useTickets } from "./hooks/useTickets.js"
 import { RoomProperties } from "./screens/overlays/RoomProperties.js"
 import { CargosEPermissoesLigado } from "./screens/overlays/CargosEPermissoesLigado.js"
+import { SeccaoMembrosLigada, SeccaoModeracaoLigada, temModeracao } from "./screens/overlays/MembrosEModeracaoLigados.js"
 import { QuemEscreve } from "./screens/overlays/QuemEscreve.js"
 import { Button } from "./components/Button.js"
 import { podeOrdenarCargos } from "./components/OrdemDosCargos.js"
@@ -993,6 +1000,7 @@ function AppSemProteccao({
   startupInvite,
   startupPairing,
   startupFriend,
+  startupLink,
   lotePorQuadro = false,
 }: {
   bridge: EnclaveBridge
@@ -1007,6 +1015,8 @@ function AppSemProteccao({
   startupFriend?: StartupFriend
   /** The pairing link the page opened with. Only the web passes it: see `StartupPairing`. */
   startupPairing?: StartupPairing
+  /** The invite link (`/app/l/...`) the page opened with. Only the web passes it: see `StartupLink`. */
+  startupLink?: StartupLink
 }): React.JSX.Element {
   // Locking bumps the key, which unmounts the whole shell: every piece of
   // decrypted state — messages, drafts, names — dies with it, and the fresh
@@ -1097,6 +1107,28 @@ function AppSemProteccao({
     setAmigoInvalido(false)
   }, [startupFriend])
   /*
+    An invite link waiting for an open, connected account (1.4.11: a community is
+    joined only by opening its link). It comes from the web address (`startupLink`),
+    from the system on the installed app (`explore.onLinkOpened`), or from a click
+    inside the app. Here above the `Shell`, like the startup invite: a lock does not
+    lose it. The `Shell` reads it once online, and joins.
+  */
+  const [ligacaoAEspera, setLigacaoAEspera] = useState<string | null>(startupLink?.link ?? null)
+  const [ligacaoInvalida, setLigacaoInvalida] = useState(startupLink?.invalid ?? false)
+  const resolverLigacao = useCallback(() => {
+    startupLink?.forget()
+    setLigacaoAEspera(null)
+    setLigacaoInvalida(false)
+  }, [startupLink])
+  const ouvirLigacoesDoSistema = bridge.explore?.onLinkOpened
+  useEffect(() => {
+    if (!ouvirLigacoesDoSistema) return
+    return ouvirLigacoesDoSistema((url) => {
+      setLigacaoInvalida(false)
+      setLigacaoAEspera(url)
+    })
+  }, [ouvirLigacoesDoSistema])
+  /*
     An invite or friend link clicked INSIDE the app (1.3.25): the same pending
     state as the startup link, so it follows the same path after the gate. A
     new link replaces the one waiting, whatever form each takes. Message links
@@ -1110,6 +1142,9 @@ function AppSemProteccao({
     } else if (ligacao.tipo === "amigo" || ligacao.tipo === "amigo-invalido") {
       setAmigoAEspera(ligacao.tipo === "amigo" ? ligacao.address : null)
       setAmigoInvalido(ligacao.tipo === "amigo-invalido")
+    } else if (ligacao.tipo === "ligacao") {
+      setLigacaoInvalida(false)
+      setLigacaoAEspera(ligacao.url)
     }
   }, [])
   /*
@@ -1142,11 +1177,12 @@ function AppSemProteccao({
           esquecerEstadoDoBrowser()
           resolverConvite()
           resolverAmigo()
+          resolverLigacao()
           return feito
         },
       },
     }),
-    [bridge, resolverConvite, resolverAmigo],
+    [bridge, resolverConvite, resolverAmigo, resolverLigacao],
   )
   return (
     <BridgeContext.Provider value={ponte}>
@@ -1169,6 +1205,10 @@ function AppSemProteccao({
             amigoInvalido={amigoInvalido}
             onAmigoResolvido={resolverAmigo}
             onLigacaoInterna={abrirLigacaoInterna}
+            ligacaoAEspera={ligacaoAEspera}
+            ligacaoInvalida={ligacaoInvalida}
+            onLigacaoResolvida={resolverLigacao}
+            ofertaDaApp={startupLink !== undefined}
             {...(startupPairing ? { emparelhamentoDeArranque: startupPairing } : {})}
           />
         </ConfirmarProvider>
@@ -1200,6 +1240,10 @@ function Shell({
   amigoInvalido = false,
   onAmigoResolvido,
   onLigacaoInterna,
+  ligacaoAEspera = null,
+  ligacaoInvalida = false,
+  onLigacaoResolvida,
+  ofertaDaApp = false,
   emparelhamentoDeArranque,
 }: {
   /** See `App`'s `lotePorQuadro`. */
@@ -1223,6 +1267,13 @@ function Shell({
   onAmigoResolvido?: () => void
   /** An invite or friend link clicked inside the app. See `abrirLigacaoInterna` in `App`. */
   onLigacaoInterna?: (ligacao: LigacaoInterna) => void
+  /** An invite link waiting to be opened (1.4.11). See `ligacaoAEspera` in `App`. */
+  ligacaoAEspera?: string | null
+  /** The page opened from an invite link that cannot be read. */
+  ligacaoInvalida?: boolean
+  onLigacaoResolvida?: () => void
+  /** The web: the gate offers the installed app (`orwell://`) and its download for the waiting link. */
+  ofertaDaApp?: boolean
   emparelhamentoDeArranque?: StartupPairing
 }): React.JSX.Element {
   const bridge = useBridge()
@@ -1324,7 +1375,7 @@ function Shell({
   */
   const [porCanal, setPorCanal] = useState<MensagensPorCanal>(SEM_MENSAGENS)
   const messages = useMemo(() => todas(porCanal), [porCanal])
-  const [prompt, setPrompt] = useState<"channel" | "amigo" | "link" | null>(null)
+  const [prompt, setPrompt] = useState<"channel" | "amigo" | null>(null)
   /**
    * The invite sheet open: to which channel, to whom, and in what mode.
    *
@@ -1405,6 +1456,10 @@ function Shell({
    * In one place, not in each of twenty calls: whichever forgot would leave the
    * page on top of the new destination.
    */
+  /** Explore (1.4.9): drawn only when the host has it and the server announces it. */
+  const [exploreOn, setExploreOn] = useState(false)
+  /** The Marketplace tab to open on, once: Themes from the Settings line (1.4.11). Cleared when the person leaves. */
+  const [abaDoMarketplace, setAbaDoMarketplace] = useState<"themes" | null>(null)
   const setView = useCallback(
     (vista: View, origem?: "separador") => {
       fecharPessoa()
@@ -1420,10 +1475,13 @@ function Shell({
       if (vista === "chat") setConversaNoTelemovel(true)
       else if (vista === "pessoas") setSeparadorEscolhido("amigos")
       // The Marketplace is a list of its own: nothing to push over it.
-      else if (vista !== "marketplace") setTuAberto(true)
+      else if (vista !== "marketplace" && vista !== "explorar") setTuAberto(true)
     },
     [fecharPessoa],
   )
+  useEffect(() => {
+    if (view !== "marketplace") setAbaDoMarketplace(null)
+  }, [view])
   /**
    * The open conversation RIGHT NOW, the channel whose messages, members and
    * roles are read.
@@ -1445,7 +1503,9 @@ function Shell({
   const separador: Separador =
     view === "chat"
       ? "comunidades"
-      : view === "marketplace"
+      : view === "explorar" || (view === "marketplace" && exploreOn)
+        ? "explorar"
+        : view === "marketplace"
         ? "marketplace"
         : view === "pessoas"
         ? directa !== null || separadorEscolhido === "mensagens"
@@ -1517,6 +1577,53 @@ function Shell({
   const [profile, setProfile] = useState<Profile>({ displayName: "", donations: [] })
   const [editingProfile, setEditingProfile] = useState(false)
   const [connection, setConnection] = useState<ConnectionState>("offline")
+  /*
+    The invite link waiting (1.4.11): from the web address, from the system on the
+    installed app, or clicked inside the app. Once online it is read against this
+    account's server: a `/l/` link joins at once (nobody online needed); an older
+    invite or a friend link goes the way a click inside the app goes. The secret is
+    never written anywhere: the host's copy is forgotten before the join.
+  */
+  useEffect(() => {
+    if (connection !== "online" || !address) return
+    if (ligacaoInvalida) {
+      onLigacaoResolvida?.()
+      pushToast(strings.invite.gateInvalid, "error")
+      return
+    }
+    if (!ligacaoAEspera) return
+    const lida = lerLigacaoInterna(ligacaoAEspera, serverOf(address))
+    if (lida?.tipo === "ligacao") {
+      const explorar = bridge.explore
+      if (!explorar) return
+      onLigacaoResolvida?.()
+      explorar.linkJoin(lida.url).then(
+        (canalNovo) => {
+          setCanal(canalNovo)
+          setView("chat")
+        },
+        (erro: unknown) => pushToast(translateError((erro as Error)?.message ?? String(erro), (erro as Error)?.cause), "error"),
+      )
+      return
+    }
+    onLigacaoResolvida?.()
+    if (!lida || lida.tipo === "convite-invalido") pushToast(strings.invite.gateInvalid, "error")
+    else if (lida.tipo === "emparelhamento") pushToast(strings.pairing.fromChat, "error")
+    else if (lida.tipo !== "mensagem" && lida.tipo !== "mensagem-invalida") onLigacaoInterna?.(lida)
+    // `pushToast` is declared further down this component, and is stable: read in the closure only.
+  }, [connection, address, ligacaoAEspera, ligacaoInvalida, bridge.explore, onLigacaoResolvida, onLigacaoInterna])
+  // Whether Explore is here: asked again at each connection, as the server announces it in hello.ok.
+  useEffect(() => {
+    if (connection !== "online" || !bridge.explore) return
+    let vivo = true
+    void bridge.explore.available().then(
+      (sim) => vivo && setExploreOn(sim),
+      () => vivo && setExploreOn(false),
+    )
+    return () => {
+      vivo = false
+    }
+  }, [connection, bridge.explore])
   /** "Report a bug" from the account card (above the gear): the same dialog as in the settings. */
   const podeComunicarErro = useComunicarErro(bridge, connection)
   const [comunicarErroAberto, setComunicarErroAberto] = useState(false)
@@ -2658,6 +2765,47 @@ function Shell({
     if (!notifLoaded.current) return
     void bridge.notifications.save(notifications).catch(() => {})
   }, [notifications])
+
+  /**
+   * Communities of this account that are public in Explore (1.4.11, T62), read for all of them
+   * in one request at each connection and when the list of communities changes. A member who
+   * does not manage one sees a line in its members panel and gets ONE bell notice per
+   * community, once per device (`lib/avisoDoExplorar.ts`). Founders and administrators manage
+   * the listing in the properties, so they get neither.
+   */
+  const [publicasNoExplorar, setPublicasNoExplorar] = useState<ReadonlySet<string>>(() => new Set())
+  const avisadasNoExplorar = useRef(new Set<string>())
+  const geridaPorMim = (canal: string): boolean =>
+    address !== null && (bridge.channels.founder?.(canal) === address || (bridge.channels.admins?.(canal)?.includes(address) ?? false))
+  const geridaPorMimRef = useRef(geridaPorMim)
+  geridaPorMimRef.current = geridaPorMim
+  const chaveDosCanais = useMemo(() => [...channels].sort().join("\n"), [channels])
+  useEffect(() => {
+    const listedStates = bridge.explore?.listedStates
+    if (connection !== "online" || !exploreOn || !listedStates || address === null || chaveDosCanais === "") {
+      if (!exploreOn) setPublicasNoExplorar((actual) => (actual.size === 0 ? actual : new Set()))
+      return
+    }
+    let vivo = true
+    listedStates(chaveDosCanais.split("\n")).then(
+      (estados) => {
+        if (!vivo) return
+        const publicas = new Set(Object.entries(estados).filter(([, estado]) => estado.estado === "visivel").map(([canal]) => canal))
+        setPublicasNoExplorar(publicas)
+        for (const canal of publicas) {
+          if (geridaPorMimRef.current(canal) || avisadasNoExplorar.current.has(canal) || jaAvisadoDoExplorar(address, canal)) continue
+          avisadasNoExplorar.current.add(canal)
+          marcarAvisadoDoExplorar(address, canal)
+          // Into the bell, without sound or a system notice: worth knowing, never urgent.
+          pushNotification({ id: `explorar:${canal}`, kind: "explore-public", at: Date.now(), channel: canal, read: false }, undefined, false)
+        }
+      },
+      () => {},
+    )
+    return () => {
+      vivo = false
+    }
+  }, [connection, exploreOn, chaveDosCanais, address, bridge.explore, pushNotification])
 
   /**
    * Opening the bell marks what it shows as read (27/11/2026), like an open
@@ -5653,6 +5801,12 @@ function Shell({
    * session, page by page, and only its polls (and their edits) are kept. What arrives live is
    * in memory, and the two are merged by `keyOf`.
    */
+  /** The room permissions of an address in the open feed room: `fixar` and `moderar`. Unknown is no (fails closed). */
+  const podeNaSalaDeFeed = useCallback(
+    (quem: string, poder: "fixar" | "moderar"): boolean =>
+      active !== null && (bridge.channels.permissoes?.em(active, quem, { sala: activeRoom })?.includes(poder) ?? false),
+    [active, activeRoom, bridge],
+  )
   const salaDeVotacoesAberta = active !== null && salaAberta?.layout === "polls"
   const [votacoesGuardadas, setVotacoesGuardadas] = useState<{ channel: string; messages: ChatMessage[] } | null>(null)
   // The promise, not the result (I1 of the review): one archive read per channel, even while
@@ -6119,6 +6273,33 @@ function Shell({
     [address, profile.displayName, directoryNameFor],
   )
   notifyRef.current = { me: address, nameFor }
+
+  /**
+   * Before this device removes the admin role from `who` (1.4.11, T61, Explore plan 1.4).
+   * When `who` signed the community's Explore listing, ask first. With a free slot, the
+   * listing is published again under this account BEFORE the role goes; at the cap of 4,
+   * the question warns that the community leaves Explore unless another administrator
+   * publishes it again. Anyone else, no listing, no Explore: no question. False: cancelled.
+   * In a ref, read at call time: the person menu is built once per change of its own deps.
+   */
+  const antesDeTirarAdministrador = useRef<(canal: string, who: string) => Promise<boolean>>(async () => true)
+  antesDeTirarAdministrador.current = async (canal, who) => {
+    const explore = bridge.explore
+    if (!exploreOn || !explore?.beforeRoleChange) return true
+    const estado = await explore.stateOf(canal).catch(() => null)
+    if (!estado || estado.signer !== who || estado.estado === "escondido") return true
+    const livres = await explore.freeSlots().catch(() => 0)
+    const nome = nameFor(who)
+    const sim = await confirmar({
+      titulo: strings.explore.signerDemoteTitle(nome),
+      corpo: livres > 0 ? strings.explore.signerDemoteResign(nome) : strings.explore.signerDemoteLimit(nome),
+      verbo: strings.userMenu.dropAdmin,
+    })
+    if (!sim) return false
+    // The roles after the change hold no admin role: that is all the core reads from them.
+    if (livres > 0 && (await explore.beforeRoleChange(canal, who, [])) === "resigned") pushToast(strings.explore.resigned)
+    return true
+  }
 
   /**
    * Delete a poll (1.3.21): the message tombstone, with the confirmation messages use.
@@ -7021,20 +7202,14 @@ function Shell({
   )
 
   /**
-   * Join the common channel later.
-   *
-   * For those who unchecked the box on signup, or who left the channel. The
-   * core stores the choice and joins, or requests a slot and keeps trying. The
-   * channel shows in the list when entry succeeds, and the button vanishes.
+   * Join the official community, when a friend link to Orwell is opened by someone outside it
+   * (`tratarLigacaoInterna`). There is no button for it in the column (09/12/2026): the
+   * choice is made at sign-up. The core stores the choice and joins, or requests a slot.
    */
-  const [aEntrarNoCanalOficial, setAEntrarNoCanalOficial] = useState(false)
   const entrarNoCanalOficial = useCallback(() => {
     const escolher = bridge.session.escolherSalaComum
     if (!escolher) return
-    setAEntrarNoCanalOficial(true)
-    void escolher(true)
-      .catch((error: Error) => pushToast(traduzirErro(error), "error"))
-      .finally(() => setAEntrarNoCanalOficial(false))
+    void escolher(true).catch((error: Error) => pushToast(traduzirErro(error), "error"))
   }, [pushToast])
 
   /**
@@ -7226,9 +7401,23 @@ function Shell({
     (ligacao: LigacaoInterna) => {
       if (ligacao.tipo === "mensagem") abrirLigacaoDeMensagem(ligacao.alvo)
       else if (ligacao.tipo === "emparelhamento") pushToast(strings.pairing.fromChat, "error")
-      else if (ligacao.tipo !== "mensagem-invalida") onLigacaoInterna?.(ligacao)
+      else if (ligacao.tipo === "amigo" && commonRoom && !channels.includes(commonRoom) && bridge.session.escolherSalaComum) {
+        /*
+          A friend link (1.4.5): the invite to Orwell from the Orwell community's
+          sheet. Whoever is not in the Orwell community is asked first whether to
+          join it, then the person opens. Until 1.4.11 this was the paste dialog.
+        */
+        void confirmar({
+          titulo: strings.prompts.amigoEntrarTitulo,
+          corpo: strings.prompts.amigoEntrarCorpo,
+          verbo: strings.prompts.amigoEntrarSim,
+        }).then((sim) => {
+          if (sim) entrarNoCanalOficial()
+          onLigacaoInterna?.(ligacao)
+        })
+      } else if (ligacao.tipo !== "mensagem-invalida") onLigacaoInterna?.(ligacao)
     },
-    [abrirLigacaoDeMensagem, onLigacaoInterna, pushToast],
+    [abrirLigacaoDeMensagem, onLigacaoInterna, pushToast, commonRoom, channels, confirmar, entrarNoCanalOficial],
   )
   useLigacoesInternas(stage === "ready" && address !== null ? serverOf(address) : null, tratarLigacaoInterna)
 
@@ -8305,12 +8494,17 @@ function Shell({
   const autoridade = useMemo(() => {
     if (!active || !admiteAdministracao(active)) return null
     const embutido = bridge.channels.adminRole?.(active) ?? null
+    // How each role looks (1.4.11): custom colour, icon, hoist, mentionable. See `lib/estiloDoCargo.ts`.
+    const estilos = bridge.channels.roleStyles?.(active) ?? {}
     return {
       sinal: sinalDosCargos,
       fundador: bridge.channels.founder?.(active) ?? null,
+      // The Founder role's name and colour (1.4.11): the founder's choice or the house word. See `lib/fundador.ts`.
+      doFundador: rotuloDoFundador(bridge.channels.founderRole?.(active) ?? null, estilos[CARGO_FUNDADOR_UI]),
       admins: new Set(bridge.channels.admins?.(active) ?? []),
       adminNome: embutido?.name ?? null,
-      adminCor: embutido?.colour ?? null,
+      adminCor: tintaDoCargo(embutido?.colour, estilos["admin"]) ?? null,
+      estilos,
     }
   }, [active, bridge, papeisVersao, sinalDosCargos])
 
@@ -8387,14 +8581,30 @@ function Shell({
     }
     const cargosDoCanal = new Map(papeis.filter((papel) => papel.role !== CARGO_TODOS).map((papel) => [papel.role, papel]))
     const podeTodos = active !== null && !isDirect(active) && (bridge.channels.mayMentionAll?.(active, activeRoom) ?? false)
+    /*
+      The Founder role and `admin` (1.4.11) are mentioned too: by who may mention
+      everyone, or by anyone when their style says "mentionable". A custom colour
+      paints every role's chip.
+    */
+    const estilos = autoridade?.estilos ?? {}
+    const fixos = autoridade
+      ? [
+          { role: CARGO_FUNDADOR_UI, nome: autoridade.doFundador.nome, cor: autoridade.doFundador.tint },
+          { role: "admin", nome: autoridade.adminNome ?? strings.roomProperties.roleAdmin, cor: autoridade.adminCor ?? undefined },
+        ]
+      : []
+    const oferecidos = cargosParaMencionar([...cargosDoCanal.values()], fixos, estilos, podeTodos)
     return {
-      cargos: [...cargosDoCanal.values()]
-        .filter((papel) => podeTodos || papel.powers.includes("mencionavel"))
-        .map(candidatoDeCargo),
+      cargos: [
+        ...oferecidos.fixos.map((fixo) => ({ ...candidatoDeCargo({ role: fixo.role, name: fixo.nome, powers: [] }), cor: fixo.cor })),
+        ...oferecidos.papeis.map((papel) => ({ ...candidatoDeCargo(papel), cor: tintaDoCargo(papel.colour, estilos[papel.role]) })),
+      ],
       salas: [...salasVistas].map(([room, name]) => candidatoDeSala({ room, name })),
       cargoDe: (role: string) => {
+        const fixo = fixos.find((cada) => cada.role === role)
+        if (fixo) return { nome: fixo.nome, cor: fixo.cor }
         const papel = cargosDoCanal.get(role)
-        return papel ? { nome: papel.name, cor: hexDaCor(papel.colour) } : undefined
+        return papel ? { nome: papel.name, cor: tintaDoCargo(papel.colour, estilos[papel.role]) } : undefined
       },
       salaDe: (room: string) => {
         const nome = salasVistas.get(room)
@@ -8405,7 +8615,7 @@ function Shell({
         setActiveRooms((actual) => ({ ...actual, [active]: room }))
       },
     }
-  }, [active, activeRoom, roomGroups, papeis, bridge, nomeDaSalaDoCanal])
+  }, [active, activeRoom, roomGroups, papeis, bridge, nomeDaSalaDoCanal, autoridade])
 
   /**
    * Create a role and return the identifier assigned to it.
@@ -8481,6 +8691,7 @@ function Shell({
       mine: bridge.channels.rolesFor?.(canal, quem) ?? [],
       mayManage: bridge.channels.mayManageRoles?.(canal) ?? false,
       founder: bridge.channels.founder?.(canal) === quem,
+      founderRole: bridge.channels.founderRole?.(canal) ?? null,
       // `admins` brings who was assigned, not who founded: both states show
       // separately because neither is a declared role.
       admin: bridge.channels.admins?.(canal)?.includes(quem) ?? false,
@@ -8574,6 +8785,9 @@ function Shell({
     setPropriedadesNosPapeis(false)
   }, [])
 
+  /** A person's profile from the directory, for the Members and Moderation tabs (1.4.11). Stable, so the list is not re-read on every render. */
+  const perfilDaPessoa = useCallback((quem: string): Profile | undefined => directory.get(quem), [directory])
+
   /**
    * Someone's role in the open channel.
    *
@@ -8610,6 +8824,16 @@ function Shell({
     [bridge, pushToast],
   )
 
+  /**
+   * The founder's badge on their own lines (1.4.11): the Founder role's name and
+   * colour, as the founder set them, or the house word. Only where there is
+   * administration (`autoridade`), so never in a direct conversation.
+   */
+  const fundadorNasLinhas = useMemo(() => {
+    if (!autoridade?.fundador) return null
+    return { endereco: autoridade.fundador, ...autoridade.doFundador }
+  }, [autoridade])
+
   const roleFor = useCallback(
     (address: string): CargoDoMembro | null => {
       /*
@@ -8644,8 +8868,17 @@ function Shell({
         `agruparMembros`.
       */
       if (autoridade.fundador === address) {
-        const label = strings.roomProperties.roleFounder
-        return { label, grupo: { id: "fundador", nome: label, ordem: 0 } }
+        // The name and colour the founder gave the role (1.4.11), like the admin's below.
+        // Not shown apart (hoist off, 1.4.11): the founder is listed under Online.
+        const { nome: label, tint: tinta } = autoridade.doFundador
+        const estilo = autoridade.estilos[CARGO_FUNDADOR_UI]
+        return {
+          label,
+          fundador: true,
+          ...(tinta ? { tint: tinta } : {}),
+          ...(estilo?.icon ? { icone: estilo.icon } : {}),
+          ...(estilo?.hoist !== false ? { grupo: { id: "fundador", nome: label, ordem: 0, ...(tinta ? { tint: tinta } : {}) } } : {}),
+        }
       }
       if (autoridade.admins.has(address)) {
         /*
@@ -8654,11 +8887,13 @@ function Shell({
           always.
           */
         const label = autoridade.adminNome ?? strings.roomProperties.roleAdmin
-        const tinta = hexDaCor(autoridade.adminCor ?? undefined)
+        const tinta = autoridade.adminCor ?? undefined
+        const estilo = autoridade.estilos["admin"]
         return {
           label,
           ...(tinta ? { tint: tinta } : {}),
-          grupo: { id: "admin", nome: label, ordem: 1, ...(tinta ? { tint: tinta } : {}) },
+          ...(estilo?.icon ? { icone: estilo.icon } : {}),
+          ...(estilo?.hoist !== false ? { grupo: { id: "admin", nome: label, ordem: 1, ...(tinta ? { tint: tinta } : {}) } } : {}),
         }
       }
       // Multiple roles show together: having two is normal and hiding one would
@@ -8671,7 +8906,7 @@ function Shell({
       // The color is one, and the banner can name multiple roles. Send the first
       // in channel order that has a color, `papeis` comes pre-sorted. See
       // `corDosPapeis` for why it's that one and not another.
-      const tinta = corDosPapeis(papeis, seus)
+      const tinta = corDosPapeis(papeis, seus, autoridade.estilos)
       /*
         The group is the PRIMARY role, which is the first in channel order, the same
         rule as color, and so the same list. Someone with two roles appears once, under
@@ -8679,12 +8914,19 @@ function Shell({
         the list lie about what the person can do.
         
         `order` starts at 2 because 0 and 1 are founder and admin.
+
+        Only a role shown apart (hoist, 1.4.11) makes a group: the highest one
+        the person holds. With none, the person is listed under Online, and the
+        sub-line still names every role.
         */
-      const posicao = papeis.findIndex((papel) => seus.includes(papel.role))
-      const principal = posicao === -1 ? null : papeis[posicao]
+      const grupo = grupoDoMembro(papeis, seus, autoridade.estilos)
+      const posicao = grupo?.posicao ?? -1
+      const principal = grupo?.papel ?? null
+      const icone = papeis.map((papel) => (seus.includes(papel.role) ? autoridade.estilos[papel.role]?.icon : undefined)).find(Boolean)
       return {
         label: nomes.join(", "),
         ...(tinta ? { tint: tinta } : {}),
+        ...(icone ? { icone } : {}),
         ...(principal
           ? {
               grupo: {
@@ -8798,9 +9040,13 @@ function Shell({
         alternarAdministrador: () => {
           if (canal === null) return
           const jaEra = bridge.channels.admins?.(canal)?.includes(who) ?? false
-          void bridge.channels
-            .setAdmin(canal, who, !jaEra)
-            .then(() => pushToast(strings.userMenu.adminChanged))
+          // Removing the role from the person who signed the Explore listing asks first (1.4.11).
+          void (jaEra ? antesDeTirarAdministrador.current(canal, who) : Promise.resolve(true))
+            .then(async (seguir) => {
+              if (!seguir) return
+              await bridge.channels.setAdmin(canal, who, !jaEra)
+              pushToast(strings.userMenu.adminChanged)
+            })
             .catch((error: Error) => pushToast(traduzirErro(error), "error"))
         },
       },
@@ -9446,16 +9692,30 @@ function Shell({
       ? translateError("pairing-unfinished")
       : lockedMidSync && stage === "unlock"
         ? strings.sincronia.historyLockedMidSync
-        : conviteInvalido
+        : conviteInvalido || ligacaoInvalida
         ? strings.invite.gateInvalid
         : conviteAEspera || conviteCurtoAEspera
           ? strings.invite.gateWaiting
-          : avisoDeEmparelhamento
+          : ligacaoAEspera
+            ? strings.ligacaoDeConvite.gateWaiting
+            : avisoDeEmparelhamento
     return (
       <>
         {avisoDoConvite && !abertura && (
           <p className="gate-convite" role="status">
             {avisoDoConvite}
+          </p>
+        )}
+        {/* The web, with a link waiting (1.4.11): the installed app can join instead (the system
+            starts it with the `orwell://` form, see `apps/client/src/main/ligacao-do-sistema.ts`),
+            and whoever does not have it can get it. Otherwise this page joins after the gate. */}
+        {ofertaDaApp && ligacaoAEspera && !ligacaoInvalida && !abertura && (
+          <p className="gate-convite gate-ligacao-app">
+            <a href={ligacaoAEspera.replace(/^https?:/, "orwell:")}>{strings.ligacaoDeConvite.abrirNaApp}</a>
+            {" · "}
+            <a href={strings.ligacaoDeConvite.caminhoDasTransferencias} target="_blank" rel="noopener noreferrer">
+              {strings.ligacaoDeConvite.obterApp}
+            </a>
           </p>
         )}
         {abertura ? (
@@ -9653,6 +9913,25 @@ function Shell({
    * A layout that this version does not know falls back to the conversation screen, which is what
    * the room is underneath. See `layout` in `channel.meta`.
    */
+  /**
+   * A community feed room (slice J): the feed views with the room as their SOURCE.
+   * Staff powers are asked of the room permissions; anything unknown is a no.
+   */
+  const ecraDaSalaDeFeed =
+    active === null || salaAberta?.layout !== "feed" ? null : (
+      <SalaDeFeed
+        channel={active}
+        room={activeRoom}
+        nome={salaAberta.name}
+        messages={linhasDoActivo}
+        me={address}
+        nameFor={nameFor}
+        directory={directory}
+        pode={podeNaSalaDeFeed}
+        podePublicar={address !== null && (bridge.channels.permissoes?.em(active, address, { sala: activeRoom })?.includes("escrever") ?? false)}
+      />
+    )
+
   const ecraDosTickets =
     active === null || salaAberta?.layout !== "tickets" ? null : (
       <TicketsScreen
@@ -9726,7 +10005,7 @@ function Shell({
           ? "sala"
           : null
   const painelDaChamadaNoEcra =
-    conversaNoEcra && vistaDaChamada !== null && ecraDosTickets === null && ecraDasVotacoes === null
+    conversaNoEcra && vistaDaChamada !== null && ecraDosTickets === null && ecraDasVotacoes === null && ecraDaSalaDeFeed === null
 
   /**
    * Save the written state, with real rollback.
@@ -9836,6 +10115,7 @@ function Shell({
       labelFor={labelFor}
       iconFor={iconFor}
       oficial={active !== null && oficialFor(active)}
+      publicoNoExplorar={active !== null && publicasNoExplorar.has(active) && !geridaPorMim(active)}
       /* The "announcements" room of the official channel reads like release notes.
          Text only, so a voice room with that name stays called that. */
       notasDeVersao={
@@ -9852,6 +10132,7 @@ function Shell({
       chamadaNaSalaAfk={chamadaNaSalaAfk}
       avisoAfk={avisoAfkDoPainel}
       roleFor={roleFor}
+      fundador={fundadorNasLinhas}
       apelidoDe={apelidoDe}
       menuDaPessoaNaChamada={menuDaPessoaNaChamada}
       presenceFor={presenceFor}
@@ -10011,6 +10292,7 @@ function Shell({
     setSeparadorEscolhido(seguinte)
     if (seguinte === "comunidades") setView("chat", "separador")
     else if (seguinte === "marketplace") setView("marketplace", "separador")
+    else if (seguinte === "explorar") setView("explorar", "separador")
     else if (seguinte === "tu") setView(ecraDoTu, "separador")
     else {
       setView("pessoas", "separador")
@@ -10199,6 +10481,19 @@ function Shell({
           >
             <PersonIcon />
           </button>
+          {/* Explore (1.4.9): immediately before the Marketplace (decision OC2 of the Explore plan). */}
+          {exploreOn && (
+            <button
+              className={view === "explorar" ? "rail-btn active" : "rail-btn"}
+              data-tip={strings.rail.explore}
+              data-tip-side="right"
+              aria-label={strings.rail.explore}
+              aria-current={view === "explorar" ? "page" : undefined}
+              onClick={() => setView("explorar")}
+            >
+              <CompassIcon />
+            </button>
+          )}
           {/* The Marketplace (12/2026): between Me and Communities. */}
           <button
             className={view === "marketplace" ? "rail-btn active" : "rail-btn"}
@@ -10439,27 +10734,52 @@ function Shell({
             connection={connection}
             connectionDetail={connectionDetail}
             canaisFundados={canaisFundados}
+            amigos={friends.size}
+            onGuardarSobre={async (sobre) => {
+              // The About page goes in the profile (12/2026): encrypted and published like the rest of it.
+              const { about: _anterior, ...resto } = profile
+              const novo: Profile = sobre ? { ...resto, about: sobre } : resto
+              await bridge.profile.set(novo)
+              setProfile(novo)
+            }}
             onAbrirCanal={(canal) => {
               // The same path as the sidebar: the channel, and its destination.
               setCanal(canal)
               setView("chat")
             }}
           />)
+        ) : view === "explorar" && bridge.explore && exploreOn ? (
+          <>
+            <Explorar
+              /* Inside the screen's main: beside it, the full-screen main covered the switch on a phone (1.4.11). */
+              {...(telemovel ? { antes: <TrocaExplorarMarketplace view="explorar" onEscolher={(v) => setView(v, "separador")} /> } : {})}
+              explore={bridge.explore}
+              isMember={(c) => channels.includes(c)}
+              onOpen={(c) => {
+                setCanal(c)
+                setView("chat")
+              }}
+            />
+          </>
         ) : view === "marketplace" ? (
-          <Marketplace
-            communities={marketplaceCommunities}
-            telemovel={telemovel}
-            {...(marketplaceLocalBots ? { localBots: marketplaceLocalBots } : {})}
-            /* "Suggest a bot" opens the official Orwell community (12/2026). */
-            {...(commonRoom
-              ? {
-                  onSuggest: () => {
-                    setCanal(commonRoom)
-                    setView("chat")
-                  },
-                }
-              : {})}
-          />
+          <>
+            <Marketplace
+              {...(telemovel && exploreOn ? { antes: <TrocaExplorarMarketplace view="marketplace" onEscolher={(v) => setView(v, "separador")} /> } : {})}
+              communities={marketplaceCommunities}
+              telemovel={telemovel}
+              {...(abaDoMarketplace ? { initialSection: abaDoMarketplace } : {})}
+              {...(marketplaceLocalBots ? { localBots: marketplaceLocalBots } : {})}
+              /* "Suggest a bot" opens the official Orwell community (12/2026). */
+              {...(commonRoom
+                ? {
+                    onSuggest: () => {
+                      setCanal(commonRoom)
+                      setView("chat")
+                    },
+                  }
+                : {})}
+            />
+          </>
         ) : view === "config" ? (
           noTu(
           <SettingsScreen
@@ -10484,6 +10804,10 @@ function Shell({
             bloqueados={amizade.bloqueados}
             nomeDe={nameFor}
             {...(amizade.podeBloquear ? { onDesbloquear: amizade.desbloquear } : {})}
+            onMaisTemas={() => {
+              setAbaDoMarketplace("themes")
+              setView("marketplace", "separador")
+            }}
           />)
         ) : view === "pessoas" ? (
           /**
@@ -10570,19 +10894,21 @@ function Shell({
           naConversa ? (
             empurrado(
               <SemVotoContext.Provider value={semVoto}>
-                {ecraDasVotacoes ?? ecraDosTickets ?? ecraDaConversa}
+                {ecraDasVotacoes ?? ecraDosTickets ?? ecraDaSalaDeFeed ?? ecraDaConversa}
               </SemVotoContext.Provider>,
               /* The polls and tickets rooms have no header with a way back: this bar is it. */
-              (ecraDasVotacoes || ecraDosTickets) && active ? (
+              (ecraDasVotacoes || ecraDosTickets || ecraDaSalaDeFeed) && active ? (
                 <BarraDoTelemovel titulo={salaAberta?.name ?? labelFor(active)} contexto={labelFor(active)} onVoltar={voltarNoTelemovel} />
               ) : undefined,
             )
           ) : null
         ) : view === "chat" ? (
           /* The 5-day rule reaches the poll cards of the conversation and of the polls room. */
-          <SemVotoContext.Provider value={semVoto}>{ecraDasVotacoes ?? ecraDosTickets ?? ecraDaConversa}</SemVotoContext.Provider>
+          <SemVotoContext.Provider value={semVoto}>{ecraDasVotacoes ?? ecraDosTickets ?? ecraDaSalaDeFeed ?? ecraDaConversa}</SemVotoContext.Provider>
         ) : (
           noTu(
+          // No muted video preview starts during a call, and one that plays stops.
+          <EmChamadaContext.Provider value={callChannel !== null}>
           <Social
             feed={feed}
             /* Likes and comments are tallied from the feed, not the home. */
@@ -10600,7 +10926,8 @@ function Shell({
             onUserMenu={(who, at, channel) => setUserMenu({ address: who, channel, at })}
             onOpenProfile={openProfile}
             circleSize={friends.size}
-          />)
+          />
+          </EmChamadaContext.Provider>)
         )}
         </div>
 
@@ -10730,7 +11057,7 @@ function Shell({
         {/* The phone notice: a grid row over a list, only where the tabs are. */}
         {/* The phone: the four tabs at the bottom, only on a list (option B). */}
         {mostrarSeparadores && (
-          <Separadores actual={separador} avisos={avisosDosSeparadores} onEscolher={escolherSeparador} />
+          <Separadores actual={separador} avisos={avisosDosSeparadores} onEscolher={escolherSeparador} comExplorar={exploreOn} />
         )}
 
         {/* The channel menu. What you can do comes from your roles, and what you cannot does not appear grayed out: it does not appear at all. See `itensDoCanal`. A direct conversation has its own menu, the same one it has in Friends. */}
@@ -11025,101 +11352,6 @@ function Shell({
           />
         )}
 
-        {prompt === "link" && (
-          <Prompt
-            title={strings.prompts.joinTitle}
-            label={strings.prompts.joinLabel}
-            placeholder={strings.prompts.joinPlaceholder}
-            hint={strings.prompts.joinHint}
-            /*
-              The official channel, for whoever is not in it (12/11/2026): the same
-              dialog as any other community, and no longer a button in the column.
-              One door in: `escolherSalaComum(true)`, however the room is encrypted.
-            */
-            {...(commonRoom && !channels.includes(commonRoom) && bridge.session.escolherSalaComum
-              ? {
-                  extra: (
-                    <Button
-                      variant="ghost"
-                      type="button"
-                      className="wide join-link"
-                      disabled={aEntrarNoCanalOficial}
-                      onClick={() => {
-                        entrarNoCanalOficial()
-                        setPrompt(null)
-                      }}
-                    >
-                      {aEntrarNoCanalOficial ? strings.sidebar.aEntrarNoCanalOficial : strings.sidebar.entrarNoCanalOficial}
-                    </Button>
-                  ),
-                }
-              : {})}
-            onCancel={() => setPrompt(null)}
-            onSubmit={(link) => {
-              // Parse before redeeming: a malformed link is a local mistake,
-              // and the prompt stays open so it can be corrected.
-              const parsed = parseInviteLink(link)
-              if (parsed) {
-                // Another server is also a local mistake: it stays open, like the
-                // mistyped link, and nothing leaves this machine.
-                if (seguirConvite(parsed)) setPrompt(null)
-                return
-              }
-              /*
-                A friend link (1.4.5): the invite to Orwell from the Orwell
-                community's sheet (`ConviteParaOrwell`). It said "not valid"
-                here. Now it opens that person; whoever is not in the Orwell
-                community is asked first whether to join it.
-              */
-              const amigo = lerLigacaoDeAmigo(link)
-              if (amigo) {
-                if (!sameHomeserver(serverOf(amigo.address), serverOf(address))) {
-                  pushToast(strings.people.friendLinkOtherServer, "error")
-                  return
-                }
-                setPrompt(null)
-                const pessoa = amigo.address === address ? null : amigo.address
-                if (commonRoom && !channels.includes(commonRoom) && bridge.session.escolherSalaComum) {
-                  void confirmar({
-                    titulo: strings.prompts.amigoEntrarTitulo,
-                    corpo: strings.prompts.amigoEntrarCorpo,
-                    verbo: strings.prompts.amigoEntrarSim,
-                  }).then((sim) => {
-                    if (sim) entrarNoCanalOficial()
-                    if (pessoa) openProfile(pessoa, null)
-                  })
-                  return
-                }
-                if (pessoa) openProfile(pessoa, null)
-                return
-              }
-              /*
-                The short link (5b-2): first the server says the channel, then
-                it follows like the long one. The same two local checkpoints before
-                anything leaves: the form, and the server.
-              */
-              const curta = parseShortInviteLink(link)
-              const resolver = bridge.invites.resolve
-              if (!curta || !resolver) {
-                pushToast(strings.prompts.joinInvalid, "error")
-                return
-              }
-              if (!sameHomeserver(curta.server, serverOf(address))) {
-                pushToast(strings.invite.otherServer(servidorParaMostrar(curta.server), servidorParaMostrar(serverOf(address))), "error")
-                return
-              }
-              void resolver(link)
-                .then((longa) => {
-                  const convite = parseInviteLink(longa)
-                  if (!convite) throw new Error("that is not a valid invite link")
-                  // Only closes the link window: another that opened in the meantime stays.
-                  if (seguirConvite(convite)) setPrompt((aberto) => (aberto === "link" ? null : aberto))
-                })
-                .catch((error: Error) => pushToast(traduzirErro(error), "error"))
-            }}
-          />
-        )}
-
         {/* Only with the session connected: accepting sends a request, and asking without
             being able to do it was asking twice. Never on top of another dialog
             already open by whoever is here. */}
@@ -11231,6 +11463,7 @@ function Shell({
             who={expelling.who}
             channel={expelling.channel}
             name={nameFor(expelling.who)}
+            exploreOn={exploreOn}
             onClose={() => setExpelling(null)}
           />
         )}
@@ -11261,7 +11494,8 @@ function Shell({
             if (!sala) return null
             // A private room (1.4.0) has its own short menu: open, and for managers Access and "Open to everyone".
             const filho = bridge.channels.privadas ? sala.privada : undefined
-            const gerePrivada = filho !== undefined && (bridge.channels.mayEdit?.(canalDaBarra ?? active) ?? false)
+            // Access, rename and close ask for `gerirsalas`, as the core does (`setRoom`), not `renomear` (1.4.11).
+            const gerePrivada = filho !== undefined && criaSalasEm(canalDaBarra ?? active)
             const itensPrivados = filho
               ? [
                   { label: sala.kind === "voice" ? strings.menu.joinRoom : strings.menu.open, onSelect: () => abrirSala(roomMenu.room) },
@@ -11282,7 +11516,7 @@ function Shell({
                 onClose={() => setRoomMenu(null)}
                 items={itensPrivados ?? itensDaSala({
                   sala,
-                  podeOrganizar: bridge.channels.mayEdit?.(active) ?? false,
+                  podeOrganizar: criaSalasEm(active),
                   /* The phone: the order without dragging (`itemDeMover`). */
                   mover: telemovel ? moverDaSala(sala.room) : null,
                   silencio: {
@@ -11551,6 +11785,8 @@ function Shell({
           <NewRoom
             categorias={roomGroups.map((grupo) => grupo.category).filter(Boolean)}
             categoria={categoriaDaNovaSala}
+            /* The official public community refuses polls by design: no "Polls" type there (1.4.11). */
+            semVotacoes={oficialFor(novaSalaEm)}
             /* The room's AFK timeout that the channel already has, or 15. Read-only. */
             {...((bridge.channels.mayEdit?.(novaSalaEm) ?? false)
               ? { minutosAfk: bridge.channels.rooms(novaSalaEm).find((sala) => sala.afk)?.afk?.minutos ?? 15 }
@@ -11615,6 +11851,13 @@ function Shell({
             roles={papeisDe(propriedades)}
             mayManageRoles={bridge.channels.mayManageRoles?.(propriedades) ?? false}
             geremBans={bridge.channels.mayManageBans?.(propriedades) ?? false}
+            {...(bridge.explore
+              ? {
+                  seccaoConvites: (
+                    <SeccaoConvites channel={propriedades} explore={bridge.explore} exploreOn={exploreOn} description={spaceMeta.get(propriedades)?.topic} />
+                  ),
+                }
+              : {})}
             seccaoBanimentos={
               bridge.channels.bans && bridge.channels.ban ? (
                 <SeccaoBanimentos
@@ -11626,8 +11869,82 @@ function Shell({
                 />
               ) : undefined
             }
+            /*
+              Members and Moderation (1.4.11): the member list with roles, timeout,
+              kick and ban; timeouts and slow mode. Every "may" comes from the core.
+            */
+            geremMembros={
+              (bridge.channels.mayManageRoles?.(propriedades) ?? false) ||
+              (bridge.channels.mayExpel?.(propriedades) ?? false) ||
+              (bridge.channels.mayManageBans?.(propriedades) ?? false) ||
+              (bridge.channels.moderacao?.geresSilencios(propriedades) ?? false)
+            }
+            seccaoMembros={
+              address !== null && temModeracao(bridge) ? (
+                <SeccaoMembrosLigada
+                  bridge={bridge}
+                  channel={propriedades}
+                  address={address}
+                  membros={membrosDasPropriedades}
+                  nomeDe={nameFor}
+                  perfilDe={perfilDaPessoa}
+                  online={online}
+                  onMudou={() => setPapeisVersao((n) => n + 1)}
+                  verPerfil={(quem) => {
+                    const canal = propriedades
+                    fecharPropriedades()
+                    openProfile(quem, canal)
+                  }}
+                  mensagem={(quem) => {
+                    fecharPropriedades()
+                    openDm(quem)
+                  }}
+                  onAviso={(texto) => pushToast(texto)}
+                />
+              ) : undefined
+            }
+            moderam={
+              (bridge.channels.moderacao?.geresSilencios(propriedades) ?? false) ||
+              bridge.channels.rooms(propriedades).some((sala) => sala.kind !== "voice" && (bridge.channels.moderacao?.podeModoLento(propriedades, sala.room) ?? false)) ||
+              (bridge.channels.moderacao?.podeModoLento(propriedades, "") ?? false)
+            }
+            seccaoModeracao={
+              address !== null && temModeracao(bridge) ? (
+                <SeccaoModeracaoLigada
+                  bridge={bridge}
+                  channel={propriedades}
+                  address={address}
+                  membros={membrosDasPropriedades}
+                  nomeDe={nameFor}
+                  perfilDe={perfilDaPessoa}
+                  online={online}
+                />
+              ) : undefined
+            }
             souFundador={address !== null && bridge.channels.founder?.(propriedades) === address}
             cargoAdmin={bridge.channels.adminRole?.(propriedades) ?? null}
+            cargoFundador={bridge.channels.founderRole?.(propriedades) ?? null}
+            estilosDosCargos={bridge.channels.roleStyles?.(propriedades) ?? {}}
+            {...(bridge.channels.setRoleStyle
+              ? {
+                  onEditRoleStyle: (role: string, estilo: EstiloDoCargo) => {
+                    void bridge.channels
+                      .setRoleStyle?.(propriedades, role, estilo)
+                      .then(() => setPapeisVersao((n) => n + 1))
+                      .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+                  },
+                }
+              : {})}
+            {...(address !== null && bridge.channels.founder?.(propriedades) === address && bridge.channels.setFounderRole
+              ? {
+                  onEditFounder: (name: string, colour: string | undefined) => {
+                    void bridge.channels
+                      .setFounderRole?.(propriedades, name, colour)
+                      .then(() => setPapeisVersao((n) => n + 1))
+                      .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+                  },
+                }
+              : {})}
             membros={membrosParaCargos}
             onSetMemberRole={darCargoNasPropriedades}
             seccaoAfk={
@@ -11687,10 +12004,12 @@ function Shell({
               )
             })()}
             seccaoInicial={propriedadesNosPapeis ? "cargos" : undefined}
-            onCreateRole={(nome, poderes, cor) => {
-              void criarPapel(propriedades, nome, poderes, cor).catch((error: Error) =>
-                pushToast(traduzirErro(error), "error"),
-              )
+            onCreateRole={(nome, poderes, cor, estilo) => {
+              void criarPapel(propriedades, nome, poderes, cor)
+                // The look (1.4.11) goes once the role has an id.
+                .then((id) => (estilo ? bridge.channels.setRoleStyle?.(propriedades, id, estilo) : undefined))
+                .then(() => setPapeisVersao((n) => n + 1))
+                .catch((error: Error) => pushToast(traduzirErro(error), "error"))
             }}
             onEditRole={(papel, nome, poderes, cor) => {
               // The identifier stays exactly as is: `defineRole` creates or updates, and
@@ -11753,3 +12072,23 @@ function Shell({
 
 /** How many alerted ids `idsNoSino` remembers. The bell holds 50; a day of messages fits. */
 const IDS_NO_SINO_MAX = 2_000
+
+/**
+ * The switch at the top of the phone's second tab (1.4.9, decision OC2 of the Explore plan): Explore, then
+ * the Marketplace. Two tabs of the WAI-ARIA tabs pattern.
+ */
+function TrocaExplorarMarketplace({ view, onEscolher }: { view: "explorar" | "marketplace"; onEscolher: (v: "explorar" | "marketplace") => void }): React.JSX.Element {
+  const opcoes = [
+    ["explorar", strings.rail.explore],
+    ["marketplace", strings.rail.marketplace],
+  ] as const
+  return (
+    <div className="marketplace-tabs troca-explorar" role="tablist" aria-label={strings.explore.switchLabel}>
+      {opcoes.map(([id, rotulo]) => (
+        <button key={id} type="button" role="tab" className="marketplace-tab" aria-selected={view === id} tabIndex={view === id ? 0 : -1} onClick={() => onEscolher(id)}>
+          {rotulo}
+        </button>
+      ))}
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
 import { ROLE_COLOURS, type RoleColour } from "@enclave/protocol"
 import type { CSSProperties } from "react"
-import type { ChannelRole } from "../bridge.js"
+import type { ChannelRole, EstiloDoCargo } from "../bridge.js"
 
 /**
  * What pixel each role color draws, and why that one.
@@ -137,11 +137,16 @@ export function tintaDoPapel(hex: string | undefined): CSSProperties | undefined
   return hex ? ({ "--role-tint": hex } as CSSProperties) : undefined
 }
 
-export function corDosPapeis(declarados: readonly ChannelRole[], seus: readonly string[]): string | undefined {
+export function corDosPapeis(
+  declarados: readonly ChannelRole[],
+  seus: readonly string[],
+  estilos: Readonly<Record<string, EstiloDoCargo>> = {},
+): string | undefined {
   const tem = new Set(seus)
   for (const papel of declarados) {
     if (!tem.has(papel.role)) continue
-    const hex = hexDaCor(papel.colour)
+    // A custom colour (1.4.11) wins over the palette colour, as everywhere a role paints.
+    const hex = estilos[papel.role]?.colourHex ?? hexDaCor(papel.colour)
     if (hex) return hex
   }
   return undefined

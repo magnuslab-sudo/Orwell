@@ -708,21 +708,3 @@ use[href="#i-marca"]{fill:currentColor}
 .bx-club .cl-opt{padding:4px 10px;border-radius:999px;background:var(--app3)}
 .bx-club .cl-opt.on{background:color-mix(in srgb,var(--coral) 30%,var(--app3));box-shadow:inset 0 0 0 1px var(--coral)}
 
-/* ------------------------------------------------ install on a phone */
-.inst{display:grid;gap:clamp(14px,2vw,22px);grid-template-columns:minmax(0,1fr)}
-@media (min-width:820px){.inst{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.inst-os{padding:clamp(20px,3vw,28px);border-radius:28px;background:var(--surf);box-shadow:inset 0 0 0 1px var(--line)}
-.inst-os.is-yours{box-shadow:inset 0 0 0 2px var(--peach)}
-.inst-yours{display:inline-block;margin-bottom:10px;padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--peach) 22%,transparent);color:var(--warm-ink);font-size:.8125rem;font-weight:600}
-.inst-os h3{font-size:1.375rem;letter-spacing:-.02em;color:var(--head);margin-bottom:16px}
-.inst-in{color:var(--muted);font-weight:500;font-size:1rem}
-.inst-steps{display:grid;gap:12px;counter-reset:st}
-.inst-steps li{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;align-items:start;counter-increment:st}
-.inst-ic{position:relative;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--surf2);color:var(--cyan)}
-.inst-ic svg{width:20px;height:20px}
-.inst-ic::after{content:counter(st);position:absolute;right:-7px;top:-7px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:var(--peach);color:#1d1830;font:700 .6875rem/18px var(--font);text-align:center}
-.inst-t{padding-top:8px;line-height:1.45;overflow-wrap:anywhere}
-.inst-url{font-family:var(--mono);font-weight:600;color:var(--head);font-size:.92em}
-.inst-cta{margin-top:clamp(20px,3vw,28px)}
-.inst-note{display:flex;gap:10px;align-items:flex-start;margin-top:14px;color:var(--muted);font-size:.9375rem}
-.inst-note svg{flex:none;width:18px;height:18px;color:var(--warm-ink);margin-top:3px}

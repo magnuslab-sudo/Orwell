@@ -35,6 +35,7 @@ import {
   TYPING_TTL_MS,
   type MessageExtras,
   type Payload,
+  type RichDoc,
   type UserAddress,
 } from "@enclave/protocol"
 import {
@@ -119,6 +120,7 @@ import { permissaoConcedida } from "./permissoes.js"
 import { quitAfterDrain } from "./quit-after-drain.js"
 import { localBotsOfTheMainProcess } from "./local-bots.js"
 import { openSupport } from "./support.js"
+import { criarCaixaDeLigacoes, ESQUEMA_DA_APP, ligacaoNosArgumentos } from "./ligacao-do-sistema.js"
 
 /**
  * Main process: window lifecycle, hardening, and the IPC surface.
@@ -956,6 +958,23 @@ let armazemDrenadoParaSair = false
 
 /** The system tray presence. It exists between `whenReady` and quit. */
 let bandeja: Bandeja | null = null
+
+/*
+  Invite links the system hands to this app (1.4.11, see `ligacao-do-sistema.ts`):
+  they wait here until the window listens (`explore.onLinkOpened` in the preload
+  asks with `invite-link:pending`), then go straight. Never logged: the secret is
+  in the fragment.
+*/
+const ligacoesDoSistema = criarCaixaDeLigacoes((url) => janelaPrincipal?.webContents.send("event:invite-link", url))
+
+/** Bring the window forward for a link or a second launch. */
+function mostrarJanela(): void {
+  if (bandeja) bandeja.revelar()
+  else {
+    janelaPrincipal?.show()
+    janelaPrincipal?.focus()
+  }
+}
 
 function registerIpc(window: BrowserWindow): void {
   // Every handler is a narrow, named operation. There is deliberately no generic
@@ -1836,6 +1855,40 @@ function registerIpc(window: BrowserWindow): void {
     return curta ?? longa
   })
 
+  // Explore and invite links (1.4.9), the same calls as the browser bridge (`apps/web/src/bridge.ts`).
+  tratar("explore:available", () => session.explore().available())
+  tratar("explore:index", () => session.explore().index())
+  tratar("explore:join", (_event, listing: Parameters<ReturnType<typeof session.explore>["join"]>[0]) => session.explore().join(listing))
+  tratar("explore:can-manage", (_event, channel: string) => session.explore().canManage(channel))
+  tratar("explore:state", (_event, channel: string) => session.explore().stateOf(channel))
+  tratar("explore:free-slots", () => session.explore().freeSlots())
+  tratar("explore:publish", async (_event, channel: string, choice: { description: string }) => {
+    await session.explore().publish(channel, { description: String(choice?.description ?? "") })
+    return { ok: true }
+  })
+  tratar("explore:withdraw", async (_event, channel: string) => {
+    await session.explore().withdraw(channel)
+    return { ok: true }
+  })
+  tratar("invite-link:create", (_event, channel: string) => session.inviteLinks().create(channel, { origin: `${origemDoServidorDe(session.identity.address)}/app` }))
+  tratar("invite-link:join", (_event, url: string) => session.inviteLinks().join(url))
+  tratar("invite-link:revoke", async (_event, channel: string, linkId: string) => {
+    await session.inviteLinks().revoke(channel, linkId)
+    return { ok: true }
+  })
+  tratar("invite-link:list", (_event, channel: string) => session.inviteLinks().linksOf(channel))
+  tratar("invite-link:pending", () => ligacoesDoSistema.tirar())
+  tratar("explore:report", async (_event, listing: Parameters<ReturnType<typeof session.explore>["report"]>[0], choice: { motivo: number; nota: string; boaFe: boolean }) => {
+    await session.explore().report(listing, { motivo: Number(choice?.motivo), nota: String(choice?.nota ?? ""), boaFe: choice?.boaFe === true })
+    return { ok: true }
+  })
+  tratar("explore:before-role-change", (_event, channel: string, who: string, roles: unknown) =>
+    session.explore().beforeRoleChange(String(channel), String(who), Array.isArray(roles) ? roles.map(String) : []),
+  )
+  tratar("explore:listed-states", (_event, channels: unknown) =>
+    session.explore().listedStates(Array.isArray(channels) ? channels.slice(0, 200).map(String) : []),
+  )
+
   tratar("invite:redeem", async (_event, link: string) => {
     await session.redeemInvite(link)
     return { ok: true }
@@ -1866,8 +1919,8 @@ function registerIpc(window: BrowserWindow): void {
 
   tratar("social:feed-channel", () => session.feedChannel)
 
-  tratar("social:edit", async (_event, id: string, caption: string) => {
-    await session.editPost(id, caption)
+  tratar("social:edit", async (_event, id: string, caption: string, rich?: RichDoc) => {
+    await session.editPost(id, caption, rich)
     return { ok: true }
   })
 
@@ -1901,8 +1954,30 @@ function registerIpc(window: BrowserWindow): void {
     return { ok: true }
   })
 
-  tratar("social:comment", async (_event, channel: string, target: string, body: string) => {
-    await session.commentOnPost(channel, target, body)
+  // Community feed rooms (slice J): a post with its room, and a staff act. The core refuses without the power.
+  // Photos too (12/2026), translated like a feed post's (`mediaDaPublicacao`); nothing else passes.
+  tratar("social:post-in-room", async (_event, channel: string, room: string, caption: string, tags: string[], extras?: PostExtras) =>
+    session.postNaSala(
+      channel,
+      room,
+      caption,
+      tags,
+      mediaDaPublicacao({ ...(extras?.rich ? { rich: extras.rich } : {}), ...(extras?.media ? { media: extras.media } : {}) }),
+    ),
+  )
+  tratar("social:room-staff-act", async (_event, channel: string, room: string, target: string, accao: unknown) => {
+    const pedido = accao as { pin?: { pinned?: unknown }; mod?: { action?: unknown } } | null
+    if (pedido?.pin && typeof pedido.pin.pinned === "boolean") return session.accaoNaSalaDeFeed(channel, room, target, { pin: { pinned: pedido.pin.pinned } })
+    const accoes = ["hide", "unhide", "lock-comments", "unlock-comments"] as const
+    const accaoPedida = accoes.find((a) => a === pedido?.mod?.action)
+    if (accaoPedida) return session.accaoNaSalaDeFeed(channel, room, target, { mod: { action: accaoPedida } })
+    throw new Error("you cannot do this in this room")
+  })
+
+  tratar("social:comment", async (_event, channel: string, target: string, body: string, extras?: { parent?: unknown }) => {
+    // From the renderer: only a string is a parent.
+    const parent = typeof extras?.parent === "string" ? extras.parent : undefined
+    await session.commentOnPost(channel, target, body, parent ? { parent } : {})
     return { ok: true }
   })
 
@@ -2231,6 +2306,30 @@ function registerIpc(window: BrowserWindow): void {
     await session.salasPrivadas.abrirSala(filho)
   })
 
+  /*
+    Timeouts and slow mode (1.4.11): the same calls the web bridge makes
+    (`channels.moderacao`). Reads synchronous, changes requests. See `sessao/moderacao.ts`.
+  */
+  lerPrivada("channel:moderation:may-mute", (channel: string, address: string) => session.moderacao.podeSilenciar(channel, address))
+  lerPrivada("channel:moderation:manages-mutes", (channel: string) => session.moderacao.geresSilencios(channel))
+  lerPrivada("channel:moderation:mutes", (channel: string) => session.moderacao.silenciados(channel))
+  lerPrivada("channel:moderation:muted-until", (channel: string, address: string) => session.moderacao.silenciadoAte(channel, address))
+  lerPrivada("channel:moderation:may-slow-mode", (channel: string, room: string) => session.moderacao.podeModoLento(channel, room))
+  lerPrivada("channel:moderation:slow-mode", (channel: string, room: string) => session.moderacao.modoLento(channel, room))
+  lerPrivada("channel:moderation:next-message", (channel: string, room: string) => session.moderacao.proximaMensagem(channel, room))
+  lerPrivada("channel:moderation:may-give-role", (channel: string, address: string, role: string, ter: boolean) =>
+    session.moderacao.podeDarCargo(channel, address, role, ter),
+  )
+  lerPrivada("channel:moderation:joined", (channel: string, address: string) => session.moderacao.entrouEm(channel, address))
+  tratar("channel:moderation:mute", async (_event, channel: string, address: string, ate: number | null) => {
+    await session.moderacao.silenciar(channel, address, ate)
+    return { ok: true }
+  })
+  tratar("channel:moderation:set-slow-mode", async (_event, channel: string, room: string, segundos: number) => {
+    await session.moderacao.definirModoLento(channel, room, segundos)
+    return { ok: true }
+  })
+
   tratar("voice:active", (_event, active: boolean) => {
     callInProgress = active
     // A call ending with an open picker left a pending request hanging on a call
@@ -2375,6 +2474,16 @@ function registerIpc(window: BrowserWindow): void {
   session.on("media", (event) => window.webContents.send("event:media", { ...event }))
 }
 
+/*
+  macOS hands an `orwell://` link by `open-url`, also before `ready` (the launch that
+  the link itself caused): listened to here, at load, so none is lost.
+*/
+app.on("open-url", (evento, url) => {
+  evento.preventDefault()
+  ligacoesDoSistema.receber(url)
+  if (janelaPrincipal) mostrarJanela()
+})
+
 const trace = (stage: string): void => {
   if (process.env.ENCLAVE_TRACE) process.stderr.write(`[main] ${stage}\n`)
 }
@@ -2416,7 +2525,13 @@ async function start(): Promise<void> {
     }
   }
 
+  // Only the packaged app takes `orwell://` from the system: a development run or a
+  // test script must never take it from the installed Orwell.
+  if (app.isPackaged) app.setAsDefaultProtocolClient(ESQUEMA_DA_APP)
+
   const window = createWindow()
+  // A (re)loaded window has not subscribed yet: links wait for its question.
+  window.webContents.on("did-start-loading", () => ligacoesDoSistema.esquecerJanela())
   // The splash screen exits when the main window appears, not before. The `show`
   // also happens when the renderer fails to load.
   if (ecraDeArranque) {
@@ -2523,13 +2638,15 @@ app.on("window-all-closed", () => {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on("second-instance", () => {
-    if (bandeja) bandeja.revelar()
-    else {
-      janelaPrincipal?.show()
-      janelaPrincipal?.focus()
-    }
+  app.on("second-instance", (_evento, argv) => {
+    // Windows and Linux: a link opened while the app runs starts a second copy with it in argv.
+    const ligacao = ligacaoNosArgumentos(argv)
+    if (ligacao) ligacoesDoSistema.receber(ligacao)
+    mostrarJanela()
   })
+  // The first launch, by a link (Windows and Linux).
+  const primeira = ligacaoNosArgumentos(process.argv)
+  if (primeira) ligacoesDoSistema.receber(primeira)
   void start().catch((error: Error) => {
     process.stderr.write(`enclave failed to start: ${error.stack ?? error.message}\n`)
     app.exit(1)

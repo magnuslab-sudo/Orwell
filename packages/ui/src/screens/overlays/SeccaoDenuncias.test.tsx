@@ -58,7 +58,7 @@ describe("SeccaoDenuncias", () => {
 
   it("sem denúncias mostra a frase do vazio", async () => {
     render(<SeccaoDenuncias carregar={() => Promise.resolve([])} nomeDe={nomeDe} />)
-    expect(await screen.findByText("Ninguém denunciou nada neste canal.")).toBeTruthy()
+    expect(await screen.findByText("Ninguém denunciou nada nesta comunidade.")).toBeTruthy()
   })
 
   it("não mostra nome de quem denunciou nem hora da denúncia", async () => {
@@ -128,7 +128,7 @@ describe("SeccaoDenuncias", () => {
   it("com cópias à espera do aparelho com a chave da conta, não diz que ninguém denunciou", async () => {
     render(<SeccaoDenuncias carregar={() => Promise.resolve([])} carregarPorAbrir={() => Promise.resolve(2)} nomeDe={nomeDe} />)
     expect(await screen.findByText(/2 denúncias à espera/)).toBeTruthy()
-    expect(screen.queryByText("Ninguém denunciou nada neste canal.")).toBeNull()
+    expect(screen.queryByText("Ninguém denunciou nada nesta comunidade.")).toBeNull()
   })
 
   it("uma só à espera, no singular, ao lado das que já chegaram", async () => {
@@ -139,7 +139,7 @@ describe("SeccaoDenuncias", () => {
 
   it("se contar as que estão à espera falhar, mostra as denúncias na mesma", async () => {
     render(<SeccaoDenuncias carregar={() => Promise.resolve([])} carregarPorAbrir={() => Promise.reject(new Error("x"))} nomeDe={nomeDe} />)
-    expect(await screen.findByText("Ninguém denunciou nada neste canal.")).toBeTruthy()
+    expect(await screen.findByText("Ninguém denunciou nada nesta comunidade.")).toBeTruthy()
   })
 })
 

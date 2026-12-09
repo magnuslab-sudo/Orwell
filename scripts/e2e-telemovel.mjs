@@ -284,7 +284,7 @@ try {
   check("a conta abre", true)
 
   for (const canal of ["adega", "lagar"]) {
-    await page.getByRole("button", { name: "Criar canal" }).first().click()
+    await page.getByRole("button", { name: "Criar comunidade" }).first().click()
     await page.locator("form.prompt input").first().fill(canal)
     await page.locator("form.prompt button.primary").first().click()
     // Since 1.3.20 the heading is the room, and the channel's name sits beside it.

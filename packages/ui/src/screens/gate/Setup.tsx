@@ -74,10 +74,10 @@ export function eOServidorDeOmissao(servidor: string): boolean {
 }
 
 /**
- * The "Join the official Orwell channel" checkbox comes unchecked.
+ * The "Join the official Orwell community" checkbox comes unchecked.
  *
  * Since 12 November 2026, joining is opt-in. Whoever does nothing stays out;
- * whoever wants it ticks the box, or joins later from "Join with a link".
+ * whoever wants it ticks the box. There is no button for it later (09/12/2026).
  */
 export const ENTRAR_NO_CANAL_OFICIAL_POR_OMISSAO = false
 

@@ -207,7 +207,8 @@ async function veASalaComum(page, timeout = 60_000) {
   const fim = Date.now() + timeout
   while (Date.now() < fim) {
     const texto = await page.locator("body").innerText().catch(() => "")
-    const lista = texto.split("Entrar com um link")[0] ?? ""
+    // The communities column (1.4.11: the paste button that ended it is gone).
+    const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
     if (/\borwell\b/i.test(lista)) return true
     // On a phone the other communities are faces on the rail, named by their label only.
     if ((await nomesDasComunidades(page)).some((nome) => /\borwell\b/i.test(nome))) return true
@@ -329,7 +330,7 @@ try {
   const helloOk = redePc.find((l) => l.startsWith("TRAMA<") && l.includes('"hello.ok"')) ?? ""
   check("o servidor anuncia pairing", helloOk.includes('"pairing"'))
 
-  await pc.getByRole("button", { name: "Criar canal" }).first().click()
+  await pc.getByRole("button", { name: "Criar comunidade" }).first().click()
   await pc.locator("form.prompt input").first().fill("adega")
   await pc.locator("form.prompt button.primary").first().click()
   // Since 1.3.20 the bar titles the room and names the community beside it (`.topbar-comunidade`).
@@ -636,7 +637,7 @@ try {
   await c.goto(APP, { waitUntil: "domcontentloaded" })
   await criarConta(c, { nome: "Carlos", frase: FRASE, servidor: NOME })
   await dentro(c)
-  await c.getByRole("button", { name: "Criar canal" }).first().click()
+  await c.getByRole("button", { name: "Criar comunidade" }).first().click()
   await c.locator("form.prompt input").first().fill("lagar")
   await c.locator("form.prompt button.primary").first().click()
   // Since 1.3.20 the bar titles the room and names the community beside it (`.topbar-comunidade`).

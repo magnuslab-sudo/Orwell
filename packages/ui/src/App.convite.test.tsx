@@ -19,7 +19,7 @@ afterEach(cleanup)
  *
  *  - a link NEVER enters on its own: without a yes, `redeem` is not called;
  *  - declining removes the invite from what the host saved, and does not redeem;
- *  - an invite from another server is not redeemed, whether from startup or pasted;
+ *  - an invite from another server is not redeemed, whether from startup or clicked;
  *  - the two forms of the link, the new and the old, enter by the same path.
  */
 
@@ -438,44 +438,61 @@ describe("apagar a conta leva o convite atrás", () => {
   })
 })
 
-/** Paste a link in "Enter with a link" and confirm. */
-async function colar(link: string, opcoes: Parameters<typeof bancada>[0] = {}): Promise<Bancada> {
-  const user = userEvent.setup()
+/**
+ * An old-style invite RECEIVED in a conversation and clicked (1.4.11). Since the decision of
+ * 08/12 there is no field to paste a link: an invite from a 1.4.5 to 1.4.9 client still enters, by
+ * the click (`lerLigacaoInterna`) and the arrival question, never on its own.
+ */
+async function clicarNaConversa(link: string, opcoes: Parameters<typeof bancada>[0] = {}): Promise<Bancada & { tomado: boolean }> {
   const b = bancada(opcoes)
   render(<App bridge={b.bridge} />)
   await dentro()
-  await user.click(await screen.findByRole("button", { name: strings.rail.chat }))
-  await user.click(await screen.findByRole("button", { name: strings.sidebar.joinWithLink }))
-  await user.type(await screen.findByPlaceholderText(strings.prompts.joinPlaceholder), link)
-  await user.click(screen.getByRole("button", { name: strings.prompts.confirm }))
-  return b
+  b.ligar()
+  const ancora = document.createElement("a")
+  ancora.href = link
+  ancora.target = "_blank"
+  ancora.textContent = "o convite"
+  document.body.appendChild(ancora)
+  let tomado = false
+  const ver = (evento: Event): void => {
+    tomado = evento.defaultPrevented
+    evento.preventDefault()
+  }
+  document.addEventListener("click", ver)
+  act(() => {
+    ancora.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+  })
+  document.removeEventListener("click", ver)
+  ancora.remove()
+  return { ...b, tomado }
 }
 
-describe("Entrar com um link, colado", () => {
+/** Says yes to the arrival question. */
+async function aceitar(): Promise<void> {
+  expect(await screen.findByText(strings.invite.arrivedTitle)).toBeTruthy()
+  await userEvent.setup().click(screen.getByRole("button", { name: strings.invite.arrivedAccept }))
+}
 
-  it("o https novo entra", async () => {
-    const { redeem } = await colar(formatInviteLink("casa.pt", CANAL, CODIGO))
+describe("um convite antigo recebido numa conversa (1.4.5 a 1.4.9) ainda entra, pelo clique", () => {
+
+  it("o https entra, depois do sim", async () => {
+    const { redeem, tomado } = await clicarNaConversa(formatInviteLink("casa.pt", CANAL, CODIGO))
+    expect(tomado).toBe(true)
+    expect(redeem).not.toHaveBeenCalled()
+    await aceitar()
     expect(redeem).toHaveBeenCalledExactlyOnceWith(formatInviteLink("casa.pt", CANAL, CODIGO))
   })
 
-  it("o enclave:// antigo continua a entrar, pelo mesmo caminho", async () => {
-    const { redeem, canais } = await colar(`enclave://join/casa.pt/${encodeURIComponent(CANAL)}#${CODIGO}`)
-    expect(redeem).toHaveBeenCalledExactlyOnceWith(formatInviteLink("casa.pt", CANAL, CODIGO))
-    canais([FEED, CANAL])
-    expect(await screen.findByText(strings.chat.joined("sala-nova"))).toBeTruthy()
+  it("de outro servidor não é nosso: o clique não se toma e nada se redime", async () => {
+    const { redeem, tomado } = await clicarNaConversa(formatInviteLink("outro.pt", "!x:outro.pt", CODIGO))
+    expect(tomado).toBe(false)
+    expect(redeem).not.toHaveBeenCalled()
   })
 
-  it("de outro servidor não se redime, e a janela fica aberta para se perceber porquê", async () => {
-    const { redeem } = await colar(formatInviteLink("outro.pt", "!x:outro.pt", CODIGO))
+  it("com o código na query não é um link nosso que se leia: diz porquê e não redime", async () => {
+    const { redeem } = await clicarNaConversa(`https://casa.pt/app/convite?k=${CODIGO}#${encodeURIComponent(CANAL)}/${CODIGO}`)
+    expect(await screen.findByText(strings.invite.gateInvalid)).toBeTruthy()
     expect(redeem).not.toHaveBeenCalled()
-    expect(await screen.findByText(strings.invite.otherServer("outro.pt", "casa.pt"))).toBeTruthy()
-    expect(screen.getByRole("heading", { name: strings.prompts.joinTitle })).toBeTruthy()
-  })
-
-  it("com o código na query não é um link nosso", async () => {
-    const { redeem } = await colar(`https://casa.pt/app/convite?k=${CODIGO}#${encodeURIComponent(CANAL)}/${CODIGO}`)
-    expect(redeem).not.toHaveBeenCalled()
-    expect(await screen.findByText(strings.prompts.joinInvalid)).toBeTruthy()
   })
 })
 
@@ -536,26 +553,26 @@ describe('a ligação curta de convite (1.0 "Arca", fatia 5b-2)', () => {
     await waitFor(() => expect(convite.forget).toHaveBeenCalledOnce())
   })
 
-  it("colada, resolve-se e redime a longa", async () => {
-    const { redeem, resolve } = await colar(CURTA)
+  it("clicada numa conversa, resolve-se, pergunta, e o sim redime a longa", async () => {
+    const { redeem, resolve } = await clicarNaConversa(CURTA)
+    await aceitar()
     await waitFor(() => expect(redeem).toHaveBeenCalledExactlyOnceWith(LONGA_DA_CURTA))
     expect(resolve).toHaveBeenCalledExactlyOnceWith(CURTA)
-    await waitFor(() => expect(screen.queryByRole("heading", { name: strings.prompts.joinTitle })).toBeNull())
   })
 
-  it("colada com o código trocado: a frase, a janela aberta, e nenhum pedido", async () => {
-    const { redeem } = await colar(CURTA, {
+  it("clicada com o código trocado: a frase, e nenhum pedido", async () => {
+    const { redeem } = await clicarNaConversa(CURTA, {
       resolve: async () => {
         throw new Error("this invite link is wrong")
       },
     })
     expect(await screen.findByText(/Esta ligação está errada\./)).toBeTruthy()
     expect(redeem).not.toHaveBeenCalled()
-    expect(screen.getByRole("heading", { name: strings.prompts.joinTitle })).toBeTruthy()
+    expect(screen.queryByText(strings.invite.arrivedTitle)).toBeNull()
   })
 
-  it('colada com o tecto do servidor cheio: "Espera um minuto", com o número do erro', async () => {
-    const { redeem } = await colar(CURTA, {
+  it('clicada com o tecto do servidor cheio: "Espera um minuto", com o número do erro', async () => {
+    const { redeem } = await clicarNaConversa(CURTA, {
       resolve: async () => {
         throw new Error("too many invite lookups")
       },
@@ -565,9 +582,9 @@ describe('a ligação curta de convite (1.0 "Arca", fatia 5b-2)', () => {
     expect(redeem).not.toHaveBeenCalled()
   })
 
-  it("colada de outro servidor não se pergunta ao nosso", async () => {
-    const { resolve, redeem } = await colar(formatShortInviteLink("outro.pt", "ab23cd45", CODIGO_NOVO))
-    expect(await screen.findByText(strings.invite.otherServer("outro.pt", "casa.pt"))).toBeTruthy()
+  it("clicada, de outro servidor, não se pergunta ao nosso", async () => {
+    const { resolve, redeem, tomado } = await clicarNaConversa(formatShortInviteLink("outro.pt", "ab23cd45", CODIGO_NOVO))
+    expect(tomado).toBe(false)
     expect(resolve).not.toHaveBeenCalled()
     expect(redeem).not.toHaveBeenCalled()
   })
@@ -597,12 +614,10 @@ describe("as frases novas existem nas duas línguas, lidas de cada uma", () => {
     expect(frase).not.toBe((pt.invite[chave] as (a: string, b: string) => string)("canal-x", "servidor-y"))
   })
 
-  it("o exemplo do campo é a ligação curta, nas duas, e não diz o nome do protocolo", () => {
+  it("o campo de colar um link já não existe, em nenhuma das duas (1.4.11)", () => {
     for (const lingua of [pt, en]) {
-      const exemplo = (lingua.prompts as { joinPlaceholder?: string }).joinPlaceholder
-      // The form copied today (slice 5c): `/c#…`, not the long one.
-      expect(exemplo).toMatch(/^https:\/\/[^/]+\/c#/)
-      expect(exemplo?.toLowerCase()).not.toContain("enclave")
+      expect("joinPlaceholder" in (lingua.prompts ?? {})).toBe(false)
+      expect("joinTitle" in (lingua.prompts ?? {})).toBe(false)
     }
   })
 })
@@ -741,14 +756,14 @@ describe('o nome do canal na pergunta do convite (1.0 "Arca", fatia 5c)', () => 
   })
 
   it("as frases sem nome da espera e da entrada, nas duas línguas", () => {
-    expect(pt.chat.joinedOpaco).toBe("Entraste no canal.")
+    expect(pt.chat.joinedOpaco).toBe("Entraste na comunidade.")
     expect(en.chat?.joinedOpaco).toBe("You joined the channel.")
-    expect(pt.sidebar.canalDoConvite).toBe("Canal do convite")
+    expect(pt.sidebar.canalDoConvite).toBe("Comunidade do convite")
     expect(en.sidebar?.canalDoConvite).toBe("Channel from the invite")
   })
 
   it("a frase sem nome, nas duas línguas, e com o nome de quem convida", () => {
-    expect(pt.invite.arrivedBodyUnnamed("Y")).toMatch(/^Convite para um canal, em Y\./)
+    expect(pt.invite.arrivedBodyUnnamed("Y")).toMatch(/^Convite para uma comunidade, em Y\./)
     const ingles = en.invite?.arrivedBodyUnnamed?.("Y") ?? ""
     expect(ingles).toMatch(/^Invitation to a channel, on Y\./)
     expect(pt.invite.arrivedBody("X", "Y", "Ana")).toMatch(/^Convite de Ana para "X", em Y\./)

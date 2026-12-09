@@ -31,9 +31,9 @@ describe("o separador do dia", () => {
     expect(dias.map((d) => d.textContent)).toEqual(["11 de novembro de 2026", "12 de novembro de 2026"])
   })
 
-  it("em inglês, November 12, 2026", () => {
+  it("em inglês (en-GB), 12 November 2026", () => {
     definirLingua("en")
-    expect(formatarDia(local(12, 9))).toBe("November 12, 2026")
+    expect(formatarDia(local(12, 9))).toBe("12 November 2026")
   })
 
   it("com mais história carregada à frente, não repete", () => {

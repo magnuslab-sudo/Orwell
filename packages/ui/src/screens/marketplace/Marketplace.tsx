@@ -4,10 +4,13 @@ import { AddBotDialog, type BotProfile, type MarketplaceCommunity } from "./AddB
 import { BotTile } from "./BotCard.js"
 import { BotInfoSheet } from "./BotInfoSheet.js"
 import { BotsColumn } from "./BotsColumn.js"
+import { ThemeTile } from "./ThemeTile.js"
 import { MARKETPLACE_SECTIONS, NO_ENTITLEMENTS, itemsOf, type BotItem, type MarketplaceEntitlements, type MarketplaceItem, type MarketplaceSectionId } from "./catalogue.js"
 import { officialBotReadsTheWeb, type OfficialBotEntry } from "@enclave/protocol"
 import type { LocalBotStatus } from "../../bridge.js"
 export interface MarketplaceProps {
+  /** Drawn under the title, inside this screen (1.4.11): the phone's Explore | Marketplace switch. */
+  antes?: React.ReactNode
   /** The person's communities. Those with `canAdd` false are shown nowhere in the add flow. */
   communities: MarketplaceCommunity[]
   /**
@@ -46,6 +49,7 @@ type Aba = MarketplaceSectionId | "installed"
  * shows its items, a coming-soon one shows one sentence and nothing to press.
  */
 export function Marketplace({
+  antes,
   communities,
   localBots,
   initialSection,
@@ -103,9 +107,7 @@ export function Marketplace({
     else setAdding(item)
   }
   const card = (item: MarketplaceItem): React.JSX.Element => (
-    <li key={item.id}>
-      <BotTile item={item} onOpen={() => openItem(item)} />
-    </li>
+    <li key={item.id}>{item.kind === "theme" ? <ThemeTile item={item} /> : <BotTile item={item} onOpen={() => openItem(item)} />}</li>
   )
   const coluna = (asTab: boolean): React.JSX.Element | null =>
     localBots ? (
@@ -126,6 +128,7 @@ export function Marketplace({
       <header className="topbar">
         <h1 id={`${base}-title`}>{text.title}</h1>
       </header>
+      {antes}
       {!telemovel && coluna(false)}
       <div className="marketplace">
       <p className="marketplace-lead">{text.lead}</p>
@@ -198,5 +201,5 @@ export function Marketplace({
 
 /** The catalogue item of an installed bot, for its setup panel. */
 function itemDe(bot: OfficialBotEntry["bot"]): BotItem {
-  return itemsOf("bots").find((item) => item.bot === bot)!
+  return itemsOf("bots").find((item): item is BotItem => item.kind === "bot" && item.bot === bot)!
 }

@@ -57,6 +57,11 @@ export const MONTAGENS: Readonly<Record<string, MontagemDeMenus>> = {
     menus: ["Publicação: toque longo na publicação, ou o botão ⋯"],
     testes: ["screens/social/Social.test.tsx"],
   },
+  "screens/social/SalaDeFeed.tsx": {
+    quantos: 1,
+    menus: ["Publicação numa sala de feed (fixar, esconder, fechar os comentários, copiar): o botão ⋯, igual no computador"],
+    testes: ["screens/social/SalaDeFeed.test.tsx"],
+  },
   "screens/call/CallPanel.tsx": {
     quantos: 1,
     menus: ["Pessoa na chamada (com o volume): toque longo no cartão da pessoa"],
@@ -77,7 +82,7 @@ export const GATILHOS: Readonly<Record<string, { quantos: number; abre: readonly
     abre: ["menu da sala", "menu da pessoa numa sala de voz", "menu da comunidade", "menu da categoria"],
   },
   "screens/chat/MemberPanel.tsx": { quantos: 1, abre: ["menu da pessoa"] },
-  "screens/social/Social.tsx": { quantos: 1, abre: ["menu da publicação"] },
+  "screens/social/CartaoDaPublicacao.tsx": { quantos: 1, abre: ["menu da publicação"] },
   "screens/call/CallChip.tsx": { quantos: 1, abre: ["menu da pessoa na chamada"] },
   "screens/profile/CartaoDaConta.tsx": { quantos: 2, abre: ["menu do microfone", "menu do som"] },
   "screens/people/FriendsAside.tsx": { quantos: 1, abre: ["menu da conversa directa"] },

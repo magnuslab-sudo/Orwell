@@ -159,7 +159,7 @@ export async function ouviu(page, frase, timeout = 60_000) {
 export async function criarCanal(page, nome) {
   // On the phone the "+" lives on the Communities list, under any pushed conversation.
   await irPara(page, "comunidades").catch(() => {})
-  await page.getByRole("button", { name: "Criar canal" }).first().click()
+  await page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await page.locator("form.prompt input").first().fill(nome)
   await page.locator("form.prompt button.primary").first().click()
   // Since 1.3.20 the top bar's heading is the room ("geral"), and the channel's
@@ -252,4 +252,25 @@ export async function importarFicheiro(page, ficheiro, frase, { timeout = 60_000
   await page.locator(".entrada-ficheiro-escolhido").waitFor({ timeout })
   await page.locator('input[name="import-password"]').fill(frase)
   await page.getByRole("button", { name: "Entrar", exact: true }).click()
+}
+
+/**
+ * A link clicked INSIDE the app, the way a link in a conversation is (1.4.11).
+ *
+ * Since 1.4.11 there is no field to paste an invite: a community is joined by
+ * opening its link. An invite received from an older client (1.4.5 to 1.4.9) is
+ * a link in a conversation, and the app takes the click (`useLigacoesInternas`).
+ * This puts an anchor in the page and clicks it: nothing navigates.
+ */
+export async function clicarNaApp(page, href) {
+  await page.evaluate((endereco) => {
+    const ancora = document.createElement("a")
+    ancora.href = endereco
+    ancora.target = "_blank"
+    ancora.rel = "noopener noreferrer"
+    ancora.textContent = "o convite"
+    document.body.appendChild(ancora)
+    ancora.click()
+    ancora.remove()
+  }, href)
 }

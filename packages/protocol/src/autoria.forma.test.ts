@@ -117,21 +117,52 @@ const VERSAO_DAS_IMPRESSOES = 1
   type was ever signed before. It travels only inside child groups, whose leaves all
   declare `EXTENSAO_SALAS_PRIVADAS`, so no older client ever verifies one.
 */
+/*
+  `profile` changed 8/12/2026 without bumping the version (the profile mockup, 1.4.11): it
+  gained `place` and `about`, both optional, with no default value and `catch(undefined)`.
+  A profile without them (every one that exists today) signs the same in 1.4.8 and here.
+  One WITH them, relayed (not live) to a 1.4.8, does not verify there and is dropped as one
+  relay item; live, MLS authenticates the sender and authorship is not read. The limit
+  `post.rich` took in 1.3.39. Proven against the 1.4.8 schema in `payload.perfil.sobre.test.ts`.
+*/
+/*
+  `role.define` changed 8/12/2026 without bumping the version (how a role looks, 1.4.11): it
+  gained `iconImage`, optional, with no default value and `catch(undefined)`, written only on a
+  role's STYLE record (`@e:` id, `removed: true`, see `client-core/src/sessao/estiloDoCargo.ts`).
+  A role record, and a style record without an image (colour, emoji, hoist and mentionable ride
+  in `name`), sign the same in 1.4.8 and here. A style record WITH an image, relayed (not live)
+  to a 1.4.9 or older core, does not verify there and is dropped as one relay item; that core
+  skips a removed role anyway. Live, MLS authenticates the sender. Proven against the 1.4.8
+  schema in `client-core/src/sessao/estiloDoCargo.test.ts` and the mixed-version round `--cargos`.
+*/
+/*
+  `role.assign` and `channel.meta` changed 12/2026 without bumping the version
+  (timeouts and slow mode, 1.4.11): `role.assign` gained `mute { until, at }` and
+  `channel.meta` gained `slow` (seconds). Both optional, no default value: a record
+  without them (every one an older client writes, and every one that is not about
+  a timeout or slow mode) has the same signed form here and in 1.4.9. A timeout
+  rides like the ban (roles unchanged, `assignedAt: 0`): relayed to an older client
+  it does not verify and is dropped, which loses nothing that client could use. A
+  room record WITH `slow`, relayed (in a Welcome portrait) to an older client, does
+  not verify there and that room waits for its next republish, the limit `afk` and
+  `pinned` already accepted. Live, MLS authenticates the sender. Proven in
+  `moderacao.test.ts` and the mixed-version round `--moderacao`.
+*/
 const IMPRESSOES: Record<string, string> = {
   message: "c7fa31b65b1aeb29",
   edit: "1940427184df0101",
   redact: "6d8d79dd33db05b9",
   reaction: "8e9e01afa380db2a",
   "space.meta": "8496af12b04aa1af",
-  "channel.meta": "93ec854e7d93e4a3",
+  "channel.meta": "14c5e5b89063f657",
   "channel.category": "723d670c93969e71",
-  "role.define": "802a74f1a7f15f2b",
-  "role.assign": "664ffe413572dc84",
+  "role.define": "e9fbbd06ab0c6327",
+  "role.assign": "63ab19a91374c112",
   post: "f5069e900a75d3eb",
   "post.comment": "cc3bb9c4293c6d4e",
   "post.reaction": "c93ac8dd89e70899",
   "room.created": "0072be3f8a6078ca",
-  profile: "4d894679ccc4fce5",
+  profile: "c5be776e3f107d0e",
   "filho.meta": "1937617a8a605355",
 }
 

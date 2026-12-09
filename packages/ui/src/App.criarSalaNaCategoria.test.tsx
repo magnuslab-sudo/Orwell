@@ -76,7 +76,7 @@ function ponte(): EnclaveBridge {
       mayModerate: (_canal: string, quem: string) => moderadores.has(quem),
       mayEdit: () => podeEditar,
       ...(meusPoderes !== null
-        ? { permissoes: { em: () => meusPoderes, todos: () => ({ powers: [] }) }, privadas: { nascePrivada: () => false, salas: () => [], paiDe: () => null, acesso: () => null, porActualizar: () => 0 } }
+        ? { permissoes: { em: () => meusPoderes, todos: () => ({ powers: [] }), maySetSobreposicoes: () => false }, privadas: { nascePrivada: () => false, salas: () => [], paiDe: () => null, acesso: () => null, porActualizar: () => 0 } }
         : {}),
       conversaArquivada: async (_canal: string, cursor?: number | null) =>
         paginasDoArquivo ? paginasDoArquivo(cursor) : { entradas: arquivo, seguinte: null },
@@ -237,3 +237,41 @@ describe("criar sala numa categoria", () => {
     expect(screen.queryByRole("menuitem", { name: strings.menu.newRoom })).toBeNull()
   })
 })
+
+/*
+  The room menu (1.4.11, owner): "Mudar o nome", "Acesso" and "Fechar" ask for `gerirsalas`, the
+  power the core asks before it accepts a room change (`setRoom`, `may(channel, "gerirsalas", room)`),
+  not `renomear`. Before, someone with only "mudar o nome" saw items the core refused, and a
+  manager with "gerir salas" saw none of them.
+*/
+describe("o menu de uma sala pede «gerir salas»", () => {
+  async function menuDaSala(sala: string): Promise<string[]> {
+    await abrirSala(sala)
+    const linha = [...document.querySelectorAll<HTMLElement>(".room-row")].find((row) => row.textContent?.includes(sala)) as HTMLElement
+    await act(async () => {
+      fireEvent.contextMenu(linha, { clientX: 10, clientY: 10 })
+      await Promise.resolve()
+    })
+    return screen.queryAllByRole("menuitem").map((item) => item.textContent ?? "")
+  }
+
+  it("com «gerir salas» e sem «mudar o nome»: «Mudar o nome» e «Fechar» estão no menu", async () => {
+    podeEditar = false
+    meusPoderes = ["escrever", "gerirsalas"]
+    const itens = await menuDaSala("adega")
+    expect(itens).toContain(strings.menu.renameRoom)
+    expect(itens).toContain(strings.menu.closeRoom)
+  })
+
+  it("com «mudar o nome» e sem «gerir salas»: nem «Mudar o nome» nem «Fechar» (o core recusava)", async () => {
+    podeEditar = true
+    meusPoderes = ["escrever", "renomear"]
+    const itens = await menuDaSala("adega")
+    // The menu is open (its first item), and the room changes are not in it.
+    expect(itens).toContain(strings.menu.open)
+    expect(itens).not.toContain(strings.menu.renameRoom)
+    expect(itens).not.toContain(strings.menu.closeRoom)
+    expect(itens).not.toContain(strings.salaPrivada.acesso)
+  })
+})
+

@@ -21,6 +21,8 @@ export function profileFromPayload(payload: unknown): Profile {
     statusText?: string
     bio?: string
     email?: string
+    place?: unknown
+    about?: unknown
     donations?: Profile["donations"]
     updatedAt?: number
     activity?: unknown
@@ -38,6 +40,9 @@ export function profileFromPayload(payload: unknown): Profile {
     ...(raw.statusText !== undefined ? { statusText: raw.statusText } : {}),
     ...(raw.bio !== undefined ? { bio: raw.bio } : {}),
     ...(raw.email !== undefined ? { email: raw.email } : {}),
+    // The place and the About page (12/2026): a place is text; About is read with `lerRich` where it is drawn.
+    ...(typeof raw.place === "string" && raw.place.trim() !== "" ? { place: raw.place } : {}),
+    ...(raw.about !== undefined ? { about: raw.about } : {}),
     ...(raw.updatedAt !== undefined ? { updatedAt: raw.updatedAt } : {}),
     // The published state (A-092): only Busy and Away travel; anything else means plain online.
     ...(raw.activity === "ocupado" || raw.activity === "ausente" ? { activity: raw.activity } : {}),

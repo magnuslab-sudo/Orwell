@@ -20,9 +20,10 @@ import { chaveDe, usePorLer } from "../../hooks/usePorLer.js"
 import { useMencoesVistas } from "../../hooks/useMencoesVistas.js"
 import { useToqueLongo } from "../../hooks/useToqueLongo.js"
 import { useDeslizarParaResponder } from "../../hooks/useDeslizarParaResponder.js"
-import { dataValida, chaveDoDia, formatarDataEHora, formatarDia, formatTime, nomeEmFalta } from "../../lib/format.js"
+import { dataValida, chaveDoDia, formatarDataEHora, formatarDia, formatTime, localeDaLingua, nomeEmFalta } from "../../lib/format.js"
 import { isNearBottom, janelaAFrente, prefersReducedMotion } from "../../lib/scroll.js"
 import { strings } from "../../strings.js"
+import { tintaDoPapel } from "../../lib/roleColours.js"
 import { LinkPreview } from "../social/LinkPreview.js"
 import { PedidoCard } from "./PedidoCard.js"
 import { vazioDaConversa } from "./vazioDaConversa.js"
@@ -89,6 +90,7 @@ export const MessageRow = memo(function MessageRow({
   mencionaMe = false,
   mencaoVista = false,
   autorNovo = false,
+  corDoCargoDoAutor,
 }: {
   message: ChatMessage
   /** Same sender, shortly after the previous message: no name, no avatar. */
@@ -236,6 +238,12 @@ export const MessageRow = memo(function MessageRow({
    * that can do it. See `anti-abuso.ts` in the protocol.
    */
   autorNovo?: boolean | undefined
+  /**
+   * The Founder role's colour (a hex) on the founder's name in their lines (1.4.11).
+   * No badge and no role name beside it (owner, option C): the crown is in the
+   * member list, the name of the role in the profile.
+   */
+  corDoCargoDoAutor?: string | undefined
 }): React.JSX.Element {
   const toast = useToast()
   /** The tags with this message's checked mentions: a role chip only where the core kept the role. */
@@ -389,7 +397,8 @@ export const MessageRow = memo(function MessageRow({
             {onOpenAuthor ? (
               <button
                 type="button"
-                className="author author-botao"
+                className={corDoCargoDoAutor ? "author author-botao com-cargo" : "author author-botao"}
+                style={tintaDoPapel(corDoCargoDoAutor)}
                 title={strings.personProfile.openHint(authorName)}
                 onClick={() => onOpenAuthor(message.sender)}
               >
@@ -397,7 +406,7 @@ export const MessageRow = memo(function MessageRow({
                 <DistintivoDeEmbaixador address={message.sender} />
               </button>
             ) : (
-              <span className="author" title={message.sender}>
+              <span className={corDoCargoDoAutor ? "author com-cargo" : "author"} style={tintaDoPapel(corDoCargoDoAutor)} title={message.sender}>
                 <NomeComApelido nome={authorName} apelido={apelido} endereco={message.sender} />
                 <DistintivoDeEmbaixador address={message.sender} />
               </span>
@@ -960,6 +969,7 @@ function TimelineInteira({
   onIrParaOriginal,
   ocultar,
   autoresNovos,
+  fundador,
 }: {
   channel: string
   /**
@@ -1145,6 +1155,11 @@ function TimelineInteira({
   ocultar?: ((message: ChatMessage) => boolean) | undefined
   /** Authors in their first 24 hours, in the common room (1.3.26). See `MessageRow.autorNovo`. */
   autoresNovos?: ReadonlySet<string> | undefined
+  /**
+   * The channel's founder and the name and colour of the Founder role (1.4.11):
+   * their lines carry the badge. Absent: no badge (a direct conversation).
+   */
+  fundador?: { endereco: string; nome: string; tint?: string | undefined } | null | undefined
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
 
@@ -1209,7 +1224,7 @@ function TimelineInteira({
       <span className="timeline-lugar-texto">{strings.sincronia.lugar}</span>
       <time className="timeline-lugar-data" dateTime={(dataValida(lugar.em) ? new Date(lugar.em).toISOString() : undefined)}>
         {strings.sincronia.lugarData(
-          (dataValida(lugar.em) ? new Date(lugar.em).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "—"),
+          (dataValida(lugar.em) ? new Date(lugar.em).toLocaleDateString(localeDaLingua(), { day: "numeric", month: "long", year: "numeric" }) : "—"),
         )}
       </time>
     </div>
@@ -1978,6 +1993,8 @@ function TimelineInteira({
             message={message}
             grouped={grouped}
             autorNovo={autoresNovos?.has(message.sender) ?? false}
+            /* Values, not the object, for the memo: only the founder's lines carry them. */
+            corDoCargoDoAutor={fundador && message.sender === fundador.endereco ? fundador.tint : undefined}
             authorName={nameFor(message.sender)}
             apelido={apelidoDe?.(message.sender)}
             profile={directory.get(message.sender)}

@@ -36,7 +36,7 @@ import { extname, join, normalize } from "node:path"
 import { chromium, firefox, webkit } from "playwright"
 import { criarConta } from "./conta.mjs"
 import { aceitarConvite, convidar } from "./convite.mjs"
-import { abrirCanal, ate, contasDoServidor, criarCanal, dentro, dizer, ouviu, verificador } from "./fase7-comum.mjs"
+import { abrirCanal, ate, clicarNaApp, contasDoServidor, criarCanal, dentro, dizer, ouviu, verificador } from "./fase7-comum.mjs"
 import { levantarServidor } from "./servidor-descartavel.mjs"
 
 const FRASE = "frase-de-verificacao-2026"
@@ -247,14 +247,13 @@ try {
   check("a Ana fecha o browser: ninguém da administração ligado", true)
 
   // 4. Bruno, on Firefox, opens the link.
-  // Creates an account and pastes the link in "Join with a link" (this script's front end does not serve `/c/`).
+  // Creates an account and opens the link inside the app, as a link received in a
+  // conversation (1.4.11: no paste field; this script's front end does not serve `/c/`).
   const bruno = await abrir(firefox, "firefox")
   await criarConta(bruno.page, { nome: "Bruno", frase: FRASE, servidor: srv.NOME })
   await dentro(bruno.page)
-  await bruno.page.locator("button.join-link").first().click()
-  await bruno.page.locator("form.prompt input").first().fill(link)
-  await bruno.page.locator("form.prompt button.primary").first().click()
-  const pergunta = bruno.page.getByRole("heading", { name: "Convite para um canal" })
+  await clicarNaApp(bruno.page, link)
+  const pergunta = bruno.page.getByRole("heading", { name: "Convite para uma comunidade" })
   if (await pergunta.waitFor({ timeout: 20_000 }).then(() => true, () => false)) {
     await bruno.page.getByRole("button", { name: "Entrar", exact: true }).click()
   }

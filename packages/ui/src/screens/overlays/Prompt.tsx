@@ -27,7 +27,7 @@ export function Prompt({
   confirmLabel?: string
   /** The value is a display name (a channel nickname): the name field, 12 graphemes at most. */
   nome?: boolean
-  /** Another way to do the same thing, under the field (the official channel, in "Join with a link"). */
+  /** Another way to do the same thing, under the field. */
   extra?: ReactNode
   onSubmit: (value: string) => void
   onCancel: () => void

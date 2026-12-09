@@ -165,7 +165,7 @@ console.log(`A = ${a.address}\nB = ${b.address}\n`)
 // --- a shared room -----------------------------------------------
 const room = `sala-${STAMP}`
 await a.page.getByRole("button", { name: "Comunidades" }).click()
-await a.page.getByRole("button", { name: "Criar canal" }).first().click()
+await a.page.getByRole("button", { name: "Criar comunidade" }).first().click()
 await a.page.getByPlaceholder("geral").fill(room)
 await a.page.getByRole("button", { name: "Confirmar" }).click()
 await a.page.getByRole("heading", { name: room }).waitFor({ timeout: 30_000 })

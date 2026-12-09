@@ -67,7 +67,7 @@ check(
 // the second run with the same name hits a channel that already exists from another account
 // and gets `channel.rejected`, with nothing broken.
 const SALA = `verif-${Date.now().toString(36)}`
-await ana.page.getByRole("button", { name: "Criar canal", exact: true }).first().click()
+await ana.page.getByRole("button", { name: "Criar comunidade", exact: true }).first().click()
 await ana.page.locator('input[placeholder="geral"]').fill(SALA)
 await ana.page.getByRole("button", { name: "Confirmar" }).click()
 await wait(5000)

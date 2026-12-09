@@ -29,7 +29,7 @@ function post(id: string, payload: Partial<ChatMessage["payload"]>): ChatMessage
  * the same thing, a profile with no votes or comments, and whoever is counting thumbs
  * passes the thread to the part.
  */
-function mount(posts: ChatMessage[], messages: ChatMessage[] = posts): void {
+function mount(posts: ChatMessage[], messages: ChatMessage[] = posts, extra: Partial<React.ComponentProps<typeof ProfileScreen>> = {}): void {
   render(
     <BridgeContext.Provider value={bridge}>
       <ToastProvider>
@@ -44,13 +44,19 @@ function mount(posts: ChatMessage[], messages: ChatMessage[] = posts): void {
           onEdit={() => {}}
           connection="online"
           connectionDetail={null}
+          {...extra}
         />
       </ToastProvider>
     </BridgeContext.Provider>,
   )
 }
 
-describe("ProfileScreen — publicações por tipo", () => {
+/**
+ * Two tabs, Posts and About (approved profile mockup, 12/2026). No tabs by type
+ * and no Media tab: every post sits in one grid, photos and videos in their own
+ * shape, text posts as tiles among them.
+ */
+describe("ProfileScreen: Publicações e Sobre, numa grelha só", () => {
   const posts = [
     post("p1", { media: [{ inline: "data:image/png;base64,AAAA" }] }),
     post("p2", { caption: "só palavras" }),
@@ -58,57 +64,36 @@ describe("ProfileScreen — publicações por tipo", () => {
     post("p4", { links: [{ url: "https://x.pt", kind: "link" }], caption: "com link" }),
   ]
 
-  it("os separadores contam por tipo e o primeiro com conteúdo abre por omissão", () => {
+  it("há só dois separadores, Publicações e Sobre, e Publicações abre primeiro", () => {
     mount(posts)
-    const fotos = screen.getByRole("tab", { name: `${strings.profile.kindPhotos} 1` })
-    expect(fotos.getAttribute("aria-selected")).toBe("true")
-    expect(screen.getByRole("tab", { name: `${strings.profile.kindText} 2` })).toBeTruthy()
-    expect(screen.getByRole("tab", { name: `${strings.profile.kindLinks} 1` })).toBeTruthy()
+    const separadores = screen.getAllByRole("tab")
+    expect(separadores.map((s) => s.textContent)).toEqual([strings.profile.postsTab, strings.profile.sobre])
+    expect(separadores[0]?.getAttribute("aria-selected")).toBe("true")
   })
 
-  it("mudar de separador filtra a grelha", async () => {
+  it("todas as publicações na mesma grelha: a fotografia como imagem, o texto como ladrilho", () => {
+    mount(posts)
+    const grelha = screen.getByRole("list", { name: strings.profile.postsListLabel })
+    expect(within(grelha).getAllByRole("listitem")).toHaveLength(4)
+    expect(grelha.querySelectorAll(".post-tile > img")).toHaveLength(1)
+    expect(grelha.querySelectorAll(".post-tile-texto .texto-ladrilho")).toHaveLength(3)
+    expect(grelha.textContent).toContain("só palavras")
+    expect(grelha.textContent).toContain("com link")
+  })
+
+  it("sem publicações, o vazio fica em Publicações e Sobre continua à mão", async () => {
     const user = userEvent.setup()
-    mount(posts)
-
-    await user.click(screen.getByRole("tab", { name: `${strings.profile.kindText} 2` }))
-    expect(screen.getByText("só palavras")).toBeTruthy()
-    expect(screen.getByText("outro texto")).toBeTruthy()
-    expect(screen.queryByText("com link")).toBeNull()
-
-    await user.click(screen.getByRole("tab", { name: `${strings.profile.kindLinks} 1` }))
-    expect(screen.getByText("com link")).toBeTruthy()
-    expect(screen.queryByText("só palavras")).toBeNull()
-  })
-
-  it("sem publicações não há separadores, só o vazio", () => {
-    mount([])
-    expect(screen.queryByRole("tab")).toBeNull()
+    mount([], [], { onGuardarSobre: vi.fn() })
     expect(screen.getByText(strings.profile.emptyTitle)).toBeTruthy()
+    await user.click(screen.getByRole("tab", { name: strings.profile.sobre }))
+    expect(screen.getByText(strings.profile.aboutEmptyOwn)).toBeTruthy()
   })
-})
 
-/**
- * Each presentation for what it is used for.
- *
- * The grid gave a square to ALL publications, and text ones ended up being one word
- * cut in the middle pretending to be a photo. Everything switched to list, and there
- * photos became 56px thumbnails next to a date.
- *
- * The answer is not one of the two: it is both, chosen by content. Sections of text,
- * links and files stay in list, which is what these tests lock in; the photos section
- * goes to grid, right after.
- */
-describe("ProfileScreen — o que não é fotografia fica em lista", () => {
-  it("cada publicação é uma linha com o título que lhe foi dado", async () => {
+  it("um ladrilho de texto abre a publicação, por um botão com o título dela", async () => {
     const user = userEvent.setup()
     mount([post("p1", { title: "Serra de São Mamede", caption: "fomos lá acima" })])
 
-    const linha = screen.getByRole("button", { name: /Serra de São Mamede/ })
-    expect(linha.classList.contains("post-row")).toBe(true)
-    // And not the grid, which is what this replaced.
-    expect(document.querySelector(".post-grid")).toBeNull()
-
-    await user.click(linha)
+    await user.click(screen.getByRole("button", { name: /Serra de São Mamede/ }))
     const folha = screen.getByRole("dialog")
     // The name appears once only: the section header is the time, and the title comes
     // inside the body, where the publication starts.
@@ -116,15 +101,12 @@ describe("ProfileScreen — o que não é fotografia fica em lista", () => {
     expect(within(folha).getByText("fomos lá acima")).toBeTruthy()
   })
 
-  it("sem título, a linha mostra o princípio da publicação", () => {
+  it("sem título, o botão diz o princípio da publicação", () => {
     const caption =
       "uma legenda comprida que passa dos oitenta caracteres para se ver onde é que ela acaba por ser cortada"
     mount([post("p1", { caption })])
-
-    const linha = screen.getByRole("button", { name: /uma legenda comprida/ })
-    const nome = linha.querySelector(".post-row-title")?.textContent ?? ""
-    expect(nome.endsWith("…")).toBe(true)
-    expect(nome.length).toBeLessThan(caption.length)
+    const nome = screen.getByRole("button", { name: /uma legenda comprida/ }).getAttribute("aria-label") ?? ""
+    expect(nome).toContain("…")
   })
 
   it("a miniatura de uma publicação de link vem de dentro da mensagem", () => {
@@ -136,16 +118,13 @@ describe("ProfileScreen — o que não é fotografia fica em lista", () => {
         links: [{ url: "https://x.pt", kind: "link", thumbnail: "data:image/png;base64,BBBB" }],
       }),
     ])
-    expect(document.querySelector(".post-row-thumb")?.getAttribute("src")).toBe("data:image/png;base64,BBBB")
+    expect(document.querySelector(".post-tile > img")?.getAttribute("src")).toBe("data:image/png;base64,BBBB")
   })
 
-  it("um ficheiro sem imagem nenhuma continua a ser uma linha", () => {
-    // The file section exists precisely for this: a PDF is not a photo, and a square
-    // tells it nothing. It reads by name, in list.
-    mount([post("p1", { caption: "o contrato", media: [{ name: "contrato.pdf", mediaType: "application/pdf" }] })])
-
-    expect(screen.getByRole("button", { name: /o contrato/ }).classList.contains("post-row")).toBe(true)
-    expect(document.querySelector(".post-grid")).toBeNull()
+  it("um ficheiro sem imagem nenhuma é um ladrilho de texto, nunca uma imagem", () => {
+    mount([post("p1", { caption: "o contrato", media: [{ name: "contrato.pdf", mediaType: "application/pdf", inline: "data:application/pdf;base64,JVBE" }] })])
+    expect(document.querySelector(".post-tile > img")).toBeNull()
+    expect(document.querySelector(".post-tile-texto")?.textContent).toContain("o contrato")
   })
 })
 
@@ -228,13 +207,14 @@ describe("ProfileScreen — a publicação aberta traz gostos e comentários", (
     return user
   }
 
-  it("os polegares aparecem com as contagens que o fio dá", async () => {
+  it("as reacções aparecem com o total que o fio dá, os não gosto antigos incluídos, sem botão de não gosto (decisão 4)", async () => {
     await abrir([voto("r1", "@ana:s", "👍"), voto("r2", "@rui:s", "👍"), voto("r3", "@zeca:s", "👎")])
 
     const folha = screen.getByRole("dialog")
     // What shows on the button, not how many times someone called a function.
-    expect(within(folha).getByRole("button", { name: strings.social.like }).textContent).toContain("2")
-    expect(within(folha).getByRole("button", { name: strings.social.dislike }).textContent).toContain("1")
+    expect(within(folha).getByRole("button", { name: strings.social.like }).textContent).toContain("3")
+    expect(within(folha).getByRole("img", { name: strings.feed.reaccoesTotal(3) })).toBeTruthy()
+    expect(within(folha).queryByRole("button", { name: strings.social.dislike })).toBeNull()
   })
 
   it("o meu voto vem destacado, e o botão passa a oferecer retirá-lo", async () => {
@@ -243,10 +223,6 @@ describe("ProfileScreen — a publicação aberta traz gostos e comentários", (
     const folha = screen.getByRole("dialog")
     const meu = within(folha).getByRole("button", { name: strings.social.likeUndo })
     expect(meu.getAttribute("aria-pressed")).toBe("true")
-    // And the other thumb stays untapped.
-    expect(within(folha).getByRole("button", { name: strings.social.dislike }).getAttribute("aria-pressed")).toBe(
-      "false",
-    )
   })
 
   it("os comentários que já lá estavam lêem-se, com o nome de quem os escreveu", async () => {
@@ -312,7 +288,6 @@ describe("ProfileScreen — a publicação aberta traz gostos e comentários", (
 
     const folha = screen.getByRole("dialog")
     expect(within(folha).getByRole("button", { name: strings.social.like }).textContent).toContain("0")
-    expect(within(folha).getByRole("button", { name: strings.social.dislike }).textContent).toContain("0")
   })
 })
 
@@ -515,3 +490,74 @@ describe("ProfileScreen — o id não se lê", () => {
     expect(writeText).toHaveBeenCalledWith("@me:s")
   })
 })
+
+/** The head and the About page (approved profile mockup, 12/2026). */
+describe("ProfileScreen: a cabeça e a página Sobre", () => {
+  const SOBRE = {
+    v: 1,
+    blocks: [
+      { k: "title", runs: [{ t: "Olá, sou eu" }] },
+      { k: "p", runs: [{ t: "Fotografias de luz e " }, { t: "café", m: ["b"] }, { t: "." }] },
+    ],
+  }
+
+  function montar(onGuardarSobre?: (doc: unknown) => Promise<void>): void {
+    render(
+      <BridgeContext.Provider value={bridge}>
+        <ToastProvider>
+          <ProfileScreen
+            profile={{ displayName: "Eu", donations: [], place: "Lisboa", bio: "luz e café", about: SOBRE }}
+            address="@me:s"
+            posts={[post("p1", { caption: "olá" })]}
+            messages={[]}
+            directory={new Map()}
+            nameFor={(s) => s}
+            onCompose={() => {}}
+            onEdit={() => {}}
+            connection="online"
+            connectionDetail={null}
+            amigos={46}
+            {...(onGuardarSobre ? { onGuardarSobre } : {})}
+          />
+        </ToastProvider>
+      </BridgeContext.Provider>,
+    )
+  }
+
+  it('diz "@pega · lugar" e "N publicações · N amigos", sem nunca escrever o endereço inteiro', () => {
+    montar()
+    expect(document.querySelector(".perfil-pega")?.textContent).toBe("@me · Lisboa")
+    expect(document.querySelector(".perfil-contas")?.textContent).toBe(
+      `1 ${strings.profile.postSingular} · 46 ${strings.profile.friendPlural}`,
+    )
+    expect(document.body.textContent).not.toContain("@me:s")
+    // "Edit profile" sits on the head's row.
+    expect(within(document.querySelector(".perfil-botoes") as HTMLElement).getByRole("button", { name: strings.profile.editProfile })).toBeTruthy()
+  })
+
+  it("a página Sobre desenha o texto formatado do perfil, à parte da biografia", async () => {
+    const user = userEvent.setup()
+    montar()
+    await user.click(screen.getByRole("tab", { name: strings.profile.sobre }))
+    const painel = screen.getByRole("tabpanel")
+    expect(within(painel).getByText("Olá, sou eu").closest("h4")).toBeTruthy()
+    expect(within(painel).getByText("café").closest("strong")).toBeTruthy()
+    // Without a way to save, there is no "Edit About".
+    expect(within(painel).queryByRole("button", { name: strings.profile.editAbout })).toBeNull()
+  })
+
+  it('"Editar Sobre" abre o editor com a página, e gravar entrega o documento', async () => {
+    const user = userEvent.setup()
+    const onGuardarSobre = vi.fn().mockResolvedValue(undefined)
+    montar(onGuardarSobre)
+    await user.click(screen.getByRole("tab", { name: strings.profile.sobre }))
+    await user.click(screen.getByRole("button", { name: strings.profile.editAbout }))
+    expect(screen.getByRole("textbox", { name: strings.profile.aboutEditorLabel })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: strings.profileEditor.save }))
+    expect(onGuardarSobre).toHaveBeenCalledWith(SOBRE)
+    // Saved: the editor closes and the page is back.
+    expect(await screen.findByText("Olá, sou eu")).toBeTruthy()
+    expect(screen.queryByRole("textbox", { name: strings.profile.aboutEditorLabel })).toBeNull()
+  })
+})
+

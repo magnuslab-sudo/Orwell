@@ -14,6 +14,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
  */
 
 const rekeys: string[] = []
+/** A members event makes the call look again at timeouts (1.4.11), never rekey. */
+let revistos = 0
 
 vi.mock("@enclave/client-core", () => ({
   Call: class {
@@ -26,6 +28,9 @@ vi.mock("@enclave/client-core", () => ({
       return Promise.resolve()
     }
     reafirmarPresenca(): void {}
+    reverSilencios(): void {
+      revistos++
+    }
     async aplicarSomAoVivo(): Promise<void> {}
   },
   Session: class {
@@ -72,6 +77,7 @@ const { createDesktopBridge } = await import("./bridge.js")
 
 beforeEach(() => {
   rekeys.length = 0
+  revistos = 0
   for (const event of Object.keys(handlers)) delete handlers[event]
 })
 
@@ -85,6 +91,7 @@ describe("desktop member events", () => {
 
     expect(seen).toEqual([{ channel: "!adega:localhost" }])
     expect(rekeys).toEqual([])
+    expect(revistos).toBe(1)
   })
 
   it("an epoch event still rekeys the call and reaches the interface", () => {

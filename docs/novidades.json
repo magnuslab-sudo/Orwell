@@ -1,5 +1,60 @@
 [
   {
+    "versao": "1.4.11",
+    "nome": "Verbum",
+    "data": "2026-12-10",
+    "itens": [
+      {
+        "tipo": "nova",
+        "texto": "Explore: a list of public communities on this server. Search and sort on your device, open one and press Join. You are a member at once, even when nobody from the community is online."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Invite links: a link to a community works with nobody online. You join only by opening the link, in the browser or in the app."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Community feeds: a feed room for posts, with photos, videos and GIFs. The app makes them smaller before they go, and removes the location and the other metadata."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Members and Moderation in the community properties: timeouts and slow mode. A member in a timeout can listen in a voice room, but the microphone, the camera and the screen stay off until the timeout ends."
+      },
+      {
+        "tipo": "nova",
+        "texto": "Roles look like you want: a colour, an icon, shown apart in the member list, and mentionable. The founder can rename and recolour the Founder role. The member list shows a crown next to the founder."
+      },
+      {
+        "tipo": "nova",
+        "texto": "The Aurora theme is in the Marketplace, under Themes."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The Marketplace shows where a bot runs as two cards, and \"Runs on your device\" on each of your bots."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The room menu and \"New room\" ask for the \"Manage rooms\" permission, as the server does. The official community has no polls room type."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A device you remove in Settings now shows \"This device left the account.\" and erases its data. Before, it could stop on an error screen."
+      },
+      {
+        "tipo": "fix",
+        "texto": "An iPhone that joins many communities at once no longer runs out of memory and closes."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Dates and times follow the app language: \"9 December 2026\" and 19:36 in English, \"9 de dezembro de 2026\" in Portuguese. They used to follow the browser."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "On a phone, a community in Explore opens in a sheet the width of the screen, with large buttons. You join a community by its invite link or from Explore; the official community is chosen when you sign up, and there is no button for it later. The steps to put Orwell on a phone are on the downloads page."
+      }
+    ]
+  },
+  {
     "versao": "1.4.10",
     "nome": "Verbum",
     "data": "2026-12-09",

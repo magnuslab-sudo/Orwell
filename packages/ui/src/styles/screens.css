@@ -2006,7 +2006,8 @@
 .member-role-badge {
   font-size: var(--font-sm);
   font-weight: 600;
-  color: var(--text-dim);
+  /* The Founder role's colour, when the founder chose one (1.4.11). */
+  color: var(--role-tint, var(--text-dim));
 }
 
 /* The toggle and role name on the same line (see `Toggle` in `components.css`).

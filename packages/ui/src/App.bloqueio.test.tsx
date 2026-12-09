@@ -200,8 +200,8 @@ describe("o link de amizade de arranque", () => {
     render(<App bridge={ponteSimples(shownFriendsOf)} startupFriend={{ address: "@rui:casa.pt", invalid: false, forget: vi.fn() }} />)
     const pagina = await paginaDaPessoa()
     expect(within(pagina).getByRole("button", { name: strings.userMenu.friend })).toBeTruthy()
-    // The tab exists, and says only that the list is for friends: there is no list.
-    await userEvent.setup().click(within(pagina).getByRole("tab", { name: new RegExp(strings.personProfile.friendsTab) }))
+    // The friends section (in About, mockup 12/2026) says only that the list is for friends: there is no list.
+    await userEvent.setup().click(within(pagina).getByRole("tab", { name: strings.profile.sobre }))
     const nome = within(pagina).getByRole("heading", { level: 1 }).textContent ?? ""
     expect(within(pagina).getByText(strings.personProfile.friendsOnlyFriends(nome))).toBeTruthy()
     expect(within(pagina).queryByRole("list", { name: new RegExp(strings.personProfile.friendsTab) })).toBeNull()

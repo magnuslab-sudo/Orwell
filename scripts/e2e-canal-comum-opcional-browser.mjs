@@ -5,10 +5,9 @@
  *   0. Language: the registration opens in English without `?lingua=` on an
  *      English system, and in Portuguese on a Portuguese system (the current rule).
  *   1. New account, box left as it comes (UNCHECKED): does not join, not after
- *      reload, not after closing and opening the tab again. The communities
- *      column has no join button.
- *   2. The same account joins later via "Join with a link", where the official
- *      channel is offered to whoever is not in it.
+ *      reload, not after closing and opening the tab again.
+ *   2. No button anywhere offers the official community afterwards (owner,
+ *      09/12/2026): the choice is the box at sign-up.
  *   3. New account with the box CHECKED: joins at the end of registration.
  *   4. Old account (in the room, no choice written) stays after reconnecting, and
  *      gets the "yes" written.
@@ -161,7 +160,7 @@ const URL_DA_APP = `http://${NOME}/app/?lingua=pt`
 // is also called that, and it is on screen with or without the channel.
 const linhaDoCanal = (page) => page.locator(".channel-row").filter({ has: page.locator(".channel-name", { hasText: /^Orwell$/ }) })
 const naBarra = (page) => linhaDoCanal(page).count()
-const ENTRAR = "Entrar no canal oficial do Orwell"
+const ENTRAR = "Entrar na comunidade oficial do Orwell"
 const botaoDeEntrar = (page) => page.getByRole("button", { name: ENTRAR, exact: true })
 const configuracoes = (page) => page.getByRole("button", { name: "Configurações", exact: true }).first()
 const ultimaConta = () => sql("select address from accounts order by created_minute desc, rowid desc limit 1")
@@ -188,6 +187,11 @@ async function desbloquear(page) {
   const campo = page.locator('input[type="password"]').first()
   await campo.or(configuracoes(page)).first().waitFor({ timeout: 60_000 })
   if (await campo.count()) {
+    // The opening veil holds a few seconds for its tip, and a key during the hold goes no
+    // further (abertura-viva.ts): wait for it to go, then press Enter.
+    await page
+      .waitForFunction(() => !document.querySelector(".abertura-veu") && !document.documentElement.classList.contains("abertura-a-segurar") && !document.documentElement.classList.contains("abertura-a-sair"), null, { timeout: 20_000 })
+      .catch(() => {})
     await campo.fill(FRASE)
     await page.keyboard.press("Enter")
   }
@@ -206,8 +210,8 @@ console.log("\n0. A língua do registo sem ?lingua=")
 for (const [locale, espera, rotulo] of [
   ["en-US", "Welcome to Orwell", "inglês num sistema em inglês"],
   ["de-DE", "Welcome to Orwell", "inglês num sistema noutra língua"],
-  // Since 1.3.9 the browser language does not count: English until someone chooses.
-  ["pt-PT", "Welcome to Orwell", "inglês num sistema em português (1.3.9)"],
+  // Portuguese only on a Portuguese system (the current rule; it was English until someone chose, 1.3.9).
+  ["pt-PT", "Bem-vindo ao Orwell", "português num sistema em português"],
 ]) {
   const ctx = await browser.newContext({ locale })
   const page = await ctx.newPage()
@@ -227,7 +231,8 @@ const enderecoFora = ultimaConta()
 console.log(`  conta ${enderecoFora}`)
 await pausa(ESPERA_DE_FORA_MS)
 await deFora(paginaFora, enderecoFora, "logo a seguir ao registo")
-verificar((await botaoDeEntrar(paginaFora).count()) === 0, "a coluna das comunidades não tem botão do canal oficial")
+// 09/12/2026: no button offers the official community after sign-up; the choice is the box.
+verificar((await botaoDeEntrar(paginaFora).count()) === 0, "a coluna das comunidades não oferece o canal oficial a quem está de fora")
 
 await paginaFora.reload()
 await desbloquear(paginaFora)
@@ -241,22 +246,12 @@ await desbloquear(paginaFora)
 await pausa(ESPERA_DE_FORA_MS / 2)
 await deFora(paginaFora, enderecoFora, "depois de fechar e voltar a abrir")
 
-// ------------------------------------------------- 2. join later via the join dialog
-console.log('\n2. A mesma conta entra mais tarde por "Entrar com um link"')
+// ------------------------------------------------- 2. no later door (09/12/2026)
+console.log("\n2. Nenhum botão oferece o canal oficial depois do registo")
 await paginaFora.getByRole("button", { name: "Comunidades", exact: true }).first().click().catch(() => {})
-await paginaFora.getByRole("button", { name: "Entrar com um link" }).first().click()
-await botaoDeEntrar(paginaFora).waitFor({ timeout: 15_000 })
-await paginaFora.screenshot({ path: join(RAIZ, ".dev-data-scr", "canal-opcional-dialogo.png") })
-await botaoDeEntrar(paginaFora).click()
-verificar(await ate(async () => (await naBarra(paginaFora)) > 0, 90_000), '"Orwell" aparece na barra lateral')
-verificar(await ate(() => membro(enderecoFora), 30_000), "a fundadora vê a conta na sala comum")
-await paginaFora.getByRole("button", { name: "Entrar com um link" }).first().click()
-await paginaFora.getByRole("heading", { name: /link/i }).first().waitFor({ timeout: 10_000 }).catch(() => {})
-verificar((await botaoDeEntrar(paginaFora).count()) === 0, "lá dentro, o diálogo já não oferece o canal oficial")
-await paginaFora.keyboard.press("Escape")
-await paginaFora.reload()
-await desbloquear(paginaFora)
-verificar(await ate(async () => (await naBarra(paginaFora)) > 0, 60_000), 'depois de recarregar, "Orwell" continua lá')
+await pausa(2_000)
+verificar((await botaoDeEntrar(paginaFora).count()) === 0 && (await paginaFora.getByText(ENTRAR).count()) === 0, "nem na coluna nem noutro sítio")
+await deFora(paginaFora, enderecoFora, "no fim do passo 2")
 
 // ---------------------------------------------- 3. box checked: joins
 console.log("\n3. Conta nova com a caixa marcada")
@@ -284,8 +279,8 @@ verificar(antiga.querSalaComum(), "e passa a ter o sim escrito")
 // ---------------------------------------------- 5. leave from the channel menu
 console.log('\n5. Sair do canal oficial pelo menu do canal')
 await linhaDoCanal(paginaDentro).first().click({ button: "right" })
-await paginaDentro.getByRole("menuitem", { name: "Sair do canal" }).click()
-await paginaDentro.getByRole("alertdialog").getByRole("button", { name: "Sair do canal" }).click()
+await paginaDentro.getByRole("menuitem", { name: "Sair da comunidade" }).click()
+await paginaDentro.getByRole("alertdialog").getByRole("button", { name: "Sair da comunidade" }).click()
 verificar(await ate(async () => (await naBarra(paginaDentro)) === 0, 30_000), '"Orwell" sai da barra lateral')
 verificar(await ate(() => !membro(enderecoDentro), 60_000), "a fundadora deixa de ver a conta na sala comum (saída verdadeira)")
 await paginaDentro.reload()

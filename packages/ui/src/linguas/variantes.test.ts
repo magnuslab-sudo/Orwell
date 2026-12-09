@@ -1,7 +1,10 @@
+import { execSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import { formatRelative, formatStamp, formatTime, formatarDia } from "../lib/format.js"
+import { definirLingua, linguaActual } from "../strings.js"
 
 /**
  * The two catalogues keep one variant each: English is British English
@@ -92,3 +95,53 @@ describe("one variant per catalogue", () => {
     expect(screenText("en.ts").length).toBeGreaterThan(1000)
   })
 })
+
+/*
+  Dates and times follow the variant too (1.4.11): English is en-GB ("9 December 2026",
+  24-hour "19:36"), Portuguese is pt-PT. Never the browser's default, and never "en-US"
+  ("December 9, 2026", "07:36 PM"), which the English interface used to show.
+*/
+describe("dates and times in each variant", () => {
+  const original = linguaActual()
+  afterEach(() => void definirLingua(original))
+  // 9 December 2025, 19:36 local time (never "today"); "now" is three days later, same year.
+  const quando = new Date(2025, 11, 9, 19, 36).getTime()
+  const depois = new Date(2025, 11, 12, 12, 0).getTime()
+
+  it("English: day before month, 24-hour clock", () => {
+    definirLingua("en")
+    expect(formatTime(quando)).toBe("19:36")
+    expect(formatRelative(quando, depois)).toBe("09 Dec")
+    expect(formatStamp(quando)).toMatch(/^09 Dec,? 19:36$/)
+    expect(formatarDia(quando)).toBe("9 December 2025")
+  })
+
+  it("Portuguese: pt-PT", () => {
+    definirLingua("pt")
+    expect(formatTime(quando)).toBe("19:36")
+    expect(formatarDia(quando)).toBe("9 de dezembro de 2025")
+    expect(formatStamp(quando)).toMatch(/19:36/)
+  })
+
+  it("no formatter in the app, the site or the scripts uses the browser default or en-US", () => {
+    const raiz = execSync("git rev-parse --show-toplevel", { cwd: HERE, encoding: "utf8" }).trim()
+    const pastas = ["packages/ui/src", "packages/client-core/src", "apps/web/src", "apps/client/src", "apps/site", "scripts"]
+    const ficheiros = execSync(`git ls-files -- ${pastas.map((p) => `"${p}/*.ts" "${p}/*.tsx" "${p}/*.mjs"`).join(" ")}`, { cwd: raiz, encoding: "utf8" })
+      .split("\n")
+      .filter((f) => f && !/\.test\.(ts|tsx|mjs)$|\/testes\/|\/dist\//.test(f))
+    const maus: string[] = []
+    for (const f of ficheiros) {
+      // Comments may name en-US (to say why it is gone); code may not.
+      const codigo = readFileSync(join(raiz, f), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "))
+        .replace(/(^|[^:"'`])\/\/.*$/gm, "$1")
+      codigo.split("\n").forEach((linha, i) => {
+        // A formatter with no locale, undefined or "en-US", or a language mapped to "en-US".
+        // A browser context opened "en-US" in an e2e script is a test of the choice, not a formatter.
+        if (/(toLocale(Date|Time)?String|DateTimeFormat|RelativeTimeFormat)\(\s*(undefined\b|\)|"en-US")|"en"\s*\?\s*"en-US"/.test(linha)) maus.push(`${f}:${i + 1}`)
+      })
+    }
+    expect(maus).toEqual([])
+  })
+})
+

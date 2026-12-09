@@ -21,7 +21,7 @@ import {
 } from "@enclave/protocol"
 import type { FastifyInstance } from "fastify"
 import type { ServerConfig } from "./config.js"
-import { provarDenuncia, type VeredictoDoItem } from "./denuncia-prova.js"
+import { anuncioParaDenuncia, provarDenuncia, type VeredictoDoItem } from "./denuncia-prova.js"
 import { verificarPedidoAssinado, type NoncesVistos } from "./pedido-assinado.js"
 import { enderecoCurto, JanelaDeUmaHora } from "./relato.js"
 import type { Store } from "./store.js"
@@ -77,6 +77,8 @@ export type Prioridade = "alta" | "normal"
 
 export interface DenunciaGuardada {
   v: 1
+  /** A report of an Explore listing (1.4.9): the listing's stored text when it arrived. */
+  anuncio?: string
   numero: number
   /** ISO 8601, to the millisecond. */
   recebida: string
@@ -86,7 +88,7 @@ export interface DenunciaGuardada {
   art18: boolean
   estado: "aberta" | "fechada"
   fechada?: string
-  decisao?: "suspensa" | "sem-accao"
+  decisao?: "suspensa" | "sem-accao" | "escondida"
   verificacao: { geral: "verificada" | "nao-verificada"; itens: VeredictoDoItem[] }
   autoridades?: { informado: "PJ" | "MP" | "nao"; data: string; nota: string }
   /** No `copia`: that goes to the founder's inbox. No IP and no device. */
@@ -320,7 +322,7 @@ export class ArquivoDeDenuncias {
    */
   fechar(
     numero: number,
-    decisao: "suspensa" | "sem-accao",
+    decisao: "suspensa" | "sem-accao" | "escondida",
     caixa: CaixaDeEntrega,
     agora = Date.now(),
   ): Promise<DenunciaGuardada> {
@@ -573,7 +575,8 @@ export class CaixaDeEntrega {
    * oldest first, up to `ITENS_DA_CAIXA_MAX`. A malformed id, or a file from another
    * account with the same short address, does not delete anything.
    */
-  async levantar(endereco: string, vistos: readonly string[], agora = Date.now()): Promise<ItemDaCaixa[]> {
+  /** `entende`: the newer decisions the asking app reads ("escondida"); others wait for an app that does. */
+  async levantar(endereco: string, vistos: readonly string[], agora = Date.now(), entende: readonly string[] = []): Promise<ItemDaCaixa[]> {
     const pasta = this.#pastaDe(endereco)
     for (const id of vistos) {
       if (!IdDaCaixa.safeParse(id).success) continue
@@ -585,7 +588,9 @@ export class CaixaDeEntrega {
     const prontos: NaCaixa[] = []
     for (const nome of await this.#nomes(pasta)) {
       const guardado = await this.#ler(join(pasta, nome))
-      if (guardado && guardado.endereco === endereco && guardado.entregarEm <= agora) prontos.push(guardado)
+      if (!guardado || guardado.endereco !== endereco || guardado.entregarEm > agora) continue
+      if (guardado.item.tipo === "decisao" && guardado.item.decisao === "escondida" && !entende.includes("escondida")) continue
+      prontos.push(guardado)
     }
     return prontos
       .sort((a, b) => a.entregarEm - b.entregarEm || (a.item.id < b.item.id ? -1 : 1))
@@ -716,6 +721,7 @@ export function registarDenuncias(
         estado: "aberta",
         verificacao: prova.verificacao,
         corpo: { ...semCopia, itens: prova.itens },
+        ...(anuncioParaDenuncia(deps.store, corpo) !== undefined ? { anuncio: anuncioParaDenuncia(deps.store, corpo) as string } : {}),
       })
       // Copy to the founder, after the report is stored. The founder is the one the
       // server names, not the one in the body: a `fundador` that does not match, a
@@ -766,7 +772,7 @@ export function registarDenuncias(
     const pedido = PedidoDaCaixa.safeParse(verificado.corpo)
     if (!pedido.success) return reply.code(400).send({ error: "malformed-request" })
     if (!coube) return reply.code(429).send({ error: "too-many-requests" })
-    return { itens: await caixa.levantar(verificado.endereco, pedido.data.vistos) }
+    return { itens: await caixa.levantar(verificado.endereco, pedido.data.vistos, Date.now(), pedido.data.decisoes ?? []) }
   })
 
   // The caller's suspension notice (art. 17, para. 3 of the DSA). By signed request,

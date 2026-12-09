@@ -152,7 +152,7 @@ const clientes = []
 for (let i = 0; i < 4; i++) clientes.push(await abrir(i))
 
 const anfitriao = clientes[0].page
-await anfitriao.getByRole("button", { name: "Criar canal" }).first().click()
+await anfitriao.getByRole("button", { name: "Criar comunidade" }).first().click()
 await anfitriao.waitForTimeout(1000)
 await anfitriao.getByPlaceholder("geral").first().fill(SALA)
 await anfitriao.keyboard.press("Enter")

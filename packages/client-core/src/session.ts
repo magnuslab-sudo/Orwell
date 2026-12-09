@@ -174,7 +174,6 @@ import {
   alturaDe,
   compararCargos,
   fundirCargoAntigo,
-  fundirRepublicacaoAntiga,
   PODERES_DO_ADMIN_NO_FIO,
   MAX_PODERES_NO_FIO,
   votacaoPedePoder,
@@ -279,6 +278,7 @@ import { isServerAccepted, markServerAccepted } from "./sessao/serverAccepted.js
 import { PushAway } from "./sessao/pushAway.js"
 import { categoryTombstoneCounts, keepCategoryAuthority, keepRoomCategory, roomCategoryMove, roomTombstoneCounts } from "./sessao/categoryAuthority.js"
 import { loadOlderResultOf, oldestHeldLine } from "./sessao/publicRoomOlder.js"
+import { camposDoPerfilParaOFio, camposDoPerfilQueChega } from "./sessao/perfilSobre.js"
 // The abuse brake, part 2 (1.3.26). A separate import, so it does not clash with another branch.
 import {
   CAPABILITY_ROOM_LIMIT,
@@ -365,6 +365,7 @@ import {
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bootstrapPeersFor } from "./bootstrap.js"
 import { SalasPrivadas } from "./salasPrivadas.js"
+import { Moderacao } from "./sessao/moderacao.js"
 import { AparelhosDaConta, substituidoEm, type AparelhoComNome, type IrmaoNaChamada, type PropostaDeSubstituicao } from "./conta/aparelhos.js"
 import { Emitter } from "./emitter.js"
 import {
@@ -459,7 +460,8 @@ import {
 import { lugarLimitado, tempoDoMinuto, tempoLimitado } from "./serverTime.js"
 import { RoomKindRule } from "./roomKindRule.js"
 import { ROOM_KINDS_SPLIT_SINCE_MINUTE } from "@enclave/protocol"
-import type { RoomKind } from "@enclave/protocol"
+import type { RichDoc, RoomKind } from "@enclave/protocol"
+import { accaoDaEquipa, type AccaoDaEquipa } from "./salaDeFeed.js"
 import { isLoopbackHost, INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
 import type { PortaDaCascata, PortaDaGuarda, PortaDaLeitura, PortaDasPermissoesDaSessao, PortaDoGravador } from "./sessao/portas.js"
 import type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
@@ -478,14 +480,19 @@ import { tirarDaFila } from "./sessao/filaDaRecuperacao.js"
 import { lacunasAMostrar, lacunasSaradas } from "./sessao/lacunas.js"
 import { DEAF_FAILURES, DEAF_WINDOW_MS, surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
 import { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
-import { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
+import { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, payloadDaPublicacao, resumoDoLivro, richParaEnviar, vezDeResponder, type CommentExtras, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
 import { homeserverOf, CAPACIDADE_UM_COMMIT_POR_EPOCA, soltar, type CommitNosso, type EstadoDaRecuperacao } from "./sessao/pecas.js"
 import type { PortaDaSalaComumMls } from "./sessao/portas.js"
 import { SalaComumMls } from "./salaComum/mls.js"
+import type { InviteLinks } from "./sessao/inviteLinks.js"
+import type { Explore } from "./sessao/explore.js"
 import { umSoCommit, AparelhoSemChaves, gatewayUrlDe, type PacotesReclamados } from "./sessao/pecasDosAparelhos.js"
 import type { PortaDosAparelhosDaSessao } from "./sessao/portas.js"
 import { AparelhosDaSessao } from "./conta/aparelhosDaSessao.js"
 import { ceder, comSeq, refDoIcone } from "./sessao/pecasPequenas.js"
+import { gravarAutoridade, gravarAutoriasDosPerfis, gravarCargos, type AutoridadePendente, type AutoriaDoPerfilPendente, type CargoPendente } from "./sessao/gravarAutoridade.js"
+import { aparenciaDoFundador, CARGO_FUNDADOR, ERRO_SO_O_FUNDADOR_MUDA_O_CARGO, fundadorAceita, registoDoFundador, type AparenciaDoFundador } from "./sessao/cargoDoFundador.js"
+import { candidatosAoEstilo, eIdDeEstilo, estiloAceite, estiloParaEnviar, estilosDoCanal, estilosParaRepublicar, idDoEstilo, registoDoEstilo, type EstiloDoCargo } from "./sessao/estiloDoCargo.js"
 import { Registo } from "./sessao/registo.js"
 import { ADMIN_ROLE, TIPOS_DA_CASCATA, quandoOcioso, type OpcoesDaCascata } from "./sessao/tipos.js"
 import { Cascata } from "./comunidade/cascata.js"
@@ -493,7 +500,7 @@ import { ProjeccaoDasPermissoes } from "./projeccoes/permissoes.js"
 export { ADMIN_ROLE } from "./sessao/tipos.js"
 export type { OpcoesDaCascata } from "./sessao/tipos.js"
 export { AparelhoSemChaves } from "./sessao/pecasDosAparelhos.js"
-export { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, vezDeResponder, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
+export { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, resumoDoLivro, richParaEnviar, vezDeResponder, type CommentExtras, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
 export { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
 export { surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
 export { mesmoEstado } from "./sessao/igualdade.js"
@@ -893,18 +900,6 @@ export type LugarPorPedir = { desde: number; tentativas: number; proxima: number
  * answering (fix of 30/11/2026). See `PRAZO_DO_LUGAR_MS`.
  */
 const LUGAR_POR_PEDIR_MS = PRAZO_DO_LUGAR_MS
-
-/** Whether two `role.define` payloads give the same powers (and the same `removed`). See `seqDoEmpate`. */
-function mesmosPoderes(antes: unknown, depois: unknown): boolean {
-  if (antes === undefined) return false
-  const a = antes as { powers?: unknown; removed?: unknown }
-  const b = depois as { powers?: unknown; removed?: unknown }
-  if (Boolean(a.removed) !== Boolean(b.removed)) return false
-  const lista = (valor: unknown): Set<unknown> => new Set(Array.isArray(valor) ? valor : [])
-  const pa = lista(a.powers)
-  const pb = lista(b.powers)
-  return pa.size === pb.size && [...pb].every((poder) => pa.has(poder))
-}
 
 /** How long a pending bookmark mark waits for the echo. The server's retention. */
 const LIVRO_POR_CONFIRMAR_MS = 30 * 24 * 60 * 60_000
@@ -2160,6 +2155,7 @@ export class Session extends Emitter<SessionEvents> {
     if (hello.t === "hello.ok") {
       this.#serverCapabilities = hello.capabilities
       this.#registoDoServidor = hello.registo ?? "aberto"
+      this.#salaComumMls.explorar.startRenewal() // renews Explore listings' links before they end (1.4.11); once per session
       // Ages and the pinned key are per connection: a server that rotated its key,
       // or answered nothing on the last one, is asked again.
       this.#idades.clear()
@@ -4402,17 +4398,10 @@ What was left behind:
    * name, each with half the people, on 12/9/2026.
    *
    * Now state only changes when the server returns the echo with our `ref`.
-   * A server with `commit-per-epoch` accepts the first commit of each epoch and
-   * refuses the rest (`stale-epoch`): the loser throws theirs away, fetches the channel
-   *, the winning commit usually is already queued behind ours, and rebuilds over
-   * what is left. `rebuild` gets the attempt number so it can
-   * say "nothing to do" (someone else did it meanwhile) instead of
-   * repeating on top.
-   *
-   * Against a server without that rule the echo always arrives, and this is just the delay
-   * of one server round before applying.
-   *
-   * @returns whether there was a commit. `false` when `rebuild` concluded nothing needed doing.
+   * A server with `commit-per-epoch` accepts the first commit of each epoch and refuses the rest (`stale-epoch`): the loser throws theirs away,
+   * fetches the channel (the winning commit usually is already queued behind ours), and rebuilds over what is left. `rebuild` gets the attempt
+   * number so it can say "nothing to do" (someone else did it meanwhile) instead of repeating on top. Against a server without that rule the
+   * echo always arrives, and this is just the delay of one server round. @returns whether there was a commit (`false`: nothing needed doing).
    */
   async #commitar(
     channel: string,
@@ -5499,6 +5488,7 @@ What was left behind:
     // Voice rooms take no text, text rooms take no call (1.4.0). Receivers drop it anyway: see `RoomKindRule`.
     const recusaDaSala = this.roomRefusal(channel, payload)
     if (recusaDaSala !== null) throw new Error(recusaDaSala, { cause: { channel } })
+    this.moderacao.enviada(channel, payload)
     // Creating polls needs `votacoes` (1.3.21). Asked through `mayCreatePoll`, for the reason of `mayWrite`.
     if (payload.t === "message" && payload.poll !== undefined && !this.mayCreatePoll(channel)) {
       throw new Error("you may not create polls in this channel", { cause: { channel } })
@@ -5747,13 +5737,16 @@ What was left behind:
    */
   #mencoesDeCargo(channel: string, sender: string, mentions: readonly string[], pode: boolean): readonly string[] {
     const cargos = new Map(this.rolesOf(channel).map((cargo) => [cargo.role, cargo]))
-    const conferidas = mencoesDeCargoConferidas(mentions, pode, (role) => cargos.get(role)?.powers.includes("mencionavel") === true)
+    // `admin` and the Founder role (1.4.11) say "mentionable" in their style; a declared role by its power.
+    const fixos = new Set([ADMIN_ROLE, CARGO_FUNDADOR])
+    const estilos = this.roleStyles(channel)
+    const conferidas = mencoesDeCargoConferidas(mentions, pode, (role) => (fixos.has(role) ? estilos[role]?.mentionable === true : cargos.get(role)?.powers.includes("mencionavel") === true))
     const eu = this.identity.address
     if (sender === eu || conferidas.includes(eu)) return conferidas
-    const meus = new Set(this.rolesFor(channel, eu))
+    const meus = new Set([...this.rolesFor(channel, eu), ...(this.founderOf(channel) === eu ? [CARGO_FUNDADOR] : [])])
     const tocaMe = conferidas.some((mencao) => {
       const cargo = cargoDaMencao(mencao)
-      return cargo !== null && cargos.has(cargo) && meus.has(cargo)
+      return cargo !== null && (cargos.has(cargo) || fixos.has(cargo)) && meus.has(cargo)
     })
     return tocaMe ? [...conferidas, eu] : conferidas
   }
@@ -6894,7 +6887,8 @@ What was left behind:
       // The built-in's name lives here since it can change, but it's not a declared
       // role: it reads through `adminRole`. The `@todos` is also built-in, and
       // reads through `todosOf`.
-      if (role === ADMIN_ROLE || role === CARGO_TODOS) continue
+      // The Founder role is a label only (1.4.11), read through `founderRole`.
+      if (role === ADMIN_ROLE || role === CARGO_TODOS || role === CARGO_FUNDADOR) continue
       // A color this version doesn't know is a color this version can't paint, and
       // the right answer is don't paint, never drop the role. It's the same discount
       // of powers in the line below, with a difference that matters: there discarding
@@ -6996,7 +6990,7 @@ What was left behind:
    * The public question, like `mayWrite`, so a test can play an altered client.
    */
   roomRefusal(channel: string, payload: Payload): string | null {
-    return this.#roomKinds.refusalOnSend(channel, payload)
+    return this.#roomKinds.refusalOnSend(channel, payload) ?? this.moderacao.recusaNoEnvio(channel, payload) // timeouts and slow mode (1.4.11)
   }
 
   /**
@@ -7265,6 +7259,34 @@ What was left behind:
     return { name: bruto.name, ...(cor ? { colour: cor } : {}) }
   }
 
+  /** The name and colour the founder gave the Founder role (1.4.11). Null: the default. See `sessao/cargoDoFundador.ts`. */
+  founderRole(channel: string): AparenciaDoFundador | null {
+    return aparenciaDoFundador(this.vault.contents.channelRoles[channel]?.[CARGO_FUNDADOR]?.payload)
+  }
+
+  /** Rename and recolour the Founder role. Only the founder; every receiver checks it again. An empty name is the default. */
+  async setFounderRole(channel: string, escolha: { name: string; colour?: string | undefined }): Promise<void> {
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
+    if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
+    if (!fundadorAceita(this.#permissoes.fundadorConhecido(channel), this.identity.address)) throw new Error(ERRO_SO_O_FUNDADOR_MUDA_O_CARGO, { cause: { channel } })
+    await this.send(channel, registoDoFundador(escolha, this.#carimboSeguinte(this.vault.contents.channelRoles[channel]?.[CARGO_FUNDADOR]?.at)))
+  }
+
+  /** How each styled role looks (1.4.11): colour, icon, hoist, mentionable. By role id, `admin` and the Founder role included. See `sessao/estiloDoCargo.ts`. */
+  roleStyles(channel: string): Record<string, EstiloDoCargo> {
+    return estilosDoCanal(this.vault.contents.channelRoles[channel] ?? {})
+  }
+
+  /** Set how a role looks. The Founder role's only by the founder; others by who may manage the role. Every receiver checks it again. */
+  async setRoleStyle(channel: string, role: string, estilo: Partial<EstiloDoCargo>): Promise<void> {
+    if (!this.#membroDe(channel)) throw naoMembro(channel)
+    if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
+    if (!candidatosAoEstilo(this.vault.contents.channelRoles[channel] ?? {}).includes(role) || eIdDeEstilo(role)) throw new Error("that role does not exist in this channel", { cause: { channel, role } })
+    if (role === CARGO_FUNDADOR && !fundadorAceita(this.#permissoes.fundadorConhecido(channel), this.identity.address)) throw new Error(ERRO_SO_O_FUNDADOR_MUDA_O_CARGO, { cause: { channel } })
+    if (role !== CARGO_FUNDADOR) this.#exigirGestaoDeCargos(channel, (estado) => podeGerirCargo(estado, this.identity.address, role))
+    await this.send(channel, registoDoEstilo(role, estiloParaEnviar(estilo), this.#carimboSeguinte(this.vault.contents.channelRoles[channel]?.[idDoEstilo(role)]?.at)))
+  }
+
   /**
    * What roles this person has in this channel.
    *
@@ -7385,6 +7407,7 @@ What was left behind:
     const nome = todos ? "todos" : next.name.trim()
     if (!id) throw new Error("the role needs an id and a name")
     if (!nome) throw new Error("the role needs an id and a name")
+    if (id === CARGO_FUNDADOR) throw new Error("the founder role is built in")
     /*
       The built-in changes the NAME and the COLOR, and never the powers (2/11/2026, owner
       request: "the founder should be able to change the role's name").
@@ -7466,6 +7489,7 @@ What was left behind:
     if (role === ADMIN_ROLE) throw new Error("the admin role is built in")
     // The `@todos` also does not delete: it applies to everyone. It empties.
     if (role === CARGO_TODOS) throw new Error("the everyone role is built in")
+    if (role === CARGO_FUNDADOR) throw new Error("the founder role is built in")
     this.#exigirGestaoDeCargos(channel, (estado) => podeGerirCargo(estado, this.identity.address, role))
     const actual = this.rolesOf(channel).find((papel) => papel.role === role)
     await this.send(channel, {
@@ -8611,7 +8635,7 @@ What was left behind:
     channel: string,
     room: string,
     pinned: PinnedMessage[] | undefined,
-    opcoes: { semAfk?: boolean; perms?: Sobreposicao[] } = {},
+    opcoes: { semAfk?: boolean; perms?: Sobreposicao[]; slow?: number } = {},
   ): Promise<void> {
     const bruto = this.vault.contents.channelRooms[channel]?.[room]?.payload as
       | {
@@ -8671,6 +8695,7 @@ What was left behind:
       ...(afk && declarada?.kind === "voice" ? { afk } : {}),
       // Absent means "does not speak about overlays": the receiver keeps the ones it had.
       ...(opcoes.perms !== undefined ? { perms: opcoes.perms } : {}),
+      ...(opcoes.slow !== undefined ? { slow: opcoes.slow } : {}), // only when it changes: absent says nothing
       updatedAt: this.#carimboSeguinte(this.vault.contents.channelRooms[channel]?.[room]?.at),
     })
   }
@@ -8775,8 +8800,8 @@ What was left behind:
     const corpo =
       subject === eu
         ? apelido
-          ? `Passou a usar o apelido "${apelido}" neste canal.`
-          : "Deixou de usar apelido neste canal."
+          ? `Passou a usar o apelido "${apelido}" nesta comunidade.`
+          : "Deixou de usar apelido nesta comunidade."
         : apelido
           ? `Mudou o apelido de ${nome} para "${apelido}".`
           : `Tirou o apelido a ${nome}.`
@@ -9483,6 +9508,11 @@ What was left behind:
           definedAt: this.vault.contents.channelRoles[channel]?.[CARGO_TODOS]?.at ?? 1,
         })
       }
+      // The Founder role's name and colour (1.4.11): only the founder's device says it; receivers take it from no one else.
+      const doFundador = this.vault.contents.channelRoles[channel]?.[CARGO_FUNDADOR]
+      if (doFundador && this.founderOf(channel) === this.identity.address) await this.#enviarDeEstado(channel, registoDoFundador(aparenciaDoFundador(doFundador.payload) ?? { name: "" }, doFundador.at))
+      // How each role looks (1.4.11), rebuilt with its original date; the Founder role's only from the founder.
+      for (const registo of estilosParaRepublicar(this.vault.contents.channelRoles[channel] ?? {}, this.founderOf(channel) === this.identity.address)) await this.#enviarDeEstado(channel, registo)
       // The built-in role name, if someone changed it. Same rule as the timestamp.
       const embutido = this.adminRole(channel)
       if (embutido) {
@@ -10346,7 +10376,7 @@ What was left behind:
       ...(profile.statusText ? { statusText: profile.statusText } : {}),
       // Cut here, the one place every profile payload is built: an old bio of up to 1000 never goes out longer than 300.
       ...(profile.bio ? { bio: cortarBio(profile.bio) } : {}),
-      ...(profile.email ? { email: profile.email } : {}),
+      ...camposDoPerfilParaOFio(profile), // email, place and About (12/2026)
       ...(this.#retratoParaOPerfil(profile) ?? {}),
     }
   }
@@ -12778,7 +12808,7 @@ What was left behind:
       donations: payload.donations,
       statusText: payload.statusText,
       bio: payload.bio,
-      email: payload.email,
+      ...camposDoPerfilQueChega(payload),
       avatarDataUrl: payload.avatar?.inline,
       ...(payload.avatar !== undefined && !payload.avatar.inline ? { semBytesDoRetrato: true } : {}),
       updatedAt: payload.updatedAt,
@@ -13806,27 +13836,10 @@ What was left behind:
 
   /** Post to the feed. Returns the post `id`. */
   async post(caption: string, tags: string[] = [], extras: PostExtras = {}): Promise<string> {
-    const title = extras.title?.trim()
-    const id = crypto.randomUUID()
+    const payload = payloadDaPublicacao(caption, tags, extras)
     // From the interface: waits for the feed's recovery like a message (P-04).
-    await this.send(
-      await this.ensureFeed(),
-      {
-        t: "post",
-        id,
-        postedAt: Date.now(),
-        caption,
-        media: extras.media ?? [],
-        links: extras.links ?? [],
-        tags,
-        // An empty title is the absence of a title, not whitespace: the field is optional and this is how it stays out of what goes in the thread.
-        ...(title ? { title } : {}),
-        // And the poll, when the post is one. Absent is absent: a normal post does not carry the field in the thread.
-        ...(extras.poll ? { poll: extras.poll } : {}),
-      },
-      { daPessoa: true },
-    )
-    return id
+    await this.send(await this.ensureFeed(), payload as Payload, { daPessoa: true })
+    return payload.id
   }
 
   /**
@@ -13875,8 +13888,24 @@ What was left behind:
     })
   }
 
+  /** A post in a community feed room (slice J): the same `post` with `room`, in the channel; needs `escrever`. */
+  async postNaSala(channel: string, room: string, caption: string, tags: string[] = [], extras: PostExtras = {}): Promise<string> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_PUBLICACOES)
+    if (!this.permissoesEm(channel, this.identity.address, { sala: room }).includes("escrever")) throw new Error("you cannot post in this room")
+    const payload = payloadDaPublicacao(caption, tags, extras, room)
+    await this.send(channel, payload as Payload, { daPessoa: true })
+    return payload.id
+  }
+
+  /** A staff act in a feed room (`fixar` to pin, `moderar` to hide or lock comments); judged again by every receiver (`dobrarSalaDeFeed`). */
+  async accaoNaSalaDeFeed(channel: string, room: string, target: string, accao: AccaoDaEquipa): Promise<void> {
+    recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_PUBLICACOES)
+    if (!this.permissoesEm(channel, this.identity.address, { sala: room }).includes("pin" in accao ? "fixar" : "moderar")) throw new Error("you cannot do this in this room")
+    await this.send(channel, accaoDaEquipa(target, accao), { daPessoa: true })
+  }
+
   /** A comment, to the same group and for the same reason. */
-  async commentOnPost(channel: string, target: string, body: string): Promise<void> {
+  async commentOnPost(channel: string, target: string, body: string, extras: CommentExtras = {}): Promise<void> {
     recusarNaSalaPublica(channel, this.#salaPublica, ERRO_SALA_PUBLICA_SEM_PUBLICACOES)
     await this.send(
       channel,
@@ -13886,6 +13915,8 @@ What was left behind:
         target,
         postedAt: Date.now(),
         body,
+        // A reply: read since 1.3.39, drawn flat by older clients.
+        ...(extras.parent ? { parent: extras.parent } : {}),
       },
       { daPessoa: true },
     )
@@ -14760,6 +14791,7 @@ What was left behind:
       salaComum: () => this.#commonRoom ?? null,
       servidor: () => parseServerName(this.identity.address.split(":").slice(1).join(":")),
       conteudo: () => this.vault.contents,
+      aberto: () => this.vault.unlocked,
       gravarEmBreve: () => void this.vault.updateEmBreve(() => {}).catch(() => {}),
       // The public common room has no group, and it is the parent of the official community's role rooms (1.4.0).
       tenhoGrupo: (canal) => this.#guarda.temGrupo(canal) || (this.#salaPublica.cobre(canal) && this.querSalaComum()),
@@ -15588,7 +15620,7 @@ What was left behind:
     const decisoes = lidos.filter((item): item is Extract<ItemDaCaixaLido, { tipo: "decisao" }> => item.tipo === "decisao")
     const vistosAgora = [...vistos, ...decisoes.map((item) => item.id)]
     const canais = new Set<string>()
-    const decididas: ("suspensa" | "sem-accao")[] = []
+    const decididas: ("suspensa" | "sem-accao" | "escondida")[] = []
     const guardadas: DenunciaRecebida[] = []
     // Copies this device does not open (no account key): stay on the server for
     // the device that has it, and are only counted here.
@@ -17067,7 +17099,7 @@ What was left behind:
       just before it.
     */
     // The read-only rule, as on live arrival. See `#escritaRecusada`.
-    if (this.#permissoes.escritaRecusada(canal, autor, payload, seq)) return
+    if (this.#permissoes.escritaRecusada(canal, autor, payload, seq) || this.moderacao.recusaNaChegada(canal, autor, payload)) return
     // The voice/text rule, as on live arrival. No server minute: this device's clock judges.
     if (this.#roomKinds.dropsOnArrival(canal, autor, payload)) return
     // The same event without `id` already at that `seq`: nothing to store. See `relatoJaGuardado`.
@@ -17847,13 +17879,16 @@ What was left behind:
 
   /** Amend a post's caption. Readers fold this over the original — and only
    * honour it when it comes from the post's own author. */
-  async editPost(target: string, caption: string): Promise<void> {
+  async editPost(target: string, caption: string, rich?: RichDoc): Promise<void> {
+    // An edit without `rich` clears the formatting on every reader (plan 2.4): that is the rule, not a loss.
+    const rico = richParaEnviar(caption, rich)
     await this.send(this.feedChannel, {
       t: "edit",
       id: crypto.randomUUID(),
       target,
       editedAt: Date.now(),
       body: caption,
+      ...(rico ? { rich: rico } : {}),
     })
   }
 
@@ -21892,19 +21927,16 @@ What was left behind:
    * stays being membership in the group. It's stated in the threat model and
    * must stay stated in anything the interface promises.
    */
-  #pendingAuthority: (
-    | { channel: string; kind: "founder"; address: string; seq: number; payload: StoredChatMessage["payload"] }
-    | { channel: string; kind: "roles"; address: string; roles: string[]; at: number; seq: number; por: string; autoria?: unknown }
-  )[] = []
+  #pendingAuthority: AutoridadePendente[] = []
   /** The authorships of profiles per channel, waiting for the next write. See `autoriasDosPerfis` in vault. */
-  #pendingAutoriasDosPerfis: { channel: string; address: string; u: number; autoria: unknown; mural: boolean }[] = []
+  #pendingAutoriasDosPerfis: AutoriaDoPerfilPendente[] = []
   /**
    * Roles defined waiting for the next write.
    *
    * Like rooms, and for the same reason: we care about the newest definition,
    * not the series, and a role must be on screen before the connection opens.
    */
-  #pendingRoleDefs: { channel: string; role: string; at: number; seq: number; por: string; payload: StoredChatMessage["payload"] }[] = []
+  #pendingRoleDefs: CargoPendente[] = []
   /**
    * Rooms waiting for the next write.
    *
@@ -22092,7 +22124,9 @@ What was left behind:
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
       // A ban (A-015) rides on `role.assign` and is read apart from the roles. See `#aoBanimento`.
       if (payload.ban !== undefined) {
-        this.#aoBanimento(channel, sender, payload.subject, payload.ban)
+        this.moderacao.aoBanimento(channel, sender, payload.subject, payload.ban)
+      } else if (payload.mute !== undefined) {
+        this.moderacao.aoSilencio(channel, sender, payload.subject, payload.mute)
       } else if (isServerAccepted(payload) || this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingAuthority.push({
           channel,
@@ -22115,7 +22149,8 @@ What was left behind:
       // doesn't list it, so emptying or deleting it here changes nothing. See
       // `defineRole` and `adminRole`.
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
-      if (isServerAccepted(payload) || this.#autoridadeAceita(channel, sender, payload)) {
+      // The Founder role only from the founder (1.4.11), whatever the public room's server said.
+      if ((payload.role !== CARGO_FUNDADOR && !eIdDeEstilo(payload.role) && isServerAccepted(payload)) || this.#autoridadeAceita(channel, sender, payload)) {
         this.#pendingRoleDefs.push({ channel, role: payload.role, at: payload.definedAt || Date.now(), seq, por: sender, payload })
       }
     } else if (payload.t === "channel.meta") {
@@ -22131,6 +22166,7 @@ What was left behind:
       // hand. The decision is made here, where the sender comes authenticated by
       // MLS, and it's carried out in the write.
       const at = payload.updatedAt || Date.now()
+      if (payload.slow !== undefined) this.moderacao.aoModoLento(channel, sender, payload.room, payload.slow, at) // 1.4.11, apart from the room
       const podeFixar = this.powersOf(channel, sender).includes("fixar")
       this.#pendingRooms.push({
         channel,
@@ -22236,7 +22272,7 @@ What was left behind:
       }
       case "role.assign": {
         const carimbo = contents.channelMemberRolesAt?.[channel]?.[payload.subject]
-        if (!carimbo || carimbo.at !== payload.assignedAt) return false
+        if (!carimbo || carimbo.at !== payload.assignedAt || payload.mute !== undefined) return false
         if (payload.autoria !== undefined && carimbo.autoria === undefined) return false
         const guardados = contents.channelMemberRoles[channel]?.[payload.subject] ?? []
         const novos = [...new Set(payload.roles)]
@@ -22266,6 +22302,13 @@ What was left behind:
    * Same question at live arrival, in telemetry, and in the Welcome snapshot.
    */
   #autoridadeAceita(channel: string, sender: string, payload: Readonly<Record<string, unknown>>): boolean {
+    // The Founder role's name and colour: the founder only, never `admin` (1.4.11). See `sessao/cargoDoFundador.ts`.
+    if (payload["t"] === "role.define" && payload["role"] === CARGO_FUNDADOR) return fundadorAceita(this.#permissoes.fundadorConhecido(channel), sender)
+    // How a role looks (1.4.11): judged by the role it styles, never by its own id. See `sessao/estiloDoCargo.ts`.
+    if (payload["t"] === "role.define" && eIdDeEstilo(payload["role"])) {
+      const juizo = { fundador: this.#permissoes.fundadorConhecido(channel), candidatos: candidatosAoEstilo(this.vault.contents.channelRoles[channel] ?? {}), mandaEm: this.#permissoes.mandaEm(channel, sender) }
+      return !this.#eDirecta(channel) && estiloAceite(payload, sender, { ...juizo, podeGerir: (role) => podeGerirCargo(this.#permissoes.estadoDePermissoes(channel), sender, role) })
+    }
     if (this.#permissoes.mandaEm(channel, sender)) return true
     if (this.#eDirecta(channel)) return false
     const estado = this.#permissoes.estadoDePermissoes(channel)
@@ -22404,13 +22447,7 @@ What was left behind:
     for (const perfil of this.#pendingPerfisProprios) if (this.#adoptarPerfilProprio(contents, perfil)) perfilAdoptado = true
     this.#pendingPerfisProprios = []
     if (perfilAdoptado) this.#depoisDeAdoptarPerfil()
-    for (const { channel, address, u, autoria, mural } of this.#pendingAutoriasDosPerfis) {
-      const doCanal = contents.autoriasDosPerfis?.[channel] ?? {}
-      // The most recent version, like the directory.
-      if (doCanal[address] && doCanal[address].u > u) continue
-      doCanal[address] = { u, autoria: structuredClone(autoria), ...(mural ? { mural: true as const } : {}) }
-      contents.autoriasDosPerfis = { ...contents.autoriasDosPerfis, [channel]: doCanal }
-    }
+    gravarAutoriasDosPerfis(contents, this.#pendingAutoriasDosPerfis)
     this.#pendingAutoriasDosPerfis = []
     for (const lista of this.#pendingShownFriends) guardarListaMostrada(contents, lista)
     this.#pendingShownFriends = []
@@ -22532,36 +22569,7 @@ What was left behind:
     this.#pendingCategories = []
     // Channels whose authority may change in this write: their signed pin lists are judged again below.
     const autoridadeMexida = new Set([...this.#pendingRoleDefs, ...this.#pendingAuthority].map((entrada) => entrada.channel))
-    for (const { channel, role, at, seq, por, payload } of this.#pendingRoleDefs) {
-      const doCanal = contents.channelRoles[channel] ?? {}
-      const actual = doCanal[role]
-      /*
-        An old writer (without `rank`) only speaks about what they know: the rank and the
-        new powers stay (`fundirCargoAntigo`). And at the same timestamp (republishing
-        an action with the original date) the new writer's copy wins,
-        whether it arrives first or last.
-      */
-      const guardado = actual?.payload as Record<string, unknown> | undefined
-      // And a 1.3.20 republishing with the original date keeps `votacoes` (`fundirRepublicacaoAntiga`).
-      const fundido = fundirCargoAntigo(guardado, fundirRepublicacaoAntiga(guardado, payload as Record<string, unknown>))
-      const maisCompleto =
-        actual !== undefined &&
-        actual.at === at &&
-        typeof fundido["rank"] === "number" &&
-        typeof (actual.payload as { rank?: unknown }).rank !== "number"
-      if (venceCarimbo(actual, { at, seq }) || maisCompleto) {
-        // A tie that changes the powers is marked (I1 of the polls-somem review). See `seqDoEmpate`.
-        const empateSeq = seqDoEmpate(actual, { at, seq }, !mesmosPoderes(actual?.payload, fundido))
-        doCanal[role] = {
-          at,
-          payload: structuredClone(fundido) as StoredChatMessage["payload"],
-          ...comSeq(seq),
-          por,
-          ...(empateSeq !== undefined ? { empateSeq } : {}),
-        }
-      }
-      contents.channelRoles[channel] = doCanal
-    }
+    gravarCargos(contents, this.#pendingRoleDefs)
     // Whose polls judged as text may be judged again in this write (`#rejulgarVotacoes`):
     // a role definition or a founder record touches every author of the channel.
     const cargosMexidos = new Map<string, Set<string> | "todos">()
@@ -22581,62 +22589,16 @@ What was left behind:
       else cargosMexidos.set(entrada.channel, (antes ?? new Set<string>()).add(entrada.address))
     }
     this.#pendingRoleDefs = []
-    for (const entrada of this.#pendingAuthority) {
-      const { channel, address } = entrada
-      if (entrada.kind === "founder") {
-        const seq = entrada.seq
-        /**
-         * The first one seen wins, and it is not replaced.
-         *
-         * The rule used to be "lowest `seq` wins", which looks like server ordering
-         * but is not: our own outgoing messages arrive here with `seq` equal to -1,
-         * because they never loop back and never get a real number.
-         * Lower than any true sequence, so anyone could claim a channel already founded
-         * by publishing their own record, and their client would accept it immediately.
-         *
-         * Not replacing has an assumed cost: two nearly simultaneous records
-         * can leave clients with different owners. It is rare, a channel founds once,
-         * and it is preferable to a rule that can be fooled by a number that does not mean what it looks like.
-         *
-         * When the server names the channel's claimant (A-018), only that account
-         * founds, and its record replaces a different one stored before we knew.
-         */
-        const dono = this.#permissoes.donoNoServidor.get(channel)
-        if (typeof dono === "string" && address !== dono) continue
-        const provado = this.#permissoes.donoProvado(channel)
-        if (!contents.channelFounder[channel] || (provado !== undefined && contents.channelFounder[channel].address !== provado)) {
-          contents.channelFounder[channel] = { address, seq, payload: structuredClone(entrada.payload) }
-        }
-      } else {
-        /**
-         * The entire list, not a change.
-         *
-         * The new entry takes effect for this person, and the administrator list
-         * from the old format stops being read for them, see
-         * `rolesFor`. That is what makes removing someone take effect when loading
-         * a vault written before roles: summing both lists would resurrect them by the old one.
-         */
-        // F11: the timestamp of who assigned wins, and `seq` breaks ties.
-        aplicarAtribuicao(contents, channel, address, entrada.roles, {
-          at: entrada.at,
-          seq: entrada.seq,
-          por: entrada.por,
-          ...(entrada.autoria !== undefined ? { autoria: entrada.autoria } : {}),
-        })
-      }
-    }
-    this.#pendingAuthority = []
     // A founder stored before the server named another account is not the founder (A-018).
-    // Any path may have written it (a live record, the Welcome portrait, anti-entropy).
-    // Only when the claim provably came before the channel's first use (1.3.38): see `#donoProvado`.
-    for (const channel of this.#permissoes.donoNoServidor.keys()) {
-      const gravado = contents.channelFounder[channel]
-      const dono = this.#permissoes.donoProvado(channel)
-      if (dono === undefined || !gravado || gravado.address === dono) continue
-      delete contents.channelFounder[channel]
+    const donoDoCanal = { noServidor: (c: string) => this.#permissoes.donoNoServidor.get(c), provado: (c: string) => this.#permissoes.donoProvado(c) }
+    const { largados, semAdmin } = gravarAutoridade(contents, this.#pendingAuthority, donoDoCanal, this.#permissoes.donoNoServidor.keys())
+    for (const channel of largados) {
       cargosMexidos.set(channel, "todos")
       autoridadeMexida.add(channel)
     }
+    // Someone lost the admin role: if they signed the community's Explore listing, it is contested (1.4.11).
+    for (const channel of semAdmin) this.#salaComumMls.explorar.autoridadeMudou(channel)
+    this.#pendingAuthority = []
     for (const channel of autoridadeMexida) this.#reverProvasDasFixadas(contents, channel)
     // Roles moved in a parent: its private rooms check who is entitled (1.4.0). Deferred by the engine.
     if (this.#salasPrivadas || contents.filhos !== undefined) for (const channel of autoridadeMexida) this.salasPrivadas.paiMudou(channel)
@@ -23078,7 +23040,7 @@ What was left behind:
       this.#permissoes.donoNoServidor.set(canal, fundador ?? null)
     },
     // The server checked `banir` before it took the event: the list only records it.
-    banimento: (canal, alvo, banido, em, por, seq) => this.#guardarBanimento(canal, alvo, { banned: banido, at: em, ...(seq !== undefined ? { seq } : {}) }, por),
+    banimento: (canal, alvo, banido, em, por, seq) => this.moderacao.guardarBanimento(canal, alvo, { banned: banido, at: em, ...(seq !== undefined ? { seq } : {}) }, por),
   })
 
   /** Whether this device shows a name for `address`. */
@@ -23357,51 +23319,42 @@ What was left behind:
     await this.#salaPublica.banir(address, banned)
   }
 
-  // --------------------------------------------- the ban in MLS channels (A-015)
+  // ------------------------------- moderation in MLS channels: ban, timeout, slow mode
 
-  /**
-   * A ban, or the lifting of one, heard in an MLS channel. It counts when its
-   * author may ban the subject now (`podeBanirEm`, the rule of the public room
-   * too) and it is newer than the one held. The author's own client removes the
-   * subject's leaves (`banMember`); every client refuses to admit a banned
-   * account from now on (`#juntarComRetrato`) and removes it again when someone
-   * admits it anyway (`#tirarBanidos`).
-   */
-  #aoBanimento(channel: string, por: string, subject: string, ban: { banned: boolean; at: number }): void {
-    if (!this.vault.unlocked) return
-    if (!podeBanirEm(this.#permissoes.estadoDePermissoes(channel), por, subject)) return
-    this.#guardarBanimento(channel, subject, ban, por)
-  }
+  /** Bans (A-015), timeouts and slow mode (1.4.11), and "Joined" dates. See `sessao/moderacao.ts`. */
+  readonly moderacao = new Moderacao({
+    vault: () => this.vault,
+    eu: () => this.identity.address,
+    estado: (channel) => this.#permissoes.estadoDePermissoes(channel),
+    poderesEm: (channel, address, sala) => this.permissoesEm(channel, address, sala),
+    membro: (channel) => this.#membroDe(channel),
+    comunidade: (channel) => this.#guarda.temGrupo(channel) && !this.#eDirecta(channel) && !this.#eMural(channel) && channel !== this.canalDaConta && !this.#salaPublica.cobre(channel),
+    grupoDe: (channel) => this.#guarda.grupoDe(channel),
+    commitar: (channel, montar) => this.#commitar(channel, montar),
+    anunciarEpoca: (channel) => this.#announceLocalEpoch(channel),
+    cargosDe: (channel, address) => this.rolesFor(channel, address),
+    podeAtribuir: (channel, subject, roles) => !this.#eDirecta(channel) && subject !== this.founderOf(channel) && (this.#permissoes.mandaEm(channel, this.identity.address) || (this.delegacaoDeCargos(channel) && podeAtribuir(this.#permissoes.estadoDePermissoes(channel), this.identity.address, subject, this.rolesFor(channel, subject), roles))),
+    enviar: (channel, payload) => this.send(channel, payload),
+    publicarModoLento: (channel, room, segundos) => this.#publicarSala(channel, room, undefined, { slow: segundos }),
+    membrosDe: (channel) => this.membersOf(channel).map(String),
+    desde: (channel) => ({ fundador: this.vault.contents.channelFounder[channel]?.address, fundacao: (this.vault.contents.channelFounder[channel]?.payload as { createdAt?: number } | undefined)?.createdAt, lugar: (this.vault.contents as unknown as CofreDaSincronia).sincronia?.lugares?.[channel]?.em }),
+    gravar: () => {
+      this.#memoriaPorGravar = true
+      this.#gravador.agendarGravacao()
+    },
+    membrosMudaram: (channel) => this.emit("members", { channel }),
+    descartado: (channel, detail, code) => this.emit("status", { detail, level: "info", code, route: "log", channel }),
+    agora: () => Date.now(),
+  })
 
-  /** The record the ban list reads, in MLS channels and the public room alike. Order: `banEntryWins` (server `seq` in the public room, 1.4.7). */
-  #guardarBanimento(channel: string, subject: string, ban: { banned: boolean; at: number; seq?: number }, por: string): void {
-    if (!this.vault.unlocked) return
-    const canal = (this.vault.contents.banimentos ??= {})[channel] ?? {}
-    if (!banEntryWins(canal[subject], ban)) return
-    canal[subject] = { banned: ban.banned, at: ban.at, por, ...(ban.seq !== undefined ? { seq: ban.seq } : {}) }
-    this.vault.contents.banimentos[channel] = canal
-    this.#memoriaPorGravar = true
-    this.#gravador.agendarGravacao()
-    this.emit("members", { channel })
-  }
-
-  /**
-   * The bans of this channel, newest first: who, when, and by whom (Discord's
-   * "Bans"). Lifted bans are not listed. For the public room this is what the
-   * server took; for an MLS channel, what this device holds.
-   */
+  /** The bans of this channel, newest first: who, when, and by whom (Discord's "Bans"). */
   bansOf(channel: string): { address: string; at: number; by: string }[] {
-    if (!this.vault.unlocked) return []
-    return Object.entries(this.vault.contents.banimentos?.[channel] ?? {})
-      .filter(([, estado]) => estado.banned)
-      .map(([address, estado]) => ({ address, at: estado.at, by: estado.por }))
-      .sort((a, b) => b.at - a.at)
+    return this.moderacao.bansOf(channel)
   }
 
   /** Whether this account may see and lift the bans here: `banir`, with a known founder. */
   mayManageBans(channel: string): boolean {
-    if (!this.vault.unlocked) return false
-    if (!this.#membroDe(channel)) return false
+    if (!this.vault.unlocked || !this.#membroDe(channel)) return false
     if (this.#eDirecta(channel) || channel === this.canalDaConta) return false
     if (this.#permissoes.estadoDePermissoes(channel).fundador === null) return false
     return this.powersOf(channel, this.identity.address).includes("banir")
@@ -23409,65 +23362,18 @@ What was left behind:
 
   /** Whether this account is banned from this MLS channel, as this device knows it. */
   banidoNoCanal(channel: string, address: string): boolean {
-    return this.vault.unlocked && this.vault.contents.banimentos?.[channel]?.[address]?.banned === true
-  }
-
-  /**
-   * Remove the leaves of banned accounts that are in the group, when this device
-   * may ban them. Runs when the group grows: an altered client, or one that never
-   * heard the ban, admitted someone who is banned (A-015).
-   */
-  async #tirarBanidos(channel: string): Promise<void> {
-    const grupo = this.#guarda.grupoDe(channel)
-    if (!grupo || !this.vault.unlocked) return
-    const banidos = Object.entries(this.vault.contents.banimentos?.[channel] ?? {})
-      .filter(([, estado]) => estado.banned)
-      .map(([address]) => address)
-    if (banidos.length === 0) return
-    const estado = this.#permissoes.estadoDePermissoes(channel)
-    const eu = this.identity.address
-    const alvos = banidos.filter((address) => podeBanirEm(estado, eu, address) && leavesOf(grupo.state.ratchetTree, address as UserAddress).length > 0)
-    if (alvos.length === 0) return
-    const commitou = await this.#commitar(channel, async (atual) => {
-      const folhas = alvos.flatMap((address) => leavesOf(atual.state.ratchetTree, address as UserAddress))
-      if (folhas.length === 0) return null
-      const removal = await removeMembers(atual, folhas)
-      return { commit: umSoCommit(removal.commits), session: removal.session }
-    })
-    if (commitou) this.#announceLocalEpoch(channel)
+    return this.moderacao.banido(channel, address)
   }
 
   /** Whether this account may ban `address` here: the public room, or an MLS channel (A-015). */
   mayBan(channel: string, address: string): boolean {
-    if (this.#salaPublica.cobre(channel)) return this.mayBanFromCommonRoom(channel, address)
-    if (!this.#guarda.temGrupo(channel) || !this.vault.unlocked || this.#eDirecta(channel) || channel === this.canalDaConta) return false
-    return podeBanirEm(this.#permissoes.estadoDePermissoes(channel), this.identity.address, address)
+    return this.#salaPublica.cobre(channel) ? this.mayBanFromCommonRoom(channel, address) : this.moderacao.podeBanir(channel, address)
   }
 
-  /**
-   * Ban someone from this channel, or lift the ban. The public room: the server
-   * holds it (`salaPublica.ts`). An MLS channel (A-015): the ban travels on
-   * `role.assign` with the subject's roles unchanged and `assignedAt: 0`, so no
-   * client reads a role change; then this device removes the subject's leaves.
-   */
+  /** Ban someone from this channel, or lift the ban: the public room's server holds it, or the members of an MLS channel. */
   async banMember(channel: string, address: string, banned = true): Promise<void> {
-    if (this.#salaPublica.cobre(channel)) {
-      await this.#salaPublica.banir(address, banned)
-      return
-    }
-    if (!this.mayBan(channel, address)) throw new Error("you may not ban this person here", { cause: { channel } })
-    const ban = { banned, at: Date.now() }
-    // Held here first: our own copy may not come back through the record path before the removal reads it.
-    this.#aoBanimento(channel, this.identity.address, address, ban)
-    await this.send(channel, {
-      t: "role.assign",
-      subject: address,
-      roles: this.rolesFor(channel, address),
-      assignedAt: 0,
-      ban,
-    })
-    if (banned) await this.#tirarBanidos(channel)
-    this.emit("members", { channel })
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.banir(address, banned)
+    await this.moderacao.banir(channel, address, banned)
   }
 
   /**
@@ -23498,6 +23404,14 @@ What was left behind:
   /** The port of the common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`). */
   #pSalaComum(): PortaDaSalaComumMls {
     return {
+      podeEm: (canal, address, poder) => permissoesNoModelo(this.#permissoes.estadoDePermissoes(canal), address).includes(poder),
+      fundador: (canal) => this.founderOf(canal) ?? undefined,
+      enviarPayload: (canal, payload) => this.send(canal, payload),
+      commitar: (canal, montar) => this.#commitar(canal, montar),
+      cofre: () => this.#cofre,
+      pedirPerfisDe: (canal, contas) => this.pedirPerfisDe(canal, contas),
+      cargosDe: (canal, address) => this.rolesFor(canal, address),
+      nomeDoEspaco: (canal) => this.spaceMeta(canal)?.name,
       announceLocalEpoch: (...a) => this.#announceLocalEpoch(...a),
       await: (...a) => this.#await(...a),
       buracos: () => this.#buracos,
@@ -23550,6 +23464,14 @@ What was left behind:
   }
   /** The common room's MLS path (D9 split, stage E13, `salaComum/mls.ts`). */
   readonly #salaComumMls = new SalaComumMls(this.#pSalaComum())
+
+  /** Invite links that work with nobody online, and Explore (1.4.9). See `sessao/inviteLinks.ts` and `sessao/explore.ts`. */
+  inviteLinks(): InviteLinks {
+    return this.#salaComumMls.ligacoes
+  }
+  explore(): Explore {
+    return this.#salaComumMls.explorar
+  }
 
   escolherSalaComum(...a: Parameters<SalaComumMls["escolherSalaComum"]>): ReturnType<SalaComumMls["escolherSalaComum"]> {
     return this.#salaComumMls.escolherSalaComum(...a)
@@ -23884,18 +23806,13 @@ None of this touches the deafness counter: whoever reads it is the next
       await this.#aplicarPayloadAberto(channel, result, seq, aoVivo, minuto, retidaMs)
     } else if (result.kind === "epoch") {
       this.emit("epoch", { channel: this.#canalVisivel(channel), epoch: result.epoch.toString() })
-      // An epoch change is a membership change: whoever just joined has never
-      // seen our profile — it was published before they held keys. Re-publish
-      // into this channel so new members get names and avatars now, not on
-      // our next reconnect. Epochs are rare; the cost is one sealed profile.
-      //
-      // Only when the group actually GREW, though. An epoch also advances when
-      // somebody leaves, is re-seated, or a key rotates, and republishing on all
-      // of those is what turned a 124 KB profile into the bulk of the server's
-      // storage: every commit made every member republish to every channel.
+      // An epoch change is a membership change: whoever just joined has never seen our profile (published before they held keys). Re-publish
+      // into this channel so new members get names and avatars now, not on our next reconnect. Epochs are rare; the cost is one sealed profile. Only when the group actually GREW, though:
+      // an epoch also advances when somebody leaves, is re-seated, or a key rotates, and republishing on all of those made a 124 KB profile the bulk of the server's storage.
       const grew = this.#noteMembership(channel)
+      void this.#salaComumMls.ligacoes.onEpoch(channel, result.entradaExterna, aoVivo, minuto).catch(() => {})
       // A banned account let in by someone else goes out again (A-015).
-      if (grew && aoVivo) void this.#tirarBanidos(channel).catch(() => {})
+      if (grew && aoVivo) void this.moderacao.tirarBanidos(channel).catch(() => {})
       // The newcomer does not read telemetry from conversation before this commit (S4). See `piso`.
       if (grew && seq >= 0) this.#anti.aoCrescer(channel, seq)
       if (grew && seq > (this.#cascata.ultimoCrescimentoSeq.get(channel) ?? -1)) this.#cascata.ultimoCrescimentoSeq.set(channel, seq)
@@ -24004,6 +23921,7 @@ None of this touches the deafness counter: whoever reads it is the next
     ) {
       return
     }
+    if (result.payload.t === "invite.link" || result.payload.t === "invite.link.revoke") return this.#salaComumMls.ligacoes.received(channel, result.sender, result.payload)
     if (result.payload.t === "canal.chave") {
       // The channel cofre key (P-10): kept, never shown, never stored as a message.
       if (channel !== this.canalDaConta) this.#cofre.chaveRecebida(channel, result.payload)
@@ -24155,6 +24073,8 @@ None of this touches the deafness counter: whoever reads it is the next
         // But it is reported, and removal is the same `removeMembers` as a rejoin.
         this.#falhaDeLugar(channel, "saída", erro)
       })
+      // When the leaver signed the community's Explore listing: re-sign it or contest it (1.4.11). Live or within a week.
+      if (aoVivo || Date.now() - result.payload.leftAt < 7 * 86_400_000) this.#salaComumMls.explorar.signatarioSaiu(channel, quemSaiu)
       return
     }
     if (result.payload.t === "space.removed") {
@@ -24247,7 +24167,7 @@ None of this touches the deafness counter: whoever reads it is the next
     // A message in a read-only room from someone who may not write there: not
     // stored, not shown. Decided NOW, in server order, so what was written
     // before the room became read-only stays. See `#escritaRecusada`.
-    if (this.#permissoes.escritaRecusada(channel, result.sender, result.payload, seq)) return
+    if (this.#permissoes.escritaRecusada(channel, result.sender, result.payload, seq) || this.moderacao.recusaNaChegada(channel, result.sender, result.payload, minuto)) return
     // Text in a voice room, from the cut on (1.4.0): not stored, not shown. See `RoomKindRule`.
     if (this.#roomKinds.dropsOnArrival(channel, result.sender, result.payload, minuto)) return
     // Our own profile from another device of the account, in any channel (hotfix 1.3.26-2).
@@ -24507,6 +24427,7 @@ None of this touches the deafness counter: whoever reads it is the next
     const agora = [...memberAddresses(group.state.ratchetTree).values()]
     const antes = this.#memberCounts.get(channel)
     this.#memberCounts.set(channel, { folhas: agora.length, enderecos: new Set<string>(agora) })
+    this.moderacao.notarMembros(channel, [...new Set(agora)].map(String), Date.now()) // "Joined" dates (1.4.11), our commits and theirs
     // Who comes back after leaving is no longer someone who left: the sweep
     // (`#varrerSaidas`) must never remove them on the old request (P7).
     const honradas = this.vault.unlocked ? this.vault.contents.saidasHonradas : undefined
@@ -25283,17 +25204,10 @@ None of this touches the deafness counter: whoever reads it is the next
    * handed out — one less thing it needs to know.
    */
   async #acceptWelcome(channel: string, welcome: Uint8Array, seq = -1, minuto?: number): Promise<void> {
-    // The server re-delivers pending welcomes at every handshake, because it
-    // cannot know which were consumed. The filter is the welcome's own bytes,
-    // never the channel: an invitation to a channel we ALREADY hold is
-    // precisely how a re-created ("forked") channel heals — the sender lost
-    // their group state, built a new group under the same id, and this is our
-    // seat in it. Skipping those was the reason a broken circle stayed broken.
-    // Re-delivered old welcomes cannot open (their key package was burned on
-    // first use), fail once, and are remembered as dead from then on.
-    // Versioned: marks written by the pre-handshake race were recorded with
-    // an empty keyring and mean nothing. Bumping the prefix voids them all
-    // without a migration, so anyone poisoned by that bug simply recovers.
+    // The server re-delivers pending welcomes at every handshake, because it cannot know which were consumed. The filter is the welcome's own bytes,
+    // never the channel: an invitation to a channel we ALREADY hold is precisely how a re-created ("forked") channel heals (the sender lost their group
+    // state, built a new group under the same id, and this is our seat in it). Re-delivered old welcomes cannot open (their key package was burned on
+    // first use), fail once, and are remembered as dead. Versioned: marks written by the pre-handshake race (empty keyring) are voided by the prefix.
     const mark = `v2|${channel}|${toBase64(sha256(welcome)).slice(0, 16)}`
     if (this.vault.contents.deadWelcomes.includes(mark)) {
       /*
@@ -25966,11 +25880,10 @@ None of this touches the deafness counter: whoever reads it is the next
     if (this.#salaPublica.cobre(channel)) return this.#salaPublica.membros() as UserAddress[]
     const group = this.#guarda.grupoDe(channel)
     if (!group) return []
-    // PEOPLE, not leaves. `memberAddresses` is per leaf and repeats the address
-    // of someone with two devices: the member list showed the same person twice,
-    // with the same React `key`, and the footer said "2 people" for one. Who
-    // wants leaves has `memberAddresses` and `leavesOf`.
-    return [...memberAccounts(group.state.ratchetTree).keys()].sort()
+    // PEOPLE, not leaves (`memberAddresses` repeats someone with two devices: one person shown twice). Who wants leaves has `memberAddresses` and `leavesOf`.
+    // Without who came in by an invite link this device does not accept, while they wait to be removed (1.4.9, `sessao/inviteLinks.ts`).
+    const intrusos = new Set<string>(this.#salaComumMls.ligacoes.intrudersOf(channel))
+    return [...memberAccounts(group.state.ratchetTree).keys()].filter((quem) => !intrusos.has(quem)).sort()
   }
 
   // ------------------------------------------------- the count the app shows (P7)

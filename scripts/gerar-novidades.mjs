@@ -42,14 +42,14 @@ const MESES = [
   "July", "August", "September", "October", "November", "December",
 ]
 
-/** "2026-10-29" → "October 29, 2026". No `Intl`: the result cannot depend on the machine where the script runs, or the "up to date" test would fail on one and pass on another. */
+/** "2026-10-29" → "29 October 2026" (en-GB, 1.4.11). No `Intl`: the result cannot depend on the machine where the script runs, or the "up to date" test would fail on one and pass on another. */
 export function dataPorExtenso(iso) {
   const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
   if (!partes) throw new Error(`Data inválida em docs/novidades.json: "${iso}". Escreve AAAA-MM-DD.`)
   const [, ano, mes, dia] = partes
   const nomeDoMes = MESES[Number(mes) - 1]
   if (!nomeDoMes) throw new Error(`Mês inválido em docs/novidades.json: "${iso}".`)
-  return `${nomeDoMes} ${Number(dia)}, ${ano}`
+  return `${Number(dia)} ${nomeDoMes} ${ano}`
 }
 
 const escapar = (texto) =>

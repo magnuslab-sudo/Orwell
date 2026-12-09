@@ -7,7 +7,8 @@ import {
   parseShortInviteLink,
   SHORT_INVITE_PATH,
 } from "@enclave/client-core"
-import { eCaminhoDeAmigo, lerLigacaoDeAmigo, type StartupInvite, type StartupPairing } from "@enclave/ui"
+import { lerLigacao } from "@enclave/protocol"
+import { eCaminhoDeAmigo, lerLigacaoDeAmigo, type StartupInvite, type StartupLink, type StartupPairing } from "@enclave/ui"
 
 /**
  * The invite link that opened the page.
@@ -40,6 +41,8 @@ export const CHAVE_DO_CONVITE = "enclave.convite-pendente"
 export const CHAVE_DO_EMPARELHAMENTO = "enclave.emparelhamento-pendente"
 /** The address of a friend link waiting at the gate. */
 export const CHAVE_DO_AMIGO = "enclave.amigo-pendente"
+/** The invite link of 1.4.9 and later (`/app/l/...`) waiting at the gate, secret included. */
+export const CHAVE_DA_LIGACAO = "enclave.ligacao-pendente"
 
 type Convite = NonNullable<StartupInvite["invite"]>
 
@@ -287,4 +290,60 @@ export function lerAmigoDeArranque(ambiente: AmbienteDoArranque): AmigoDeArranqu
     // Stays in memory only.
   }
   return { address: lido.address, invalid: false, forget }
+}
+
+/**
+ * The invite link that opened the page (1.4.11): `/app/l/<channel>#<id>.<secret>`
+ * (the `/l/...` copied from Explore arrives here by the Caddy redirect, with its
+ * fragment). A community is joined only by opening its link: this is how the web
+ * opens it.
+ *
+ * The same three steps as `lerConviteDeArranque`, in the same order: read, CLEAR
+ * the address with `replaceState` (the secret leaves the bar before the gate, not
+ * after the join), and keep it in the tab, so the join happens on the other side
+ * of account creation. The App joins once online and calls `forget`.
+ *
+ * Nothing here writes the link to a log, console, or message.
+ */
+export function lerLigacaoDeArranque(ambiente: AmbienteDoArranque): StartupLink {
+  const { location, history, storage, base } = ambiente
+  const forget = (): void => {
+    try {
+      storage?.removeItem(CHAVE_DA_LIGACAO)
+    } catch {
+      // Idem.
+    }
+  }
+
+  const caminho = location.pathname.startsWith(`${base}l/`) ? location.pathname.slice(base.length + 2) : ""
+  if (!/^[^/]+$/.test(caminho)) {
+    let guardada: string | null = null
+    try {
+      const cru = storage?.getItem(CHAVE_DA_LIGACAO) ?? null
+      // Only what is still a link: what was left from another version is thrown away.
+      guardada = cru && lerLigacao(cru) ? cru : null
+      if (cru && !guardada) forget()
+    } catch {
+      guardada = null
+    }
+    return { link: guardada, invalid: false, forget }
+  }
+
+  const endereco = location.href
+  try {
+    history.replaceState(null, "", base)
+  } catch {
+    // See the same note in `lerConviteDeArranque`: carry on.
+  }
+
+  if (!lerLigacao(endereco)) {
+    forget()
+    return { link: null, invalid: true, forget }
+  }
+  try {
+    storage?.setItem(CHAVE_DA_LIGACAO, endereco)
+  } catch {
+    // Stays in memory only.
+  }
+  return { link: endereco, invalid: false, forget }
 }

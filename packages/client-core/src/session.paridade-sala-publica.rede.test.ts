@@ -95,6 +95,9 @@ const LEITURAS: Linha[] = [
   ["mayWrite", ""],
   ["delegacaoDeCargos"],
   ["adminRole"],
+  ["founderRole"],
+  // How each role looks (1.4.11, feature/explore-cargos): a read of the channel's role records.
+  ["roleStyles"],
   ["rolesFor", "@x:y"],
   ["powersOf", "@x:y"],
   ["may", "convidar"],
@@ -175,11 +178,17 @@ const ACCOES: Linha[] = [
   { method: "reactToPost", call: (c) => c.ana.session.reactToPost(c.sala, c.alvo, "👍"), expect: refuses(SEM_PUBLICACOES) },
   { method: "voteOnPoll", call: (c) => c.ana.session.voteOnPoll(c.sala, c.alvo, 0), expect: refuses(SEM_PUBLICACOES) },
   { method: "commentOnPost", call: (c) => c.ana.session.commentOnPost(c.sala, c.alvo, "comentário"), expect: refuses(SEM_PUBLICACOES) },
+  // Community feed rooms (feed slice J): the public room has no posts.
+  { method: "postNaSala", call: (c) => c.ana.session.postNaSala(c.sala, "", "olá"), expect: refuses(SEM_PUBLICACOES) },
+  { method: "accaoNaSalaDeFeed", call: (c) => c.ana.session.accaoNaSalaDeFeed(c.sala, "", c.alvo, { pin: { pinned: true } }), expect: refuses(SEM_PUBLICACOES) },
   { method: "deleteComment", call: (c) => c.ana.session.deleteComment(c.sala, "x"), expect: WORKS },
   // State: roles, rooms, categories, meta, nicknames, tickets.
   { method: "defineRole", call: (c) => c.ana.session.defineRole(c.sala, { role: "par", name: "Par", powers: [], rank: 1 }), expect: WORKS },
   { method: "assignRoles", call: (c) => c.ana.session.assignRoles(c.sala, c.bruno.address, ["par"]), expect: WORKS },
   { method: "reorderRoles", call: (c) => c.ana.session.reorderRoles(c.sala, ["par"]), expect: WORKS },
+  { method: "setFounderRole", call: (c) => c.ana.session.setFounderRole(c.sala, { name: "Par", colour: "rosa" }), expect: WORKS },
+  // How a role looks (1.4.11): a `role.define` style record, like the role itself.
+  { method: "setRoleStyle", call: (c) => c.ana.session.setRoleStyle(c.sala, "par", { colourHex: "#c2410c", mentionable: true }), expect: WORKS },
   { method: "assignRole", call: (c) => c.ana.session.assignRole(c.sala, c.bruno.address, false), expect: WORKS },
   { method: "deleteRole", call: (c) => c.ana.session.deleteRole(c.sala, "par"), expect: WORKS },
   { method: "setSobreposicoes", call: (c) => c.ana.session.setSobreposicoes(c.sala, { sala: "" }, []), expect: WORKS },

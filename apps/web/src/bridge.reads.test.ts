@@ -81,6 +81,7 @@ function everyRead(ponte: ReturnType<typeof createBrowserBridge>): [string, () =
     ["admins", () => c.admins(CHANNEL)],
     ["roles", () => c.roles(CHANNEL)],
     ["adminRole", () => c.adminRole?.(CHANNEL)],
+    ["founderRole", () => c.founderRole?.(CHANNEL)],
     ["rolesFor", () => c.rolesFor(CHANNEL, someone)],
     ["mayManageRoles", () => c.mayManageRoles(CHANNEL)],
     ["rooms", () => c.rooms(CHANNEL)],

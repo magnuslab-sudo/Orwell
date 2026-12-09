@@ -35,8 +35,8 @@ const PORTA_DO_SERVIDOR = Number(process.env.E2E_PORTA_DO_SERVIDOR ?? 8474)
 const NOME = `localhost:${PORTA_DA_FRENTE}`
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const SECCOES = ["Geral", "Salas", "Cargos", "Membros", "Convites", "Moderação", "Eventos"]
-const FICHEIRO = { Geral: "geral", Salas: "salas", Cargos: "cargos", Membros: "membros", Convites: "convites", Moderação: "moderacao", Eventos: "eventos" }
+const SECCOES = ["Geral", "Salas", "Cargos", "Membros", "Convites", "Moderação"]
+const FICHEIRO = { Geral: "geral", Salas: "salas", Cargos: "cargos", Membros: "membros", Convites: "convites", Moderação: "moderacao" }
 
 mkdirSync(join(RAIZ, ".dev-data-scr"), { recursive: true })
 mkdirSync(CAPTURAS, { recursive: true })
@@ -125,14 +125,14 @@ try {
 }
 
 console.log("\n1. A Ana cria o canal Clube e abre as propriedades")
-await page.getByRole("button", { name: "Criar canal" }).first().click()
+await page.getByRole("button", { name: "Criar comunidade" }).first().click()
 await page.locator("form.prompt input").first().fill("Clube")
 await page.locator("form.prompt button.primary").first().click()
 await page.getByRole("heading", { name: "Clube" }).waitFor({ timeout: 30_000 })
 await pausa(1_000)
 await page.locator(".channel-row").filter({ hasText: "Clube" }).first().click({ button: "right" })
 await page.getByRole("menuitem", { name: "Propriedades" }).click()
-const folha = page.getByRole("dialog", { name: "Propriedades do canal" })
+const folha = page.getByRole("dialog", { name: "Propriedades da comunidade" })
 await folha.waitFor({ timeout: 10_000 })
 const coluna = folha.getByRole("tablist", { name: "Secções das propriedades" })
 const abas = await coluna.getByRole("tab").allInnerTexts()

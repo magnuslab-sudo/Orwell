@@ -2,6 +2,8 @@ import { PODERES_CUMPRIDOS, ROLE_COLOURS, type Power } from "@enclave/protocol"
 
 /** The editor offers the permissions this version honors (1.2), not the full `POWERS` vocabulary. */
 const POWERS = PODERES_CUMPRIDOS
+/** The Permissions tab: all of them but "anyone can mention this role", which lives in Appearance since 1.4.11. */
+const DA_FOLHA = POWERS.filter((poder) => poder !== "mencionavel")
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -61,14 +63,14 @@ describe("RoleEditor — a lista de cargos", () => {
     render(editor({ roles: papeis }))
 
     const convidado = screen.getByText("Convidado").closest("li")
-    expect(convidado?.textContent).toContain("Só acesso ao canal")
+    expect(convidado?.textContent).toContain("Só acesso à comunidade")
     expect(convidado?.textContent).not.toContain("Garantido")
     expect(convidado?.textContent).not.toContain("Regra da app")
   })
 
   it("a nota sobre o que a cifra garante fica sempre, mesmo sem cargos nenhuns", () => {
     render(editor({ roles: [] }))
-    expect(screen.getByText(/Quem é expulso deixa de ler o canal/)).toBeTruthy()
+    expect(screen.getByText(/Quem é expulso deixa de ler a comunidade/)).toBeTruthy()
   })
 
   it("acabar com o canal não se lê na mesma frase que mudar o nome", () => {
@@ -76,16 +78,16 @@ describe("RoleEditor — a lista de cargos", () => {
     render(editor({ roles: arquivista }))
 
     const cartao = screen.getByText("Arquivista").closest("li")
-    expect(cartao?.textContent).toContain("Definitivo: acabar com o canal.")
+    expect(cartao?.textContent).toContain("Definitivo: acabar com a comunidade.")
     expect(cartao?.textContent).toContain("Regra da app: mudar o nome.")
-    expect(cartao?.textContent).not.toContain("Regra da app: acabar com o canal")
+    expect(cartao?.textContent).not.toContain("Regra da app: acabar com a comunidade")
   })
 
   it("e o rodapé diz as duas coisas: o que a cifra garante, e o que não tem volta", () => {
     render(editor({ roles: papeis }))
 
-    expect(screen.getByText(/Quem é expulso deixa de ler o canal/)).toBeTruthy()
-    expect(screen.getByText(/Acabar com o canal é definitivo/)).toBeTruthy()
+    expect(screen.getByText(/Quem é expulso deixa de ler a comunidade/)).toBeTruthy()
+    expect(screen.getByText(/Acabar com a comunidade é definitivo/)).toBeTruthy()
   })
 
   /**
@@ -101,7 +103,7 @@ describe("RoleEditor — a lista de cargos", () => {
     expect(nomes[0]).toBe(strings.cargos.adminName)
     const admin = screen.getByText(strings.cargos.adminName).closest("li")
     expect(admin?.textContent).toContain("Garantido: expulsar")
-    expect(admin?.textContent).toContain("acabar com o canal")
+    expect(admin?.textContent).toContain("acabar com a comunidade")
     // Cannot be deleted: only viewed.
     expect(screen.queryByTitle(strings.roles.deleteTitle(strings.cargos.adminName))).toBeNull()
   })
@@ -131,8 +133,8 @@ describe("RoleEditor — os separadores do cargo aberto", () => {
     expect(screen.getByRole("tab", { name: "Aparência" }).getAttribute("aria-selected")).toBe("true")
     expect(screen.getByRole("tabpanel").getAttribute("data-separador")).toBe("aparencia")
     expect(screen.getByLabelText(strings.roles.nameLabel)).toBeTruthy()
-    // Permissions do not show up in this tab.
-    expect(screen.queryAllByRole("switch")).toHaveLength(0)
+    // Permissions do not show up in this tab. "Anyone can mention this role" does (1.4.11): Discord keeps it with the look.
+    expect(screen.queryAllByRole("switch").map((cada) => cada.textContent)).toEqual([strings.roles.mentionableLabel])
   })
 
   it("cada separador mostra a sua parte, e só a sua", async () => {
@@ -142,7 +144,7 @@ describe("RoleEditor — os separadores do cargo aberto", () => {
 
     await irPara(user, "Permissões")
     expect(screen.getByRole("tab", { name: "Permissões" }).getAttribute("aria-selected")).toBe("true")
-    expect(screen.getAllByRole("switch").length).toBe(POWERS.length)
+    expect(screen.getAllByRole("switch").length).toBe(DA_FOLHA.length)
     expect(screen.queryByLabelText(strings.roles.nameLabel)).toBeNull()
 
     await irPara(user, "Membros")
@@ -304,7 +306,9 @@ describe("RoleEditor — as permissões", () => {
 
     const nomes = screen.getAllByRole("switch").map((cada) => cada.closest(".role-power")?.getAttribute("data-poder"))
     expect(new Set(nomes).size).toBe(nomes.length)
-    for (const poder of POWERS) expect(nomes).toContain(poder)
+    for (const poder of DA_FOLHA) expect(nomes).toContain(poder)
+    // "Anyone can mention this role" is in Appearance (1.4.11), not here.
+    expect(nomes).not.toContain("mencionavel")
   })
 
   it("a cifra à cabeça com a sua marca, e o resto por assunto, como no Discord", async () => {
@@ -314,7 +318,7 @@ describe("RoleEditor — as permissões", () => {
     await irPara(user, "Permissões")
 
     const legendas = [...container.querySelectorAll(".cargos-grupo legend")].map((no) => no.textContent)
-    expect(legendas).toEqual(["Garantido", "Gerir canal", "Membros", "Mensagens", "Voz"])
+    expect(legendas).toEqual(["Garantido", "Gerir comunidade", "Membros", "Mensagens", "Voz"])
 
     const cifra = grupo(container, "cifra")
     expect(cifra.className).toContain("sealed")
@@ -323,7 +327,7 @@ describe("RoleEditor — as permissões", () => {
     expect(cifra.textContent).toContain(strings.roles.sealedNote)
 
     expect(grupo(container, "gerir").textContent).toContain("mudar o nome")
-    expect(grupo(container, "gerir").textContent).toContain("acabar com o canal")
+    expect(grupo(container, "gerir").textContent).toContain("acabar com a comunidade")
     expect(grupo(container, "membros").textContent).toContain("convidar")
     expect(grupo(container, "membros").textContent).not.toContain("expulsar")
     expect(grupo(container, "mensagens").textContent).toContain("fixar mensagens")
@@ -338,7 +342,7 @@ describe("RoleEditor — as permissões", () => {
     await user.click(screen.getByText(strings.roles.add))
     await irPara(user, "Permissões")
 
-    for (const poder of POWERS) {
+    for (const poder of DA_FOLHA) {
       const linha = container.querySelector(`[data-poder="${poder}"]`)
       expect(linha?.querySelector(".cargo-poder-frase")?.textContent).toBe(strings.cargos.powerHelp[poder])
     }
@@ -403,7 +407,7 @@ describe("RoleEditor — as permissões", () => {
     await irPara(user, "Permissões")
 
     const interruptores = screen.getAllByRole("switch")
-    expect(interruptores).toHaveLength(POWERS.length)
+    expect(interruptores).toHaveLength(DA_FOLHA.length)
     for (const cada of interruptores) {
       expect(cada.getAttribute("aria-checked")).toBe("true")
       expect((cada as HTMLButtonElement).disabled).toBe(true)

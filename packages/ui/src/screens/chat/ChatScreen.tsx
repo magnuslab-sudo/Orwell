@@ -40,6 +40,9 @@ import { ContextMenu } from "../overlays/ContextMenu.js"
 import { DenunciarSheet } from "./DenunciarSheet.js"
 import { PedidoCard } from "./PedidoCard.js"
 import { AvisoAPorEmDia } from "./AvisoAPorEmDia.js"
+import { AvisoDoModoLento } from "./AvisoDoModoLento.js"
+import { useAgora } from "../../hooks/useAgora.js"
+import { formatoDaHora } from "../overlays/SeccaoMembros.js"
 import { CaixaComQuemEscreve } from "./QuemEscreve.js"
 import { EditarMensagem } from "./EditarMensagem.js"
 import { MemberPanel } from "./MemberPanel.js"
@@ -136,8 +139,10 @@ export function ChatScreen({
   labelFor,
   iconFor,
   oficial = false,
+  publicoNoExplorar = false,
   notasDeVersao = false,
   roleFor,
+  fundador,
   apelidoDe,
   menuDaPessoaNaChamada,
   presenceFor,
@@ -331,6 +336,8 @@ export function ChatScreen({
    * See `lib/oficial.ts` for why this is not a published field.
    */
   oficial?: boolean
+  /** The open community is public in Explore and this account does not manage it (1.4.11). See `MemberPanel`. */
+  publicoNoExplorar?: boolean
   /**
    * The open room is the "announcements" room of the public channel: it shows
    * release notes instead of conversation and has no text input.
@@ -343,6 +350,8 @@ export function ChatScreen({
   /** The role of each person in this channel. See `MemberPanel`. */
   /** Someone's role, color and group, all from the same place. See `MemberPanel`. */
   roleFor?: ((address: string) => CargoDoMembro | null) | undefined
+  /** The founder's badge on their lines (1.4.11). See `Timeline`. */
+  fundador?: { endereco: string; nome: string; tint?: string | undefined } | null | undefined
   /** The nickname of each person in this channel (phase 3). See `MemberPanel` and `Timeline`. */
   apelidoDe?: ((address: string) => string | undefined) | undefined
   /** The context for the person menu on call cards (phase 3). See `CallPanel`. */
@@ -748,7 +757,19 @@ export function ChatScreen({
     !bridge.channels.permissoes.em(active, address, { sala: activeRoom }).includes("escrever")
       ? strings.soLeitura.semEscrita
       : null
-  const escritaTrancada = escritaTrancadaDoAnfitriao ?? escritaDaSala
+  /*
+    A timeout in this community (1.4.11): the bar says until when, in place of
+    the box, like a read-only room. The other devices drop what this account
+    writes meanwhile, so the box would only invite lines nobody reads. The
+    screen re-draws when the timeout ends (`useAgora`). Absent on an older host.
+  */
+  const moderacao = active !== null && !isDirect(active) && address !== null ? bridge.channels.moderacao : undefined
+  const silenciadoAte = active !== null && address !== null ? (moderacao?.silenciadoAte(active, address) ?? null) : null
+  useAgora([silenciadoAte])
+  const escritaSilenciada = silenciadoAte !== null ? strings.escritaModerada.silenciado(formatoDaHora(silenciadoAte)) : null
+  /** Slow mode in the open room (1.4.11): a line under the box, with the wait when there is one. */
+  const segundosLentos = active !== null ? (moderacao?.modoLento(active, activeRoom) ?? 0) : 0
+  const escritaTrancada = escritaTrancadaDoAnfitriao ?? escritaSilenciada ?? escritaDaSala
 
   /**
    * The nudge, MSN style. Only in direct conversations. The guard lives inside
@@ -897,6 +918,7 @@ export function ChatScreen({
         /* The list answers "who can read this", and in the common channel the
            answer is not just the names there. See `MemberPanel`. */
         oficial={oficial}
+        publicoNoExplorar={publicoNoExplorar}
         onOpenProfile={abrirPerfilDoMembro}
         onUserMenu={menuDoMembro}
         presenceFor={presenceFor}
@@ -1163,6 +1185,7 @@ export function ChatScreen({
         <CallPanel
           call={bridge.call}
           channel={active}
+          caladoAte={silenciadoAte}
           participants={participants}
           localStream={localStream}
           screenStream={screenStream}
@@ -1343,6 +1366,7 @@ export function ChatScreen({
             citacaoDe={citacaoDe}
             onIrParaOriginal={onIrParaOriginal}
             autoresNovos={oficial ? autoresNovos : undefined}
+            fundador={fundador}
           />
           </div>
           )}
@@ -1422,7 +1446,14 @@ export function ChatScreen({
             onSend={(body, extras) => onSend(active, body, extras)}
             /* The channel is catching up: what is written now waits for it, and goes
                out when it is done. The notice says only the first part, under the box. */
-            rodape={<AvisoAPorEmDia ativo={aRecuperar} />}
+            rodape={
+              <>
+                <AvisoAPorEmDia ativo={aRecuperar} />
+                {segundosLentos > 0 && active !== null && (
+                  <AvisoDoModoLento segundos={segundosLentos} proxima={() => moderacao?.proximaMensagem(active, activeRoom) ?? null} />
+                )}
+              </>
+            }
           />
           </>
           )}

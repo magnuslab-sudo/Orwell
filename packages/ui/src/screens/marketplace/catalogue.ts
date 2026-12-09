@@ -1,3 +1,4 @@
+import type { Tema } from "../../tema-cedo.js"
 import { OFFICIAL_BOT_IDS, OFFICIAL_BOT_MANIFESTS, type OfficialBotId, type OfficialBotManifest, type OfficialBotRuntime } from "@enclave/protocol"
 
 /**
@@ -26,7 +27,7 @@ export interface MarketplaceSection {
 export const MARKETPLACE_SECTIONS: readonly MarketplaceSection[] = [
   { id: "featured", scope: "mixed", status: "live" },
   { id: "bots", scope: "community", status: "live" },
-  { id: "themes", scope: "account", status: "coming-soon" },
+  { id: "themes", scope: "account", status: "live" },
   { id: "emojis", scope: "community", status: "coming-soon" },
   { id: "community", scope: "community", status: "coming-soon" },
 ]
@@ -66,10 +67,20 @@ export interface BotItem extends MarketplaceItemBase {
   manifest: OfficialBotManifest
 }
 
-/** Every item kind. Themes, emoji packs and templates join this union when they go live. */
-export type MarketplaceItem = BotItem
+/** The themes the Marketplace offers. Dark, Light and System stay in Settings. */
+export type MarketplaceTheme = Extract<Tema, "aurora">
 
-export const MARKETPLACE_ITEMS: readonly MarketplaceItem[] = OFFICIAL_BOT_IDS.map(
+/** A colour theme of this device (1.4.11). Applying it is a device choice, never sent to the account. */
+export interface ThemeItem extends MarketplaceItemBase {
+  kind: "theme"
+  section: "themes"
+  theme: MarketplaceTheme
+}
+
+/** Every item kind. Emoji packs and templates join this union when they go live. */
+export type MarketplaceItem = BotItem | ThemeItem
+
+const BOT_ITEMS: readonly BotItem[] = OFFICIAL_BOT_IDS.map(
   (bot): BotItem => ({
     id: `bot:${bot}`,
     kind: "bot",
@@ -81,6 +92,12 @@ export const MARKETPLACE_ITEMS: readonly MarketplaceItem[] = OFFICIAL_BOT_IDS.ma
     entitlement: { kind: "free" },
   }),
 )
+
+const THEME_ITEMS: readonly ThemeItem[] = [
+  { id: "theme:aurora", kind: "theme", section: "themes", theme: "aurora", featured: false, official: true, entitlement: { kind: "free" } },
+]
+
+export const MARKETPLACE_ITEMS: readonly MarketplaceItem[] = [...BOT_ITEMS, ...THEME_ITEMS]
 
 /** The items of one tab. Featured collects the featured items of the live sections. */
 export function itemsOf(section: MarketplaceSectionId, items: readonly MarketplaceItem[] = MARKETPLACE_ITEMS): MarketplaceItem[] {

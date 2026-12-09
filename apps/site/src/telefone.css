@@ -1,0 +1,115 @@
+/*
+  The phone install steps on the downloads page (`#phone`, 09/12/2026, moved from the
+  homepage). A stylesheet of its own, so `estilo-<hash>.css` keeps its name: the downloads
+  pages already served ask for it by name. Same tokens and the same editorial lines as the
+  rest of the page: no cards, thin lines, text that wraps instead of scrolling sideways.
+*/
+.telefone {
+  scroll-margin-top: 24px;
+}
+
+.telefone-sistemas {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  margin: 32px 0 0;
+}
+
+@media (min-width: 900px) {
+  .telefone-sistemas {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 40px 56px;
+  }
+}
+
+.telefone-sistema {
+  min-width: 0;
+  padding-left: 18px;
+  border-left: 2px solid var(--linha);
+}
+
+.telefone-sistema h3 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.telefone-passos {
+  margin: 0;
+  padding-left: 1.4em;
+  color: var(--secundario);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.telefone-passos li {
+  margin: 0 0 10px;
+  padding-left: 4px;
+  overflow-wrap: anywhere;
+}
+
+.telefone-passos .mono {
+  color: var(--texto, inherit);
+  font-weight: 600;
+}
+
+/* "Your phone": hidden until the script knows which phone this is. */
+.telefone-teu {
+  display: none;
+  margin: 0 0 8px;
+  color: var(--apagado);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The visitor's phone first (`data-telefone`, written by `telefone.ts`). Without it, iPhone first. */
+:root[data-telefone="android"] #telefone-android {
+  order: -1;
+}
+
+:root[data-telefone="ios"] #telefone-ios .telefone-teu,
+:root[data-telefone="android"] #telefone-android .telefone-teu {
+  display: block;
+}
+
+:root[data-telefone="ios"] #telefone-ios,
+:root[data-telefone="android"] #telefone-android {
+  border-left-color: var(--secundario);
+}
+
+@media (min-width: 900px) {
+  :root[data-telefone="android"] #telefone-android {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  :root[data-telefone="android"] #telefone-ios {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
+.telefone-abrir {
+  margin: 32px 0 0;
+}
+
+.telefone-botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.telefone-nota {
+  margin: 14px 0 0;
+  color: var(--apagado);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}

@@ -16,10 +16,11 @@
  *
  * **Where.** By default is LOCAL, and then `ORWELL_BASE` (the `enclave.sqlite`)
  * and `ORWELL_DENUNCIAS` (the `denuncias/` folder) are required and must exist:
- * nothing is created. Production only with `ORWELL_ALVO=producao` and
- * `ORWELL_SSH` (user@host); `ORWELL_SSH_KEY` chooses the key, as in
- * `limpar-servidor.mjs`. The `-6` flag is only used when the host is an IPv6
- * address.
+ * nothing is created. Production only with `ORWELL_ALVO=producao`, through
+ * `ssh root@72.60.44.47` with the named key (`ORWELL_SSH` and `ORWELL_SSH_KEY`
+ * change the host and the key, as in `limpar-servidor.mjs`). Over IPv4 since
+ * 4/11/2026: the VPS's IPv6 does not answer from the Mac, and `-6` is only used
+ * when the host is an IPv6 address.
  *
  * **The formats are the server's** (`apps/server/src/denuncia.ts`), written here
  * by hand because the script has no dependencies and does not import TypeScript.
@@ -46,18 +47,14 @@ import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
 const PRODUCAO = process.env.ORWELL_ALVO === "producao"
-const ANFITRIAO = process.env.ORWELL_SSH ?? ""
-const CHAVE = process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []
-if (PRODUCAO && !ANFITRIAO) {
-  console.error("Falta ORWELL_SSH (por exemplo utilizador@anfitriao) para ir ao servidor.")
-  process.exit(2)
-}
+const ANFITRIAO = process.env.ORWELL_SSH ?? "root@72.60.44.47"
+const CHAVE = process.env.ORWELL_SSH_KEY ?? `${process.env.HOME}/.ssh/orwell_vps`
 const VOLUME = "/var/lib/docker/volumes/enclave_server-data/_data"
 
 const USO = `Uso:
   node scripts/denuncias.mjs listar
   node scripts/denuncias.mjs ler <numero>
-  node scripts/denuncias.mjs fechar <numero> --decisao sem-accao|suspensa
+  node scripts/denuncias.mjs fechar <numero> --decisao sem-accao|suspensa|escondida   (escondida: só para um anúncio do Explorar; esconde-o)
   node scripts/denuncias.mjs suspender <endereco> --denuncia <numero> --motivo N --ambito "..." --factos "..." --norma "..." [--ate AAAA-MM-DD] [--origem denuncia|autoridade|operador]
   node scripts/denuncias.mjs levantar <endereco> [--nota "..."]
   node scripts/denuncias.mjs manter <endereco> --nota "..."
@@ -150,7 +147,7 @@ function itemDeDecisaoValido(item) {
     typeof item.id === "string" &&
     ID_DA_CAIXA.test(item.id) &&
     Number.isInteger(item.denuncia) &&
-    ["suspensa", "sem-accao"].includes(item.decisao) &&
+    ["suspensa", "sem-accao", "escondida"].includes(item.decisao) &&
     eTexto(item.canal, 300) &&
     typeof item.dia === "string" &&
     DIA.test(item.dia)
@@ -208,7 +205,7 @@ const plicas = (texto) => `'${String(texto).replaceAll("'", "'\\''")}'`
 
 function ssh(comando, entrada) {
   const familia = ANFITRIAO.slice(ANFITRIAO.indexOf("@") + 1).includes(":") ? ["-6"] : []
-  return execFileSync("ssh", [...familia, ...CHAVE, ...(CHAVE.length ? ["-o", "IdentitiesOnly=yes"] : []), "-o", "BatchMode=yes", ANFITRIAO, comando], {
+  return execFileSync("ssh", [...familia, "-i", CHAVE, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", ANFITRIAO, comando], {
     encoding: "utf8",
     input: entrada,
     maxBuffer: 256 * 1024 * 1024,
@@ -361,7 +358,7 @@ function criarArquivo(disco) {
         try {
           return JSON.parse(texto)
         } catch {
-          return null // Unreadable: it is skipped and does not stop the others, as on the server.
+          return null // Unreadable: left out, and it does not stop the others, as on the server.
         }
       })
       .filter((denuncia) => denuncia !== null && Number.isSafeInteger(denuncia.numero))
@@ -538,6 +535,15 @@ function ler(arquivo, numero) {
   if (corpo.contacto) console.log(`contacto:    ${corpo.contacto.nome} <${corpo.contacto.email}>`)
   if (denuncia.fechada) console.log(`fechada:     ${denuncia.fechada}`)
   console.log(`nota:        ${corpo.nota}`)
+  if (denuncia.anuncio) {
+    // The reported Explore listing, as the server kept it when the report arrived (1.4.11).
+    let texto = denuncia.anuncio
+    try {
+      texto = JSON.parse(JSON.parse(denuncia.anuncio).corpo)
+      texto = `${texto.nome} | ${texto.descricao}`
+    } catch {}
+    console.log(`anúncio:     ${texto}`)
+  }
   console.log("")
   console.log(`verificação: ${denuncia.verificacao?.geral}`)
   const veredictos = new Map((denuncia.verificacao?.itens ?? []).map((v) => [v.indice, v]))
@@ -570,10 +576,17 @@ function fechar(arquivo, base, numero, decisao) {
   if (anterior?.tipo === "decisao" && anterior.decisao !== decisao) {
     throw new Recusa(`a denúncia ${numero} já tem a decisão "${anterior.decisao}" na caixa de quem denunciou`)
   }
+  if (decisao === "escondida" && denuncia.corpo?.alvo?.tipo !== "anuncio") {
+    throw new Recusa(`a denúncia ${numero} não é de um anúncio do Explorar: escondida não se aplica`)
+  }
   if (decisao === "suspensa" && !suspensaAgora(base, denuncia.corpo.denunciado)) {
     throw new Recusa(`${denuncia.corpo.denunciado} ainda não está suspensa: corre primeiro suspender`)
   }
   const agora = Date.now()
+  // Hidden first: the listing keeps its slot (decision OC3). Then the inbox, then the report.
+  if (decisao === "escondida") {
+    base.executar("UPDATE explorar_anuncios SET estado = 'escondido', estado_desde = ?, motivo = ? WHERE channel = ?;", [agora, `denuncia ${numero}`, denuncia.corpo.canal])
+  }
   const item = {
     tipo: "decisao",
     id: `d-${numero}`,
@@ -811,7 +824,7 @@ async function principal() {
     case "fechar": {
       const numero = numeroDaDenuncia(positionals[0])
       const decisao = obrigatorio(opcoes, "decisao", 20)
-      if (!["sem-accao", "suspensa"].includes(decisao)) throw new Recusa(`--decisao tem de ser sem-accao ou suspensa: ${decisao}`)
+      if (!["sem-accao", "suspensa", "escondida"].includes(decisao)) throw new Recusa(`--decisao tem de ser sem-accao, suspensa ou escondida: ${decisao}`)
       accao = ({ arquivo, base }) => fechar(arquivo, base, numero, decisao)
       break
     }

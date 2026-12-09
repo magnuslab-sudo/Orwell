@@ -70,6 +70,8 @@ const CHANNEL_READS: Partial<Record<keyof Channels, () => unknown>> = {
   admins: () => [],
   roles: () => [],
   adminRole: () => null,
+  founderRole: () => null,
+  roleStyles: () => ({}),
   rolesFor: () => [],
   mayManageRoles: () => false,
   rooms: () => [],

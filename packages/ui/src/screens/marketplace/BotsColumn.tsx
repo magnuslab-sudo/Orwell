@@ -65,6 +65,8 @@ export function BotsColumn({
                           <span className="marketplace-ponto" aria-hidden="true" />
                           {text.installed.status[bot.status]}
                         </span>
+                        {/* Every bot here runs on this device (1.4.11): hosting is not open yet. */}
+                        <span className="marketplace-chip-local">{text.column.runsHere}</span>
                       </span>
                     </button>
                     <button

@@ -130,32 +130,121 @@
   .marketplace {
     padding: var(--space-4) var(--space-4) var(--space-6);
   }
+}
 
+/*
+ * The permissions card (12/2026): one row per group. On a phone the label is
+ * on its own line above its items; from 641 px it is a column on the left.
+ * The bullet is a real element inside the item, never a marker outside it.
+ */
+.marketplace-manifest dl {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.marketplace-manifest-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.marketplace-manifest-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.marketplace-manifest-row:last-child {
+  padding-bottom: 0;
+}
+
+.marketplace-manifest dt {
+  margin: 0;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.marketplace-manifest dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.marketplace-manifest ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.marketplace-manifest li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  font-size: var(--font-sm);
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.marketplace-manifest-bullet {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-2px);
+}
+
+@media (min-width: 641px) {
   .marketplace-manifest-row {
-    grid-template-columns: 1fr;
-    gap: 0;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--space-3);
   }
 }
 
-/* Where the bot runs: radio cards. */
+/* Where the bot runs (1.4.11): two large cards, side by side; stacked on a phone.
+   The bot's own tile colours (`--tile-from`, `--tile-to`, set on the fieldset)
+   paint the icon and mark the chosen card. */
 .marketplace-runtimes {
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@media (max-width: 640px) {
+  .marketplace-runtimes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The legend spans both columns. */
+.marketplace-runtimes > legend {
+  grid-column: 1 / -1;
 }
 
 .marketplace-runtime {
+  position: relative;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 2px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
   cursor: pointer;
 }
 
 .marketplace-runtime:has(input:checked) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--tile-from, var(--accent));
+  background: color-mix(in srgb, var(--tile-from, var(--accent)) 10%, var(--bg-raised));
 }
 
 .marketplace-runtime:has(input:focus-visible) {
@@ -168,14 +257,30 @@
   opacity: 0.7;
 }
 
+/* The radio in the card's top corner: the state is also drawn, not only coloured. */
 .marketplace-runtime input {
-  margin-top: 3px;
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  margin: 0;
+}
+
+.marketplace-runtime-icone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  background: linear-gradient(135deg, var(--tile-from, var(--accent)), var(--tile-to, var(--accent)));
 }
 
 .marketplace-runtime-text {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .marketplace-runtime-title {
@@ -183,7 +288,17 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  padding-right: var(--space-5);
   font-weight: 600;
+}
+
+.marketplace-runtime .marketplace-badge {
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--text-dim);
 }
 
 .marketplace-warning {
@@ -193,10 +308,16 @@
 
 /* The global `label` is a field caption (a column, in capitals). A radio card
    and a check line are a control with its words beside it: a row, as written. */
-.marketplace-dialog .marketplace-runtime,
 .marketplace-dialog .marketplace-check {
   flex-direction: row;
   justify-content: flex-start;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: var(--font-base);
+  color: var(--text);
+}
+
+.marketplace-dialog .marketplace-runtime {
   text-transform: none;
   letter-spacing: normal;
   font-size: var(--font-base);
@@ -609,6 +730,19 @@ a.menu-do-tu-entrada {
   white-space: nowrap;
 }
 
+/* "Runs on your device" (1.4.11): a compact chip under the status. */
+.marketplace-chip-local {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  font-size: var(--font-xs);
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .marketplace-bot-texto .marketplace-status {
   display: flex;
   align-items: center;
@@ -736,6 +870,12 @@ a.menu-do-tu-entrada {
   width: 100%;
 }
 
+/* Where the bot runs (1.4.11): the group is a grid of two cards, not the column
+   `.marketplace-grupo` makes (same specificity, later in the file). */
+.marketplace-dialog .marketplace-grupo.marketplace-runtimes {
+  display: grid;
+}
+
 /* Toggles and checks in rows: the control, its words, a line between rows. */
 .marketplace-dialog .marketplace-check {
   justify-content: space-between;
@@ -815,5 +955,55 @@ a.menu-do-tu-entrada {
   .marketplace-tile {
     min-height: 140px;
     padding: var(--space-3);
+  }
+}
+
+/*
+  A theme's tile (1.4.11): three stops, the theme's own sky. Not a button
+  itself: it holds its state ("In use") and one named action, so it does not
+  lift on hover; the action does.
+*/
+.marketplace-tile-tema {
+  background: linear-gradient(135deg, var(--tile-from), var(--tile-via), var(--tile-to));
+  cursor: default;
+}
+
+.marketplace-tile-tema:hover,
+.marketplace-tile-tema:active {
+  transform: none;
+}
+
+.marketplace-tile-accao {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.28);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.marketplace-tile-accao:hover {
+  background: rgb(0 0 0 / 0.4);
+  transform: translateY(-1px);
+}
+
+.marketplace-tile-accao:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* Reduced motion: the same move, slower. */
+@media (prefers-reduced-motion: reduce) {
+  .marketplace-tile-accao {
+    transition:
+      background calc(var(--dur-fast) * 3) var(--ease),
+      transform calc(var(--dur-fast) * 3) var(--ease);
   }
 }

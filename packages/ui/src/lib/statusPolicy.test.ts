@@ -148,12 +148,12 @@ describe("fraseDoStatus", () => {
     const recriado = { detail: "x", level: "error" as const, code: "channel-forked", channel: opaca }
     for (const rotulo of [curta, opaca]) {
       const frase = fraseDoStatus(recriado, () => rotulo)
-      expect(frase).toBe("Erro 349\nEste canal perdeu o estado e foi recriado. Convida outra vez quem lá estava.")
+      expect(frase).toBe("Erro 349\nEsta comunidade perdeu o estado e foi recriada. Convida outra vez quem lá estava.")
       expect(frase).not.toContain(curta)
     }
     // With name, the name.
     expect(fraseDoStatus(recriado, () => "celeiro")).toBe(
-      'Erro 349\nO canal "celeiro" perdeu o estado e foi recriado. Convida outra vez quem lá estava.',
+      'Erro 349\nA comunidade "celeiro" perdeu o estado e foi recriada. Convida outra vez quem lá estava.',
     )
   })
 

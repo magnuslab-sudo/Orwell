@@ -51,7 +51,7 @@ try {
   const ana = await conta("Ana")
   const bruno = await conta("Bruno")
   const CANAL = "demo-votacoes"
-  await ana.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await ana.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await ana.page.locator("form.prompt input").first().fill(CANAL)
   await ana.page.locator("form.prompt button.primary").first().click()
   await ana.page.getByRole("heading", { name: CANAL }).waitFor({ timeout: 30_000 })

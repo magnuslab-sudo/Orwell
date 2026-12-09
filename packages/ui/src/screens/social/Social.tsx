@@ -1,7 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { RICH_TEXTO_MAX } from "@enclave/protocol"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { LinhaDoEstado } from "../../components/LinhaDoEstado.js"
 import { copiarTexto } from "../../lib/copiar.js"
-import { AnexosDoItem } from "../../components/AnexoAPedido.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import {
   bytesQueAindaCabem,
@@ -13,7 +13,6 @@ import {
 import { useBridge } from "../../App.js"
 import type { ConnectionState, LinkCard, Profile } from "../../bridge.js"
 import type { ChatMessage, MediaItem, OutgoingFile, SocialDraft } from "../../types.js"
-import { Avatar } from "../../components/Avatar.js"
 import { Button } from "../../components/Button.js"
 import { Enquadrar } from "../../components/Enquadrar.js"
 import { ConnectionBanner } from "../../components/ConnectionBanner.js"
@@ -21,40 +20,43 @@ import { EmptyState } from "../../components/EmptyState.js"
 import { Lightbox } from "../../components/Lightbox.js"
 import { Modal } from "../../components/Modal.js"
 import { useToast } from "../../components/Toast.js"
-import { useAtalhosDeFormatacao } from "../../hooks/useAtalhosDeFormatacao.js"
 import { useConfirmar } from "../../hooks/useConfirmar.js"
-import { useToqueLongo } from "../../hooks/useToqueLongo.js"
 import { CropIcon, ImageIcon, LinkIcon, LockIcon, PaperclipIcon } from "../../icons.js"
 import { colarImagens } from "../../lib/colar.js"
 import { extensaoDe, formatarBytes, lerComoDataUrl, nomeSeguro } from "../../lib/ficheiros.js"
 import { dataUrlParaBlob, podeEnquadrar } from "../../lib/enquadrar.js"
 import {
   avisoDeAnimacaoPerdida,
-  compressImage,
   IMAGE_BUDGETS,
   orcamentoDaImagem,
   resumoDaReducao,
   type CompressedImage,
 } from "../../lib/images.js"
-import { ACEITA_VIDEO, formatarDuracao, lerVideo, validarAntesDeLer } from "../../lib/videos.js"
+import { ACEITA_VIDEO, formatarDuracao, lerVideo } from "../../lib/videos.js"
 import { VideoIcon } from "../../components/VideoDaPublicacao.js"
-import {
-  donationsOf,
-  extractTags,
-  filterByTag,
-  formatRelative,
-  formatShortDate,
-  formatStamp,
-} from "../../lib/format.js"
+import { extractTags, filterByTag } from "../../lib/format.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { ContextMenu } from "../overlays/ContextMenu.js"
-import { engagementOf, NO_ENGAGEMENT } from "./engagement.js"
+import { engagementOf } from "./engagement.js"
 import { LinkDraft } from "./LinkDraft.js"
-import { PostBody } from "./PostBody.js"
-import { PostEngagement } from "./PostEngagement.js"
 import { apurar, fechosDe, votacaoDe, votosDe, type Apuramento } from "../../lib/votacoes.js"
 import { usePostActions } from "./usePostActions.js"
-import { NomeDePessoa } from "../../components/NomeDePessoa.js"
+import { FeedLista } from "./FeedLista.js"
+import { EditorRico } from "./EditorRico.js"
+import { EstadoDaCompressao, type ItemDaCompressao } from "../../components/EstadoDaCompressao.js"
+import { prepararImagem, prepararVideo } from "../../lib/compressao/index.js"
+import { usePrefs } from "../../hooks/usePrefs.js"
+import { richDoPayload } from "./TextoRico.js"
+import { caracteres, docDeTexto, textoSimples } from "../../lib/editorRico/modelo.js"
+import { leituraParaEnviar } from "../../lib/editorRico/publicar.js"
+import { FeedFoco, useSelecionada } from "./FeedFoco.js"
+import { FeedGrelha } from "./FeedGrelha.js"
+import { FaixaDeAmigos } from "./FaixaDeAmigos.js"
+import { FeedTelemovel } from "./FeedTelemovel.js"
+import { SeletorDeVista } from "./SeletorDeVista.js"
+import { guardarVista, lerVista, type VistaDoFeed } from "../../lib/vistaDoFeed.js"
+import { useTelemovel } from "../../hooks/useTelemovel.js"
+import { chaveDaPublicacao, type AccoesDoFeed, type FonteDoFeed } from "./fonteDoFeed.js"
 
 /**
  * How many files fit in a post.
@@ -82,9 +84,6 @@ const IMAGENS_MAX_POST = 4
   worse than not offering the feature.
 */
 
-/** Posts drawn at first in the feed, and how many more each step adds (A-153). */
-const JANELA_DO_FEED = 30
-
 /**
  * What to clear from the draft after a post goes out.
  *
@@ -95,7 +94,10 @@ const JANELA_DO_FEED = 30
  */
 export function limparPublicado(publicado: SocialDraft, atual: SocialDraft): Partial<SocialDraft> {
   const limpar: Partial<SocialDraft> = {}
-  if (atual.caption === publicado.caption) limpar.caption = ""
+  if (atual.caption === publicado.caption && atual.rich === publicado.rich) {
+    limpar.caption = ""
+    limpar.rich = undefined
+  }
   if ((atual.title ?? "") === (publicado.title ?? "")) limpar.title = ""
   if (atual.images === publicado.images) limpar.images = []
   if (atual.files === publicado.files) limpar.files = []
@@ -169,9 +171,9 @@ export function Social({
 }): React.JSX.Element {
   const bridge = useBridge()
   const toast = useToast()
+  /** "Send originals" (Settings) decides what the compressor does with photos and videos. */
+  const { prefs } = usePrefs()
   const confirmar = useConfirmar()
-  /* The same menu, with the finger down. See `useToqueLongo`. */
-  const aoDedo = useToqueLongo()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   /**
@@ -206,40 +208,38 @@ export function Social({
   const [postMenu, setPostMenu] = useState<{ post: ChatMessage; at: { x: number; y: number } } | null>(null)
   /** Editing a published post: its id, plus the draft to restore afterwards. */
   const [editing, setEditing] = useState<{ id: string; resume: SocialDraft } | null>(null)
-  const captionRef = useRef<HTMLTextAreaElement | null>(null)
+  const captionRef = useRef<HTMLDivElement | null>(null)
   /** The current draft, for anyone finishing after the click (the `.then` of `publish`). */
   const rascunhoAgora = useRef(draft)
   rascunhoAgora.current = draft
 
-  // "New post" lands here already focused, cursor in the textarea.
+  /** The chosen view, per account, on this device. See `lib/vistaDoFeed.ts`. */
+  const [vista, setVistaGuardada] = useState<VistaDoFeed>(() => lerVista(me))
+  useEffect(() => setVistaGuardada(lerVista(me)), [me])
+  const escolherVista = (nova: VistaDoFeed): void => {
+    setVistaGuardada(nova)
+    guardarVista(me, nova)
+  }
+  /** At phone width the switcher steps aside; the stored desktop choice is kept. */
+  const telemovel = useTelemovel()
+  /** On the phone the composer is a sheet: open or closed. */
+  const [folhaDeCompor, setFolhaDeCompor] = useState(false)
+  // "New post" anywhere in the app lands here already focused, cursor in the editor (on the phone, in the sheet).
+  useEffect(() => {
+    if (composeSignal) setFolhaDeCompor(true)
+  }, [composeSignal])
   useEffect(() => {
     if (composeSignal) captionRef.current?.focus()
-  }, [composeSignal])
+  }, [composeSignal, folhaDeCompor])
 
   const { caption, images, links } = draft
   const files = draft.files ?? []
   const video = draft.video
-  /** Cmd/Ctrl+B and friends in the caption, just like in the chat. */
-  const formatar = useAtalhosDeFormatacao(caption, (texto) => onDraft({ caption: texto }))
+  /** The composer's formatted text: the draft's, or its caption read as plain paragraphs. */
+  const docDoRascunho = useMemo(() => draft.rich ?? docDeTexto(caption), [draft.rich, caption])
+  const longoDemais = caracteres(docDoRascunho) > RICH_TEXTO_MAX
   const draftTags = extractTags(caption)
   const shown = filterByTag(feed, activeTag)
-  /*
-    A window over the feed (A-153): every post of every wall was drawn at once,
-    about 38 elements each, and each new message drew them all again. The
-    first JANELA_DO_FEED posts, and more when the end comes into view or on tap.
-  */
-  const [janela, setJanela] = useState(JANELA_DO_FEED)
-  const fimDoFeed = useRef<HTMLButtonElement | null>(null)
-  const haMais = shown.length > janela
-  useEffect(() => {
-    const fim = fimDoFeed.current
-    if (!haMais || !fim || typeof IntersectionObserver === "undefined") return
-    const vigia = new IntersectionObserver((entradas) => {
-      if (entradas.some((entrada) => entrada.isIntersecting)) setJanela((actual) => actual + JANELA_DO_FEED)
-    })
-    vigia.observe(fim)
-    return () => vigia.disconnect()
-  }, [haMais, janela])
   const engagement = useMemo(() => engagementOf(messages, me), [messages, me])
 
   /**
@@ -270,7 +270,45 @@ export function Social({
     return porPublicacao
   }, [messages, feed, me])
 
-  const { vote, comment, deleteComment, votar } = usePostActions(engagement, apuramentos)
+  const { vote, reagir, comment, deleteComment, votar } = usePostActions(engagement, apuramentos)
+
+  /** The friends feed of this account, as the SOURCE every view draws. See `fonteDoFeed.ts`. */
+  const fonte: FonteDoFeed = {
+    tipo: "amigos",
+    posts: shown,
+    engagement,
+    apuramentos,
+    me,
+    nameFor,
+    directory,
+    presenceFor,
+    presenceHint,
+  }
+  const { selecionada, selecionar } = useSelecionada(shown)
+  /** On the phone, a friend in the strip scrolls to their latest card. */
+  const irParaOCartao = (post: ChatMessage): void => {
+    const chave = chaveDaPublicacao(post)
+    const cartao = [...document.querySelectorAll<HTMLElement>("[data-cartao]")].find((el) => el.dataset.cartao === chave)
+    cartao?.scrollIntoView({ block: "start", behavior: "smooth" })
+  }
+  /** A tile or a friend in the strip: that post, in Focus. */
+  const abrirEmFoco = (post: ChatMessage): void => {
+    selecionar(post)
+    escolherVista("foco")
+  }
+  const accoes: AccoesDoFeed = {
+    vote,
+    reagir,
+    comment,
+    deleteComment,
+    votar,
+    onOpenProfile,
+    onUserMenu,
+    onPostMenu: (post, at) => setPostMenu({ post, at }),
+    onOpenImage: setZoom,
+    activeTag,
+    onTagClick: (tag) => setActiveTag((current) => (current === tag ? null : tag)),
+  }
 
   /**
    * The payload characters this post has already spent.
@@ -370,7 +408,8 @@ export function Social({
       for (const file of escolhidas.slice(0, espaço)) {
         // A GIF keeps its animated cap only while it still fits in the post.
         const orcamento = orcamentoDaImagem(file, gasto, IMAGE_BUDGETS.post)
-        const imagem = await compressImage(file, orcamento)
+        // Metadata always stripped; resized and re-encoded unless "Send originals" is on (Settings).
+        const imagem = await prepararImagem(file, orcamento, { original: prefs.enviarOriginais })
         // The type comes from the data URL the compressor returned, not from the file:
         // an image recoded to WebP is no longer the PNG that came in.
         const mediaType = imagem.dataUrl.slice(5, imagem.dataUrl.indexOf(";")) || "image/*"
@@ -425,34 +464,88 @@ export function Social({
    * Bytes are only read at publish time: a draft with a 25 MB video doesn't hold
    * 25 MB in memory twice.
    */
-  const addVideo = async (ficheiro: File | undefined): Promise<void> => {
+  /**
+   * The video being compressed, and the file it came from (for "Send
+   * original"). One at a time: a post takes one video.
+   */
+  const [compressao, setCompressao] = useState<ItemDaCompressao | null>(null)
+  const trabalhoDoVideo = useRef<{ controlo: AbortController; ficheiro: File } | null>(null)
+  const ultimoVideo = useRef<File | null>(null)
+
+  /**
+   * Attach a video to the post, compressed on this device first (before
+   * encryption; `lib/compressao/`): H.264 up to 1080p and 30 fps with
+   * WebCodecs, in a worker, with progress and Cancel. Where the device cannot
+   * transcode, the original goes within the 25 MB limit, and the line says so.
+   * "Send original" (per video, or by default from Settings) skips the
+   * transcode. The thumbnail and duration are then read from what goes.
+   */
+  const addVideo = async (ficheiro: File | undefined, original = prefs.enviarOriginais, substituir = false): Promise<void> => {
     if (!ficheiro) return
-    if (video) {
+    if (video && !substituir) {
       setNote(strings.social.videoOnlyOne)
       return
     }
-    setNote(strings.social.videoReading)
+    trabalhoDoVideo.current?.controlo.abort()
+    const controlo = new AbortController()
+    trabalhoDoVideo.current = { controlo, ficheiro }
+    ultimoVideo.current = ficheiro
+    const nome = nomeSeguro(ficheiro.name || "video")
+    setNote(null)
     setBusy(true)
+    setCompressao({ id: "video", nome, estado: "a-comprimir", progresso: 0 })
     try {
-      const mediaType = validarAntesDeLer(ficheiro)
-      const lido = await lerVideo(ficheiro)
+      const pronto = await prepararVideo(ficheiro, {
+        sinal: controlo.signal,
+        original,
+        onProgresso: (fraccao) => setCompressao((actual) => (actual && actual.estado === "a-comprimir" ? { ...actual, progresso: fraccao } : actual)),
+      })
+      if (trabalhoDoVideo.current?.controlo !== controlo) return
+      const lido = await lerVideo(pronto.blob)
       onDraft({
         video: {
-          ficheiro,
+          ficheiro: pronto.blob,
           name: ficheiro.name || "video",
-          mediaType,
-          bytes: ficheiro.size,
+          mediaType: pronto.mediaType,
+          bytes: pronto.bytes,
           duration: lido.duration,
           poster: lido.poster,
         },
       })
-      setNote(null)
+      setCompressao(
+        pronto.recoded
+          ? { id: "video", nome, estado: "feito", antes: ficheiro.size, depois: pronto.bytes }
+          : { id: "video", nome, estado: "original", ...(pronto.motivo ? { motivo: pronto.motivo } : {}) },
+      )
     } catch (erro) {
-      setNote(traduzirErro(erro))
+      if (trabalhoDoVideo.current?.controlo !== controlo) return
+      setCompressao(null)
+      if (!controlo.signal.aborted) setNote(traduzirErro(erro))
     } finally {
-      setBusy(false)
+      if (trabalhoDoVideo.current?.controlo === controlo) {
+        trabalhoDoVideo.current = null
+        setBusy(false)
+      }
     }
   }
+
+  const cancelarCompressao = (): void => {
+    trabalhoDoVideo.current?.controlo.abort()
+    trabalhoDoVideo.current = null
+    setCompressao(null)
+    setBusy(false)
+  }
+
+  /** "Send original": stop the transcode (or drop the compressed one) and attach the file as chosen. */
+  const enviarVideoOriginal = (): void => {
+    const ficheiro = trabalhoDoVideo.current?.ficheiro ?? ultimoVideo.current
+    trabalhoDoVideo.current?.controlo.abort()
+    trabalhoDoVideo.current = null
+    if (!ficheiro) return
+    onDraft({ video: undefined })
+    void addVideo(ficheiro, true, true)
+  }
+
 
   /**
    * Handle a `paste` in the post composer.
@@ -462,20 +555,23 @@ export function Social({
    * the destination, the same `addImages` as the button, with the same
    * compressor and the same limits.
    */
-  const colar = (event: React.ClipboardEvent): void => {
-    const tomou = colarImagens(event.clipboardData, {
+  const colarFicheiros = (dados: DataTransfer): boolean =>
+    colarImagens(dados, {
       aceitar: (imagens) => void addImages(imagens),
       recusar: () => setNote(strings.common.pasteNotImage),
     })
-    if (tomou) event.preventDefault()
-  }
 
   const startEdit = (post: ChatMessage): void => {
     if (!post.payload.id) return
     setEditing({ id: post.payload.id, resume: draft })
-    onDraft({ caption: post.payload.caption ?? "", title: "", images: [], files: [], links: [] })
+    onDraft({ caption: post.payload.caption ?? "", rich: richDoPayload(post.payload) ?? undefined, title: "", images: [], files: [], links: [] })
     captionRef.current?.focus()
   }
+
+  // Editing from Focus or Grid opens the composer first: focus it once it is drawn.
+  useEffect(() => {
+    if (editing) captionRef.current?.focus()
+  }, [editing])
 
   const cancelEdit = (): void => {
     if (!editing) return
@@ -502,8 +598,11 @@ export function Social({
 
   const publish = (): void => {
     // One at a time: the button says so, but Ctrl+Enter doesn't go through the button.
-    if (aPublicar.current || busy || envioDoVideo) return
-    const text = caption.trim()
+    if (aPublicar.current || busy || envioDoVideo || longoDemais) return
+    // The caption every client reads, plus the formatting when there is any. See `leituraParaEnviar`.
+    const leitura = leituraParaEnviar(docDoRascunho)
+    const text = leitura.caption
+    const tags = extractTags(textoSimples(docDoRascunho))
     if (!text && images.length === 0 && files.length === 0 && links.length === 0 && !video) return
 
     aPublicar.current = true
@@ -514,10 +613,12 @@ export function Social({
       // An edit replaces the caption; the new #tags come from the new text on
       // every reader's device, same as they would on a fresh post.
       const { id, resume } = editing
-      void bridge.social
-        .edit(id, text)
+      // The formatting only when there is some: a plain edit stays the call it always was.
+      const editar = leitura.rich ? bridge.social.edit(id, text, leitura.rich) : bridge.social.edit(id, text)
+      void editar
         .then(() => {
           setEditing(null)
+          setFolhaDeCompor(false)
           onDraft(resume)
         })
         .catch((error: Error) => setNote(traduzirErro(error)))
@@ -547,6 +648,7 @@ export function Social({
         ],
         links,
         ...(draft.title?.trim() ? { title: draft.title.trim() } : {}),
+        ...(leitura.rich ? { rich: leitura.rich } : {}),
       }
 
     /*
@@ -555,7 +657,7 @@ export function Social({
       `video` event, and "Cancel" deletes the post. Without video, the normal path.
     */
     const enviar = ((): Promise<unknown> => {
-      if (!video || !bridge.video) return bridge.social.post(text, extractTags(text), extras)
+      if (!video || !bridge.video) return bridge.social.post(text, tags, extras)
       const ponte = bridge.video
       const largar = bridge.on.video?.((evento) => {
         if (evento.fase === "a-enviar") setEnvioDoVideo({ feitas: evento.feitas, de: evento.de })
@@ -563,7 +665,7 @@ export function Social({
       return video.ficheiro
         .arrayBuffer()
         .then((buffer) =>
-          ponte.publicar(text, extractTags(text), extras, {
+          ponte.publicar(text, tags, extras, {
             bytes: new Uint8Array(buffer),
             name: video.name,
             mediaType: video.mediaType,
@@ -582,6 +684,7 @@ export function Social({
     void enviar
       .then(() => {
         onDraft(limparPublicado(publicado, rascunhoAgora.current))
+        setFolhaDeCompor(false)
         // The compression note goes with the images it talked about.
         setReducao(null)
         setAvisoDoGif(null)
@@ -612,19 +715,19 @@ export function Social({
    */
   const videoSoNaSessao = video !== undefined && caracteresDeBase64(video.bytes) > VIDEO_NO_COFRE_MAX_CARACTERES
 
-  return (
-    <main className="main">
-      <ConnectionBanner state={connection} detail={connectionDetail} />
-      <header className="topbar">
-        <h1>{strings.social.title}</h1>
-        <span className="sealed" title={strings.social.sealedTitle}>
-          <LockIcon size={13} />
-          {strings.social.sealed}
-        </span>
-      </header>
+  /** Phone width draws the list until the phone layout (slice F) has its own view. */
+  const vistaEfectiva: VistaDoFeed = telemovel ? "lista" : vista
+  const temRascunho =
+    caption.trim() !== "" || images.length > 0 || files.length > 0 || links.length > 0 || video !== undefined || (draft.title ?? "") !== ""
+  /**
+   * In Focus and Grid the composer is one line until it is used: it opens while
+   * it has the focus or holds a draft (CSS `:focus-within`, no state to lose).
+   */
+  const compacto = vistaEfectiva !== "lista" && editing === null && !temRascunho && envioDoVideo === null
 
-      <div className="feed">
-        <section className="card composer-card">
+  /** The composer: at the top of the view on a computer, in a sheet on the phone. */
+  const compositor = (
+        <section className={compacto ? "card composer-card compacto" : "card composer-card"}>
           {editing && (
             <div className="editing-chip">
               <span>{strings.social.editingChip}</span>
@@ -646,19 +749,19 @@ export function Social({
               onChange={(event) => onDraft({ title: event.target.value })}
             />
           )}
-          <textarea
-            ref={captionRef}
-            value={caption}
-            placeholder={strings.social.placeholder}
-            rows={3}
-            onChange={(event) => onDraft({ caption: event.target.value })}
+          <EditorRico
+            editorRef={captionRef}
+            doc={docDoRascunho}
+            onDoc={(doc) => onDraft({ rich: doc, caption: textoSimples(doc) })}
+            rotulo={strings.social.placeholder}
             onKeyDown={(event) => {
-              // Before the Ctrl+Enter that posts: both carry commands, and without this order
-              // a Cmd+B would reach the Enter test by accident.
-              if (formatar(event)) return
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) publish()
+              // The editor took its own shortcuts (Cmd+B and friends) before this.
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault()
+                publish()
+              }
             }}
-            onPaste={colar}
+            onColarFicheiros={colarFicheiros}
           />
 
           {draftTags.length > 0 && (
@@ -751,7 +854,10 @@ export function Social({
                 {!envioDoVideo && (
                   <button
                     type="button"
-                    onClick={() => onDraft({ video: undefined })}
+                    onClick={() => {
+                      onDraft({ video: undefined })
+                      setCompressao(null)
+                    }}
                     title={strings.common.remove}
                     aria-label={strings.social.videoDrop(nomeSeguro(video.name))}
                   >
@@ -765,6 +871,11 @@ export function Social({
                 {videoSoNaSessao && <span className="file-meta">{strings.social.videoOnlyThisSession}</span>}
               </span>
             </div>
+          )}
+
+          {/* Compressing the video on this device, before anything is encrypted or sent. */}
+          {compressao && (
+            <EstadoDaCompressao itens={[compressao]} onCancelar={cancelarCompressao} onEnviarOriginal={enviarVideoOriginal} />
           )}
 
           {/* Sending the video, part by part, with output. */}
@@ -877,13 +988,34 @@ export function Social({
             <span className="hint">{strings.social.ctrlEnter}</span>
             <Button
               variant="primary"
-              disabled={busy || (!caption.trim() && images.length === 0 && files.length === 0 && links.length === 0 && !video)}
+              disabled={busy || longoDemais || (!caption.trim() && images.length === 0 && files.length === 0 && links.length === 0 && !video)}
               onClick={publish}
             >
               {busy ? strings.social.publishing : editing ? strings.social.save : strings.social.publish}
             </Button>
           </div>
         </section>
+  )
+
+  return (
+    <main className="main">
+      <ConnectionBanner state={connection} detail={connectionDetail} />
+      <header className="topbar feed-topo">
+        <h1>{strings.social.title}</h1>
+        <span className="sealed" title={strings.social.sealedTitle}>
+          <LockIcon size={13} />
+          {strings.social.sealed}
+        </span>
+        {!telemovel && <SeletorDeVista vista={vista} onVista={escolherVista} />}
+        {compacto && (
+          <Button variant="primary" className="feed-nova" onClick={() => captionRef.current?.focus()}>
+            {strings.feed.novaPublicacao}
+          </Button>
+        )}
+      </header>
+
+      <div className={`feed vista-${vistaEfectiva}`}>
+        {!telemovel && compositor}
 
         {activeTag && (
           <div className="feed-filter">
@@ -915,117 +1047,41 @@ export function Social({
             <EmptyState title={strings.social.emptyTitle} body={strings.social.emptyBody} />
           ))}
 
-        {shown.slice(0, janela).map((post) => {
-          const author = directory.get(post.sender)
-          const donations = donationsOf(author)
-          return (
-            <article key={`${post.channel}:${post.payload.id}`} className="card post">
-              <header>
-                <Avatar profile={author} fallback={post.sender[1] ?? "?"} endereco={post.sender} presence={presenceFor?.(post.sender)} presenceTitle={presenceHint} />
-                <div className="post-who">
-                  <button
-                    type="button"
-                    className="author"
-                    title={strings.personProfile.openHint(nameFor(post.sender))}
-                    onClick={() => onOpenProfile?.(post.sender, post.channel)}
-                    onContextMenu={(event) => {
-                      if (!onUserMenu || post.sender === me) return
-                      event.preventDefault()
-                      onUserMenu(post.sender, { x: event.clientX, y: event.clientY }, post.channel)
-                    }}
-                    {...aoDedo(
-                      onUserMenu && post.sender !== me
-                        ? (ponto) => onUserMenu(post.sender, ponto, post.channel)
-                        : undefined,
-                    )}
-                  >
-                    <NomeDePessoa nome={nameFor(post.sender)} endereco={post.sender} />
-                  </button>
-                  <span className="post-meta">
-                    {author?.statusText && (
-                      <>
-                        <span className="post-status">{author.statusText}</span>
-                        <span className="sep">·</span>
-                      </>
-                    )}
-                    <time title={formatStamp(post.payload.postedAt)}>{formatRelative(post.payload.postedAt)}</time>
-                    {post.payload.editedAt !== undefined && (
-                      <>
-                        <span className="sep">·</span>
-                        {/* Always visible: readers deserve to know it changed. */}
-                        <span className="post-edited" title={formatStamp(post.payload.editedAt)}>
-                          {strings.social.edited(formatShortDate(post.payload.editedAt))}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </div>
-                {/* The post menu, like the message menu: copy the caption is for all, edit
-                    and delete only for ours. */}
-                {(post.sender === me || (post.payload.caption ?? "") !== "") && (
-                  <button
-                    type="button"
-                    className="post-more"
-                    aria-haspopup="menu"
-                    title={strings.social.postMenu}
-                    aria-label={strings.social.postMenu}
-                    onClick={(event) => setPostMenu({ post, at: { x: event.clientX, y: event.clientY } })}
-                  >
-                    …
-                  </button>
-                )}
-              </header>
-
-              {/* Which post the photos come from: to request them from other members when missing (S5). */}
-              <AnexosDoItem.Provider value={{ channel: post.channel, alvo: post.payload.id ?? "", lista: post.payload.media ?? [] }}>
-                <PostBody
-                  payload={post.payload}
-                  activeTag={activeTag}
-                  onTagClick={(tag) => setActiveTag((current) => (current === tag ? null : tag))}
-                  onOpenImage={setZoom}
-                  apuramento={apuramentos.get(post.payload.id ?? "")}
-                  nameFor={nameFor}
-                  onVotar={(opcao) => votar(post, opcao)}
-                />
-              </AnexosDoItem.Provider>
-
-              <PostEngagement
-                engagement={engagement.get(post.payload.id ?? "") ?? NO_ENGAGEMENT}
-                directory={directory}
-                me={me}
-                nameFor={nameFor}
-                onVote={(choice) => vote(post, choice)}
-                onComment={(body) => comment(post, body)}
-                onDeleteComment={(id) => deleteComment(post, id)}
-              />
-
-              {donations.length > 0 && (
-                <details className="support">
-                  <summary>{strings.social.support}</summary>
-                  <ul>
-                    {donations.map((entry, index) => (
-                      // Text, never a link. A click-through would tell a payment
-                      // provider who is reading whose posts.
-                      <li key={index}>
-                        <span className="donation-kind">{entry.kind}</span>
-                        <span className="donation-label">{entry.label}</span>
-                        <code>{entry.value}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </article>
-          )
-        })}
-        {haMais && (
-          <button ref={fimDoFeed} type="button" className="link-button" onClick={() => setJanela((actual) => actual + JANELA_DO_FEED)}>
-            {strings.social.olderPosts}
-          </button>
+        {vistaEfectiva === "foco" ? (
+          <FeedFoco fonte={fonte} accoes={accoes} selecionada={selecionada} onSelecionar={selecionar} />
+        ) : vistaEfectiva === "grelha" ? (
+          <>
+            <FaixaDeAmigos fonte={fonte} onAbrir={abrirEmFoco} />
+            <FeedGrelha fonte={fonte} accoes={accoes} onAbrir={abrirEmFoco} />
+          </>
+        ) : telemovel ? (
+          <>
+            <FaixaDeAmigos fonte={fonte} onAbrir={irParaOCartao} onPublicar={() => setFolhaDeCompor(true)} />
+            <FeedTelemovel fonte={fonte} accoes={accoes} />
+          </>
+        ) : (
+          <FeedLista fonte={fonte} accoes={accoes} />
         )}
       </div>
 
       <LinhaDoEstado connection={connection} />
+
+      {/* The phone: the composer is a sheet, opened from "Your post", "New post" anywhere, or Edit. */}
+      {telemovel && (folhaDeCompor || editing !== null) && (
+        <Modal
+          className="sheet folha-de-compor"
+          labelledBy="folha-de-compor-titulo"
+          onClose={() => {
+            if (editing) cancelEdit()
+            setFolhaDeCompor(false)
+          }}
+        >
+          <h2 id="folha-de-compor-titulo" className="visually-hidden">
+            {strings.feed.novaPublicacao}
+          </h2>
+          {compositor}
+        </Modal>
+      )}
 
       {postMenu && (
         <ContextMenu

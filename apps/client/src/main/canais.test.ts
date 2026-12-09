@@ -122,6 +122,14 @@ function sessaoFalsa(): SessaoDeCanais & { rebentar: boolean } {
       feito.push(`adminRole:${channel}`)
       return { name: "Guardiões", colour: "ambar" }
     },
+    founderRole(channel) {
+      feito.push(`founderRole:${channel}`)
+      return { name: "Chefe", colour: "rosa" }
+    },
+    roleStyles(channel) {
+      feito.push(`roleStyles:${channel}`)
+      return { "@fundador": { colourHex: "#ff8800", hoist: false, mentionable: true } }
+    },
     rolesFor(channel, address) {
       feito.push(`rolesFor:${channel}:${address}`)
       return ["guarda"]
@@ -261,6 +269,12 @@ function sessaoFalsa(): SessaoDeCanais & { rebentar: boolean } {
     async reorderRoles(channel, ordem) {
       feito.push(`reorderRoles:${channel}:${ordem.join("+")}`)
     },
+    async setFounderRole(channel, escolha) {
+      feito.push(`setFounderRole:${channel}:${escolha.name}:${escolha.colour ?? ""}`)
+    },
+    async setRoleStyle(channel, role, estilo) {
+      feito.push(`setRoleStyle:${channel}:${role}:${estilo.colourHex ?? ""}:${estilo.hoist === false ? "h0" : "h1"}`)
+    },
     async claimFounder(channel) {
       feito.push(`claimFounder:${channel}`)
     },
@@ -320,7 +334,7 @@ function montar(): {
 const CANAL = "!geral:servidor"
 
 describe("o processo principal expõe as operações de canal todas", () => {
-  it("regista os 64 nomes, e nenhum fica por registar", () => {
+  it("regista os 66 nomes, e nenhum fica por registar", () => {
     const { leituras, pedidos } = montar()
 
     for (const nome of Object.values(LEITURAS_DE_CANAL)) expect(leituras.has(nome)).toBe(true)
@@ -361,8 +375,10 @@ describe("o processo principal expõe as operações de canal todas", () => {
     // from the vault (`ticketThread`, 1.3.37), a read.
     // And the ban from the Orwell channel (1.4.0), a read: `mayBan`.
     // And the ban list (1.4.0): `bans` and `mayManageBans`, two reads.
-    expect(leituras.size).toBe(38)
-    expect(pedidos.size).toBe(26)
+    // And the Founder role (1.4.11): `founderRole`, a read, and `setFounderRole`, a request.
+    // And how each role looks (1.4.11): `roleStyles`, a read, and `setRoleStyle`, a request.
+    expect(leituras.size).toBe(40)
+    expect(pedidos.size).toBe(28)
   })
 
   it("nenhuma leitura responde com uma promessa", () => {
@@ -402,6 +418,8 @@ describe("cada leitura chama o método certo, com os argumentos por ordem", () =
     [LEITURAS_DE_CANAL.administradores, [CANAL], `adminsOf:${CANAL}`, ["@outro:servidor"]],
     [LEITURAS_DE_CANAL.papeis, [CANAL], `rolesOf:${CANAL}`, undefined],
     [LEITURAS_DE_CANAL.cargoDeAdministrador, [CANAL], `adminRole:${CANAL}`, { name: "Guardiões", colour: "ambar" }],
+    [LEITURAS_DE_CANAL.cargoDoFundador, [CANAL], `founderRole:${CANAL}`, { name: "Chefe", colour: "rosa" }],
+    [LEITURAS_DE_CANAL.estilosDosCargos, [CANAL], `roleStyles:${CANAL}`, { "@fundador": { colourHex: "#ff8800", hoist: false, mentionable: true } }],
     [LEITURAS_DE_CANAL.papeisDe, [CANAL, "@alguem:servidor"], `rolesFor:${CANAL}:@alguem:servidor`, ["guarda"]],
     [LEITURAS_DE_CANAL.podeGerirPapeis, [CANAL], `mayManageRoles:${CANAL}`, true],
     [LEITURAS_DE_CANAL.fixadas, [CANAL, "sala"], `pinnedOf:${CANAL}:sala`, undefined],
@@ -587,6 +605,8 @@ describe("cada pedido chama o método certo, com os argumentos por ordem", () =>
     ],
     [CANAIS_DE_CANAL.apagarPapel, [CANAL, "guarda"], `deleteRole:${CANAL}:guarda`],
     [CANAIS_DE_CANAL.ordenarPapeis, [CANAL, ["porteiro", "guarda"]], `reorderRoles:${CANAL}:porteiro+guarda`],
+    [CANAIS_DE_CANAL.definirCargoDoFundador, [CANAL, "Chefe", "rosa"], `setFounderRole:${CANAL}:Chefe:rosa`],
+    [CANAIS_DE_CANAL.definirEstiloDoCargo, [CANAL, "guarda", { colourHex: "#3366cc", hoist: false, mentionable: false }], `setRoleStyle:${CANAL}:guarda:#3366cc:h0`],
     [CANAIS_DE_CANAL.assumirFundacao, [CANAL], `claimFounder:${CANAL}`],
     [
       CANAIS_DE_CANAL.propriedades,

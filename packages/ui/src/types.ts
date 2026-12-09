@@ -1,4 +1,4 @@
-import type { OutgoingFile } from "@enclave/protocol"
+import type { OutgoingFile, RichDoc } from "@enclave/protocol"
 import type { LinkCard } from "./bridge.js"
 
 export interface MediaItem {
@@ -79,6 +79,8 @@ export interface ChatMessage {
     rich?: unknown
     /** For "post.comment": the comment this one replies to, by id. */
     parent?: string
+    /** The room of a message or a post inside the channel; a post with a room belongs to a community feed room. */
+    room?: string
     /** For "post": the name given to it, when it was given one. */
     title?: string
     postedAt?: number
@@ -175,6 +177,12 @@ export interface SocialDraft {
   links: LinkCard[]
   /** The video picked, already read and with the thumbnail. One per post. See `lib/videos.ts`. */
   video?: VideoNoRascunho | undefined
+  /**
+   * The formatted text the composer holds (slice D). When present, `caption` is
+   * its plain text (for tags and link detection); without it, the caption is
+   * read as plain paragraphs. See `lib/editorRico/`.
+   */
+  rich?: RichDoc | undefined
 }
 
 /** A video in a post draft: the file as received, and what was extracted from it. */
@@ -189,7 +197,7 @@ export interface VideoNoRascunho {
   poster: string
 }
 
-export type View = "perfil" | "chat" | "social" | "pessoas" | "config" | "marketplace"
+export type View = "perfil" | "chat" | "social" | "pessoas" | "config" | "marketplace" | "explorar"
 /**
  * `"saiu-de-beta"`: this device's vault is from 0.9.x (without the `orwv2`
  * header). 1.0 never reads it; the gate shows `SaiuDeBeta` instead of `Unlock`.

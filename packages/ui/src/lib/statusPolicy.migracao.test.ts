@@ -18,7 +18,7 @@ describe("the public room migration failure", () => {
 
   it("is a toast with the catalogue phrase", () => {
     expect(routeStatus(status, { now: 1_000_000, connectedAt: 0, lastToastAt: new Map() }).target).toBe("toast")
-    expect(fraseDoStatus(status, (c) => c)).toBe("Erro 837\nAlgumas salas do canal do Orwell ainda não passaram. A app tenta outra vez daqui a pouco.")
+    expect(fraseDoStatus(status, (c) => c)).toBe("Erro 837\nAlgumas salas da comunidade do Orwell ainda não passaram. A app tenta outra vez daqui a pouco.")
   })
 
   it("has its own error code", () => {

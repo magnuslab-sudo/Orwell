@@ -66,9 +66,10 @@ describe("as novidades geradas", () => {
     expect(subtitulo({ version: "1.2.0", nomeDaVersao: "Sião" })).toBe("Orwell version Sião 1.2")
   })
 
-  it("dizem a data por extenso, em inglês", () => {
-    expect(dataPorExtenso("2026-10-29")).toBe("October 29, 2026")
-    expect(dataPorExtenso("2027-01-05")).toBe("January 5, 2027")
+  it("dizem a data por extenso, em inglês britânico (en-GB, 1.4.11)", () => {
+    expect(dataPorExtenso("2026-10-29")).toBe("29 October 2026")
+    expect(dataPorExtenso("2027-01-05")).toBe("5 January 2027")
+    expect(dataPorExtenso("2026-12-09")).toBe("9 December 2026")
   })
 
   it("escapam o texto do JSON: uma nota não traz marcação para dentro da app", () => {

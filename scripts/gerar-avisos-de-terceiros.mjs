@@ -177,6 +177,12 @@ function componentesForaDoRegisto(raiz) {
         fonte("OFL-NotoColorEmoji.txt"),
     },
     {
+      titulo: "Fraunces (font, variable, @fontsource-variable/fraunces 5.3.1)",
+      licenca: "OFL-1.1",
+      onde: "web, desktop app",
+      texto: fonte("OFL-Fraunces.txt"),
+    },
+    {
       titulo: "Noto Sans JP (font)",
       licenca: "OFL-1.1",
       onde: "web, desktop app",

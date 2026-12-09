@@ -23,9 +23,9 @@ afterEach(() => {
 })
 
 describe("a folha da Aurora", () => {
-  it("não está na folha principal: é um ficheiro dela, com as duas metades do tema", () => {
+  it("não está na folha principal: é um ficheiro dela, com as duas metades do tema e os espaços dos ecrãs novos (1.4.11)", () => {
     expect(ler("./styles.css")).not.toMatch(/@import "\.\/styles\/aurora/)
-    expect([...ler("./styles-aurora.css").matchAll(/@import "([^"]+)"/g)].map((m) => m[1])).toEqual(["./styles/aurora.gen.css", "./styles/aurora.css"])
+    expect([...ler("./styles-aurora.css").matchAll(/@import "([^"]+)"/g)].map((m) => m[1])).toEqual(["./styles/aurora.gen.css", "./styles/aurora.css", "./styles/aurora.espacos.gen.css"])
   })
 
   it("no escuro e no claro, nem entra no documento", async () => {

@@ -177,7 +177,7 @@ describe("Shell — publicar no Social consta do perfil", () => {
     await user.click(await screen.findByRole("button", { name: strings.rail.social }))
     expect(document.title).toBe("Orwell")
 
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "primeira publicação #estreia")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "primeira publicação #estreia")
     await user.click(screen.getByRole("button", { name: strings.social.publish }))
 
     // In the feed, with the clickable tag.
@@ -187,7 +187,8 @@ describe("Shell — publicar no Social consta do perfil", () => {
     // In the profile: count and grid cell with the opening words.
     await user.click(screen.getByRole("button", { name: strings.rail.profile }))
     expect(await screen.findByText("primeira publicação #estreia")).toBeTruthy()
-    expect(document.querySelector(".profile-count")?.textContent).toBe(`1 ${strings.profile.postSingular}`)
+    // "N posts · N friends" (profile mockup, 12/2026): this account has no friends yet.
+    expect(document.querySelector(".profile-count")?.textContent).toBe(`1 ${strings.profile.postSingular} · 0 ${strings.profile.friendPlural}`)
     expect(screen.queryByText(strings.profile.emptyTitle)).toBeNull()
   })
 
@@ -196,12 +197,12 @@ describe("Shell — publicar no Social consta do perfil", () => {
     render(<App bridge={makeBridge()} />)
 
     await user.click(await screen.findByRole("button", { name: strings.rail.social }))
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "meio escrito")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "meio escrito")
 
     await user.click(screen.getByRole("button", { name: strings.rail.profile }))
     await user.click(screen.getByRole("button", { name: strings.rail.social }))
 
-    expect(screen.getByPlaceholderText(strings.social.placeholder)).toHaveProperty("value", "meio escrito")
+    expect(screen.getByRole("textbox", { name: strings.social.placeholder }).textContent).toBe("meio escrito")
   })
 
   it('"Nova publicação" no perfil vazio leva ao composer do Social, focado', async () => {
@@ -215,7 +216,7 @@ describe("Shell — publicar no Social consta do perfil", () => {
     const emptyState = empty.closest(".empty-state") as HTMLElement
     await user.click(within(emptyState).getByRole("button", { name: strings.profile.newPost }))
 
-    const textarea = screen.getByPlaceholderText(strings.social.placeholder)
+    const textarea = screen.getByRole("textbox", { name: strings.social.placeholder })
     expect(document.activeElement).toBe(textarea)
   })
 })
@@ -281,7 +282,7 @@ describe("Shell — visitar o perfil de outra pessoa", () => {
 
     await user.click(await screen.findByRole("button", { name: strings.rail.social }))
     await chegaAAna(emitRef.current as (message: unknown) => void)
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "rascunho a meio")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "rascunho a meio")
 
     const abrir = async (): Promise<HTMLElement> => {
       await user.click(await screen.findByRole("button", { name: "Ana" }))
@@ -297,7 +298,7 @@ describe("Shell — visitar o perfil de outra pessoa", () => {
     await user.click(within(pagina).getByRole("button", { name: strings.personProfile.backFromPage }))
     expect(document.querySelector(".pagina-da-pessoa")).toBeNull()
     expect(destinoVisivel()).toBe(true)
-    expect((screen.getByPlaceholderText(strings.social.placeholder) as HTMLTextAreaElement).value).toBe(
+    expect(screen.getByRole("textbox", { name: strings.social.placeholder }).textContent).toBe(
       "rascunho a meio",
     )
 
@@ -380,7 +381,7 @@ describe("Shell — visitar o perfil de outra pessoa", () => {
     render(<App bridge={makeBridge()} />)
 
     await user.click(await screen.findByRole("button", { name: strings.rail.social }))
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "coisa minha")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "coisa minha")
     await user.click(screen.getByRole("button", { name: strings.social.publish }))
 
     await user.click(await screen.findByRole("button", { name: "Vera" }))
@@ -388,10 +389,10 @@ describe("Shell — visitar o perfil de outra pessoa", () => {
     // The screen, not the sheet: it is the only place with editing, and this way the
     // sheet of someone else never needs to know what to do with an edit button.
     expect(screen.queryByRole("dialog")).toBeNull()
-    // The button of the screen itself, next to the name, not the sidebar one,
-    // which says the same and is always there.
+    // The button of the screen itself, on the head's row (mockup, 12/2026), not the
+    // sidebar one, which says the same and is always there.
     const nome = await screen.findByText("Vera", { selector: ".profile-name-row h2" })
-    expect(within(nome.closest(".profile-name-row") as HTMLElement).getByText(strings.profile.editProfile)).toBeTruthy()
+    expect(within(nome.closest(".perfil-cabeca") as HTMLElement).getByText(strings.profile.editProfile)).toBeTruthy()
   })
 })
 
@@ -670,7 +671,7 @@ describe("Shell — o feed do Social agrega os feeds dos outros", () => {
     await user.click(await screen.findByRole("button", { name: strings.rail.social }))
 
     // Mine, through the real publication path.
-    await user.type(screen.getByPlaceholderText(strings.social.placeholder), "a minha publicação")
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), "a minha publicação")
     await user.click(screen.getByRole("button", { name: strings.social.publish }))
     expect(await screen.findByText("a minha publicação")).toBeTruthy()
 

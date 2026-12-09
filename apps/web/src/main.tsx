@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client"
 import { App, arrancarLingua, keepDocumentLanguage, CONSULTA_DO_TELEMOVEL, ErrorBoundary, folhaDaAuroraPronta, noteStart, onReloadLoop, OutroSeparador, ReloadLoopCard, reloadPage, Splash, strings, TextoDeErro, tocarSomDeActualizacao, translateError } from "@enclave/ui"
 import "@enclave/ui/styles.css"
 import { createBrowserBridge, ouvirBloqueios, type PonteDoBrowser } from "./bridge.js"
-import { armazenamentoDoSeparador, lerAmigoDeArranque, lerConviteDeArranque, lerEmparelhamentoDeArranque } from "./convite-arranque.js"
+import { armazenamentoDoSeparador, lerAmigoDeArranque, lerConviteDeArranque, lerEmparelhamentoDeArranque, lerLigacaoDeArranque } from "./convite-arranque.js"
 import { capacidadesDoBrowser, criarPosse, type EstadoDaPosse } from "./posse-do-separador.js"
 import { aoEsconderAPagina, aoMostrarAPagina } from "./pagina-escondida.js"
 import { DB_NAME, type MotivoDaPerda } from "./vault-backend.js"
@@ -34,6 +34,14 @@ const emparelhamentoDeArranque = lerEmparelhamentoDeArranque({
 })
 // And the friend link, by the same three steps: read, clear, store in the tab.
 const amigoDeArranque = lerAmigoDeArranque({
+  location: window.location,
+  history: window.history,
+  storage: armazenamentoDoSeparador(),
+  base: import.meta.env.BASE_URL,
+})
+// And the invite link of 1.4.9 and later (`/app/l/...`, 1.4.11): a secret in the
+// fragment, read and cleared by the same three steps.
+const ligacaoDeArranque = lerLigacaoDeArranque({
   location: window.location,
   history: window.history,
   storage: armazenamentoDoSeparador(),
@@ -234,6 +242,7 @@ function desenharAplicacao(ponte: PonteDoBrowser): void {
         startupInvite={conviteDeArranque}
         startupPairing={emparelhamentoDeArranque}
         startupFriend={amigoDeArranque}
+        startupLink={ligacaoDeArranque}
         lotePorQuadro
       />
     </StrictMode>,
@@ -370,7 +379,7 @@ function desenhar(estado: EstadoDaPosse): void {
         <OutroSeparador
           aPedir={estado.aPedir}
           semResposta={estado.semResposta}
-          temConvite={Boolean(conviteDeArranque.invite)}
+          temConvite={Boolean(conviteDeArranque.invite) || Boolean(ligacaoDeArranque.link)}
           temEmparelhamento={Boolean(emparelhamentoDeArranque.link)}
           // Old, the tab does not take over: the button reloads, which brings the new code.
           onUsar={() => (versaoVelha ? reloadPage("outro-separador") : posse.pedir())}

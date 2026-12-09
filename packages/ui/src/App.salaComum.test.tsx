@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ConnectionState, EnclaveBridge } from "./bridge.js"
 import type { ChatMessage } from "./types.js"
@@ -48,6 +48,8 @@ const LAGAR = "!lagar:casa.pt"
  */
 
 let onConnection: ((payload: unknown) => void) | null = null
+/** This account manages rooms everywhere (`gerirsalas`): "Nova sala" shows. Off for the older tests. */
+let gereSalas = false
 
 function ponte(): EnclaveBridge {
   onConnection = null
@@ -84,6 +86,16 @@ function ponte(): EnclaveBridge {
       history: async () => [],
       forget: async () => ({ ok: true }),
       safetyNumber: async () => null,
+      ...(gereSalas
+        ? {
+            mayEdit: () => true,
+            rooms: () => [
+              { room: "conversa", name: "conversa", category: "Cozinha", kind: "text", position: 0 },
+              { room: "adega", name: "adega", category: "Cave", kind: "text", position: 1 },
+            ],
+            permissoes: { em: () => ["escrever", "gerirsalas"], todos: () => ({ powers: [] }), maySetSobreposicoes: () => false },
+          }
+        : {}),
     },
     invites: {
       create: async () => "enclave://join/x/y#z",
@@ -155,6 +167,7 @@ async function abrirCanal(nome: RegExp): Promise<void> {
 }
 
 beforeEach(() => {
+  gereSalas = false
   // Without this, the public channel welcome card appears and the measurement
   // only counts for the first minute of an account's life. The bug is exactly
   // what happens AFTER it closes.
@@ -212,7 +225,7 @@ describe("e não o diz antes de o saber", () => {
   })
 })
 
-describe('"Entrar no canal oficial do Orwell", para quem está de fora (12/11/2026: no diálogo de entrar)', () => {
+describe('a comunidade oficial: só no registo, sem botão na coluna (09/12/2026)', () => {
   /** The top bridge, with the channel list and the choice that fits. */
   function ponteCom(canais: string[], escolher?: (entrar: boolean) => Promise<{ ok: boolean }>): EnclaveBridge {
     const base = ponte()
@@ -232,71 +245,83 @@ describe('"Entrar no canal oficial do Orwell", para quem está de fora (12/11/20
     })
   }
 
-  /** The "Join with a link" dialog, the door to any community. */
-  async function abrirEntrada(): Promise<void> {
-    await screen.findAllByText(/lagar/)
-    await userEvent.setup().click(screen.getByRole("button", { name: strings.sidebar.joinWithLink }))
-    await screen.findByRole("heading", { name: strings.prompts.joinTitle })
-  }
+  /*
+    No button to join the official community in the column (09/12/2026): that
+    choice is made at sign-up (the unticked box in `Setup`), on the web, the desktop
+    and the phone alike. Out of the community or in it, the column has none.
+  */
+  const ENTRADA_OFICIAL = /official Orwell (community|channel)|(comunidade|canal) oficial do Orwell/i
 
-  it("fora do canal comum, a coluna não tem o botão; o diálogo de entrar tem, e entra com a escolha", async () => {
+  it("fora do canal comum, a coluna não tem botão para entrar nele", async () => {
     const escolher = vi.fn(async () => ({ ok: true }))
     await abrir(ponteCom([LAGAR], escolher))
     await screen.findAllByText(/lagar/)
-    expect(screen.queryByRole("button", { name: strings.sidebar.entrarNoCanalOficial })).toBeNull()
-    await abrirEntrada()
-    await userEvent.setup().click(screen.getByRole("button", { name: strings.sidebar.entrarNoCanalOficial }))
-    expect(escolher).toHaveBeenCalledWith(true)
-    // The dialog closes: the channel shows in the list when the entry succeeds.
-    expect(screen.queryByRole("heading", { name: strings.prompts.joinTitle })).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(document.querySelector("button.entrar-oficial")).toBeNull()
+    expect(screen.queryByRole("button", { name: ENTRADA_OFICIAL })).toBeNull()
+    expect(escolher).not.toHaveBeenCalled()
   })
 
   it("dentro do canal comum, não há botão", async () => {
     await abrir(ponteCom([COMUM, LAGAR], vi.fn(async () => ({ ok: true }))))
-    await abrirEntrada()
-    expect(screen.queryByRole("button", { name: strings.sidebar.entrarNoCanalOficial })).toBeNull()
+    await screen.findAllByText(/lagar/)
+    expect(screen.queryByRole("button", { name: ENTRADA_OFICIAL })).toBeNull()
   })
 
   /*
     The invite to Orwell (1.4.5, F4): the Orwell community's sheet gives a
-    friend link (`/a#id`), and the Join dialog said "That link is not valid".
+    friend link (`/a#id`). It was pasted in the Join dialog; since 1.4.11 it
+    arrives the way links arrive, in a conversation, and the same question
+    comes when it is clicked.
   */
-  async function colarNoDialogo(link: string): Promise<void> {
-    const user = userEvent.setup()
-    await user.type(screen.getByLabelText(strings.prompts.joinLabel), `${link}{Enter}`)
+  function clicarNaConversa(href: string): boolean {
+    const ancora = document.createElement("a")
+    ancora.href = href
+    ancora.target = "_blank"
+    ancora.textContent = "o convite"
+    document.body.appendChild(ancora)
+    let tomado = false
+    const ver = (evento: Event): void => {
+      tomado = evento.defaultPrevented
+      evento.preventDefault()
+    }
+    document.addEventListener("click", ver)
+    act(() => {
+      ancora.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    })
+    document.removeEventListener("click", ver)
+    ancora.remove()
+    return tomado
   }
 
   it("um convite para o Orwell, de fora da comunidade: pergunta, entra e abre a pessoa (1.4.5)", async () => {
     const escolher = vi.fn(async () => ({ ok: true }))
     await abrir(ponteCom([LAGAR], escolher))
-    await abrirEntrada()
-    await colarNoDialogo("https://casa.pt/a#ana")
+    await screen.findAllByText(/lagar/)
+    expect(clicarNaConversa("https://casa.pt/a#ana")).toBe(true)
     expect(await screen.findByRole("heading", { name: strings.prompts.amigoEntrarTitulo })).toBeTruthy()
-    expect(screen.queryByText(strings.prompts.joinInvalid)).toBeNull()
     await userEvent.setup().click(screen.getByRole("button", { name: strings.prompts.amigoEntrarSim }))
     expect(escolher).toHaveBeenCalledWith(true)
-    expect(await screen.findAllByText(new RegExp(ANA.slice(1, 4)))).not.toHaveLength(0)
-    expect(screen.queryByRole("heading", { name: strings.prompts.joinTitle })).toBeNull()
+    // The person in the link opens: her page, by name, with the sentence for a person not yet known.
+    const pagina = await screen.findByRole("main", { name: strings.personProfile.title("Ana") })
+    expect(within(pagina).getByText(strings.personProfile.unknown)).toBeTruthy()
   })
 
-  it("um convite para o Orwell, já dentro: não pergunta, abre a pessoa; um convite de outro servidor diz porquê (1.4.5)", async () => {
+  it("um convite para o Orwell, já dentro: não pergunta, abre a pessoa; um convite de outro servidor não é tomado (1.4.5)", async () => {
     const escolher = vi.fn(async () => ({ ok: true }))
     await abrir(ponteCom([COMUM, LAGAR], escolher))
-    await abrirEntrada()
-    await colarNoDialogo("https://casa.pt/a#ana")
+    await screen.findAllByText(/lagar/)
+    expect(clicarNaConversa("https://casa.pt/a#ana")).toBe(true)
+    expect(await screen.findByRole("main", { name: strings.personProfile.title("Ana") })).toBeTruthy()
     expect(screen.queryByRole("heading", { name: strings.prompts.amigoEntrarTitulo })).toBeNull()
-    expect(screen.queryByText(strings.prompts.joinInvalid)).toBeNull()
     expect(escolher).not.toHaveBeenCalled()
-    expect(screen.queryByRole("heading", { name: strings.prompts.joinTitle })).toBeNull()
-    await abrirEntrada()
-    await colarNoDialogo("https://outro.pt/a#ana")
-    expect(await screen.findByText(strings.people.friendLinkOtherServer)).toBeTruthy()
+    expect(clicarNaConversa("https://outro.pt/a#ana")).toBe(false)
   })
 
   it("um anfitrião sem a escolha não mostra o botão", async () => {
     await abrir(ponteCom([LAGAR]))
-    await abrirEntrada()
-    expect(screen.queryByRole("button", { name: strings.sidebar.entrarNoCanalOficial })).toBeNull()
+    await screen.findAllByText(/lagar/)
+    expect(screen.queryByRole("button", { name: ENTRADA_OFICIAL })).toBeNull()
   })
 })
 
@@ -482,3 +507,34 @@ describe("public room: a member with no known name (1.4.7, step 8)", () => {
     expect(document.body.textContent).not.toContain("dolpotor-quelmo")
   })
 })
+
+/*
+  The official public community refuses polls by design ("the public room has no posts or
+  polls"). "Nova sala" there offers no "Votações" type (1.4.11, owner); everywhere else it does.
+*/
+describe("«Nova sala» na comunidade oficial não oferece Votações (1.4.11)", () => {
+  async function tiposDaNovaSala(nome: RegExp): Promise<string[]> {
+    gereSalas = true
+    await abrirCanal(nome)
+    await waitFor(() => expect(document.querySelector(".room-new")).not.toBeNull())
+    await act(async () => {
+      ;(document.querySelector(".room-new") as HTMLElement).click()
+      await Promise.resolve()
+    })
+    const dialogo = screen.getByRole("dialog")
+    return within(dialogo).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "")
+  }
+
+  it("na comunidade oficial: texto, voz, tickets e feed, sem Votações", async () => {
+    const tipos = await tiposDaNovaSala(/orwell/i)
+    expect(tipos).toContain(strings.newRoom.kindText)
+    expect(tipos).toContain(strings.newRoom.kindVoice)
+    expect(tipos).not.toContain(strings.newRoom.kindPolls)
+  })
+
+  it("noutra comunidade, Votações continua lá", async () => {
+    const tipos = await tiposDaNovaSala(/lagar/i)
+    expect(tipos).toContain(strings.newRoom.kindPolls)
+  })
+})
+

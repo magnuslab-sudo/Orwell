@@ -21,7 +21,7 @@ import {
 import { importDeviceKey, newImportSeed, type PendingImportKeys } from "./pendingImportKeys.js"
 import { notarRevogado } from "./revogacao.js"
 import { ERRO_APARELHO_ATRASADO, ERRO_COFRE_POR_SELAR, ERRO_NAO_E_A_PALAVRA_PASSE_DA_CONTA } from "./palavraPasseDaConta.js"
-import type { NomePublico, PalavraPasseDaConta } from "@enclave/protocol"
+import type { NomePublico, PalavraPasseDaConta, RichDoc } from "@enclave/protocol"
 import { chavesDeOrdem, chaveDoEvento, venceCarimbo } from "./dobras.js"
 import { comoNoEcra, lerVoto, votacaoGuardada, votacoesAbertasPresas, votosAGuardar } from "./votos.js"
 import { fixadasPresas } from "./fixadas.js"
@@ -70,6 +70,10 @@ export interface StoredProfile {
   bio?: string
   /** Optional, unverified, and never transmitted outside an MLS group. */
   email?: string
+  /** Where the person is, in their words (12/2026). See `place` in the `profile` payload. */
+  place?: string
+  /** The About page (12/2026), a `RichDoc`. See `about` in the `profile` payload. */
+  about?: RichDoc
   donations: { kind: string; label: string; value: string }[]
   /** Data URL. Small by policy; anything large belongs in an attachment. */
   avatarDataUrl?: string
@@ -521,6 +525,25 @@ export interface VaultContents {
    * account is not admitted here, and is removed again if someone admits it.
    */
   banimentos?: Record<string, Record<string, { banned: boolean; at: number; por: string; seq?: number }>>
+  /**
+   * Timeouts in MLS communities (1.4.11), by channel and account: the newest
+   * `role.assign.mute` from someone with `silenciar` over the subject. While one
+   * holds, this device drops what the subject writes there. See `sessao/moderacao.ts`.
+   */
+  silenciados?: Record<string, Record<string, { ate: number; at: number; por: string }>>
+  /**
+   * Slow mode (1.4.11), by channel and room: the newest `channel.meta.slow` from
+   * someone with `gerirsalas` in the room. Kept apart from the room record, so a
+   * republish without the field (a rename, an old client) does not turn it off.
+   */
+  modoLento?: Record<string, Record<string, { segundos: number; at: number; por: string }>>
+  /**
+   * When this device first saw each account in each community (1.4.11), for the
+   * "Joined" date of the Members tab. `antes`: the account was already there
+   * when this device first looked, so the date is "before" it. MLS holds no join
+   * time, and the server is not asked: this is only what this device saw.
+   */
+  membrosDesde?: Record<string, Record<string, { em: number; antes?: true }>>
   /**
    * Channels the ACCOUNT left or deleted on purpose, here or on a sibling device,
    * with the time (fix of 30/11/2026). See `canaisSaidos.ts`.
@@ -1156,7 +1179,7 @@ export interface DenunciaFeita {
   canal: string
   /** UTC, `YYYY-MM-DD`. */
   dia: string
-  decisao?: "suspensa" | "sem-accao"
+  decisao?: "suspensa" | "sem-accao" | "escondida"
 }
 
 /** A message from a report received, as the founder reads it. */
@@ -5466,6 +5489,9 @@ export interface PerfilQueChega {
   statusText?: string | undefined
   bio?: string | undefined
   email?: string | undefined
+  /** The place and the About page (12/2026). */
+  place?: string | undefined
+  about?: RichDoc | undefined
   donations: readonly { kind: string; label: string; value: string }[]
   avatarDataUrl?: string | undefined
   updatedAt: number
@@ -5504,6 +5530,8 @@ export function adoptarPerfil(contents: VaultContents, perfil: PerfilQueChega): 
     ...(perfil.statusText !== undefined ? { statusText: perfil.statusText } : {}),
     ...(perfil.bio !== undefined ? { bio: perfil.bio } : {}),
     ...(perfil.email !== undefined ? { email: perfil.email } : {}),
+    ...(perfil.place !== undefined ? { place: perfil.place } : {}),
+    ...(perfil.about !== undefined ? { about: perfil.about } : {}),
     ...(perfil.avatarDataUrl !== undefined ? { avatarDataUrl: perfil.avatarDataUrl } : {}),
     updatedAt: perfil.updatedAt,
   }

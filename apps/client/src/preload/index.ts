@@ -316,6 +316,11 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     // The roles.
     roles: (channel: string) => ler(LEITURAS_DE_CANAL.papeis, channel),
     adminRole: (channel: string) => ler(LEITURAS_DE_CANAL.cargoDeAdministrador, channel),
+    founderRole: (channel: string) => ler(LEITURAS_DE_CANAL.cargoDoFundador, channel),
+    setFounderRole: (channel: string, name: string, colour: string | undefined) =>
+      ipcRenderer.invoke(CANAIS_DE_CANAL.definirCargoDoFundador, channel, name, colour),
+    roleStyles: (channel: string) => ler(LEITURAS_DE_CANAL.estilosDosCargos, channel),
+    setRoleStyle: (channel: string, role: string, estilo: unknown) => ipcRenderer.invoke(CANAIS_DE_CANAL.definirEstiloDoCargo, channel, role, estilo),
     rolesFor: (channel: string, address: string) => ler(LEITURAS_DE_CANAL.papeisDe, channel, address),
     mayManageRoles: (channel: string) => ler(LEITURAS_DE_CANAL.podeGerirPapeis, channel),
     setRoles: (channel: string, address: string, roles: string[]) =>
@@ -327,6 +332,10 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     // The permissions, and the voice gesture one of them enables.
     mayAttend: (channel: string) => ler(LEITURAS_DE_CANAL.podeAtender, channel),
     mayModerate: (channel: string, address: string) => ler(LEITURAS_DE_CANAL.podeModerar, channel, address),
+    postNaSala: (channel: string, room: string, caption: string, tags: string[], extras?: unknown) =>
+      ipcRenderer.invoke("social:post-in-room", channel, room, caption, tags, extras),
+    accaoNaSalaDeFeed: (channel: string, room: string, target: string, accao: unknown) =>
+      ipcRenderer.invoke("social:room-staff-act", channel, room, target, accao),
     nicknames: (channel: string) => ler(LEITURAS_DE_CANAL.apelidos, channel),
     setNickname: (channel: string, subject: string, nick: string) =>
       ipcRenderer.invoke(CANAIS_DE_CANAL.mudarApelido, channel, subject, nick),
@@ -427,6 +436,21 @@ this channel.
       abrir: (filho: string) => ipcRenderer.invoke("channel:private:open", filho),
     },
     ban: (channel: string, address: string, banned: boolean) => ipcRenderer.invoke("channel:ban", channel, address, banned),
+    // Timeouts and slow mode (1.4.11): reads synchronous, changes requests. See `channel:moderation:*` in main.
+    moderacao: {
+      podeSilenciar: (channel: string, address: string) => ler("channel:moderation:may-mute", channel, address),
+      geresSilencios: (channel: string) => ler("channel:moderation:manages-mutes", channel),
+      silenciados: (channel: string) => ler("channel:moderation:mutes", channel),
+      silenciadoAte: (channel: string, address: string) => ler("channel:moderation:muted-until", channel, address),
+      silenciar: (channel: string, address: string, ate: number | null) => ipcRenderer.invoke("channel:moderation:mute", channel, address, ate),
+      podeModoLento: (channel: string, room: string) => ler("channel:moderation:may-slow-mode", channel, room),
+      modoLento: (channel: string, room: string) => ler("channel:moderation:slow-mode", channel, room),
+      definirModoLento: (channel: string, room: string, segundos: number) =>
+        ipcRenderer.invoke("channel:moderation:set-slow-mode", channel, room, segundos),
+      proximaMensagem: (channel: string, room: string) => ler("channel:moderation:next-message", channel, room),
+      podeDarCargo: (channel: string, address: string, role: string, ter: boolean) => ler("channel:moderation:may-give-role", channel, address, role, ter),
+      entrouEm: (channel: string, address: string) => ler("channel:moderation:joined", channel, address),
+    },
     channelInvites: () => ipcRenderer.invoke("channel:invites"),
     acceptChannelInvite: (dmChannel: string, target: string) =>
       ipcRenderer.invoke("channel:invite-accept", dmChannel, target),
@@ -464,6 +488,39 @@ this channel.
     remove: (id: string) => ipcRenderer.invoke("local-bots:remove", id),
     on: (handler: (payload: unknown) => void) => subscribe("event:local-bots", handler),
   },
+  explore: {
+    available: () => ipcRenderer.invoke("explore:available"),
+    index: () => ipcRenderer.invoke("explore:index"),
+    join: (listing: unknown) => ipcRenderer.invoke("explore:join", listing),
+    canManage: (channel: string) => ipcRenderer.invoke("explore:can-manage", channel),
+    stateOf: (channel: string) => ipcRenderer.invoke("explore:state", channel),
+    freeSlots: () => ipcRenderer.invoke("explore:free-slots"),
+    publish: (channel: string, choice: unknown) => ipcRenderer.invoke("explore:publish", channel, choice),
+    withdraw: (channel: string) => ipcRenderer.invoke("explore:withdraw", channel),
+    linkCreate: (channel: string) => ipcRenderer.invoke("invite-link:create", channel),
+    linkJoin: (url: string) => ipcRenderer.invoke("invite-link:join", url),
+    linkRevoke: (channel: string, linkId: string) => ipcRenderer.invoke("invite-link:revoke", channel, linkId),
+    links: (channel: string) => ipcRenderer.invoke("invite-link:list", channel),
+    report: (listing: unknown, choice: unknown) => ipcRenderer.invoke("explore:report", listing, choice),
+    beforeRoleChange: (channel: string, who: string, roles: unknown) => ipcRenderer.invoke("explore:before-role-change", channel, who, roles),
+    listedStates: (channels: unknown) => ipcRenderer.invoke("explore:listed-states", channels),
+    /*
+      Invite links the system handed to the app (1.4.11): subscribe first, then ask
+      for what waited, so none falls between the two.
+    */
+    onLinkOpened: (handler: (url: string) => void) => {
+      const parar = subscribe("event:invite-link", (url) => {
+        if (typeof url === "string") handler(url)
+      })
+      void ipcRenderer.invoke("invite-link:pending").then(
+        (aEspera: unknown) => {
+          if (Array.isArray(aEspera)) for (const url of aEspera) if (typeof url === "string") handler(url)
+        },
+        () => {},
+      )
+      return parar
+    },
+  },
   invites: {
     create: (channel: string, policy: unknown) => ipcRenderer.invoke("invite:create", channel, policy),
     redeem: (link: string) => ipcRenderer.invoke("invite:redeem", link),
@@ -477,12 +534,12 @@ this channel.
       ipcRenderer.invoke("social:post", caption, tags, extras),
     acceptFollower: (address: string) => ipcRenderer.invoke("social:accept-follower", address),
     feedChannel: () => ipcRenderer.invoke("social:feed-channel"),
-    edit: (id: string, caption: string) => ipcRenderer.invoke("social:edit", id, caption),
+    edit: (id: string, caption: string, rich?: unknown) => ipcRenderer.invoke("social:edit", id, caption, rich),
     remove: (id: string) => ipcRenderer.invoke("social:remove", id),
     react: (channel: string, target: string, emoji: string, remove?: boolean) =>
       ipcRenderer.invoke("social:react", channel, target, emoji, remove),
-    comment: (channel: string, target: string, body: string) =>
-      ipcRenderer.invoke("social:comment", channel, target, body),
+    comment: (channel: string, target: string, body: string, extras?: { parent?: string }) =>
+      ipcRenderer.invoke("social:comment", channel, target, body, extras),
     removeComment: (channel: string, id: string) => ipcRenderer.invoke("social:remove-comment", channel, id),
     linkPreview: (url: string) => ipcRenderer.invoke("social:link-preview", url),
     friendRequest: (channel: string, note?: string) => ipcRenderer.invoke("social:friend-request", channel, note),

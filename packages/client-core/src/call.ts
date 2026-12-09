@@ -30,6 +30,7 @@ import { RecusaDoSistema, type DispositivoRecusado } from "./recusa-do-sistema.j
 import { CifraDeMedia, cifraDeMediaEmFalta, type MaterialDeChave } from "./media-sframe.js"
 import { somDaCapturaLevaAChamada } from "./somSemChamada.js"
 import { ERRO_CHAMADA_NA_SALA_DE_TEXTO } from "./roomKindRule.js"
+import { aplicarSilencio, calado, proximoFim } from "./calarNaChamada.js"
 
 /**
  * A refusal or failure mid-call, stated as an `error` event.
@@ -354,6 +355,13 @@ export interface CallBridge {
    * Absent means "yes", which is what an old host does.
    */
   podeTransmitir?(channel: string, room: string, address: UserAddress): boolean | Promise<boolean>
+  /**
+   * Until when `address` is timed out in this community (1.4.11, `role.assign.mute`), or null.
+   * A timed-out member stays in the call with the microphone, camera and screen off: this
+   * app does not turn them on, and every receiver disables what comes from them. See
+   * `calarNaChamada.ts`. Absent means "nobody", which is what an old host does.
+   */
+  caladoAte?(channel: string, address: UserAddress): number | null
   /**
    * Whether a call may live in this room (1.4.0, decision 3): a text room takes
    * no call. The room kinds belong to the session, like `salaAfk`. Absent means
@@ -2097,7 +2105,11 @@ export class Call extends Emitter<CallEvents> {
      * during that window, short, but long enough to say out loud what you were
      * going to say before turning the microphone on.
      */
+    // A timed-out member (1.4.11) joins with the microphone and the camera off. See `calarNaChamada.ts`.
+    if (this.caladoAte !== null) this.#muted = true
     this.setMuted(this.#muted)
+    if (this.caladoAte !== null) for (const track of this.#local?.getVideoTracks() ?? []) track.enabled = false
+    this.#vigiarSilencios()
 
     this.emit("local", { stream: this.#local })
     // The capture is ready: the watcher now watches for its silent death.
@@ -3297,6 +3309,11 @@ export class Call extends Emitter<CallEvents> {
    * called without a call.
    */
   setMuted(muted: boolean): void {
+    // Timed out (1.4.11): the microphone stays off until the timeout ends.
+    if (!muted && this.caladoAte !== null) {
+      this.emit("error", { detail: "you are timed out in this community" }) // ERRO_SILENCIADO (850), literal for the code check
+      muted = true
+    }
     const mudou = this.#muted !== muted
     this.#muted = muted
     for (const track of this.#local?.getAudioTracks() ?? []) track.enabled = !muted
@@ -3365,7 +3382,75 @@ export class Call extends Emitter<CallEvents> {
   }
 
   setCameraOff(off: boolean): void {
+    // Timed out (1.4.11): the camera stays off until the timeout ends.
+    if (!off && this.caladoAte !== null) {
+      this.emit("error", { detail: "you are timed out in this community" }) // ERRO_SILENCIADO (850), literal for the code check
+      off = true
+    }
     for (const track of this.#local?.getVideoTracks() ?? []) track.enabled = !off
+  }
+
+  // ------------------------------------------------------- timed out (1.4.11)
+
+  /** The tracks from others that the timeout rule disabled: only these come back on. */
+  readonly #desligadasPorSilencio = new WeakSet<MediaStreamTrack>()
+  #relogioDoSilencio: ReturnType<typeof setTimeout> | null = null
+
+  /** Until when `address` is timed out in the channel of this call, or null. */
+  #caladoAteDe(address: UserAddress): number | null {
+    const canal = this.#channel
+    if (!canal) return null
+    const ate = this.bridge.caladoAte?.(canal, address) ?? null
+    return calado(ate, Date.now()) ? ate : null
+  }
+
+  /** Until when THIS account is timed out in the channel of this call, or null. */
+  get caladoAte(): number | null {
+    // Outside a call nothing is asked: the app mutes before the account is open, with no identity yet.
+    if (!this.#channel || !this.bridge.caladoAte) return null
+    return this.#caladoAteDe(this.bridge.selfAddress)
+  }
+
+  /**
+   * A timeout changed (the host calls this when the community's members change): this app
+   * turns its own microphone, camera and screen off if it is now timed out, and every
+   * participant is drawn again, with the media of whoever is timed out disabled.
+   */
+  reverSilencios(): void {
+    if (!this.#channel) return
+    if (this.caladoAte !== null) {
+      this.setMuted(true)
+      for (const track of this.#local?.getVideoTracks() ?? []) track.enabled = false
+      if (this.#ecra) void this.stopScreenShare().catch(() => {})
+    }
+    this.#announce()
+    this.#vigiarSilencios()
+  }
+
+  /** Look again when the first timeout we know of ends, so the media comes back on its own. */
+  #vigiarSilencios(): void {
+    if (this.#relogioDoSilencio) clearTimeout(this.#relogioDoSilencio)
+    this.#relogioDoSilencio = null
+    const canal = this.#channel
+    if (!canal || !this.bridge.caladoAte) return
+    const quem = [this.bridge.selfAddress, ...this.#peers.keys(), ...[...this.#rosterSfu].map(([address]) => address)]
+    const fim = proximoFim(quem.map((address) => this.#caladoAteDe(address)), Date.now())
+    if (fim === null) return
+    this.#relogioDoSilencio = setTimeout(() => {
+      this.#relogioDoSilencio = null
+      if (this.#channel === canal) this.reverSilencios()
+    }, Math.max(0, fim - Date.now()) + 50)
+  }
+
+  /** Every participant list goes through the timeout rule before anyone draws it. */
+  override emit<K extends keyof CallEvents>(event: K, payload: CallEvents[K]): void {
+    if (event === "participants" && this.bridge.caladoAte) {
+      const lista = (payload as CallEvents["participants"]).participants
+      payload = {
+        participants: lista.map((p) => aplicarSilencio(p, this.#caladoAteDe(p.address) !== null, this.#desligadasPorSilencio)),
+      } as CallEvents[K]
+    }
+    super.emit(event, payload)
   }
 
   // ----------------------------------------------------------------- screen
@@ -3625,6 +3710,11 @@ export class Call extends Emitter<CallEvents> {
     const canal = this.#channel
     if (!canal) {
       this.emit("error", { detail: "you are not in a call" })
+      return false
+    }
+    // Timed out (1.4.11): no screen until the timeout ends, before the system picker.
+    if (this.caladoAte !== null) {
+      this.emit("error", { detail: "you are timed out in this community" }) // ERRO_SILENCIADO (850), literal for the code check
       return false
     }
     if (this.#ecra) return true

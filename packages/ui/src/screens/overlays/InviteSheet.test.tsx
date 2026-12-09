@@ -91,12 +91,13 @@ describe("ConviteDeLink: o link que se cria", () => {
     expect(screen.queryByText(strings.invite.desktopNote)).toBeNull()
   })
 
-  it("na aplicação instalada diz que o link abre no browser, e onde se cola", async () => {
+  it("na aplicação instalada diz que o link abre no browser, e que na app se abre a partir de uma conversa (1.4.11: nada se cola)", async () => {
     const user = userEvent.setup()
     folha(true)
     await user.click(screen.getByRole("button", { name: strings.invite.createLink }))
     expect(await screen.findByText(strings.invite.desktopNote)).toBeTruthy()
-    expect(strings.invite.desktopNote).toContain(strings.sidebar.joinWithLink)
+    expect(strings.invite.desktopNote).not.toMatch(/cola|paste|entrar com um link|join with a link/i)
+    expect(strings.invite.desktopNote).toMatch(/conversa|conversation/)
   })
 })
 

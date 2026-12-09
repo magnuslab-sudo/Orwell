@@ -591,6 +591,8 @@ function emPartes<T>(entradas: readonly T[]): T[][] {
   return partes
 }
 
+/** How many times a profile request no relay answered is sent again (`#repetirSemResposta`). */
+const REPETICOES_SEM_RESPOSTA = 2
 /** Time between profile requests in the same channel. */
 const INTERVALO_DOS_PEDIDOS_DE_PERFIS_MS = 60_000
 /**
@@ -3337,8 +3339,42 @@ export class AntiEntropia {
     for (const conta of contas) lembradas.set(conta, agora + LEMBRAR_PERFIS_SEM_RESPOSTA_MS)
     this.#perfisPedidos.set(canal, { em: agora, id, contas: lembradas })
     this.estatisticas.pedidosDePerfis += 1
+    this.#repetirSemResposta(canal, [id], contas, r, 0)
     return true
   }
+
+  /**
+   * A request no relay answered is sent again, at most `REPETICOES_SEM_RESPOSTA` times,
+   * `REPETIR_SEM_RESPOSTA_MS` apart (1.4.11). A newcomer that joined by an external commit
+   * asks at once, and the members may not be at its epoch yet: they cannot open the signal,
+   * and it is lost. Spent all the same (one request a minute, each account remembered for ten
+   * minutes), it left a profile only a relay can give (a member who left, still in the tree)
+   * missing for minutes, and the newcomer's digest apart from everyone else's.
+   * A request a newer one replaced, or that any relay answered (under any of its ids), stops.
+   */
+  #repetirSemResposta(canal: string, ids: string[], contas: readonly string[], r: readonly string[], feitas: number): void {
+    if (feitas >= REPETICOES_SEM_RESPOSTA) return
+    this.#mais(AntiEntropia.REPETIR_SEM_RESPOSTA_MS, () => {
+      const atual = this.#perfisPedidos.get(canal)
+      if (!atual || atual.id !== ids.at(-1)) return
+      if (ids.some((id) => this.#perfisRespondidos.has(`${canal}|${id}`))) return
+      if (!this.#porta.elegivel(canal) || this.#porta.perfisATerceiros?.(canal) !== true) return
+      const eu = this.#porta.eu.address
+      if (!this.#porta.folhas(canal).some((folha) => folha.address !== eu && this.#viva(folha))) return
+      const id = novoId()
+      void this.#enviar(canal, { k: "pp", id, c: [...contas], ...(r.length > 0 ? { r: [...r] } : {}) })
+        .then((saiu) => {
+          if (!saiu) return
+          this.#perfisPedidos.set(canal, { ...atual, id })
+          this.estatisticas.pedidosDePerfis += 1
+          this.#repetirSemResposta(canal, [...ids, id], contas, r, feitas + 1)
+        })
+        .catch(() => {})
+    })
+  }
+
+  /** How long a profile request waits for a relay before it is sent again (1.4.11). Static for tests. */
+  static REPETIR_SEM_RESPOSTA_MS = 5_000
 
   /**
    * Whether anyone could answer a profile request here now (1.3.26): a live leaf of

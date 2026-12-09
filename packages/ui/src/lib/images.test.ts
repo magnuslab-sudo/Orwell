@@ -11,6 +11,7 @@ import {
   type CompressDeps,
 } from "./images.js"
 import { PAYLOAD_MAX_CHARS, caracteresDeDataUrl } from "@enclave/client-core"
+import { imagemValida } from "../../testes/imagens.js"
 
 /**
  * Compression is the difference between a server that holds up and one that doesn't.
@@ -56,9 +57,14 @@ function deps(largura: number, altura: number, bytesPorPixel = 0.5): CompressDep
   }
 }
 
-/** A file with the size requested of it, and nothing inside that matters. */
+/**
+ * A file with the size requested of it, and nothing inside that matters, but
+ * with the structure of its type: see `testes/imagens.ts`.
+ */
 function ficheiro(bytes: number, tipo = "image/png"): Blob {
-  return new Blob([new Uint8Array(bytes)], { type: tipo })
+  const dados =
+    tipo === "image/gif" || tipo === "image/png" || tipo === "image/jpeg" ? imagemValida(bytes, tipo) : new Uint8Array(bytes)
+  return new Blob([dados as BlobPart], { type: tipo })
 }
 
 beforeEach(() => resetFormatoDetectado())

@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { imagemValida } from "../../../testes/imagens.js"
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { StrictMode, useState } from "react"
@@ -455,8 +456,8 @@ describe("Composer — ficheiros", () => {
  * that is where we prove the browser delivers what this mock fakes.
  */
 describe("Composer — colar imagens", () => {
-  /** The eight bytes that say PNG, and some random rest. */
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0, 0, 0, 0])
+  /** The smallest whole PNG: signature, IHDR, IEND. */
+  const PNG = imagemValida(45, "image/png")
 
   function imagem(nome: string, bytes: Uint8Array = PNG, tipo = "image/png"): File {
     return new File([bytes as BlobPart], nome, { type: tipo })
@@ -472,8 +473,7 @@ describe("Composer — colar imagens", () => {
    * cheap to write.
    */
   function imagemPesada(nome: string, bytes: number): File {
-    const conteudo = new Uint8Array(bytes)
-    conteudo.set(PNG.slice(0, 8))
+    const conteudo = imagemValida(bytes, "image/png")
     return new File([conteudo as BlobPart], nome, { type: "image/png" })
   }
 
@@ -589,10 +589,9 @@ describe("Composer — colar imagens", () => {
  * goes still, with a sentence, and the type is the type of the bytes.
  */
 describe("Composer — GIF animado", () => {
-  /** A GIF with real bytes: the six that say GIF89a, and zeros. */
+  /** A GIF with real bytes: a whole GIF of the size asked (`testes/imagens.ts`). */
   function gif(nome: string, bytes: number): File {
-    const conteudo = new Uint8Array(bytes)
-    conteudo.set(new TextEncoder().encode("GIF89a"))
+    const conteudo = imagemValida(bytes, "image/gif")
     return new File([conteudo as BlobPart], nome, { type: "image/gif" })
   }
 

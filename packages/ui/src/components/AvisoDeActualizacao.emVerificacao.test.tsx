@@ -20,7 +20,8 @@ describe("o aviso de versão nova, em verificação", () => {
         onDispensar={vi.fn()}
       />,
     )
-    const data = new Date(quando).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })
+    // In the interface language (pt-PT here), never the browser default (1.4.11).
+    const data = new Date(quando).toLocaleString("pt-PT", { dateStyle: "long", timeStyle: "short" })
     expect(screen.getByText(strings.actualizacao.emVerificacao(data))).toBeTruthy()
     expect(screen.queryByRole("button", { name: strings.actualizacao.descarregar })).toBeNull()
     expect(screen.getByRole("button", { name: strings.actualizacao.dispensar })).toBeTruthy()

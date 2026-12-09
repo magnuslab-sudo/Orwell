@@ -31,7 +31,9 @@ export type RotaDaDenuncia = (typeof ROTAS_DA_DENUNCIA)[keyof typeof ROTAS_DA_DE
 export const ROTA_DO_RELATO = "/_enclave/relato" as const
 
 /** Every route that takes a signed request. */
-export type RotaAssinada = RotaDaDenuncia | typeof ROTA_DO_RELATO
+export type RotaAssinada = RotaDaDenuncia | typeof ROTA_DO_RELATO | RotaAssinadaDoExplorar
+/** The signed routes of Explore (1.4.9). See `explorar.ts`. */
+export type RotaAssinadaDoExplorar = "/_enclave/explorar/publicar" | "/_enclave/explorar/retirar" | "/_enclave/explorar/estado" | "/_enclave/explorar/contestar"
 
 /** The largest diagnostic log accepted, in bytes of UTF-8 text. */
 export const RELATO_MAX_BYTES = 64 * 1024
@@ -118,6 +120,12 @@ export const CorpoDaDenuncia = z.object({
   alvo: z.discriminatedUnion("tipo", [
     z.object({ tipo: z.literal("mensagem"), id: z.string().max(64) }),
     z.object({ tipo: z.literal("pessoa") }),
+    /**
+     * An Explore listing (1.4.9): the SHA-256 of its exact signed text, and its `em`. `itens` is
+     * empty, `denunciada` is -1, `denunciado` is the signer, `copia` is null. An older server
+     * refuses the target as malformed, and the app does not offer it there (no `explore`).
+     */
+    z.object({ tipo: z.literal("anuncio"), resumo: z.string().length(43).regex(/^[A-Za-z0-9_-]+$/), em: z.number().int().nonnegative() }),
   ]),
   itens: z.array(ItemRelatado).min(0).max(ITENS_POR_DENUNCIA_MAX),
   /** The index in `itens` of the reported message; -1 when reporting a person. */
@@ -162,7 +170,8 @@ export const ItemDaCaixa = z.discriminatedUnion("tipo", [
     tipo: z.literal("decisao"),
     id: IdDaCaixa,
     denuncia: z.number().int(),
-    decisao: z.enum(["suspensa", "sem-accao"]),
+    /** "escondida" (1.4.11): a reported Explore listing was hidden. Sent only to apps that ask for it (`PedidoDaCaixa.decisoes`). */
+    decisao: z.enum(["suspensa", "sem-accao", "escondida"]),
     /** The reported channel. The reporter already knows it: nothing new leaks. */
     canal: z.string().max(300),
     /** UTC, `YYYY-MM-DD`: the day the report ARRIVED (that's how the reporter recognizes it), not the day it closed. */
@@ -180,7 +189,14 @@ export const RespostaDoFundador = z.object({ fundador: z.string().nullable(), ch
 export type RespostaDoFundador = z.infer<typeof RespostaDoFundador>
 
 /** The `corpo` of the signed request to `ROTAS_DA_DENUNCIA.caixa`: the ids already stored, which the server deletes. */
-export const PedidoDaCaixa = z.object({ vistos: z.array(z.string().max(64)).max(200) })
+export const PedidoDaCaixa = z.object({
+  vistos: z.array(z.string().max(64)).max(200),
+  /**
+   * The decisions this app reads beyond the first two (1.4.11: "escondida"). Absent in older
+   * apps: they never get such an item, because an unknown value fails their whole inbox.
+   */
+  decisoes: z.array(z.string().max(20)).max(10).optional(),
+})
 export type PedidoDaCaixa = z.infer<typeof PedidoDaCaixa>
 
 /** At most 50 per request: the rest come in the next one. */

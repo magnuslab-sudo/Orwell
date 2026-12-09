@@ -28,7 +28,7 @@ console.log("conta criada")
 
 const limite = Date.now() + 150_000
 for (;;) {
-  const lista = (await page.locator("body").innerText()).split("Entrar com um link")[0] ?? ""
+  const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
   if (/\borwell\b/i.test(lista)) break
   if (Date.now() > limite) {
     console.log("!! nao entrou na sala comum")

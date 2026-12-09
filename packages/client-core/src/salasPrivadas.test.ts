@@ -563,3 +563,28 @@ describe("filho.meta: the author's stamp is bounded (1.4.7, U4)", () => {
     expect(salas.acessoDe(filho)?.members).toEqual([])
   })
 })
+
+/*
+  A revoked device (1.4.11): the app locks the vault and erases it while the shell may still
+  draw once more, and the shell asks private rooms who is whose parent. A locked vault throws
+  "vault is locked" on any read: the whole app fell to "Algo correu mal, Erro 101" instead of
+  "Este aparelho saiu da conta." (e2e-telemovel-removido.mjs). The reads answer "nothing" then.
+*/
+describe("with the vault locked", () => {
+  it("the reads the shell makes answer nothing and never throw", () => {
+    const { h } = mundo()
+    const fechado: AnfitriaoDasSalas = {
+      ...h,
+      aberto: () => false,
+      conteudo: () => {
+        throw new Error("vault is locked")
+      },
+    }
+    const salas = new SalasPrivadas(fechado)
+    expect(salas.eFilho("!f:s")).toBe(false)
+    expect(salas.paiDe("!f:s")).toBeNull()
+    expect(salas.filhosDe("!p:s")).toEqual([])
+    expect(salas.acessoDe("!f:s")).toBeUndefined()
+  })
+})
+

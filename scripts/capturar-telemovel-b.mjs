@@ -87,7 +87,7 @@ verificar("quatro separadores em baixo", (await page.locator(".separadores .sepa
 verificar("sem o hambúrguer do carril", !(await page.locator(".rail-menu").isVisible().catch(() => false)))
 
 // A community of our own, from the "+" at the end of the rail of communities.
-await page.getByRole("button", { name: "Criar canal" }).click()
+await page.getByRole("button", { name: "Criar comunidade" }).click()
 await page.getByRole("dialog").getByLabel("Nome").fill(COMUNIDADE)
 await page.getByRole("dialog").getByLabel("Nome").press("Enter")
 await espera(3500)

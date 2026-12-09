@@ -14,8 +14,9 @@
  * capped at 256 KB and link thumbnails at 100 KB. A limit that only rejects the file
  * pushes the problem to the person; compressing solves it.
  *
- * What passes unchanged: a file that ALREADY fits the budget and already has the
- * right dimensions. Recoding a 20 KB PNG to JPEG only makes it worse, loses
+ * What passes without re-encoding: a file that ALREADY fits the budget and already has the
+ * right dimensions. It still loses its metadata (location, camera, comments), losslessly,
+ * through `compressao/metadados.ts`: every output of this module is metadata-free. Recoding a 20 KB PNG to JPEG only makes it worse, loses
  * transparency and gains artifacts, and an animated GIF that fits keeps animating,
  * which recoding would kill. Compress everything; don't damage what was already fine.
  *
@@ -28,6 +29,10 @@
 import { bytesQueAindaCabem, caracteresDeDataUrl } from "@enclave/client-core"
 import { formatarBytes } from "./ficheiros.js"
 import { strings } from "../strings.js"
+import { readBlob } from "./compressao/bytes.js"
+import { IMAGE } from "./compressao/config.js"
+import { chooseImageFormat, qualityPlan, type ImageFormat } from "./compressao/decisions.js"
+import { sniffImageType, stripMetadata } from "./compressao/metadados.js"
 
 /** A budget: how far the image can grow, in pixels and bytes. */
 export interface ImageBudget {
@@ -111,16 +116,16 @@ export const IMAGE_BUDGETS = {
   thumbnail: { maxSide: 480, maxBytes: 72 * 1024 },
   /**
    * Image in a conversation message. Lives in the channel history, which holds 400
-   * items, and shares the same byte cap as everything else. 400 KB at 1600 px is a
-   * photo that looks good full-screen without being a camera file. An animated
-   * GIF goes up to 2 MiB: see `GIF_ANIMADO_NA_MENSAGEM_MAX_BYTES`.
+   * items, and shares the same byte cap as everything else. 400 KB at 2048 px
+   * (`IMAGE.maxLongEdge`) is a photo that looks good full-screen without being a
+   * camera file. An animated GIF goes up to 2 MiB: see `GIF_ANIMADO_NA_MENSAGEM_MAX_BYTES`.
    */
-  chat: { maxSide: 1600, maxBytes: 400 * 1024, maxBytesAnimado: GIF_ANIMADO_NA_MENSAGEM_MAX_BYTES },
+  chat: { maxSide: IMAGE.maxLongEdge, maxBytes: 400 * 1024, maxBytesAnimado: GIF_ANIMADO_NA_MENSAGEM_MAX_BYTES },
   /**
    * Post image. Like the message: they're the same on the wire. The animated
    * GIF cap is lower: see `GIF_ANIMADO_NO_POST_MAX_BYTES`.
    */
-  post: { maxSide: 1600, maxBytes: 400 * 1024, maxBytesAnimado: GIF_ANIMADO_NO_POST_MAX_BYTES },
+  post: { maxSide: IMAGE.maxLongEdge, maxBytes: 400 * 1024, maxBytesAnimado: GIF_ANIMADO_NO_POST_MAX_BYTES },
   /**
    * Thumbnail of a video: the frame at 1 s. Goes inside the `post` and stays in
    * the vault of whoever follows even after the video bytes leave, so it's small:
@@ -148,18 +153,6 @@ export interface CompressedImage {
 }
 
 /**
- * The quality ladder.
- *
- * Stepping down quality is always better than stepping down size: a photo at
- * 1600 px with artifacts reads fine; the same at 400 px without artifacts doesn't
- * show anyone's face. Only when the ladder runs out does the long side shrink.
- */
-const QUALIDADES = [0.82, 0.7, 0.58, 0.46] as const
-
-/** How many times the long side can be cut in half before giving up. */
-const CORTES_MAX = 3
-
-/**
  * How many bytes a data URL actually carries.
  *
  * base64 costs four characters for every three bytes, and the trailing `=` doesn't
@@ -184,7 +177,7 @@ export function tipoDoDataUrl(dataUrl: string): string {
   return fim > 5 ? dataUrl.slice(5, fim) : ""
 }
 
-function blobParaDataUrl(blob: Blob): Promise<string> {
+export function blobParaDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const leitor = new FileReader()
     leitor.onload = () => resolve(String(leitor.result))
@@ -194,34 +187,82 @@ function blobParaDataUrl(blob: Blob): Promise<string> {
 }
 
 /**
- * WebP when the engine knows how to write it, JPEG when it doesn't.
- *
- * WebP keeps transparency, which JPEG discards, and a logo without transparency
- * gets a white rectangle, and comes out about 30 % smaller at the same apparent
- * quality. Where it doesn't exist, JPEG is the only universal fallback: PNG has no
- * quality control and a photo in PNG is larger than the original.
+ * Which formats this engine's canvas can write. The choice between them is
+ * `chooseImageFormat` (WebP first; PNG for a small image with transparency
+ * where there is no WebP; JPEG otherwise).
  *
  * Memoized because the answer doesn't change during the page's life, and finding out
- * costs drawing a canvas.
+ * costs drawing a canvas. An engine that cannot write a format returns PNG instead.
  */
-let formatoPreferido: string | null = null
+let codificadores: { webp: boolean; avif: boolean } | null = null
 
-function melhorFormato(criarCanvas: () => HTMLCanvasElement): string {
-  if (formatoPreferido) return formatoPreferido
+function codificadoresDoMotor(criarCanvas: () => HTMLCanvasElement): { webp: boolean; avif: boolean } {
+  if (codificadores) return codificadores
   try {
     const canvas = criarCanvas()
     canvas.width = 1
     canvas.height = 1
-    formatoPreferido = canvas.toDataURL("image/webp").startsWith("data:image/webp") ? "image/webp" : "image/jpeg"
+    codificadores = {
+      webp: canvas.toDataURL("image/webp").startsWith("data:image/webp"),
+      avif: canvas.toDataURL("image/avif").startsWith("data:image/avif"),
+    }
   } catch {
-    formatoPreferido = "image/jpeg"
+    codificadores = { webp: false, avif: false }
   }
-  return formatoPreferido
+  return codificadores
 }
 
 /** For tests only: forget what was detected about this engine. */
 export function resetFormatoDetectado(): void {
-  formatoPreferido = null
+  codificadores = null
+}
+
+/**
+ * Whether a drawn image has any pixel that is not fully opaque. Only asked
+ * when the answer changes the format (no WebP here), since reading the pixels
+ * back costs a full copy of the image.
+ */
+function temTransparencia(canvas: HTMLCanvasElement): boolean {
+  const contexto = canvas.getContext("2d")
+  if (!contexto || typeof contexto.getImageData !== "function") return false
+  const { data } = contexto.getImageData(0, 0, canvas.width, canvas.height)
+  for (let i = 3; i < data.length; i += 4) if (data[i]! < 255) return true
+  return false
+}
+
+/**
+ * A re-encoded image without what the ENCODER wrote about itself. WebKit's
+ * canvas JPEG carries an Exif block (measured 8/12/2026); nothing of the source
+ * survives re-encoding, but "every output is metadata-free" has no exceptions.
+ */
+function dataUrlSemMetadados(imagem: CompressedImage): CompressedImage {
+  const tipo = tipoDoDataUrl(imagem.dataUrl)
+  const virgula = imagem.dataUrl.indexOf(",")
+  const binario = atob(imagem.dataUrl.slice(virgula + 1))
+  const bytes = Uint8Array.from(binario, (c) => c.charCodeAt(0))
+  const limpos = stripMetadata(bytes, tipo)
+  if (!limpos || limpos.length === bytes.length) return imagem
+  let texto = ""
+  for (let i = 0; i < limpos.length; i += 0x8000) texto += String.fromCharCode(...limpos.subarray(i, i + 0x8000))
+  const dataUrl = `${imagem.dataUrl.slice(0, virgula + 1)}${btoa(texto)}`
+  return { ...imagem, dataUrl, bytes: dataUrlBytes(dataUrl) }
+}
+
+/**
+ * The file's bytes without metadata, and their real type, read once. `null`
+ * when the bytes are not an image type that can be stripped losslessly (HEIC,
+ * BMP, a file whose name lies): such a file never passes as is, it is re-encoded.
+ */
+async function semMetadados(file: Blob): Promise<{ bytes: Uint8Array; tipo: string } | null> {
+  let bytes: Uint8Array
+  try {
+    bytes = await readBlob(file)
+  } catch {
+    throw new Error("unreadable image")
+  }
+  const tipo = sniffImageType(bytes)
+  const limpos = tipo ? stripMetadata(bytes, tipo) : null
+  return limpos ? { bytes: limpos, tipo } : null
 }
 
 export interface CompressDeps {
@@ -278,11 +319,25 @@ export async function compressImage(
   const gifQueAnima = gifCandidato(file, budget)
   const gifQueParou = file.type === "image/gif" && budget.maxBytesAnimado !== undefined && !gifQueAnima
 
+  /**
+   * The file as it came in, without its metadata, wrapped in what this
+   * function returns; `null` when it cannot be stripped without re-encoding.
+   * Read at most once.
+   */
+  let limpa: Promise<{ bytes: Uint8Array; tipo: string } | null> | null = null
+  const intacta = async (width: number, height: number): Promise<CompressedImage | null> => {
+    limpa ??= semMetadados(file)
+    const ficheiro = await limpa
+    if (!ficheiro) return null
+    const dataUrl = await blobParaDataUrl(new Blob([ficheiro.bytes as BlobPart], { type: ficheiro.tipo }))
+    return { dataUrl, bytes: dataUrlBytes(dataUrl), width, height, recoded: false }
+  }
+
   // No decoder means there is nothing to do but let through what already fits.
   if (!decode) {
     if (file.size <= budget.maxBytes || gifQueAnima) {
-      const dataUrl = await blobParaDataUrl(file)
-      return { dataUrl, bytes: dataUrlBytes(dataUrl), width: 0, height: 0, recoded: false }
+      const imagem = await intacta(0, 0)
+      if (imagem) return imagem
     }
     throw new Error("this device cannot shrink images")
   }
@@ -297,79 +352,91 @@ export async function compressImage(
   try {
     const maiorLado = Math.max(bitmap.width, bitmap.height)
 
-    /** The file as it came in, wrapped in what this function returns. */
-    const intacta = async (): Promise<CompressedImage> => {
-      const dataUrl = await blobParaDataUrl(file)
-      return {
-        dataUrl,
-        bytes: dataUrlBytes(dataUrl),
-        width: bitmap.width,
-        height: bitmap.height,
-        recoded: false,
-      }
+    // Already fits, and at the right dimensions: comes out as it went in, minus
+    // its metadata. This is what keeps an animated GIF animating and a PNG with
+    // transparency transparent.
+    if (file.size <= budget.maxBytes && maiorLado <= budget.maxSide) {
+      const imagem = await intacta(bitmap.width, bitmap.height)
+      if (imagem) return imagem
     }
-
-    // Already fits, and at the right dimensions: comes out as it went in. This is
-    // what keeps an animated GIF animating and a PNG with transparency transparent.
-    if (file.size <= budget.maxBytes && maiorLado <= budget.maxSide) return await intacta()
     // A GIF under its cap, even at 480 px: redrawing it at 256 would be
     // reencoding, and the animation would die to save pixels that cost nothing.
-    if (gifQueAnima) return await intacta()
+    if (gifQueAnima) {
+      const imagem = await intacta(bitmap.width, bitmap.height)
+      if (imagem) return imagem
+    }
 
     /**
      * The swap only happens if it pays off.
      *
      * We get here with an image that fit in bytes but not in pixels, a text
      * screenshot, a diagram, anything PNG compresses well because it is flat.
-     * Redrawing it at 1600 px in JPEG can give a file LARGER than what came
+     * Redrawing it at 2048 px in JPEG can give a file LARGER than what came
      * in, plus artifacts around the letters: worse on both counts that matter.
      *
      * A compressor that only knows how to compress is damage waiting to happen.
      * The rule is simple and measurable: if the result is not smaller than the
-     * original, and the original already fit, keep the original.
+     * original, and the original already fit, keep the original (without its metadata).
      */
     const melhorDasDuas = async (recodificada: CompressedImage): Promise<CompressedImage> => {
       if (file.size > budget.maxBytes) return recodificada
       if (recodificada.bytes < file.size) return recodificada
-      return await intacta()
+      return (await intacta(bitmap.width, bitmap.height)) ?? recodificada
     }
 
-    const formato = melhorFormato(criarCanvas)
-    let escala = Math.min(1, budget.maxSide / Math.max(1, maiorLado))
+    const motor = codificadoresDoMotor(criarCanvas)
+    let formato: ImageFormat | null = null
     let ultima: CompressedImage | null = null
+    let escalaDesenhada = 0
+    let canvas: HTMLCanvasElement | null = null
 
-    for (let corte = 0; corte <= CORTES_MAX; corte++) {
-      const largura = Math.max(1, Math.round(bitmap.width * escala))
-      const altura = Math.max(1, Math.round(bitmap.height * escala))
-      const canvas = criarCanvas()
-      canvas.width = largura
-      canvas.height = altura
+    /** JPEG has no alpha: transparent pixels would turn black, so they are painted white. */
+    const fundoBranco = (contexto: CanvasRenderingContext2D, largura: number, altura: number, atras: boolean): void => {
+      contexto.globalCompositeOperation = atras ? "destination-over" : "source-over"
+      contexto.fillStyle = "#fff"
+      contexto.fillRect(0, 0, largura, altura)
+      contexto.globalCompositeOperation = "source-over"
+    }
 
-      if (deps.draw) {
-        deps.draw(canvas, bitmap, largura, altura)
-      } else {
-        const contexto = canvas.getContext("2d")
-        if (!contexto) throw new Error("this device cannot shrink images")
-        contexto.drawImage(bitmap as CanvasImageSource, 0, 0, largura, altura)
-      }
-
-      for (const qualidade of QUALIDADES) {
-        const dataUrl = canvas.toDataURL(formato, qualidade)
-        const bytes = dataUrlBytes(dataUrl)
-        ultima = {
-          dataUrl,
-          bytes,
-          width: largura,
-          height: altura,
-          recoded: true,
-          ...(gifQueParou ? { animacaoPerdida: true } : {}),
+    for (const { scale, quality } of qualityPlan(maiorLado, budget.maxSide)) {
+      const largura = Math.max(1, Math.round(bitmap.width * scale))
+      const altura = Math.max(1, Math.round(bitmap.height * scale))
+      if (!canvas || scale !== escalaDesenhada) {
+        canvas = criarCanvas()
+        canvas.width = largura
+        canvas.height = altura
+        escalaDesenhada = scale
+        if (deps.draw) {
+          deps.draw(canvas, bitmap, largura, altura)
+        } else {
+          const contexto = canvas.getContext("2d")
+          if (!contexto) throw new Error("this device cannot shrink images")
+          if (formato === "image/jpeg") fundoBranco(contexto, largura, altura, false)
+          contexto.drawImage(bitmap as CanvasImageSource, 0, 0, largura, altura)
         }
-        if (bytes <= budget.maxBytes) return await melhorDasDuas(ultima)
+        if (formato === null) {
+          // Without WebP the format depends on transparency, which only the pixels tell.
+          const semAlfa = motor.webp || (motor.avif && IMAGE.avifAllowed)
+          formato = chooseImageFormat({ ...motor, hasAlpha: !semAlfa && temTransparencia(canvas), bytes: file.size })
+          const contexto = deps.draw ? null : canvas.getContext("2d")
+          if (formato === "image/jpeg" && contexto) fundoBranco(contexto, largura, altura, true)
+        }
+      } else if (formato === "image/png") {
+        // PNG has no quality setting: the other rungs of the ladder would give the same bytes.
+        continue
       }
 
-      // The ladder ran out at this size. Cutting the longer side in half gives
-      // four times fewer pixels, which is the jump quality cannot make.
-      escala /= 2
+      const dataUrl = canvas.toDataURL(formato ?? "image/jpeg", quality)
+      const bytes = dataUrlBytes(dataUrl)
+      ultima = {
+        dataUrl,
+        bytes,
+        width: largura,
+        height: altura,
+        recoded: true,
+        ...(gifQueParou ? { animacaoPerdida: true } : {}),
+      }
+      if (bytes <= budget.maxBytes) return await melhorDasDuas(dataUrlSemMetadados(ultima))
     }
 
     if (ultima) {

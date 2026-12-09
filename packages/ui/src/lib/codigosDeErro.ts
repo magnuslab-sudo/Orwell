@@ -160,6 +160,28 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   "this account created all the rooms it can": 369,
   // A message held for its video preview, whose send failed after the box emptied (1.3.26).
   "the message could not be sent": 370,
+  // 371-379, 381-384, 386-389 and 391-394 are reserved for Explore and invite links (1.4.9), on `feature/explore`.
+  // Explore (1.4.9). See `sessao/explore.ts`.
+  "explore is not available on this server": 371,
+  "you may not change this community in explore": 372,
+  "too many public communities": 373,
+  "the server refused the explore listing": 374,
+  "this community cannot be listed": 375,
+  "the explore icon is too large": 376,
+  "the explore listing did not verify": 377,
+  "too many explore requests": 378,
+  "explore is full": 379,
+  "the explore description is not valid": 386,
+  "orwell hid this listing": 387,
+  "the proof of the role is missing": 388,
+  // Invite links that work with nobody online (1.4.9). See `sessao/inviteLinks.ts`.
+  "the invite link card did not open": 381,
+  "the invite link is not valid": 382,
+  "this server does not open invite links": 383,
+  "an administrator's device cannot check invite links yet": 384,
+  "the invite link is no longer valid": 389,
+  "this community has too many invite links": 391,
+  "the server refused the invite link": 392,
   "not a member of this channel": 301,
   "you may not invite in this channel": 302,
   "that person is already in this channel": 303,
@@ -475,6 +497,14 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // The ban in communities (A-015).
   "you may not ban this person here": 835,
   "this account is banned from this channel": 836,
+  // Timeouts and slow mode in communities (1.4.11). Block 850-859: 3xx is full, and the
+  // branches of the same release hold 371-394 (Explore), 860-865 and 890-892 (feed),
+  // 870-873 (marketplace) and 880-889 (polls).
+  "you are timed out in this community": 850,
+  "slow mode is on in this room, wait before you write again": 851,
+  "you may not time out this person here": 852,
+  "the timeout length is not valid": 853,
+  "you may not change slow mode in this room": 854,
   // The founder's device could not move the rooms into the public room (1.4.1). It tries again by itself.
   "public-room-migration-failed": 837,
   // Joining the public room failed and is tried again by itself (1.4.5, F6).
@@ -530,6 +560,28 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   "this bot needs the desktop app": 873,
   // Polls only in polls rooms, and their comments (12/2026). Block 880-889.
   "a poll goes only in a polls room": 880,
+  // The feed composer (1.4.x, slice D): a link in a formatted post is http or https only.
+  "this link is not valid": 860,
+  // A caller sent a caption that is not the plain reading of the formatted text, or formatting on a poll (`richParaEnviar`).
+  "the caption does not match the formatted text": 861,
+  "a poll cannot carry formatted text": 862,
+  "the formatted text is not valid": 863,
+  // Community feed rooms (slice J): refused before the send, judged again by every receiver.
+  "you cannot post in this room": 864,
+  "you cannot do this in this room": 865,
+  // Compression at upload (`lib/compressao/`, 8/12/2026). Block 890-899: 870-879 went to the
+  // Marketplace in 1.4.8 and 880-889 to the polls rooms. Codes are never reused.
+  "the video compression was cancelled": 890,
+  "the original image is too large to send": 891,
+  // A video that cannot go without its metadata (rule of 08/12/2026): refused, never sent as is.
+  "this video cannot be sent safely": 892,
+  // The Founder role's name and colour (1.4.11, `client-core/src/sessao/cargoDoFundador.ts`). Block 855-859: 860-865 went to the feed.
+  "only the founder may change the founder role": 855,
+  "the founder role is built in": 856,
+  // How a role looks (1.4.11, `client-core/src/sessao/estiloDoCargo.ts`): the rest of the block.
+  "the role colour must be a hex code of six digits": 857,
+  "the role icon must be a small png image": 858,
+  "the role icon must be one emoji": 859,
 }
 
 /**

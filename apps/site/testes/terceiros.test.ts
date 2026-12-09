@@ -27,6 +27,8 @@ describe("os avisos de terceiros", () => {
     expect(gerado).toContain("GTCRN")
     expect(gerado).toContain("Copyright (c) 2024 Rong Xiaobin")
     expect(gerado).toContain("Space Grotesk (font)")
+    // The display serif of text posts and the About page (12/2026).
+    expect(gerado).toContain("Fraunces (font")
     expect(gerado).toContain("SIL OPEN FONT LICENSE")
     expect(gerado).not.toMatch(/\n@enclave\//)
     expect(gerado).not.toMatch(/Licence: UNKNOWN/)

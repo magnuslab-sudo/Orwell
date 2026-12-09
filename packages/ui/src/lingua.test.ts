@@ -138,7 +138,7 @@ describe("o sistema conta: português só quando a primeira língua é portuguê
     definirLingua("en")
     Object.defineProperty(navigator, "languages", { value: ["pt-PT"], configurable: true })
     expect(arrancarLingua({ endereco: "http://localhost/app/" })).toBe("pt")
-    expect(strings.menu.leave).toBe("Sair do canal")
+    expect(strings.menu.leave).toBe("Sair da comunidade")
   })
 })
 
@@ -172,7 +172,7 @@ describe("mudar de língua", () => {
   it("e voltar atrás devolve o português, sem restos", () => {
     definirLingua("en")
     definirLingua("pt")
-    expect(strings.menu.leave).toBe("Sair do canal")
+    expect(strings.menu.leave).toBe("Sair da comunidade")
     expect(strings.sidebar.hiddenRooms(4)).toBe("4 salas escondidas")
   })
 
@@ -198,7 +198,7 @@ describe("o que falta cai para português, e nunca para uma chave em cru", () =>
     // would die the day someone finished the translation.
     const junta = juntarComoOModulo({ menu: { leave: "Leave" } })
     expect(junta.menu.leave).toBe("Leave")
-    expect(junta.menu.remove, "o que a sobreposição não diz fica em português").toBe("Eliminar canal")
+    expect(junta.menu.remove, "o que a sobreposição não diz fica em português").toBe("Eliminar comunidade")
   })
 
   it("e nenhuma folha do catálogo é indefinida em nenhuma das línguas", () => {

@@ -39,10 +39,10 @@ describe("translateError", () => {
 
   it("as frases com dados usam o cause, e sem ele dizem a versão geral", () => {
     expect(translateError("could not leave every channel, account kept", { canais: 3 })).toBe(
-      "Erro 115\nNão foi possível sair de 3 canais. A conta não foi apagada. Verifica a ligação e tenta outra vez.",
+      "Erro 115\nNão foi possível sair de 3 comunidades. A conta não foi apagada. Verifica a ligação e tenta outra vez.",
     )
-    expect(translateError("could not leave every channel, account kept", { canais: 1 })).toContain("sair de 1 canal.")
-    expect(translateError("could not leave every channel, account kept")).toContain("sair de todos os canais.")
+    expect(translateError("could not leave every channel, account kept", { canais: 1 })).toContain("sair de 1 comunidade.")
+    expect(translateError("could not leave every channel, account kept")).toContain("sair de todas as comunidades.")
 
     expect(translateError("the room has the maximum of pinned messages", { max: 50 })).toBe(
       "Erro 330\nEsta sala já tem 50 mensagens fixas, o máximo. Desafixa uma primeiro.",
@@ -52,9 +52,9 @@ describe("translateError", () => {
     )
 
     expect(translateError("that role does not exist in this channel", { channel: "!c:x", role: "moderador" })).toBe(
-      'Erro 313\nO papel "moderador" não existe neste canal.',
+      'Erro 313\nO papel "moderador" não existe nesta comunidade.',
     )
-    expect(translateError("that role does not exist in this channel")).toBe("Erro 313\nEsse papel não existe neste canal.")
+    expect(translateError("that role does not exist in this channel")).toBe("Erro 313\nEsse papel não existe nesta comunidade.")
   })
 
   it("um cause que não é objecto simples conta como nenhum", () => {
@@ -122,7 +122,7 @@ describe("cargos — o texto do editor", () => {
   })
 
   it("os grupos têm os nomes do Discord, nas duas línguas", () => {
-    expect(strings.cargos.groups.gerir).toBe("Gerir canal")
+    expect(strings.cargos.groups.gerir).toBe("Gerir comunidade")
     expect(strings.cargos.groups.membros).toBe("Membros")
     expect(strings.cargos.groups.mensagens).toBe("Mensagens")
     expect(strings.cargos.groups.voz).toBe("Voz")

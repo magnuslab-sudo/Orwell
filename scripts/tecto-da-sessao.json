@@ -1,6 +1,5 @@
 {
-  "linhas": 26361,
+  "linhas": 26312,
   "campos": 235,
-  "escritas": 37,
-  "nota": "Raised in 1.4.2 (the 1.4.0 merges went above the ceiling), and in 1.4.5 by 68 lines and one field: the ports of the public room's names (nomesPublicos.ts) and state fold, and the seven ticket and nickname guards. The logic is in the modules beside the session; the session split plan brings it down."
+  "escritas": 37
 }

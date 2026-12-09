@@ -258,3 +258,31 @@ function ler(leitor: Leitor): CabecalhoMls {
       throw new Ilegivel()
   }
 }
+
+/**
+ * An external commit's authenticated data and the joiner's leaf signature key (1.4.9, invite
+ * links), read in the clear: `FramedContent` up to the content type, then the commit body,
+ * `proposals<V>` skipped and `optional<UpdatePath>` read as far as the leaf's `signature_key<V>`.
+ * The server needs exactly these to make layer 1 of a link join (`ligacoes.ts`). `undefined`
+ * for anything else; never throws.
+ */
+export function entradaExternaEmClaro(
+  bytes: Uint8Array,
+): { grupo: Uint8Array; epoch: bigint; dados: Uint8Array; folha: Uint8Array } | undefined {
+  try {
+    const leitor = new Leitor(bytes)
+    if (leitor.u16() !== MLS10 || leitor.u16() !== 1) return undefined
+    const grupo = leitor.vector()
+    const epoch = leitor.u64()
+    if (leitor.registo(REMETENTES, leitor.u8()) !== "new_member_commit") return undefined
+    const dados = leitor.vector()
+    if (leitor.registo(CONTEUDOS, leitor.u8()) !== "commit") return undefined
+    leitor.vector() // proposals
+    if (leitor.u8() !== 1) return undefined // no path
+    leitor.vector() // encryption_key
+    const folha = leitor.vector() // signature_key
+    return { grupo, epoch, dados, folha }
+  } catch {
+    return undefined
+  }
+}

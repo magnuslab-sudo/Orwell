@@ -81,7 +81,7 @@ function montar(
   return { denuncias, fechar, lista, vista }
 }
 
-const AVISO = "O fundador do canal recebe uma cópia sem o teu nome. Numa conversa pequena, pode adivinhar quem foste."
+const AVISO = "O fundador da comunidade recebe uma cópia sem o teu nome. Numa conversa pequena, pode adivinhar quem foste."
 
 // Since 4/11/2026 the note, good faith and contact appear in the reason step,
 // below the reasons (the chosen design). Choosing the reason no longer

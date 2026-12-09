@@ -331,7 +331,7 @@ try {
   // ===========================================================================
   passo('2a. A Ana cria a sala "Clube" e a ligação curta do convite')
   // ===========================================================================
-  await a.getByRole("button", { name: "Criar canal" }).first().click()
+  await a.getByRole("button", { name: "Criar comunidade" }).first().click()
   await a.locator("form.prompt input").first().fill("Clube")
   await a.locator("form.prompt button.primary").first().click()
   await a.getByRole("heading", { name: "Clube" }).waitFor({ timeout: 30_000 })
@@ -375,12 +375,19 @@ try {
   check("nenhum invite.redeem saiu da Bia", enviadas(tramasB, "invite.redeem", antesDaTrocada).length === 0)
   check("o convite continua com 0 usos", usos() === "0", usos())
 
-  // The same, pasted into "Sign in with a link".
+  // The same, clicked inside the app, as a link received in a conversation
+  // (1.4.11: there is no field to paste a link any more).
   const antesDaColada = Date.now()
-  await b.locator("button.join-link").first().click()
-  await b.locator("form.prompt input").first().fill(curtaTrocada)
-  await b.locator("form.prompt button.primary").first().click()
-  check("colada, a curta trocada dá a mesma frase", await ve(b, "Esta ligação está errada", 30_000))
+  await b.evaluate((endereco) => {
+    const ancora = document.createElement("a")
+    ancora.href = endereco
+    ancora.target = "_blank"
+    ancora.textContent = "o convite"
+    document.body.appendChild(ancora)
+    ancora.click()
+    ancora.remove()
+  }, curtaTrocada)
+  check("clicada numa conversa, a curta trocada dá a mesma frase", await ve(b, "Esta ligação está errada", 30_000))
   await retratar(b, "03-bia-curta-trocada-colada")
   await espera(1_000)
   check("e também não manda invite.redeem", enviadas(tramasB, "invite.redeem", antesDaColada).length === 0)

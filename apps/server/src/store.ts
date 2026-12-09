@@ -17,6 +17,8 @@ import {
 import { randomBytes } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { epochDeCartao, epochDeCommit, epochDeMensagem } from "./cabecalho-mls.js"
+import { LigacoesDeConvite } from "./ligacoes.js"
+import { AnunciosDoExplorar } from "./explorar.js"
 import { currentDay, currentMinute, currentSecond, type StoredEvent } from "./db.js"
 import { gerarConviteDeRegisto, hashDoConviteDeRegisto } from "./registo.js"
 
@@ -220,8 +222,15 @@ function daLinhaDePush(linha: LinhaDePush): SubscricaoDePush {
 export class Store {
   #db: DatabaseSync
 
+  /** Invite links that work with nobody online (1.4.9). Its own tables, made here. */
+  readonly ligacoes: LigacoesDeConvite
+  /** Explore listings (1.4.9). Its own tables. */
+  readonly explorar: AnunciosDoExplorar
+
   constructor(db: DatabaseSync) {
     this.#db = db
+    this.ligacoes = new LigacoesDeConvite(db)
+    this.explorar = new AnunciosDoExplorar(db)
   }
 
   /**

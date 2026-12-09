@@ -5,6 +5,7 @@ import {
   EXTENSAO_PERMISSOES,
   EXTENSAO_RETRATO,
   EXTENSAO_SALAS_PRIVADAS,
+  EXTENSAO_LIGACAO_DE_CONVITE,
   verifyDeviceChain,
 } from "@enclave/protocol"
 import {
@@ -71,6 +72,7 @@ export function enclaveCapabilities(): Capabilities {
     // `EXTENSAO_PERFIS_A_PEDIDO` since 1.3.26: pulls the profiles it lacks in any channel (see `retrato.ts`).
     // `EXTENSAO_COFRE_DO_CANAL` since 1.3.44: reads the channel state from the server cofre (see `cofreDoCanal.ts`).
     // `EXTENSAO_SALAS_PRIVADAS` since 1.4.0: may be seated in a private room's child group (see `salasPrivadas.ts`).
+    // `EXTENSAO_LIGACAO_DE_CONVITE` since 1.4.9: checks invite-link joins (see `ligacaoDeConvite.ts`).
     extensions: [
       ...base.extensions.filter(
         (tipo) =>
@@ -78,13 +80,15 @@ export function enclaveCapabilities(): Capabilities {
           tipo !== EXTENSAO_PERMISSOES &&
           tipo !== EXTENSAO_PERFIS_A_PEDIDO &&
           tipo !== EXTENSAO_SALAS_PRIVADAS &&
-          tipo !== EXTENSAO_COFRE_DO_CANAL,
+          tipo !== EXTENSAO_COFRE_DO_CANAL &&
+          tipo !== EXTENSAO_LIGACAO_DE_CONVITE,
       ),
       EXTENSAO_RETRATO,
       EXTENSAO_PERMISSOES,
       EXTENSAO_PERFIS_A_PEDIDO,
       EXTENSAO_COFRE_DO_CANAL,
       EXTENSAO_SALAS_PRIVADAS,
+      EXTENSAO_LIGACAO_DE_CONVITE,
     ],
   }
 }

@@ -45,6 +45,15 @@ describe("profileFromPayload", () => {
     expect(presenceKindOf(true, result.current.directory.get("@ana:s")?.activity)).toBe("away")
   })
 
+  it("o lugar e a página Sobre chegam do perfil publicado (12/2026)", () => {
+    const sobre = { v: 1, blocks: [{ k: "p", runs: [{ t: "Caminhadas." }] }] }
+    const perfil = profileFromPayload({ t: "profile", displayName: "Ana", donations: [], place: "Lisboa", about: sobre, updatedAt: 1 })
+    expect(perfil.place).toBe("Lisboa")
+    expect(perfil.about).toEqual(sobre)
+    // An empty place is no place.
+    expect(profileFromPayload({ displayName: "Ana", place: "  " }).place).toBeUndefined()
+  })
+
   it("sem imagem nenhuma, o campo simplesmente não existe", () => {
     const profile = profileFromPayload({ displayName: "Zoé" })
     expect("avatarDataUrl" in profile).toBe(false)

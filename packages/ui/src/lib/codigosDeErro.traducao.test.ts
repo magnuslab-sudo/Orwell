@@ -107,10 +107,10 @@ describe("os avisos do núcleo que são erros saem com código (`fraseDoStatus`)
   it("os canais ilegíveis, o canal recriado e o canal órfão", () => {
     expect(
       fraseDoStatus({ detail: "2 canal(is) com estado ilegível, ignorado(s)", level: "error", code: "channels-unreadable" }, rotulo),
-    ).toBe("Erro 351\nNão foi possível ler 2 canais neste aparelho. Esses canais ficaram de fora.")
+    ).toBe("Erro 351\nNão foi possível ler 2 comunidades ou conversas neste aparelho. Ficaram de fora.")
     expect(
       fraseDoStatus({ detail: "!lagar:s: o estado…", level: "error", code: "channel-forked", channel: "!lagar:s" }, rotulo),
-    ).toBe('Erro 349\nO canal "lagar" perdeu o estado e foi recriado. Convida outra vez quem lá estava.')
+    ).toBe('Erro 349\nA comunidade "lagar" perdeu o estado e foi recriada. Convida outra vez quem lá estava.')
     expect(fraseDoStatus({ detail: "Esta sala…", level: "error", code: "channel-orphaned" }, rotulo)).toMatch(/^Erro 350\n/)
     expect(fraseDoStatus({ detail: "As contas…", level: "error", code: "identity-obsolete" }, rotulo)).toMatch(/^Erro 112\n/)
   })

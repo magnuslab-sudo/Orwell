@@ -1,11 +1,17 @@
 import { AvisosDoCarril, descricaoDoCarril, type AvisosDoCarrilProps } from "../../components/AvisosDoCarril.js"
-import { ChatIcon, EnvelopeIcon, FriendsIcon, MarketplaceIcon, PersonIcon } from "../../icons.js"
+import { ChatIcon, CompassIcon, EnvelopeIcon, FriendsIcon, MarketplaceIcon, PersonIcon } from "../../icons.js"
 import { strings } from "../../strings.js"
 
 /** The tabs of the phone layout (option B, 20/11/2026; Marketplace, 12/2026). */
-export type Separador = "comunidades" | "mensagens" | "amigos" | "marketplace" | "tu"
+export type Separador = "comunidades" | "mensagens" | "amigos" | "marketplace" | "explorar" | "tu"
 
 export const SEPARADORES: readonly Separador[] = ["comunidades", "marketplace", "mensagens", "amigos", "tu"]
+
+/**
+ * With Explore (1.4.9, decision OC2 of the Explore plan): still five tabs; the second is Explore, with the
+ * switch "Explore | Marketplace" at its top. A server without Explore keeps the old second tab.
+ */
+export const SEPARADORES_COM_EXPLORAR: readonly Separador[] = ["comunidades", "explorar", "mensagens", "amigos", "tu"]
 
 /** The notices of one tab, without the id, which this bar gives. */
 export type AvisosDoSeparador = Omit<AvisosDoCarrilProps, "id" | "activo">
@@ -15,6 +21,7 @@ const ICONES: Record<Separador, (props: { size?: number }) => React.JSX.Element>
   mensagens: EnvelopeIcon,
   amigos: FriendsIcon,
   marketplace: MarketplaceIcon,
+  explorar: CompassIcon,
   tu: PersonIcon,
 }
 
@@ -37,14 +44,16 @@ export function Separadores({
   actual,
   avisos,
   onEscolher,
+  comExplorar = false,
 }: {
+  comExplorar?: boolean
   actual: Separador
   avisos: Partial<Record<Separador, AvisosDoSeparador>>
   onEscolher: (separador: Separador) => void
 }): React.JSX.Element {
   return (
     <nav className="separadores" aria-label={strings.telemovel.separadores}>
-      {SEPARADORES.map((separador) => {
+      {(comExplorar ? SEPARADORES_COM_EXPLORAR : SEPARADORES).map((separador) => {
         const Icone = ICONES[separador]
         const activo = separador === actual
         const deste: AvisosDoCarrilProps = { quantas: 0, ...avisos[separador], id: `separador-${separador}`, activo }

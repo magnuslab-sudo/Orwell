@@ -1,4 +1,3 @@
-import { phoneOf } from "./platform.js";
 
 // The homepage demos. Loaded as a module from this origin (the site policy has no inline script).
 // Without JavaScript every demo has a static fallback (see `html:not(.js)` in style.css).
@@ -199,13 +198,6 @@ import { phoneOf } from "./platform.js";
   /* 5. crop toggle */
   const ct = $("#crop"), jr = $("#jr");
   ct.addEventListener("click", () => { const on = ct.getAttribute("aria-pressed") !== "true"; ct.setAttribute("aria-pressed", on); jr.classList.toggle("cropped", on); $("span", ct).textContent = on ? T.cropOff : T.cropOn; });
-
-  /* 7. install on a phone: this visitor's phone first (without JS, iPhone comes first) */
-  const ph = phoneOf({ userAgent: navigator.userAgent, platform: navigator.platform || "", maxTouchPoints: navigator.maxTouchPoints || 0 });
-  if (ph) {
-    const mine = $("#inst-" + ph), box = $("#inst");
-    if (mine && box) { box.prepend(mine); mine.classList.add("is-yours"); $(".inst-yours", mine).hidden = false; }
-  }
 
   /* 6. post-quantum steps */
   const dg = $(".dg"), steps = $$(".step");

@@ -1,5 +1,5 @@
 import { deviceKeyAtLeaf, memberAddresses, type GroupSession } from "@enclave/crypto"
-import { toBase64, type Attachment, type LinkCard, type Poll } from "@enclave/protocol"
+import { captionDoRich, lerRich, toBase64, type Attachment, type LinkCard, type Poll, type RichDoc } from "@enclave/protocol"
 import { sha256 } from "@noble/hashes/sha2.js"
 import type { Folha } from "../sincronia/eleicao.js"
 import type { VaultContents } from "../vault.js"
@@ -124,6 +124,65 @@ export interface PostExtras {
    * protocol.
    */
   poll?: Poll
+  /**
+   * The formatted text (`RichDoc`, see `rich.ts` in the protocol). The caption
+   * that goes with it must be `captionDoRich(rich)`: see `richParaEnviar`.
+   */
+  rich?: RichDoc
+}
+
+/** What a comment can carry besides its body. */
+export interface CommentExtras {
+  /** The comment this one answers (a reply). See `post.comment.parent`. */
+  parent?: string
+}
+
+/**
+ * The formatted text that goes out with a post or an edit, checked.
+ *
+ * One post never says two things: the caption is the plain reading that older
+ * clients draw, so it must be exactly `captionDoRich(rich)`. A caller that
+ * passes a different caption is refused instead of sending two readings.
+ * A poll keeps its caption as the written poll and takes no formatting.
+ * A document this version cannot read is refused too: it would be dropped by
+ * every reader.
+ */
+export function richParaEnviar(caption: string, rich: RichDoc | undefined, poll?: Poll): RichDoc | undefined {
+  if (rich === undefined) return undefined
+  if (poll) throw new Error("a poll cannot carry formatted text")
+  const lido = lerRich(rich)
+  if (!lido) throw new Error("the formatted text is not valid")
+  if (captionDoRich(lido) !== caption) throw new Error("the caption does not match the formatted text")
+  return lido
+}
+
+/**
+ * The `post` payload, for the account's feed or (with `room`) a community feed
+ * room. One builder, so both say the same thing: an empty title is no title,
+ * a poll and the formatted text only when present, and the formatted text
+ * checked against the caption (`richParaEnviar`).
+ */
+export function payloadDaPublicacao(
+  caption: string,
+  tags: string[],
+  extras: PostExtras,
+  room?: string,
+): { t: "post"; id: string; postedAt: number; caption: string } & Record<string, unknown> {
+  const title = extras.title?.trim()
+  const rich = richParaEnviar(caption, extras.rich, extras.poll)
+  return {
+    t: "post",
+    ...(room !== undefined ? { room } : {}),
+    id: crypto.randomUUID(),
+    postedAt: Date.now(),
+    caption,
+    media: extras.media ?? [],
+    links: extras.links ?? [],
+    tags,
+    ...(title ? { title } : {}),
+    ...(extras.poll ? { poll: extras.poll } : {}),
+    ...(rich ? { rich } : {}),
+  }
 }
 
 export interface InvitePolicy {

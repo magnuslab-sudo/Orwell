@@ -118,7 +118,8 @@ export function postKindOf(post: ChatMessage): PostKind {
    * by `kind`, because vault dump throws out `kind` and an old post would change
    * sections as it aged.
    */
-  if (media.some(eImagem)) return "fotos"
+  // A video is media too (the profile's justified rows, 08/12/2026): it sits with the photos.
+  if (media.some(eImagem) || media.some((item) => (item.mediaType ?? "").startsWith("video/") && item.partes !== undefined)) return "fotos"
   if (media.length > 0) return "ficheiros"
   if ((post.payload.links?.length ?? 0) > 0) return "links"
   return "texto"
@@ -645,9 +646,12 @@ export function formatStamp(at: number | undefined): string {
     : formatador("carimbo", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(date)
 }
 
-/** The locale of the interface language, for dates (12/11/2026). */
-function localeDaLingua(): string {
-  return linguaActual() === "en" ? "en-US" : "pt-PT"
+/**
+ * The locale of the interface language, for dates and times: en-GB ("9 December 2026",
+ * "19:36") and pt-PT. Never the browser's default, never en-US (1.4.11).
+ */
+export function localeDaLingua(): string {
+  return linguaActual() === "en" ? "en-GB" : "pt-PT"
 }
 
 /**

@@ -316,7 +316,7 @@ try {
 
   // 6. The founder removes Carla through the person's menu.
   await ana.page.locator(".member-row").filter({ hasText: "Carla" }).first().click({ button: "right" })
-  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Expulsar do canal" }).click()
+  await ana.page.locator(".context-menu").getByRole("menuitem", { name: "Expulsar da comunidade" }).click()
   const folhaExpulsar = ana.page.getByRole("alertdialog").filter({ hasText: "Expulsar Carla do canal" }).first()
   await folhaExpulsar.waitFor({ timeout: 10_000 })
   check(

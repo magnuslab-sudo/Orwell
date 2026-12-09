@@ -6,35 +6,10 @@ import { RichText } from "../../components/RichText.js"
 import { useAtalhosDeFormatacao } from "../../hooks/useAtalhosDeFormatacao.js"
 import { formatRelative, formatStamp } from "../../lib/format.js"
 import { strings } from "../../strings.js"
-import type { PostEngagement as Engagement, Vote } from "./engagement.js"
+import type { PostEngagement as Engagement } from "./engagement.js"
+import { BotaoDeReaccao } from "./BotaoDeReaccao.js"
+import { ResumoDeReaccoes } from "./ResumoDeReaccoes.js"
 import { NomeDePessoa } from "../../components/NomeDePessoa.js"
-
-/**
- * The thumbs, drawn here and not in `icons.tsx`.
- *
- * They stay on the screen that uses them while the sidebar is being reworked
- * next to it; when the two changes meet, they move home in one line.
- */
-function ThumbIcon({ size = 16, down }: { size?: number; down?: boolean }): React.JSX.Element {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-      style={down ? { transform: "rotate(180deg)" } : undefined}
-    >
-      <path d="M7 21V10l5-7a2.2 2.2 0 0 1 2 2.4L13.2 9H19a2 2 0 0 1 2 2.4l-1.6 7.2A2.4 2.4 0 0 1 17 21Z" />
-      <path d="M7 10H3v11h4" />
-    </svg>
-  )
-}
 
 /**
  * The trash icon, drawn here for the same reason as the thumbs: `icons.tsx` is
@@ -76,7 +51,7 @@ export function PostEngagement({
   me,
   nameFor,
   openByDefault,
-  onVote,
+  onReagir,
   onComment,
   onDeleteComment,
 }: {
@@ -94,8 +69,12 @@ export function PostEngagement({
    * opposite case.
    */
   openByDefault?: boolean | undefined
-  /** Voting the same thumb twice retracts the vote, decided up here. */
-  onVote: (vote: Vote) => void
+  /**
+   * React with one of the seven (decision 4): the same emoji again takes
+   * it back, decided up here (`usePostActions.reagir`). Thumbs down is gone
+   * from the screen; old down votes still count in the summary.
+   */
+  onReagir: (emoji: string) => void
   onComment: (body: string) => void
   onDeleteComment: (id: string) => void
 }): React.JSX.Element {
@@ -113,33 +92,13 @@ export function PostEngagement({
   // the button says if it is worth opening. Whoever has a column just for this opens
   // them from the start, see `openByDefault`.
   const [open, setOpen] = useState(openByDefault ?? false)
-  const { up, down, mine, comments } = engagement
+  const { minha, reaccoes, comments } = engagement
 
   return (
     <div className="post-engagement">
       <div className="post-votes">
-        <button
-          type="button"
-          className={mine === "up" ? "vote on" : "vote"}
-          aria-pressed={mine === "up"}
-          aria-label={mine === "up" ? strings.social.likeUndo : strings.social.like}
-          title={mine === "up" ? strings.social.likeUndo : strings.social.like}
-          onClick={() => onVote("up")}
-        >
-          <ThumbIcon />
-          <span className="vote-count">{up}</span>
-        </button>
-        <button
-          type="button"
-          className={mine === "down" ? "vote down on" : "vote down"}
-          aria-pressed={mine === "down"}
-          aria-label={mine === "down" ? strings.social.dislikeUndo : strings.social.dislike}
-          title={mine === "down" ? strings.social.dislikeUndo : strings.social.dislike}
-          onClick={() => onVote("down")}
-        >
-          <ThumbIcon down />
-          <span className="vote-count">{down}</span>
-        </button>
+        <BotaoDeReaccao minha={minha} total={reaccoes.reduce((n, f) => n + f.quem.length, 0)} onEscolher={onReagir} />
+        <ResumoDeReaccoes reaccoes={reaccoes} />
         <button
           type="button"
           className={open ? "vote wide on" : "vote wide"}

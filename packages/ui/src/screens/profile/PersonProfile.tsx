@@ -1,6 +1,5 @@
-import { estiloDaPessoa } from "../../lib/corDaPessoa.js"
 import { useEffect, useId, useRef, useState } from "react"
-import { bioVisivel } from "@enclave/client-core"
+import { lerRich } from "@enclave/protocol"
 import { LinhaDoEstado } from "../../components/LinhaDoEstado.js"
 import type { ConnectionState, Profile } from "../../bridge.js"
 import type { ChatMessage } from "../../types.js"
@@ -8,8 +7,6 @@ import type { EstadoDaAmizade } from "../../hooks/useAmizade.js"
 import { BotaoMais } from "../../components/BotaoMais.js"
 import { Button } from "../../components/Button.js"
 import { ConnectionBanner } from "../../components/ConnectionBanner.js"
-import { BotaoCopiarId } from "../../components/BotaoCopiarId.js"
-import { DistintivoDeEmbaixador } from "../../components/DistintivoDeEmbaixador.js"
 import { EmptyState } from "../../components/EmptyState.js"
 import { SetaParaTrasIcon } from "../../icons.js"
 import { formatStamp, nomeEmFalta } from "../../lib/format.js"
@@ -19,10 +16,10 @@ import { ContextMenu, type MenuItem } from "../overlays/ContextMenu.js"
 import { PostDetail } from "../social/PostDetail.js"
 import { MemberRoles } from "./MemberRoles.js"
 import { PublicacoesDoPerfil } from "./ProfileBody.js"
+import { CabecaDoPerfil } from "./CabecaDoPerfil.js"
+import { SobreDoPerfil } from "./SobreDoPerfil.js"
 import { NomeDePessoa } from "../../components/NomeDePessoa.js"
 import { useMedia } from "../../hooks/useMedia.js"
-
-type Separador = "publicacoes" | "amigos" | "comum"
 
 /**
  * Someone else's profile page: who they are, what they posted, who shows them,
@@ -198,20 +195,11 @@ export function PersonProfile({
 }): React.JSX.Element {
   const titulo = useRef<HTMLHeadingElement | null>(null)
   const notaId = useId()
-  const prefixo = useId()
   const [nota, setNota] = useState("")
-  const [escolhido, setEscolhido] = useState<Separador | null>(null)
   /** Where the "⋯" menu or the Friends menu is open, and which one. */
   const [menuAberto, setMenuAberto] = useState<{ qual: "mais" | "amizade"; at: { x: number; y: number } } | null>(
     null,
   )
-
-  /*
-    No posts and list open: shows friends, what the person has to display.
-    In all other cases, shows posts.
-  */
-  const separador: Separador =
-    escolhido ?? (posts.length === 0 && (amigosMostrados?.length ?? 0) > 0 ? "amigos" : "publicacoes")
 
   /*
     Focus moves to the title on open, and again each time the view changes
@@ -256,24 +244,6 @@ export function PersonProfile({
       indice === 0 && (onInvite || onVerify) ? { ...item, separatorBefore: true } : item,
     ),
   ]
-
-  const separadores: { id: Separador; rotulo: string; conta?: number | undefined }[] = [
-    { id: "publicacoes", rotulo: strings.personProfile.postsTab, conta: posts.length },
-    { id: "amigos", rotulo: strings.personProfile.friendsTab, conta: amigosMostrados?.length },
-    { id: "comum", rotulo: strings.personProfile.sharedTab, conta: canaisEmComum?.length },
-  ]
-
-  /** Arrows move between tabs, as the ARIA tab pattern requires. */
-  const aoTeclarNosSeparadores = (evento: React.KeyboardEvent<HTMLDivElement>): void => {
-    const passo = evento.key === "ArrowRight" ? 1 : evento.key === "ArrowLeft" ? -1 : 0
-    if (passo === 0) return
-    evento.preventDefault()
-    const actual = separadores.findIndex((item) => item.id === separador)
-    const seguinte = separadores[(actual + passo + separadores.length) % separadores.length]
-    if (!seguinte) return
-    setEscolhido(seguinte.id)
-    document.getElementById(`${prefixo}-sep-${seguinte.id}`)?.focus()
-  }
 
   // The sheet shows the portrait ORIGINAL (design §3 and §8); the directory gives the thumbnail, which stays while the original arrives.
   const retrato = useMedia({ ...(profile?.avatarRef ? { ref: profile.avatarRef } : {}) }, { visivel: true, tamanho: "original" })
@@ -320,26 +290,17 @@ export function PersonProfile({
           </div>
         ) : (
           <>
-            <section className="pessoa-cabeca">
-              <span className="profile-avatar pessoa-avatar" style={cara ? undefined : estiloDaPessoa(address)}>
-                {cara ? (
-                  <img src={cara} alt="" />
-                ) : (
-                  (profile?.displayName.trim()[0] ?? address[1] ?? "?").toUpperCase()
-                )}
-              </span>
-
-              <div className="pessoa-factos">
-                {/* The id is not read: copy it with the button next to the name, outside
-                    the `<h1>` so the title name stays just the name. */}
-                <div className="pessoa-nome-linha">
-                  <h1 ref={titulo} tabIndex={-1}>
-                    <NomeDePessoa nome={profile?.displayName || name} endereco={address} />
-                    <DistintivoDeEmbaixador address={address} />
-                  </h1>
-                  <BotaoCopiarId id={address} rotulo={strings.copiarId.de(profile?.displayName || name)} />
-                </div>
-                {presenca && (
+            <CabecaDoPerfil
+              address={address}
+              nome={profile?.displayName || name}
+              profile={profile}
+              retrato={cara}
+              nivel="h1"
+              tituloRef={titulo}
+              publicacoes={posts.length}
+              amigos={amigosMostrados ? amigosMostrados.length : undefined}
+              presenca={
+                presenca && (
                   // The same dot as in lists, and the word next to it.
                   <p className="pessoa-presenca">
                     <span
@@ -357,52 +318,16 @@ export function PersonProfile({
                             : strings.people.presenceIdle}
                     </span>
                   </p>
-                )}
-                {profile?.statusText && <p className="profile-status">{profile.statusText}</p>}
-                {profile?.bio && <p className="profile-bio">{bioVisivel(profile.bio)}</p>}
-                {profile?.email && <p className="profile-contact">{profile.email}</p>}
-                {(profile?.donations.length ?? 0) > 0 && (
-                  <ul className="pessoa-links">
-                    {profile?.donations.map((entrada, indice) => (
-                      // Text, never a link: a click would tell a payment service who reads
-                      // the posts of whom.
-                      <li key={indice}>
-                        <span className="donation-kind">{entrada.kind}</span>
-                        <span className="donation-label">{entrada.label}</span>
-                        <code>{entrada.value}</code>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {!profile && <p className="field-note">{strings.personProfile.unknown}</p>}
-              </div>
-            </section>
-
-            {/*
-              Her request, waiting for a reply, on the usual card: the same as
-              in the conversation, in Pending, and in the bell. It sits above
-              the buttons because it is the question this page has to ask.
-            */}
-            {!bloqueado && amizade?.estado === "pedido-recebido" && (
-              <PedidoCard
-                className="person-profile-pedido"
-                titulo={strings.people.wantsToBeFriends(name)}
-                estado={amizade.nota ?? strings.people.requestWaits}
-                aceitar={strings.people.accept}
-                aceitando={strings.people.accepting}
-                recusar={strings.people.decline}
-                ocupado={amizade.ocupado}
-                onAceitar={amizade.aceitar}
-                onRecusar={amizade.recusar}
-              />
-            )}
-
-            {/*
-              The actions, in the order of the person menu: communicate,
-              relationship, and the rest behind "⋯". If blocked, only the
-              status and "⋯" show.
-              */}
-            <div className="pessoa-accoes">
+                )
+              }
+              nota={!profile ? <p className="field-note">{strings.personProfile.unknown}</p> : undefined}
+              accoes={
+                /*
+                  The actions, in the order of the person menu: communicate,
+                  relationship, and the rest behind "⋯", on the head's row
+                  (mockup, 12/2026). If blocked, only the status and "⋯" show.
+                */
+                <div className="pessoa-accoes">
               {bloqueado ? (
                 <span className="person-profile-estado" role="status">
                   {strings.people.blockedState}
@@ -467,6 +392,27 @@ export function PersonProfile({
                 />
               )}
             </div>
+              }
+            />
+
+            {/*
+              Her request, waiting for a reply, on the usual card: the same as
+              in the conversation, in Pending, and in the bell. It sits above
+              the buttons because it is the question this page has to ask.
+            */}
+            {!bloqueado && amizade?.estado === "pedido-recebido" && (
+              <PedidoCard
+                className="person-profile-pedido"
+                titulo={strings.people.wantsToBeFriends(name)}
+                estado={amizade.nota ?? strings.people.requestWaits}
+                aceitar={strings.people.accept}
+                aceitando={strings.people.accepting}
+                recusar={strings.people.decline}
+                ocupado={amizade.ocupado}
+                onAceitar={amizade.aceitar}
+                onRecusar={amizade.recusar}
+              />
+            )}
 
             {/* The note on the request, only when there is no request yet. It goes
                 with it and appears on the card of who receives it. */}
@@ -493,137 +439,135 @@ export function PersonProfile({
               </div>
             )}
 
-            <div
-              className="pessoa-separadores"
-              role="tablist"
-              aria-label={strings.personProfile.tabsLabel(name)}
-              onKeyDown={aoTeclarNosSeparadores}
-            >
-              {separadores.map((item) => (
-                <button
-                  key={item.id}
-                  id={`${prefixo}-sep-${item.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={item.id === separador}
-                  aria-controls={`${prefixo}-painel`}
-                  tabIndex={item.id === separador ? 0 : -1}
-                  className={item.id === separador ? "pessoa-separador on" : "pessoa-separador"}
-                  onClick={() => setEscolhido(item.id)}
-                >
-                  {item.rotulo}
-                  {item.conta !== undefined && <span className="kind-count">{item.conta}</span>}
-                </button>
-              ))}
-            </div>
+            <PublicacoesDoPerfil
+              posts={posts}
+              onOpenPost={onAbrirPublicacao}
+              rotulo={strings.personProfile.postsListLabel(name)}
+              rotuloDosSeparadores={strings.personProfile.tabsLabel(name)}
+              // No posts, and something to read in About: About opens first.
+              inicial={posts.length === 0 && (lerRich(profile?.about) !== null || (amigosMostrados?.length ?? 0) > 0) ? "sobre" : "publicacoes"}
+              antes={
+                /*
+                  The sync state of her feed. With posts in view and the
+                  feed deaf, a line says there is more that this device does
+                  not read, and the button asks for it. Who decides if the
+                  button exists is the detector, in the shell. See
+                  `onAskPosts`.
+                */
+                onAskPosts && posts.length > 0 && !bloqueado ? (
+                  <div className="pessoa-sincronia" role="status">
+                    <span>{strings.personProfile.deafNote(name)}</span>
+                    <Button variant="ghost" title={strings.personProfile.askPostsHint(name)} onClick={onAskPosts}>
+                      {strings.personProfile.askPosts}
+                    </Button>
+                  </div>
+                ) : undefined
+              }
+              vazio={
+                <EmptyState
+                  title={strings.personProfile.emptyTitle}
+                  body={strings.personProfile.emptyBody}
+                  action={onAskPosts && !bloqueado ? { label: strings.personProfile.askPosts, onClick: onAskPosts } : undefined}
+                />
+              }
+              sobre={
+                <SobreDoPerfil
+                  about={profile?.about}
+                  vazio={strings.profile.semSobre}
+                  extra={
+                    <>
+                      {(profile?.email || (profile?.donations.length ?? 0) > 0) && (
+                        <section className="perfil-sobre-seccao" aria-label={strings.profile.aboutContact}>
+                          <h3>{strings.profile.aboutContact}</h3>
+                          {profile?.email && <p className="profile-contact">{profile.email}</p>}
+                          {(profile?.donations.length ?? 0) > 0 && (
+                            <ul className="pessoa-links">
+                              {profile?.donations.map((entrada, indice) => (
+                                // Text, never a link: a click would tell a payment service who reads
+                                // the posts of whom.
+                                <li key={indice}>
+                                  <span className="donation-kind">{entrada.kind}</span>
+                                  <span className="donation-label">{entrada.label}</span>
+                                  <code>{entrada.value}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </section>
+                      )}
 
-            <div
-              id={`${prefixo}-painel`}
-              className="pessoa-painel"
-              role="tabpanel"
-              aria-labelledby={`${prefixo}-sep-${separador}`}
-            >
-              {separador === "publicacoes" && (
-                <>
-                  {/*
-                    The sync state of her feed. With posts in view and the
-                    feed deaf, a line says there is more that this device does
-                    not read, and the button asks for it. Who decides if the
-                    button exists is the detector, in the shell. See
-                    `onAskPosts`.
-                    */}
-                  {onAskPosts && posts.length > 0 && !bloqueado && (
-                    <div className="pessoa-sincronia" role="status">
-                      <span>{strings.personProfile.deafNote(name)}</span>
-                      <Button variant="ghost" title={strings.personProfile.askPostsHint(name)} onClick={onAskPosts}>
-                        {strings.personProfile.askPosts}
-                      </Button>
-                    </div>
-                  )}
-                  {posts.length === 0 ? (
-                    <EmptyState
-                      title={strings.personProfile.emptyTitle}
-                      body={strings.personProfile.emptyBody}
-                      action={
-                        onAskPosts && !bloqueado
-                          ? { label: strings.personProfile.askPosts, onClick: onAskPosts }
-                          : undefined
-                      }
-                    />
-                  ) : (
-                    <PublicacoesDoPerfil
-                      posts={posts}
-                      onOpenPost={onAbrirPublicacao}
-                      rotulo={strings.personProfile.postsListLabel(name)}
-                    />
-                  )}
-                </>
-              )}
-
-              {separador === "amigos" &&
-                (amigosMostrados && amigosMostrados.length > 0 ? (
-                  <ul className="post-list profile-amigos" aria-label={strings.personProfile.friendsListLabel(name)}>
-                    {amigosMostrados.map(({ address: quem, nome }) => (
-                      <li key={quem}>
-                        {onOpenAmigo ? (
-                          <button type="button" className="post-row" title={quem} onClick={() => onOpenAmigo(quem)}>
-                            <span className="post-row-labels">
-                              <span className="post-row-title">
-                                <NomeDePessoa nome={nome || nomeEmFalta(quem)} endereco={quem} />
-                              </span>
-                            </span>
-                          </button>
+                      <section className="perfil-sobre-seccao" aria-label={strings.personProfile.friendsTab}>
+                        <h3>{strings.personProfile.friendsTab}</h3>
+                        {amigosMostrados && amigosMostrados.length > 0 ? (
+                          <ul className="post-list profile-amigos" aria-label={strings.personProfile.friendsListLabel(name)}>
+                            {amigosMostrados.map(({ address: quem, nome }) => (
+                              <li key={quem}>
+                                {onOpenAmigo ? (
+                                  <button type="button" className="post-row" title={quem} onClick={() => onOpenAmigo(quem)}>
+                                    <span className="post-row-labels">
+                                      <span className="post-row-title">
+                                        <NomeDePessoa nome={nome || nomeEmFalta(quem)} endereco={quem} />
+                                      </span>
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="post-row" title={quem}>
+                                    <span className="post-row-labels">
+                                      <span className="post-row-title">
+                                        <NomeDePessoa nome={nome || nomeEmFalta(quem)} endereco={quem} />
+                                      </span>
+                                    </span>
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
                         ) : (
-                          <span className="post-row" title={quem}>
-                            <span className="post-row-labels">
-                              <span className="post-row-title">
-                                <NomeDePessoa nome={nome || nomeEmFalta(quem)} endereco={quem} />
-                              </span>
-                            </span>
-                          </span>
+                          <p className="pessoa-nota-vazia">
+                            {amigosMostrados
+                              ? strings.personProfile.friendsEmpty(name)
+                              : amizade?.estado === "amigos"
+                                ? strings.personProfile.friendsHidden(name)
+                                : strings.personProfile.friendsOnlyFriends(name)}
+                          </p>
                         )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="pessoa-nota-vazia">
-                    {amigosMostrados
-                      ? strings.personProfile.friendsEmpty(name)
-                      : amizade?.estado === "amigos"
-                        ? strings.personProfile.friendsHidden(name)
-                        : strings.personProfile.friendsOnlyFriends(name)}
-                  </p>
-                ))}
+                      </section>
 
-              {separador === "comum" &&
-                (!canaisEmComum ? (
-                  <p className="pessoa-nota-vazia" role="status">
-                    {strings.personProfile.sharedLoading}
-                  </p>
-                ) : canaisEmComum.length === 0 ? (
-                  <p className="pessoa-nota-vazia">{strings.personProfile.sharedEmpty}</p>
-                ) : (
-                  <ul className="post-list pessoa-canais" aria-label={strings.personProfile.sharedListLabel(name)}>
-                    {canaisEmComum.map(({ channel, nome }) => (
-                      <li key={channel}>
-                        {onAbrirCanal ? (
-                          <button type="button" className="post-row" onClick={() => onAbrirCanal(channel)}>
-                            <span className="post-row-labels">
-                              <span className="post-row-title">{nome}</span>
-                            </span>
-                          </button>
+                      <section className="perfil-sobre-seccao" aria-label={strings.personProfile.sharedTab}>
+                        <h3>{strings.personProfile.sharedTab}</h3>
+                        {!canaisEmComum ? (
+                          <p className="pessoa-nota-vazia" role="status">
+                            {strings.personProfile.sharedLoading}
+                          </p>
+                        ) : canaisEmComum.length === 0 ? (
+                          <p className="pessoa-nota-vazia">{strings.personProfile.sharedEmpty}</p>
                         ) : (
-                          <span className="post-row">
-                            <span className="post-row-labels">
-                              <span className="post-row-title">{nome}</span>
-                            </span>
-                          </span>
+                          <ul className="post-list pessoa-canais" aria-label={strings.personProfile.sharedListLabel(name)}>
+                            {canaisEmComum.map(({ channel, nome }) => (
+                              <li key={channel}>
+                                {onAbrirCanal ? (
+                                  <button type="button" className="post-row" onClick={() => onAbrirCanal(channel)}>
+                                    <span className="post-row-labels">
+                                      <span className="post-row-title">{nome}</span>
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="post-row">
+                                    <span className="post-row-labels">
+                                      <span className="post-row-title">{nome}</span>
+                                    </span>
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
                         )}
-                      </li>
-                    ))}
-                  </ul>
-                ))}
-            </div>
+                      </section>
+                    </>
+                  }
+                />
+              }
+            />
           </>
         )}
       </div>

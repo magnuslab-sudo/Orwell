@@ -1,0 +1,184 @@
+/* Explore (1.4.9): the directory of public communities. See `screens/explorar/Explorar.tsx`.
+   It sits on the Marketplace's shell and grid; tokens only, it follows the skin. */
+
+.explorar-procura {
+  width: 100%;
+  max-width: 40rem;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.explorar-cartao {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  animation: explorar-entra 180ms ease-out both;
+}
+
+.explorar-cartao:hover {
+  border-color: var(--accent);
+}
+
+.explorar-cartao h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.explorar-descricao {
+  margin: 0;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.explorar-membros {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--font-sm);
+}
+
+.explorar-inicial {
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* The listing's sheet (1.4.11): a panel over the list, anchored at the bottom, the width of the
+   screen on a phone (safe areas included) and a column of 32rem on a computer. Its buttons are
+   44 px targets, one per line, so "Entrar" is never under a thumb's miss or off screen. */
+.explorar-folha {
+  position: fixed;
+  z-index: var(--z-menu);
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  width: min(32rem, 100%);
+  max-height: 85dvh;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(var(--space-4) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--space-4) + env(safe-area-inset-right, 0px));
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 -12px 32px -16px rgb(0 0 0 / 0.45);
+  animation: explorar-folha-abre 200ms ease-out both;
+}
+
+.explorar-folha h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.explorar-folha p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.explorar-folha .btn,
+.explorar-folha form button {
+  width: 100%;
+  min-height: 44px;
+}
+
+.explorar-folha form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.explorar-folha select,
+.explorar-folha textarea {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.explorar-folha label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+}
+
+@keyframes explorar-entra {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes explorar-folha-abre {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+
+/* Reduced motion: nothing stops, it moves less and slower (project rule). */
+@keyframes explorar-entra-calma {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes explorar-folha-abre-calma {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .explorar-cartao {
+    animation: explorar-entra-calma 600ms ease-out both !important;
+  }
+  .explorar-folha {
+    animation: explorar-folha-abre-calma 640ms ease-out both !important;
+  }
+}

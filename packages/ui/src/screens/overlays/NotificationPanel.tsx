@@ -4,7 +4,7 @@ import { Avatar } from "../../components/Avatar.js"
 import { Button } from "../../components/Button.js"
 import { Modal } from "../../components/Modal.js"
 import type { Profile } from "../../bridge.js"
-import { ArrobaIcon, ChatIcon, CloseIcon, EnvelopeIcon, LockIcon, PersonIcon, TelefoneIcon } from "../../icons.js"
+import { ArrobaIcon, ChatIcon, CloseIcon, CompassIcon, EnvelopeIcon, LockIcon, PersonIcon, TelefoneIcon } from "../../icons.js"
 import { dataValida, formatStamp } from "../../lib/format.js"
 import { openRequestFrom, type Friendships } from "../../lib/friendship.js"
 import {
@@ -402,5 +402,7 @@ function IconeDoTipo({ kind }: { kind: AppNotification["kind"] }): React.JSX.Ele
       return <PersonIcon size={22} />
     case "device-new":
       return <LockIcon size={22} />
+    case "explore-public":
+      return <CompassIcon size={22} />
   }
 }

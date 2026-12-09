@@ -24,7 +24,6 @@ import { usePreferenciaDeLingua } from "../../hooks/useLingua.js"
 import { useCamaras } from "../../hooks/useCamaras.js"
 import { useMicrofones } from "../../hooks/useMicrofones.js"
 import { readPrefs, REGRAS_DE_PEDIDOS, TEMAS, usePrefs } from "../../hooks/usePrefs.js"
-import { prepararFolhaDaAurora } from "../../folha-da-aurora.js"
 import { CopyIcon, SetaParaTrasIcon } from "../../icons.js"
 import { diagnosticsSnapshot, formatDiagnostics } from "../../lib/diagnostics.js"
 import { formatarBytes } from "../../lib/ficheiros.js"
@@ -87,6 +86,7 @@ export function SettingsScreen({
   bloqueados = [],
   nomeDe,
   onDesbloquear,
+  onMaisTemas,
   microfoneDaChamada = null,
 }: {
   address: string | null
@@ -151,6 +151,8 @@ export function SettingsScreen({
   nomeDe?: ((address: string) => string) | undefined
   /** Without it, the "Blocked" section has no button to call and does not draw. */
   onDesbloquear?: ((address: string) => void) | undefined
+  /** "More themes in the Marketplace" (1.4.11): opens the Marketplace on Themes. Absent: no line. */
+  onMaisTemas?: (() => void) | undefined
   /**
    * The call's microphone, when there is a live call.
    *
@@ -175,6 +177,8 @@ export function SettingsScreen({
     prefs,
     setNotifications,
     setNotifyPreview,
+    setEnviarOriginais,
+    setPrevisaoDeVideo,
     setSounds,
     setSoundVolume,
     setOutputVolume,
@@ -528,22 +532,24 @@ export function SettingsScreen({
             <section className="card settings-card">
               <h2>{strings.settings.tema}</h2>
               <div className="choice-row">
-                {TEMAS.map((tema) => (
+                {/* Aurora moved to the Marketplace (1.4.11): whoever is on it keeps it, and no chip here is lit. */}
+                {TEMAS.filter((tema) => tema !== "aurora").map((tema) => (
                   <button
                     key={tema}
                     className={prefs.tema === tema ? "chip on" : "chip"}
                     aria-pressed={prefs.tema === tema}
                     onClick={() => setPreferencia({ tema })}
-                    // The Aurora sheet is its own file (`folha-da-aurora.ts`):
-                    // fetched when the pointer or focus reaches its button, so
-                    // the click usually finds it ready.
-                    {...(tema === "aurora" ? { onPointerEnter: () => prepararFolhaDaAurora(), onFocus: () => prepararFolhaDaAurora() } : {})}
                   >
                     {strings.settings.temas[tema]}
                   </button>
                 ))}
               </div>
               <p className="field-note">{strings.settings.temaNota}</p>
+              {onMaisTemas && (
+                <button type="button" className="ghost wide" onClick={onMaisTemas}>
+                  {strings.settings.maisTemas}
+                </button>
+              )}
             </section>
 
             {/* The three quick reactions of the hover bar and the long press. */}
@@ -862,6 +868,23 @@ export function SettingsScreen({
                 </div>
               </section>
             )}
+
+            {/* Photos and videos you send, and videos you see in the feed (8/12/2026). */}
+            <section className="card settings-card">
+              <h2>{strings.settings.fotosEVideos}</h2>
+              <Interruptor
+                ligado={prefs.enviarOriginais}
+                rotulo={strings.settings.enviarOriginais}
+                onMudar={setEnviarOriginais}
+              />
+              <p className="field-note">{strings.settings.enviarOriginaisNota}</p>
+              <Interruptor
+                ligado={prefs.previsaoDeVideo}
+                rotulo={strings.settings.previsaoDeVideo}
+                onMudar={setPrevisaoDeVideo}
+              />
+              <p className="field-note">{strings.settings.previsaoDeVideoNota}</p>
+            </section>
 
             <AtalhosDeVoz mapa={prefs.atalhosDeVoz} onMudar={setAtalhosDeVoz} atalhosGlobais={bridge.atalhosGlobais} />
           </>

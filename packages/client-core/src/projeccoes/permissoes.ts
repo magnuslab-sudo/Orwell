@@ -1,3 +1,4 @@
+import { CARGO_FUNDADOR } from "../sessao/cargoDoFundador.js"
 import {
   CAPACIDADE_DONO_DO_CANAL,
   DEFAULT_ROOM,
@@ -281,7 +282,8 @@ export class ProjeccaoDasPermissoes {
     const definicoes = new Map<string, CargoDefinido | undefined>()
     const brutos = new Map<string, Record<string, unknown>>()
     for (const pendente of this.#p.pendentesDeCargos()) {
-      if (pendente.channel !== channel) continue
+      // The Founder role is a label, never powers (1.4.11, `sessao/cargoDoFundador.ts`).
+      if (pendente.channel !== channel || pendente.role === CARGO_FUNDADOR) continue
       /*
         The save rule (`#drenarRegistos`), chained per role: an old writer's republish
         keeps the newer powers and the rank (`fundirRepublicacaoAntiga`,

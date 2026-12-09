@@ -22,7 +22,8 @@ const DADOS = {
   versaoCurta: "1.0",
   nomeDaVersao: "Arca",
   folha: "estilo-ensaio.css",
-  guiao: "sistema-ensaio.js",
+  guiao: "telefone-ensaio.js",
+  folhaDoTelefone: "telefone-ensaio.css",
   simbolos: '<symbol id="i-marca" viewBox="0 0 24 24"><path d="M0 0h1" /></symbol>',
   ficheiros: [
     { nome: "Orwell-1.0.8-macos-universal.dmg", sistema: "macOS", bytes: 200 * 1024 * 1024, soma: "a".repeat(64) },
@@ -202,7 +203,8 @@ describe.each(VERSOES)("a página de transferências ($lingua)", (versao) => {
   })
 
   it("põe primeiro o botão do sistema de quem visita, pelo guião do site e pela folha", () => {
-    expect(cabeca).toContain('<script type="module" src="/assets/sistema-ensaio.js"></script>')
+    expect(cabeca).toContain('<script type="module" src="/assets/telefone-ensaio.js"></script>')
+    expect(cabeca).toContain('<link rel="stylesheet" href="/assets/telefone-ensaio.css" />')
     const folha = readFileSync(fileURLToPath(new URL("../src/estilo.css", import.meta.url)), "utf8")
     expect(folha).toMatch(
       /:root\[data-sistema="windows"\] \.instalador-windows,\s*:root\[data-sistema="macos"\] \.instalador-macos \{\s*order: -1;/,
@@ -212,7 +214,8 @@ describe.each(VERSOES)("a página de transferências ($lingua)", (versao) => {
 
   it("mantém a promessa do rodapé: um só guião, desta origem, e nenhum pedido a mais ninguém", () => {
     const guioes = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[0])
-    expect(guioes).toEqual(['<script type="module" src="/assets/sistema-ensaio.js"></script>'])
+    expect(guioes).toEqual(['<script type="module" src="/assets/telefone-ensaio.js"></script>'])
+    expect(html).not.toMatch(/\sstyle="|<style\b/i)
     expect(html).not.toMatch(/\son[a-z]+\s*=/i)
     expect(rodape.replace(/\s+/g, " ")).toContain(versao.nota)
     const politica = /http-equiv="Content-Security-Policy"\s*content="([^"]+)"/.exec(html)?.[1] ?? ""
@@ -278,3 +281,108 @@ describe("o Caddyfile, para as transferências", () => {
     expect(caddyfile).toContain("redir @transferenciasPtNoDisco /pt/transferencias/ 301")
   })
 })
+
+/*
+  Every in-page link of the downloads page lands on something (1.4.11). The mobile item
+  pointed at "/#telemovel" while the homepage section is "phone": the visitor landed at
+  the top. Each "<page>#<id>" must name an id on the built homepage of that language.
+*/
+describe("the downloads page's links to the homepage land on a section", () => {
+  const inicio = (lingua: Lingua): string =>
+    readFileSync(fileURLToPath(new URL(lingua === "en" ? "../index.html" : "../pt/index.html", import.meta.url)), "utf8")
+
+  for (const { lingua, inicio: raiz } of VERSOES) {
+    it(`${lingua}: every #id it links to exists on ${raiz}`, () => {
+      const html = paginaDeTransferencias(lingua, DADOS)
+      const ancoras = [...html.matchAll(/href="([^"]*)#([^"]+)"/g)].map(([, pagina, id]) => ({ pagina, id }))
+      expect(ancoras.length).toBeGreaterThan(0)
+      const idsDe = (texto: string): Set<string> => new Set([...texto.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id!))
+      const naPropria = idsDe(html)
+      const noInicio = idsDe(inicio(lingua))
+      for (const { pagina, id } of ancoras) {
+        // "#x" is on this page (the symbols); "<homepage>#x" is a section of the homepage.
+        if (pagina === "") {
+          expect(naPropria.has(id!), `#${id} has no such id on this page`).toBe(true)
+          continue
+        }
+        expect(pagina, `#${id} points at ${pagina}`).toBe(raiz)
+        expect(noInicio.has(id!), `${raiz}#${id} has no such id`).toBe(true)
+      }
+    })
+  }
+
+  it("the mobile item gives one line per platform with its key step, en-GB and pt-PT", () => {
+    const en = paginaDeTransferencias("en", DADOS)
+    expect(en).toContain("iPhone: Safari › orwell.pt/app/ › Share › Add to Home Screen.")
+    expect(en).toContain("Android: Chrome › orwell.pt/app/ › menu › Install app.")
+    const pt = paginaDeTransferencias("pt", DADOS)
+    expect(pt).toContain("iPhone: Safari › orwell.pt/app/ › Partilhar › Adicionar ao ecrã principal.")
+    expect(pt).toContain("Android: Chrome › orwell.pt/app/ › menu › Instalar aplicação.")
+  })
+})
+
+/*
+  The phone install steps (09/12/2026): on the downloads page, in a section `#phone`,
+  moved from the homepage. The same steps and labels as the screens say them; the visitor's
+  phone first (by the page's one script), iPhone first without it.
+*/
+const TELEFONE = {
+  en: {
+    titulos: ["iPhone and iPad", "Android"],
+    ios: ["Safari", "orwell.pt/app/", '"Share"', '"Add to Home Screen"', "new icon", "other device", '"Turn on"', "iOS 16.4"],
+    android: ["Chrome", "orwell.pt/app/", "three dots", '"Install app"', '"Add to Home screen"', "sign in"],
+    botao: "Open orwell.pt/app/",
+    nota: "On an iPhone, notifications only work in the app on the Home Screen.",
+  },
+  pt: {
+    titulos: ["iPhone e iPad", "Android"],
+    ios: ["Safari", "orwell.pt/app/", '"Partilhar"', '"Adicionar ao ecrã principal"', "ícone novo", "outro aparelho", '"Ligar"', "iOS 16.4"],
+    android: ["Chrome", "orwell.pt/app/", "três pontos", '"Instalar app"', '"Adicionar ao ecrã principal"', "entra"],
+    botao: "Abrir orwell.pt/app/",
+    nota: "Num iPhone, os avisos só funcionam na app do ecrã principal.",
+  },
+} as const
+
+describe.each(Object.entries(TELEFONE))("the phone section of the downloads page (%s)", (lingua, v) => {
+  const html = paginaDeTransferencias(lingua, DADOS)
+  const seccao = /<section\b[^>]*\sid="phone"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
+  const texto = (bloco: string): string => bloco.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+  const passos = (id: string): string => texto(new RegExp(`<ol\\b[^>]*id="${id}"[\\s\\S]*?<\\/ol>`).exec(seccao)?.[0] ?? "")
+
+  it("is there, after the installers, with a heading and one ordered list per system, iPhone first", () => {
+    expect(seccao).not.toBe("")
+    expect(html.indexOf('id="phone"')).toBeGreaterThan(html.indexOf('class="instaladores"'))
+    const h3 = [...seccao.matchAll(/<h3\b[^>]*>([\s\S]*?)<\/h3>/g)].map((m) => texto(m[1] ?? "").trim())
+    expect(h3.map((t) => t.split(/ in | no /)[0])).toEqual(v.titulos)
+    expect(seccao.match(/<ol\b/g)).toHaveLength(2)
+    expect(seccao.indexOf('id="passos-ios"')).toBeLessThan(seccao.indexOf('id="passos-android"'))
+  })
+
+  it("says the steps with the words on the screen", () => {
+    for (const p of v.ios) expect(passos("passos-ios")).toContain(p)
+    for (const p of v.android) expect(passos("passos-android")).toContain(p)
+    expect(passos("passos-ios")).not.toMatch(/orwell\.pt(?!\/app\/)/)
+  })
+
+  it("has the button to the app and the note about iPhone notifications", () => {
+    expect(seccao).toMatch(new RegExp(`<a class="botao botao-forte[^"]*" href="/app/">${v.botao}</a>`))
+    expect(texto(seccao)).toContain(v.nota)
+  })
+
+  it("the one-line Android and iOS item points to #phone on this same page", () => {
+    const caminhos = /<ul class="caminhos">[\s\S]*?<\/ul>/.exec(html)?.[0] ?? ""
+    expect(caminhos).toContain('href="#phone"')
+    expect(caminhos).not.toMatch(/href="\/(pt\/)?#phone"/)
+  })
+})
+
+describe("the phone section's script and stylesheet", () => {
+  const ler = (nome: string): string => readFileSync(fileURLToPath(new URL(`../src/${nome}`, import.meta.url)), "utf8")
+  it("put the visitor's phone first, and draw 44 px targets", () => {
+    const folha = ler("telefone.css")
+    expect(folha).toMatch(/:root\[data-telefone="android"\] #telefone-android\s*\{\s*order: -1;/)
+    expect(folha).toMatch(/min-height: 44px/)
+    expect(ler("telefone.ts")).toMatch(/dataset\.telefone/)
+  })
+})
+

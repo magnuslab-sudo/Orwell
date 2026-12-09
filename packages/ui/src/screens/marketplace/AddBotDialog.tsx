@@ -7,7 +7,9 @@ import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { podeEnquadrar } from "../../lib/enquadrar.js"
 import { IMAGE_BUDGETS, compressImage } from "../../lib/images.js"
 import { strings, traduzirErro, translateError } from "../../strings.js"
+import { DispositivoIcon, NuvemIcon } from "../../icons.js"
 import { BotHeaderTile, BotManifest } from "./BotCard.js"
+import { botTileStyle } from "./botVisual.js"
 import { runtimeAvailable, type BotItem, type MarketplaceEntitlements } from "./catalogue.js"
 import { buildEntry, emptyForm, formFromEntry, type BotForm, type BotFormField } from "./botSetup.js"
 import { GithubFields, RssFields, UptimeFields, WelcomeFields, type FieldKit } from "./BotFields.js"
@@ -135,10 +137,11 @@ export function AddBotDialog({ item, communities, save, editing, onRemove, entit
     <Modal className="sheet marketplace-dialog" labelledBy={heading} onClose={onClose} onSubmit={(event) => void submit(event)}>
       <BotHeaderTile bot={bot} headingId={heading} title={editing ? text.form.editTitle(editing.entry.name) : `${text.add}: ${text.bots[bot].name}`} />
       <div className="sheet-body">
-        {/* Where the bot runs: two cards. Hosting is a paid service; until the
-            account has it, the card shows and cannot be chosen. */}
+        {/* Where the bot runs: two large cards, side by side (stacked on a phone), each
+            with an icon, a title and one line. Hosting is coming soon; until the account
+            has it, the card shows and cannot be chosen. */}
         {!editing && (
-        <fieldset className="marketplace-runtimes marketplace-grupo">
+        <fieldset className="marketplace-runtimes marketplace-grupo" style={botTileStyle(bot)}>
           <legend>{text.form.runtime}</legend>
           {(["local", "hosted"] as const).map((runtime) => {
             const available = runtimeAvailable(runtime, entitlements)
@@ -151,7 +154,7 @@ export function AddBotDialog({ item, communities, save, editing, onRemove, entit
               by a screen reader (`aria-describedby`).
             */
             return (
-              <label key={runtime} className={available ? "marketplace-runtime" : "marketplace-runtime unavailable"}>
+              <label key={runtime} data-runtime={runtime} className={available ? "marketplace-runtime" : "marketplace-runtime unavailable"}>
                 <input
                   type="radio"
                   name={fieldId("runtime")}
@@ -177,10 +180,13 @@ export function AddBotDialog({ item, communities, save, editing, onRemove, entit
                     if (!available) setTipShown(false)
                   }}
                 />
+                <span className="marketplace-runtime-icone" aria-hidden="true">
+                  {runtime === "local" ? <DispositivoIcon size={22} /> : <NuvemIcon size={22} />}
+                </span>
                 <span className="marketplace-runtime-text">
                   <span className="marketplace-runtime-title">
                     {runtime === "local" ? text.form.local : text.form.hosted}
-                    {runtime === "hosted" && <span className="marketplace-badge">{text.form.paid}</span>}
+                    {runtime === "hosted" && <span className="marketplace-badge">{text.form.soon}</span>}
                   </span>
                   <span className="hint" id={hint}>
                     {runtime === "local" ? text.form.localHint : text.form.hostedHint}

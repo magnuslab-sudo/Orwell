@@ -270,7 +270,7 @@ try {
   await dentro(ana.page)
   await ana.page.waitForTimeout(9000)
   const antes = await abrirModeracao(ana.page)
-  const vazioAntes = await antes.seccao.getByText("Ninguém denunciou nada neste canal.").isVisible().catch(() => false)
+  const vazioAntes = await antes.seccao.getByText("Ninguém denunciou nada nesta comunidade.").isVisible().catch(() => false)
   await foto(ana.page, "03-fundador-antes-do-atraso")
   check("antes do atraso, o fundador ainda não tem a cópia", vazioAntes)
   await ana.page.keyboard.press("Escape").catch(() => {})

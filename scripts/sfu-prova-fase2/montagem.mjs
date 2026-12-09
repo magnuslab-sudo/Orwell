@@ -73,7 +73,7 @@ export const enderecoDe = (page) =>
 
 /** Create the channel where all this happens. */
 export async function criarCanal(anfitriao, nome) {
-  await anfitriao.getByRole("button", { name: "Criar canal" }).first().click()
+  await anfitriao.getByRole("button", { name: "Criar comunidade" }).first().click()
   await anfitriao.waitForTimeout(1000)
   await anfitriao.getByPlaceholder("geral").first().fill(nome)
   await anfitriao.keyboard.press("Enter")

@@ -66,7 +66,7 @@ for (let s = 10; s <= ESPERA; s += 10) {
   let dentro = 0
   for (const { page } of clientes) {
     const texto = await page.locator("body").innerText()
-    const lista = texto.split("Entrar com um link")[0] ?? ""
+    const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
     if (/\borwell\b/i.test(lista)) dentro++
   }
   console.log(`  ${s}s: ${dentro}/${N} veem a sala`)
@@ -76,7 +76,7 @@ console.log("\n=== o que cada uma vê ===")
 for (const { page, indice, avisos, fio } of clientes) {
   const texto = await page.locator("body").innerText()
   const salas = [...new Set(texto.match(/^[a-z0-9!:.\-]{3,40}$/gim) ?? [])].slice(0, 6)
-  const lista = texto.split("Entrar com um link")[0] ?? ""
+  const lista = await page.locator(".sidebar-body").first().innerText().catch(() => "")
   const tem = /\borwell\b/i.test(lista)
   console.log(`  Comum ${indice}: sala comum ${tem ? "SIM" : "NAO"}  |  ${salas.join(", ").slice(0, 70)}`)
   if (avisos.length) console.log(`      consola: ${avisos.slice(0, 3).join("\n                ")}`)

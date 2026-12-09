@@ -709,11 +709,11 @@ function ChannelSidebarInteira({
   onAbrirDefinicoes?: (() => void) | undefined
   latencia?: { ms: number; ate: "servidor" | "par" } | null | undefined
   onLatenciaHover?: ((dentro: boolean) => void) | undefined
-  onPrompt: (prompt: "channel" | "amigo" | "link") => void
+  onPrompt: (prompt: "channel" | "amigo") => void
   /**
    * Why this account cannot create a channel now (1.3.26: the cap), or
    * nothing. With it, the "+" of the column stays, grey, with this as its tip
-   * (`BlockedButton`); "Join with a link" stays.
+   * (`BlockedButton`). A community is joined by opening its link.
    */
   channelCapTip?: string | undefined
   /** The same for rooms: "New room" and the "+" of each category stay, grey, with this tip. */
@@ -1472,9 +1472,6 @@ function ChannelSidebarInteira({
               </li>
             ))}
           </ul>
-          <Button variant="ghost" className="wide join-link" onClick={() => onPrompt("link")}>
-            {strings.sidebar.joinWithLink}
-          </Button>
           {!channelCapTip && rooms.length === 0 && aEsperaDeEntrada.length === 0 && (
             <p className="sidebar-note">
               {strings.sidebar.noRoomsBefore}

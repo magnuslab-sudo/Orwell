@@ -219,7 +219,7 @@ try {
   await pc.goto(APP, { waitUntil: "domcontentloaded" })
   await criarConta(pc, { nome: "Ana", frase: FRASE, servidor: NOME, canalOficial: false })
   await dentro(pc)
-  await pc.getByRole("button", { name: "Criar canal" }).first().click()
+  await pc.getByRole("button", { name: "Criar comunidade" }).first().click()
   await pc.locator("form.prompt input").first().fill("adega")
   await pc.locator("form.prompt button.primary").first().click()
   // Since 1.3.20 the heading is the room, and the channel's name sits beside it.
@@ -278,11 +278,28 @@ try {
 
   // ---- the phone comes back
   tel = await ctxTel.newPage()
+  // What the phone's console says from here: written out when it does not reach the right screen.
+  const consolaTel = []
+  tel.on("console", (m) => {
+    if (m.type() !== "error") return
+    const texto = m.text().slice(0, 300)
+    void Promise.all(m.args().map((a) => a.evaluate((v) => (v instanceof Error ? v.stack : null)).catch(() => null)))
+      .then((pilhas) => consolaTel.push([texto, ...pilhas.filter(Boolean).map((p) => String(p).slice(0, 1500))].join("\n")))
+  })
   await tel.goto(APP, { waitUntil: "domcontentloaded" })
   // With the remembered session it opens by itself; without it, the password.
   const porta = tel.locator('input[type="password"]').first()
   const pediu = await porta.waitFor({ timeout: 8_000 }).then(() => true, () => false)
   if (pediu) {
+    /*
+      The opening veil holds 5 s more for its "Did you know?" tip (30/11/2026), and a key
+      during the hold ends the tip and goes no further (abertura-viva.ts): an Enter pressed
+      then never reached the form, the phone stayed at the password, and the revocation was
+      never asked. Wait for the veil to go, as a person sees it go, then press Enter.
+    */
+    await tel
+      .waitForFunction(() => !document.querySelector(".abertura-veu") && !document.documentElement.classList.contains("abertura-a-segurar") && !document.documentElement.classList.contains("abertura-a-sair"), null, { timeout: 20_000 })
+      .catch(() => {})
     await porta.fill(FRASE)
     await tel.keyboard.press("Enter")
   }
@@ -292,7 +309,10 @@ try {
     .waitFor({ timeout: 60_000 })
     .then(() => true, () => false)
   check("o telemóvel volta, sai da conta e diz porquê", viuAFrase)
-  if (!viuAFrase) console.log(`  ..  o ecrã do telemóvel: ${JSON.stringify(((await tel.locator("body").innerText().catch(() => "")) ?? "").slice(0, 300))}`)
+  if (!viuAFrase) {
+    console.log(`  ..  o ecrã do telemóvel: ${JSON.stringify(((await tel.locator("body").innerText().catch(() => "")) ?? "").slice(0, 300))}`)
+    for (const linha of consolaTel.slice(-6)) console.log(`  ..  consola do telemóvel: ${linha}`)
+  }
   const caminhos =
     (await tel.getByRole("button", { name: "Entrar com o ficheiro da conta" }).count()) === 1 &&
     (await tel.getByRole("button", { name: "Entrar com outro aparelho" }).count()) === 1

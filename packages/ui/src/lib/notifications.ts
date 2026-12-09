@@ -19,6 +19,7 @@ export interface AppNotification {
   /** `missed-call`: a private conversation rang and nobody answered (`lib/chamadasPerdidas.ts`). */
   /** `report-copy`: a report arrived on a channel I founded. The channel only: never the reporter. */
   /** `report-decision`: a decision arrived on a report I made. The decision only: no number, no channel, no facts. */
+  /** `explore-public` (1.4.11): a community I am in, and do not manage, is public in Explore. Once per device. */
   kind:
     | "room-added"
     | "dm-new"
@@ -32,13 +33,14 @@ export interface AppNotification {
     | "report-decision"
     | "role-given"
     | "device-new"
+    | "explore-public"
   at: number
   /** The person behind it, when there is one. */
   actor?: string | undefined
   /** The channel to open when clicked, when there is one. */
   channel?: string | undefined
   /** Only in `report-decision`. */
-  decisao?: "suspensa" | "sem-accao" | undefined
+  decisao?: "suspensa" | "sem-accao" | "escondida" | undefined
   /** Only in `device-new` (1.3.26): the device key that joined the account, for "Remove". */
   aparelho?: string | undefined
   /** Only in `role-given`: the roles just given, with name and colour as they were then (12/11/2026). */
@@ -690,6 +692,8 @@ export function notificationTextOf(
       return textoDoCargoAtribuido(entry.cargos ?? [], sala ?? "?")
     case "device-new":
       return strings.notifCenter.aparelhoNovo
+    case "explore-public":
+      return strings.explore.publicBell(sala ?? "?")
   }
 }
 

@@ -27,7 +27,7 @@ import { FRASE } from "./ambiente.mjs"
  * password, as the scripts expect.
  */
 /**
- * `canalOficial`: the "Join the official Orwell channel" checkbox on the last step.
+ * `canalOficial`: the "Join the official Orwell community" checkbox on the last step.
  * It comes UNCHECKED on screen since 12/11/2026 (opt-in). Here it is ticked by
  * default, because the scripts written before that count on the account being in
  * the common room; pass `false` to untick, or `null` to leave it as the screen
@@ -139,6 +139,8 @@ export async function passarOFicheiroDaConta(page, { timeout = 90_000, guardar =
   const [descarga] = await Promise.all([page.waitForEvent("download", { timeout: 15_000 }).catch(() => null), botao.click()])
   if (descarga) return descarga
   await page.getByRole("button", { name: "Fazer mais tarde" }).click({ timeout: 5_000 }).catch(() => {})
+  // On a phone (WebKit shares the file) Settings has no rail button to reach: the step is done, no file.
+  if ((await page.locator(".app.telemovel").count()) > 0) return null
   return guardarPelasConfiguracoes(page, { timeout })
 }
 

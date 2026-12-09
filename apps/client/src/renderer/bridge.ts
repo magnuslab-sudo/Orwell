@@ -36,6 +36,7 @@ type Resposta<T> = { ok: true; valor: T } | { ok: false; erro: string }
 /** The channel operations of the UI bridge, so the signatures come from there. */
 type CanaisDaInterface = EnclaveBridge["channels"]
 type PrivadasDaInterface = NonNullable<CanaisDaInterface["privadas"]>
+type ModeracaoDaInterface = NonNullable<CanaisDaInterface["moderacao"]>
 
 /**
  * What each read returns, taken from the UI bridge and not written again.
@@ -118,6 +119,8 @@ interface CanaisDoAnfitriao {
   defineRole?: CanaisDaInterface["defineRole"]
   deleteRole?: CanaisDaInterface["deleteRole"]
   reorderRoles?: NonNullable<CanaisDaInterface["reorderRoles"]>
+  setFounderRole?: NonNullable<CanaisDaInterface["setFounderRole"]>
+  setRoleStyle?: NonNullable<CanaisDaInterface["setRoleStyle"]>
   moveVoice?: NonNullable<CanaisDaInterface["moveVoice"]>
   disconnectVoice?: NonNullable<CanaisDaInterface["disconnectVoice"]>
   pin?: NonNullable<CanaisDaInterface["pin"]>
@@ -130,6 +133,9 @@ interface CanaisDoAnfitriao {
   deleteTicket?: NonNullable<CanaisDaInterface["deleteTicket"]>
   setNickname?: NonNullable<CanaisDaInterface["setNickname"]>
   editMessage?: NonNullable<CanaisDaInterface["editMessage"]>
+  /** Community feed rooms (feed slice J). */
+  postNaSala?: NonNullable<CanaisDaInterface["postNaSala"]>
+  accaoNaSalaDeFeed?: NonNullable<CanaisDaInterface["accaoNaSalaDeFeed"]>
   deleteMessage?: NonNullable<CanaisDaInterface["deleteMessage"]>
   react?: NonNullable<CanaisDaInterface["react"]>
 
@@ -146,6 +152,8 @@ interface CanaisDoAnfitriao {
   mayDelete?: (channel: string) => Resposta<boolean>
   roles?: (channel: string) => Resposta<Papeis>
   adminRole?: (channel: string) => Resposta<ReturnType<NonNullable<CanaisDaInterface["adminRole"]>>>
+  founderRole?: (channel: string) => Resposta<ReturnType<NonNullable<CanaisDaInterface["founderRole"]>>>
+  roleStyles?: (channel: string) => Resposta<ReturnType<NonNullable<CanaisDaInterface["roleStyles"]>>>
   rolesFor?: (channel: string, address: string) => Resposta<string[]>
   mayManageRoles?: (channel: string) => Resposta<boolean>
   mayAttend?: (channel: string) => Resposta<boolean>
@@ -172,6 +180,20 @@ interface CanaisDoAnfitriao {
     tornarPrivada: PrivadasDaInterface["tornarPrivada"]
     renomearCategoria?: NonNullable<PrivadasDaInterface["renomearCategoria"]>
     abrir: PrivadasDaInterface["abrir"]
+  }
+  /** Timeouts and slow mode (1.4.11), as the web bridge's `channels.moderacao`. Reads synchronous, changes requests. */
+  moderacao?: {
+    podeSilenciar: (channel: string, address: string) => Resposta<boolean>
+    geresSilencios: (channel: string) => Resposta<boolean>
+    silenciados: (channel: string) => Resposta<ReturnType<ModeracaoDaInterface["silenciados"]>>
+    silenciadoAte: (channel: string, address: string) => Resposta<number | null>
+    silenciar: ModeracaoDaInterface["silenciar"]
+    podeModoLento: (channel: string, room: string) => Resposta<boolean>
+    modoLento: (channel: string, room: string) => Resposta<number>
+    definirModoLento: ModeracaoDaInterface["definirModoLento"]
+    proximaMensagem: (channel: string, room: string) => Resposta<number | null>
+    podeDarCargo: (channel: string, address: string, role: string, ter: boolean) => Resposta<boolean>
+    entrouEm: (channel: string, address: string) => Resposta<{ em: number; antes: boolean } | null>
   }
   pins?: (channel: string, room: string) => Resposta<Fixadas>
   mayPin?: (channel: string) => Resposta<boolean>
@@ -279,6 +301,8 @@ interface HostApi {
   openSupport?: () => Promise<unknown>
   /** The official bots of this device (12/2026). Optional: an older preload lacks it. */
   localBots?: EnclaveBridge["localBots"]
+  /** Explore and invite links (1.4.9). Optional: an older preload lacks it. */
+  explore?: EnclaveBridge["explore"]
   profile: EnclaveBridge["profile"]
   voice: {
     signal: (channel: string, payload: Payload) => Promise<{ ok: boolean }>
@@ -560,6 +584,8 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
       : {}),
     ...(canais.setCategory ? { setCategory: pedido("setCategory", canais.setCategory) } : {}),
     ...(canais.reorderRoles ? { reorderRoles: pedido("reorderRoles", canais.reorderRoles) } : {}),
+    ...(canais.setFounderRole ? { setFounderRole: pedido("setFounderRole", canais.setFounderRole) } : {}),
+    ...(canais.setRoleStyle ? { setRoleStyle: pedido("setRoleStyle", canais.setRoleStyle) } : {}),
 
     ...(canais.pins
       ? { pins: (channel: string, room: string) => ler("pins", [channel, room], () => canais.pins!(channel, room), []) }
@@ -654,6 +680,10 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
     ...(canais.adminRole
       ? { adminRole: (channel: string) => ler("adminRole", [channel], () => canais.adminRole!(channel), null) }
       : {}),
+    ...(canais.founderRole
+      ? { founderRole: (channel: string) => ler("founderRole", [channel], () => canais.founderRole!(channel), null) }
+      : {}),
+    ...(canais.roleStyles ? { roleStyles: (channel: string) => ler("roleStyles", [channel], () => canais.roleStyles!(channel), {}) } : {}),
 
     /*
       Kick, which is the only action in this list with cryptographic effect: advances
@@ -689,12 +719,33 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
         }
       : {}),
 
+    ...(canais.moderacao
+      ? {
+          moderacao: ((m) => ({
+            podeSilenciar: (channel: string, address: string) => ler("moderacao.podeSilenciar", [channel, address], () => m.podeSilenciar(channel, address), false),
+            geresSilencios: (channel: string) => ler("moderacao.geresSilencios", [channel], () => m.geresSilencios(channel), false),
+            silenciados: (channel: string) => ler("moderacao.silenciados", [channel], () => m.silenciados(channel), []),
+            silenciadoAte: (channel: string, address: string) => ler("moderacao.silenciadoAte", [channel, address], () => m.silenciadoAte(channel, address), null),
+            silenciar: pedido("moderacao.silenciar", m.silenciar),
+            podeModoLento: (channel: string, room: string) => ler("moderacao.podeModoLento", [channel, room], () => m.podeModoLento(channel, room), false),
+            modoLento: (channel: string, room: string) => ler("moderacao.modoLento", [channel, room], () => m.modoLento(channel, room), 0),
+            definirModoLento: pedido("moderacao.definirModoLento", m.definirModoLento),
+            proximaMensagem: (channel: string, room: string) => ler("moderacao.proximaMensagem", [channel, room], () => m.proximaMensagem(channel, room), null),
+            podeDarCargo: (channel: string, address: string, role: string, ter: boolean) =>
+              ler("moderacao.podeDarCargo", [channel, address, role, String(ter)], () => m.podeDarCargo(channel, address, role, ter), false),
+            entrouEm: (channel: string, address: string) => ler("moderacao.entrouEm", [channel, address], () => m.entrouEm(channel, address), null),
+          }))(canais.moderacao),
+        }
+      : {}),
+
     ...(canais.mayDelete
       ? { mayDelete: (channel: string) => ler("mayDelete", [channel], () => canais.mayDelete!(channel), false) }
       : {}),
     ...(canais.remove ? { remove: pedido("remove", canais.remove) } : {}),
 
     ...(canais.editMessage ? { editMessage: pedido("editMessage", canais.editMessage) } : {}),
+    ...(canais.postNaSala ? { postNaSala: pedido("postNaSala", canais.postNaSala) } : {}),
+    ...(canais.accaoNaSalaDeFeed ? { accaoNaSalaDeFeed: pedido("accaoNaSalaDeFeed", canais.accaoNaSalaDeFeed) } : {}),
     ...(canais.deleteMessage ? { deleteMessage: pedido("deleteMessage", canais.deleteMessage) } : {}),
     ...(canais.react ? { react: pedido("react", canais.react) } : {}),
   }
@@ -955,6 +1006,8 @@ export function createDesktopBridge(): EnclaveBridge {
     salaAfk: (channel, room) => canais.rooms(channel).some((sala) => sala.room === room && sala.afk !== undefined),
     // Screen sharing as a role power, by the same synchronous read. See `podeTransmitir` in `CallBridge`.
     podeTransmitir: (channel, room, address) => canais.mayTransmit?.(channel, room, address) !== false,
+    // A timed-out member in voice (1.4.11), by the same synchronous read. See `caladoAte` in `CallBridge`.
+    caladoAte: (channel, address) => canais.moderacao?.silenciadoAte(channel, address) ?? null,
     /*
       A text room takes no call (1.4.0), by the same synchronous read as `salaAfk`.
       A direct has no rooms, so it always takes one; the default room of a
@@ -1066,6 +1119,8 @@ export function createDesktopBridge(): EnclaveBridge {
       },
     },
   })
+  // A timeout given or lifted (1.4.11): the cache forgot it (above); the call looks again. See `reverSilencios`.
+  host.on.members?.(() => call.reverSilencios())
 
   /**
    * The SFU alerts reach the call engine.
@@ -1363,6 +1418,7 @@ export function createDesktopBridge(): EnclaveBridge {
     notifications: host.notifications,
     invites: host.invites,
     ...(host.localBots ? { localBots: host.localBots } : {}),
+    ...(host.explore ? { explore: host.explore } : {}),
     ...(host.openSupport ? { openSupport: async () => void (await host.openSupport!()) } : {}),
     profile: host.profile,
     on: {

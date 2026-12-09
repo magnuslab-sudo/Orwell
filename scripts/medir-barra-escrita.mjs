@@ -83,7 +83,7 @@ const bruno = await conta("Bruno")
 
 // ------------------------------------------------------- a shared channel
 const SALA = `barra-${Date.now().toString(36)}`
-await ana.page.getByRole("button", { name: "Criar canal", exact: true }).first().click()
+await ana.page.getByRole("button", { name: "Criar comunidade", exact: true }).first().click()
 await ana.page.locator('input[placeholder="geral"]').fill(SALA)
 await ana.page.getByRole("button", { name: "Confirmar" }).click()
 await wait(5000)
@@ -296,7 +296,7 @@ await paginaMini.getByRole("button", { name: "Amigos" }).waitFor({ timeout: 60_0
 await wait(3000)
 
 const SALA_MINI = `mini-${Date.now().toString(36)}`
-await paginaMini.getByRole("button", { name: "Criar canal", exact: true }).first().click()
+await paginaMini.getByRole("button", { name: "Criar comunidade", exact: true }).first().click()
 await paginaMini.locator('input[placeholder="geral"]').fill(SALA_MINI)
 await paginaMini.getByRole("button", { name: "Confirmar" }).click()
 await wait(6000)

@@ -1,4 +1,4 @@
-import type { FichaDoCanal, StoredChatMessage, Ticket, TicketLine } from "@enclave/client-core"
+import type { EstiloDoCargo, FichaDoCanal, StoredChatMessage, Ticket, TicketLine } from "@enclave/client-core"
 import type { Lugar, PinnedMessage, Power, RoleColour, Sobreposicao, TicketState } from "@enclave/protocol"
 
 /**
@@ -56,6 +56,8 @@ export const CANAIS_DE_CANAL = {
   definirPapel: "channel:define-role",
   apagarPapel: "channel:delete-role",
   ordenarPapeis: "channel:reorder-roles",
+  definirCargoDoFundador: "channel:set-founder-role",
+  definirEstiloDoCargo: "channel:set-role-style",
   assumirFundacao: "channel:claim-founder",
   propriedades: "channel:set-meta",
   emendarMensagem: "channel:edit-message",
@@ -90,6 +92,8 @@ export const LEITURAS_DE_CANAL = {
   administradores: "channel:admins",
   papeis: "channel:roles",
   cargoDeAdministrador: "channel:admin-role",
+  cargoDoFundador: "channel:founder-role",
+  estilosDosCargos: "channel:role-styles",
   papeisDe: "channel:roles-for",
   podeGerirPapeis: "channel:may-manage-roles",
   fixadas: "channel:pins",
@@ -202,6 +206,12 @@ export interface SessaoDeCanais {
   rolesOf(channel: string): { role: string; name: string; powers: Power[]; colour?: RoleColour; position: number }[]
   rolesFor(channel: string, address: string): string[]
   adminRole(channel: string): { name: string; colour?: RoleColour } | null
+  /** The Founder role's name and colour (1.4.11). See `Session.founderRole`. */
+  founderRole(channel: string): { name: string; colour?: RoleColour } | null
+  setFounderRole(channel: string, escolha: { name: string; colour?: string | undefined }): Promise<void>
+  /** How each role looks (1.4.11). See `Session.roleStyles` and `Session.setRoleStyle`. */
+  roleStyles(channel: string): Record<string, EstiloDoCargo>
+  setRoleStyle(channel: string, role: string, estilo: Partial<EstiloDoCargo>): Promise<void>
   mayManageRoles(channel: string): boolean
   pinnedOf(channel: string, room: string): PinnedMessage[]
   mayPin(channel: string): boolean
@@ -490,6 +500,8 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasD
   // ------------------------------------------------------- the roles
   leitura(LEITURAS_DE_CANAL.papeis, (channel: string) => sessao.rolesOf(channel))
   leitura(LEITURAS_DE_CANAL.cargoDeAdministrador, (channel: string) => sessao.adminRole(channel))
+  leitura(LEITURAS_DE_CANAL.cargoDoFundador, (channel: string) => sessao.founderRole(channel))
+  leitura(LEITURAS_DE_CANAL.estilosDosCargos, (channel: string) => sessao.roleStyles(channel))
   leitura(LEITURAS_DE_CANAL.papeisDe, (channel: string, address: string) => sessao.rolesFor(channel, address))
   leitura(LEITURAS_DE_CANAL.podeGerirPapeis, (channel: string) => sessao.mayManageRoles(channel))
 
@@ -508,6 +520,16 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasD
 
   registarPedido(CANAIS_DE_CANAL.apagarPapel, async (channel: string, role: string) => {
     await sessao.deleteRole(channel, role)
+    return { ok: true }
+  })
+
+  registarPedido(CANAIS_DE_CANAL.definirCargoDoFundador, async (channel: string, name: string, colour: string | undefined) => {
+    await sessao.setFounderRole(channel, { name, colour })
+    return { ok: true }
+  })
+
+  registarPedido(CANAIS_DE_CANAL.definirEstiloDoCargo, async (channel: string, role: string, estilo: Partial<EstiloDoCargo>) => {
+    await sessao.setRoleStyle(channel, role, estilo)
     return { ok: true }
   })
 

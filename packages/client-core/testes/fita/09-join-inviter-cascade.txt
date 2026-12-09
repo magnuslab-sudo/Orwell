@@ -28,6 +28,7 @@ deviceManifests
 directory
 gruposNoArmazem
 lastSeq
+membrosDesde
 muraisDosOutros
 pendingCommits
 permissoesAnunciadas

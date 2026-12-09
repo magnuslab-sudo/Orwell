@@ -7,21 +7,26 @@ import { strings, translateError } from "./strings.js"
  * The hierarchy, locked by tests because it broke once.
  *
  * ```
- * Canal        ← o grupo MLS. É o que a cifra protege. `channel` no código.
+ * Comunidade   ← o grupo MLS. É o que a cifra protege. `channel` no código.
  *  └ Categoria ← agrupa. Não tem existência criptográfica nenhuma.
  *     └ Sala   ← de texto ou de voz. `room` no código.
  * ```
  *
- * The code always had this right, `channel` is the group, `room` is the division,  * and it was the INTERFACE that got out of line: it called the group a "space"
+ * The code always had this right, `channel` is the group, `room` is the division,
+ * and it was the INTERFACE that got out of line: it called the group a "space"
  * and the division a "channel", and from then on everyone who read the interface
  * learned the backwards model, including whoever wrote more interface.
  *
  * These tests do not check grammar. They check the decision rule: if the sentence
  * talks about the WHOLE GROUP (the cipher, what gets deleted from the vault, what
- * gets merged) it is channel; if it talks about a DIVISION of text or voice
+ * gets merged) it is community; if it talks about a DIVISION of text or voice
  * inside it, it is room. Each case below was wrong or has neighbors that were.
+ *
+ * Since 12/2026 (the owner's final decision) the group is "comunidade" in all
+ * pt-PT text, and "canal" is gone from the screen. The code word stays
+ * `channel`. en-GB did not change.
  */
-describe("terminologia — o que é canal", () => {
+describe("terminologia — o que é comunidade", () => {
   it("importar fala da conta e dos aparelhos, e nunca de salas", () => {
     // The phrase stopped talking about the encryption (revision STE100 from
     // 20/10/2026): it states the effect on the person. The channel and room rule
@@ -33,22 +38,22 @@ describe("terminologia — o que é canal", () => {
     expect(translateError("this account is full, so the file cannot add a device")).toContain("aparelhos")
   })
 
-  it("o que o cofre guarda e se apaga são canais, não salas", () => {
-    expect(strings.settings.destroyDetail).toContain("canais")
+  it("o que o cofre guarda e se apaga são comunidades, não salas", () => {
+    expect(strings.settings.destroyDetail).toContain("comunidades")
     expect(strings.settings.destroyDetail).not.toContain("salas")
   })
 
-  it("sair e eliminar largam o grupo inteiro, e por isso são canal", () => {
+  it("sair e eliminar largam o grupo inteiro, e por isso são comunidade", () => {
     // "Forget channel" was here and followed the same rule: the action is about
     // the GROUP, with all rooms inside. It became two actions, leave, which is
-    // about me, and delete, which is about the channel, and the word must stay
-    // "channel" in both.
-    expect(strings.menu.leave).toBe("Sair do canal")
-    expect(strings.menu.remove).toBe("Eliminar canal")
+    // about me, and delete, which is about the group, and the word must be
+    // "comunidade" in both.
+    expect(strings.menu.leave).toBe("Sair da comunidade")
+    expect(strings.menu.remove).toBe("Eliminar comunidade")
   })
 
-  it('as propriedades são do canal — era "do espaço", palavra fora do modelo', () => {
-    expect(strings.roomProperties.title).toBe("Propriedades do canal")
+  it('as propriedades são da comunidade — era "do espaço", palavra fora do modelo', () => {
+    expect(strings.roomProperties.title).toBe("Propriedades da comunidade")
   })
 
   it('nenhuma frase visível volta a chamar "espaço" a coisa nenhuma', () => {
@@ -63,7 +68,7 @@ describe("terminologia — o que é canal", () => {
 })
 
 describe("terminologia — o que é sala", () => {
-  it("o que se cria dentro de um canal é uma sala", () => {
+  it("o que se cria dentro de uma comunidade é uma sala", () => {
     expect(strings.newRoom.title).toBe("Nova sala")
     expect(strings.newRoom.created).toBe("Sala criada.")
     expect(strings.newRoom.nameRequired).toContain("sala")
@@ -97,28 +102,25 @@ describe("terminologia — o que é sala", () => {
     expect(strings.voiceMove.moved("Ana", "Estúdio")).toBe("Ana moveu-te para Estúdio.")
   })
 
-  it("o `+` do cabeçalho continua a criar um CANAL: são gestos diferentes", () => {
+  it("o `+` do cabeçalho continua a criar uma COMUNIDADE: são gestos diferentes", () => {
     // Proof that this is not a blind word swap. The two entries live in the same
     // sidebar and create things at different levels.
-    expect(strings.sidebar.createRoom).toBe("Criar canal")
+    expect(strings.sidebar.createRoom).toBe("Criar comunidade")
     expect(strings.sidebar.newRoom).toBe("Nova sala")
   })
 })
 
 /**
- * The boundary between the name of the PLACE and the name of the THING.
+ * The name of the PLACE and the name of the THING are now the same word.
  *
  * On August 20, 2026 the rail began to read **Me · Communities · Feed ·
- * Friends**. The vocabulary DID NOT follow, and that is a deliberate choice,
- * not an oversight: the button names the app section, "channel" names the
- * encrypted group that gets created, left and deleted inside it. The full
- * reason is written in `linguas/pt.ts`, above `rail`.
+ * Friends**, and for a while the vocabulary did not follow: the encrypted group
+ * was still a "canal". In 12/2026 the owner closed it: the group is
+ * "comunidade" everywhere in pt-PT, in the rail and in every sentence.
  *
- * A boundary written in words alone falls apart by itself, and in both
- * directions: someone "tidies up" and starts calling the channel a community
- * everywhere, or someone "corrects" the rail back to Channels. The tests below
- * lock both doors, and they are why this decision can be minimal without being
- * fragile.
+ * The tests below lock it in both directions: no visible pt-PT sentence (and
+ * no error sentence) says "canal" or "canais", and the gestures on the group
+ * say "comunidade".
  *
  * They stay in this suite, not another, because they are exactly the same
  * matter as the tests above: what the UI TEACHES those who read it.
@@ -145,38 +147,22 @@ describe("terminologia — o carril nomeia o sítio, o vocabulário nomeia a coi
     expect(strings.people.title).toBe(strings.rail.people)
   })
 
-  it('"comunidade" é nome de destino e mais nada: no resto, a palavra é canal', () => {
-    const fora = frasesComCaminho()
-      .filter(({ caminho }) => !caminho.startsWith("rail.") && !caminho.startsWith("sidebar.header"))
-      // The phone tab of the same destination: it names the place, like the rail.
-      .filter(({ caminho }) => caminho !== "telemovel.comunidades")
-      // The only exception, and it is the owner's text (3/11/2026): "the channel
-      // Orwell, the community of all users". The phrase says channel for the group;
-      // the community is the people in it.
-      .filter(({ caminho }) => caminho !== "gate.canalOficial")
-      // The same sense (1.4.1): the header of the Orwell common room says the people
-      // there, and what they write in its text rooms, are public.
-      .filter(({ caminho }) => caminho !== "members.publicCommunity")
-      // The Marketplace tab of community templates (12/2026): the owner's own label.
-      .filter(({ caminho }) => caminho !== "marketplace.sections.community")
-      // The hint of "Host on our servers" (12/2026): the owner's text, which names the official community, like `gate.canalOficial`.
-      .filter(({ caminho }) => caminho !== "marketplace.form.hostedTip")
-      // The text the owner fixed for the wait of the name (1.4.8, decision D6: "comunidade" is the top-level noun): "A carregar o nome da comunidade…".
-      .filter(({ caminho }) => caminho !== "sidebar.nomeDaComunidadeACarregar")
-      .filter(({ frase }) => /\bcomunidades?\b/i.test(frase))
-      .map(({ caminho, frase }) => `${caminho}: ${frase.slice(0, 70)}`)
-    expect(
-      fora,
-      `"comunidade" fora do nome do destino. O grupo cifrado chama-se canal:\n${fora.join("\n")}`,
-    ).toEqual([])
+  it('o grupo chama-se "comunidade": nenhuma frase pt-PT diz "canal" ou "canais"', () => {
+    // The product has no other meaning of "canal" (no TV, no OS notification
+    // channel in pt-PT text), so there are no exceptions. Error sentences count
+    // too: they reach the screen through `translateError`.
+    const comCanal = [...frasesComCaminho(pt), ...frasesComCaminho(errosPt, "erros")]
+      .filter(({ frase }) => /\bcana(l|is)\b/i.test(frase))
+      .map(({ caminho, frase }) => `${caminho}: ${frase.slice(0, 90)}`)
+    expect(comCanal, `"canal" no texto pt-PT. O grupo cifrado chama-se comunidade:\n${comCanal.join("\n")}`).toEqual([])
   })
 
-  it("e o que se cria, se larga e se elimina lá dentro continua a ser um canal", () => {
-    // Proof that the boundary has both sides. The `+` lives in the "Communities"
-    // header and what it does is a channel: that is where you see it live.
-    expect(strings.sidebar.createRoom).toBe("Criar canal")
-    expect(strings.menu.leave).toBe("Sair do canal")
-    expect(strings.menu.remove).toBe("Eliminar canal")
+  it("e o que se cria, se larga e se elimina lá dentro é uma comunidade", () => {
+    // The `+` lives in the "Comunidades" header and what it makes is a
+    // community: the place and the thing now share the name.
+    expect(strings.sidebar.createRoom).toBe("Criar comunidade")
+    expect(strings.menu.leave).toBe("Sair da comunidade")
+    expect(strings.menu.remove).toBe("Eliminar comunidade")
   })
 
   it("e o carril não importou a palavra que este produto recusa", () => {
@@ -191,7 +177,7 @@ describe("terminologia — o carril nomeia o sítio, o vocabulário nomeia a coi
 })
 
 /** The same phrases, but with the path taken to get there. */
-function frasesComCaminho(): { caminho: string; frase: string }[] {
+function frasesComCaminho(raiz: unknown = strings, prefixo = ""): { caminho: string; frase: string }[] {
   const saida: { caminho: string; frase: string }[] = []
   const visitar = (valor: unknown, caminho: string): void => {
     if (typeof valor === "string") {
@@ -213,7 +199,7 @@ function frasesComCaminho(): { caminho: string; frase: string }[] {
       }
     }
   }
-  visitar(strings, "")
+  visitar(raiz, prefixo)
   return saida
 }
 

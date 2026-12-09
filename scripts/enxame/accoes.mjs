@@ -332,7 +332,7 @@ export const CATALOGO = [
     nome: "criar-canal",
     peso: 2,
     async correr({ bot, mundo }) {
-      const mais = bot.page.getByRole("button", { name: "Criar canal" }).first()
+      const mais = bot.page.getByRole("button", { name: "Criar comunidade" }).first()
       if (!(await mais.isVisible().catch(() => false))) return { estado: "saltada", detalhe: "sem botão" }
       const nome = `c${bot.indice}-${mundo.contador++}`
       const inicio = Date.now()
@@ -497,15 +497,17 @@ export const CATALOGO = [
       const alheios = mundo.links.filter((l) => l.de !== bot.indice && !bot.canais.has(l.canal))
       if (alheios.length === 0) return { estado: "saltada", detalhe: "sem links por usar" }
       const escolhido = escolher(aleatorio, alheios)
-      const porta = bot.page.locator("button.join-link").first()
-      if (!(await porta.isVisible().catch(() => false))) return { estado: "saltada", detalhe: "sem botão" }
-      await porta.click()
-      // By the dialog field and not by the example it shows: the example is text,
-      // changes with link format and language, and it has already broken this.
-      const campo = bot.page.locator("form.prompt input").first()
-      await campo.waitFor({ timeout: 10_000 })
-      await campo.fill(escolhido.link)
-      await bot.page.locator("form.prompt button.primary").first().click()
+      // Opened inside the app, as a link received in a conversation (1.4.11: a
+      // community is joined only by opening its link; there is no paste field).
+      await bot.page.evaluate((endereco) => {
+        const ancora = document.createElement("a")
+        ancora.href = endereco
+        ancora.target = "_blank"
+        ancora.textContent = "o convite"
+        document.body.appendChild(ancora)
+        ancora.click()
+        ancora.remove()
+      }, escolhido.link)
       await bot.page.waitForTimeout(1500)
       bot.canais.add(escolhido.canal)
       return { estado: "ok", detalhe: escolhido.canal }

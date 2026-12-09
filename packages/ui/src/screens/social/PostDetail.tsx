@@ -105,7 +105,7 @@ export function PostDetail({
     const escolhas = votosDe(messages, fechos).get(post.payload.id)
     return new Map([[post.payload.id, apurar(escolhas, votacao.options.length, me, fechos.get(post.payload.id) ?? null)]])
   }, [messages, post.payload, me])
-  const { vote, comment, deleteComment, votar } = usePostActions(engagement, apuramentos)
+  const { reagir, comment, deleteComment, votar } = usePostActions(engagement, apuramentos)
 
   /* No `onTagClick`: tags stay as text. There is no feed here to filter, and a
      button that does nothing is worse than a word. */
@@ -134,7 +134,7 @@ export function PostDetail({
          gave it. In the feed they stay closed, there are thirty posts and a wall
          of text. */
       openByDefault={imagens.length > 0}
-      onVote={(choice) => vote(post, choice)}
+      onReagir={(emoji) => reagir(post, emoji)}
       onComment={(body) => comment(post, body)}
       onDeleteComment={(id) => deleteComment(post, id)}
     />

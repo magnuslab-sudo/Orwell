@@ -1837,6 +1837,29 @@ button.tag-pill:active,
    Inline, not flex, like the mute mark: the badge lives inside the name
    (`.member-name`, the message `.author`, the person page `h1`), and the name
    can break to two lines. In `em`, to follow the name size wherever it is. */
+/* The founder's name in their lines takes the Founder role's colour (1.4.11). */
+.message header .author.com-cargo {
+  color: var(--role-tint);
+}
+
+/* The founder's crown in the member list (1.4.11): the role's colour, or the dim
+   text colour. The tooltip shows on hover and when the row has keyboard focus. */
+.coroa-do-fundador {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.12em;
+  margin-left: 0.3em;
+  line-height: 0;
+  color: var(--role-tint, var(--text-dim));
+}
+
+.member-row:focus-visible .coroa-do-fundador[data-tip]::after,
+.member-row:focus-visible .coroa-do-fundador[data-tip]::before {
+  opacity: 1;
+  transition-delay: 300ms;
+}
+
 .distintivo-embaixador {
   display: inline-flex;
   align-items: center;

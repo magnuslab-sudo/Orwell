@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import {
   ANEXO_DO_PERFIL,
   CHAVES_DE_ANEXOS,
@@ -216,6 +217,10 @@ export function provarDenuncia(
       corpo.itens[corpo.denunciada]!.a === corpo.denunciado &&
       prova.normal?.["id"] === corpo.alvo.id &&
       (typeof sala === "string" ? sala : "") === (corpo.sala ?? "")
+  } else if (corpo.alvo.tipo === "anuncio") {
+    // The listing the server holds now, by the hash of its exact text, signed by the reported account.
+    const linha = store.explorar.anuncioDe(corpo.canal)
+    verificada = !!linha && linha.signer === corpo.denunciado && resumoDoTexto(linha.anuncio) === corpo.alvo.resumo
   } else {
     const daPessoa = veredictos.filter((item) => item.autor === corpo.denunciado)
     verificada = daPessoa.length > 0 && daPessoa.every((item) => item.veredicto === "verificada")
@@ -223,6 +228,21 @@ export function provarDenuncia(
   // Every item goes out without bytes, even one the schema rejected.
   const itens = corpo.itens.map((item, indice) => ({ ...item, p: provas[indice]!.normal ?? paraGuardar(item.p, item.p) }))
   return { verificacao: { geral: verificada ? "verificada" : "nao-verificada", itens: veredictos }, itens }
+}
+
+/** The SHA-256 of a stored listing's signed text (`corpo`), base64url: what a report names. */
+function resumoDoTexto(guardado: string): string | undefined {
+  try {
+    const corpo = (JSON.parse(guardado) as { corpo?: unknown }).corpo
+    return typeof corpo === "string" ? createHash("sha256").update(corpo, "utf8").digest("base64url") : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The listing's text as stored, for a report with target `anuncio`: the evidence outlives an edit or a withdrawal. */
+export function anuncioParaDenuncia(store: Store, corpo: CorpoDaDenuncia): string | undefined {
+  return corpo.alvo.tipo === "anuncio" ? store.explorar.anuncioDe(corpo.canal)?.anuncio : undefined
 }
 
 /** Only the verification (see `provarDenuncia`). */

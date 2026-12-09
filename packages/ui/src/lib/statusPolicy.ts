@@ -38,7 +38,7 @@ export interface SessionStatus {
   /** Only in `account-suspended`: the suspension warning, when the core read it. */
   aviso?: AvisoDeSuspensao | undefined
   /** Only in `denuncia-decidida`: the decision on a report that this account made. */
-  decisao?: "suspensa" | "sem-accao" | undefined
+  decisao?: "suspensa" | "sem-accao" | "escondida" | undefined
   /**
    * Only in `device-revoked` (1.3.16): the core checked the signed manifest that
    * removed this device. The app signs out and erases this device's vault.

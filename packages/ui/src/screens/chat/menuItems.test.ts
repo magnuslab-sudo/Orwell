@@ -257,7 +257,7 @@ describe("o que se diz antes de eliminar", () => {
     // The name goes in the title, the rest in the body: "Confirm" shows both.
     const aviso = `${strings.chat.removeChannelTitle("Direcção")} ${strings.chat.removeChannelConfirm}`
     expect(aviso).toContain("Direcção")
-    expect(aviso).toContain("A app de cada membro apaga as mensagens do canal")
+    expect(aviso).toContain("A app de cada membro apaga as mensagens da comunidade")
     expect(aviso).toContain("uma app alterada pode guardá-las")
     expect(aviso).toContain("Não podes desfazer isto")
   })

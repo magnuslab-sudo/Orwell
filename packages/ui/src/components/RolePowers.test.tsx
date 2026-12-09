@@ -97,24 +97,24 @@ describe("RolePowers — o que se lê num cartão de cargo", () => {
   it("acabar com o canal tem frase própria, e não vem colada a mudar o nome", () => {
     render(<RolePowers powers={["eliminar", "renomear"]} />)
 
-    expect(screen.getByText("Definitivo: acabar com o canal.")).toBeTruthy()
+    expect(screen.getByText("Definitivo: acabar com a comunidade.")).toBeTruthy()
     expect(screen.getByText("Regra da app: mudar o nome.")).toBeTruthy()
     // The old sentence, which put both in the same list.
-    expect(screen.queryByText(/Regra da app: acabar com o canal/)).toBeNull()
+    expect(screen.queryByText(/Regra da app: acabar com a comunidade/)).toBeNull()
   })
 
   it("expulsar continua a ser a única do lado da cifra", () => {
     render(<RolePowers powers={["expulsar", "eliminar", "mover"]} />)
 
     expect(screen.getByText("Garantido: expulsar.")).toBeTruthy()
-    expect(screen.getByText("Definitivo: acabar com o canal.")).toBeTruthy()
+    expect(screen.getByText("Definitivo: acabar com a comunidade.")).toBeTruthy()
     expect(screen.getByText("Regra da app: mover.")).toBeTruthy()
   })
 
   it("um cargo sem responsabilidades diz o que é, e não promete nada", () => {
     render(<RolePowers powers={[]} />)
 
-    expect(screen.getByText("Só acesso ao canal.")).toBeTruthy()
+    expect(screen.getByText("Só acesso à comunidade.")).toBeTruthy()
     expect(screen.queryByText(/Garantido:/)).toBeNull()
     expect(screen.queryByText(/Definitivo:/)).toBeNull()
     expect(screen.queryByText(/Regra da app:/)).toBeNull()
@@ -141,7 +141,7 @@ describe("RolePowers — o que se lê num cartão de cargo", () => {
 
     expect(lidas).toEqual([
       "Garantido: expulsar.",
-      "Definitivo: acabar com o canal.",
+      "Definitivo: acabar com a comunidade.",
       "Regra da app: mover.",
     ])
   })

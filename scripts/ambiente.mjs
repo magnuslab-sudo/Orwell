@@ -37,7 +37,7 @@ export const APP = comLingua(process.env.ORWELL_APP ?? "http://127.0.0.1:5173/ap
  *
  * On 20 August 2026 a the interface started picking its language on its own,
  * based on `navigator.languages`. That is what you want from a product and it is poison for a
- * script: thirty-five of these files search for hand-written PORTUGUESE text,  * `getByText("Criar canal")`, `getByRole("button",
+ * script: thirty-five of these files search for hand-written PORTUGUESE text,  * `getByText("Criar comunidade")`, `getByRole("button",
  * { name: "Nova sala" })`, and Playwright's Chromium starts in English. A script would not
  * break: they would all break at once, and no test in the suite would catch it,
  * because the suite does not run scripts.

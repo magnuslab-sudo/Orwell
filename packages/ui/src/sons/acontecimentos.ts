@@ -66,6 +66,9 @@ export function somDaNotificacao(kind: AppNotification["kind"]): TipoDeSom | nul
     // A device joined the account (1.3.26): the bell and the notice say it; no sound, like the reports.
     case "device-new":
       return null
+    // A community I am in is public in Explore (1.4.11): the bell says it, no sound.
+    case "explore-public":
+      return null
   }
 }
 

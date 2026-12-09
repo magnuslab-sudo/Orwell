@@ -279,7 +279,7 @@ try {
 
   // ------------------------------------------------------------------ Ana: channel, rooms
   const CANAL = `votacoes-${Date.now().toString(36)}`
-  await ana.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await ana.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await ana.page.locator("form.prompt input").first().fill(CANAL)
   await ana.page.locator("form.prompt button.primary").first().click()
   // Since 1.3.20 the heading is the room, and the channel's name sits beside it.

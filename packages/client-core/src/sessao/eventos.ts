@@ -68,6 +68,8 @@ export type StatusRoute = "toast" | "notice" | "log"
 export type StatusCode =
   /** A-085: the common room card is over the schema cap and was not sent. For the log; the `detail` has the size. */
   | "cartao-grande"
+  /** 1.4.9: someone came in by an invite link this device does not accept (layer 2); being removed. For the log. */
+  | "invite-link-intruder"
   /**
    * The common room held a message of a new account (1.3.26): one message every
    * N seconds there. The `detail` is N. The message goes out by itself.
@@ -180,6 +182,10 @@ export type StatusCode =
   | "device-revoke-invalid"
   /** A message in a read-only room from someone who may not write there, dropped (12/11/2026). */
   | "read-only-dropped"
+  /** A message from someone timed out in this community, dropped (1.4.11). See `sessao/moderacao.ts`. */
+  | "muted-dropped"
+  /** A message that came too soon in a room with slow mode, dropped (1.4.11). See `sessao/moderacao.ts`. */
+  | "slow-mode-dropped"
   /** The server refused this app as older than its minimum version (`versao-antiga`, 1.4.0 launch). The app shows the update screen. */
   | "app-out-of-date"
   /** The public common room (1.4.0): this account was banned from it. Toast. See `salaPublica.ts`. */
@@ -251,7 +257,7 @@ export type SessionEvents = {
     /** In `account-suspended` only: the suspension notice, read from the server. */
     aviso?: AvisoDeSuspensao
     /** In `denuncia-decidida` only: the decision, and nothing else. */
-    decisao?: "suspensa" | "sem-accao"
+    decisao?: "suspensa" | "sem-accao" | "escondida"
     /**
      * In `device-revoked` only (1.3.16): the server sent the signed manifest that
      * removed this device, and it holds (`provaDeRemocao`). The interface signs

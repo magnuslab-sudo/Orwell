@@ -37,6 +37,7 @@
 @import "./styles/porLer.css";
 @import "./styles/salaAfk.css";
 @import "./styles/propriedadesDoCanal.css";
+@import "./styles/membrosDaComunidade.css";
 @import "./styles/denunciasDoCanal.css";
 @import "./styles/folhaDeDenunciar.css";
 @import "./styles/cargosEPermissoes.css";
@@ -47,9 +48,16 @@
 @import "./styles/barraDeFormatacao.css";
 /* The video player: after `base.css`, for its reduced-motion block. */
 @import "./styles/leitorDeVideo.css";
+@import "./styles/estadoDaCompressao.css";
 @import "./styles/textoRico.css";
+/* The feed views: after `base.css`, for its reduced-motion block. */
+@import "./styles/vistasDoFeed.css";
+@import "./styles/editorRico.css";
+/* The profile head, tabs and About page (mockup, 12/2026): after the feed sheets. */
+@import "./styles/vistaDoPerfil.css";
 /* The Marketplace destination (official bots, 12/2026). */
 @import "./styles/marketplaceScreen.css";
+@import "./styles/explorarScreen.css";
 /* The comment thread under each poll (12/2026): after `base.css`, for its reduced-motion block. */
 @import "./styles/comentariosDaVotacao.css";
 /* The "Aurora" theme (the 1.3.19 skin) is NOT here: it is its own sheet,

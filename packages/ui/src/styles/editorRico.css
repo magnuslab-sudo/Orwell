@@ -1,0 +1,312 @@
+/* The post editor (`screens/social/EditorRico.tsx`): toolbar, palette, text.
+   Block and mark styles mirror `textoRico.css`, so what is written looks like
+   what is read. Colours are the `--tinta-<name>` tokens. */
+
+.editor-rico {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.editor-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.editor-botao {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--secundario);
+  font: inherit;
+  font-size: var(--font-base);
+  cursor: pointer;
+}
+
+.editor-botao:hover {
+  background: var(--bg-hover);
+  color: var(--titulo);
+}
+
+.editor-botao[aria-pressed="true"],
+.editor-botao[aria-expanded="true"] {
+  background: var(--bg-raised);
+  border-color: var(--line-forte);
+  color: var(--titulo);
+}
+
+.er-botao-b span {
+  font-weight: 800;
+}
+
+.er-botao-i span {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.er-botao-u span {
+  text-decoration: underline;
+}
+
+.er-botao-s span {
+  text-decoration: line-through;
+}
+
+.editor-a-cor {
+  font-weight: 700;
+  border-bottom: 3px solid currentColor;
+  line-height: 1.1;
+}
+
+.editor-separador {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-2);
+  background: var(--line-forte);
+}
+
+.editor-tamanho {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--texto);
+  font: inherit;
+  font-size: var(--font-base);
+}
+
+/* The palette pops under its button. */
+.editor-cor {
+  position: relative;
+}
+
+.paleta-de-cores {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(7, 28px);
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--line-forte);
+  border-radius: var(--radius-lg);
+  background: var(--flutuante);
+  box-shadow: 0 8px 24px rgb(var(--sombra-cor) / 0.35);
+}
+
+.paleta-opcao {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.paleta-opcao:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+
+.paleta-amostra {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+  border: 1px solid var(--line-forte);
+}
+
+/* The check mark sits on the swatch in the surface colour, so it reads on any swatch. */
+.paleta-amostra svg {
+  color: var(--flutuante);
+}
+
+.paleta-omissao {
+  grid-column: span 7;
+  width: auto;
+  justify-content: start;
+  grid-auto-flow: column;
+  gap: var(--space-3);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-2);
+  color: var(--texto);
+}
+
+.paleta-omissao .paleta-amostra {
+  background: var(--texto);
+}
+
+.paleta-nome {
+  font-size: var(--font-sm);
+}
+
+.tinta-fundo-red { color: var(--tinta-red); }
+.tinta-fundo-orange { color: var(--tinta-orange); }
+.tinta-fundo-amber { color: var(--tinta-amber); }
+.tinta-fundo-green { color: var(--tinta-green); }
+.tinta-fundo-teal { color: var(--tinta-teal); }
+.tinta-fundo-cyan { color: var(--tinta-cyan); }
+.tinta-fundo-blue { color: var(--tinta-blue); }
+.tinta-fundo-indigo { color: var(--tinta-indigo); }
+.tinta-fundo-violet { color: var(--tinta-violet); }
+.tinta-fundo-pink { color: var(--tinta-pink); }
+.tinta-fundo-brown { color: var(--tinta-brown); }
+.tinta-fundo-grey { color: var(--tinta-grey); }
+
+.editor-ligacao {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.editor-ligacao input {
+  flex: 1;
+  min-width: 200px;
+  height: 34px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--texto);
+  font: inherit;
+}
+
+.editor-texto {
+  position: relative;
+  min-height: 76px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--texto);
+  font-size: var(--font-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.editor-texto:focus-visible {
+  border-color: var(--acento);
+}
+
+.editor-texto[aria-invalid="true"] {
+  border-color: var(--rosa);
+}
+
+/* The placeholder: the label, while the editor is empty. */
+.editor-texto[data-vazio]::before {
+  content: attr(aria-placeholder);
+  color: var(--apagado);
+  pointer-events: none;
+  position: absolute;
+}
+
+.editor-texto .er-bloco {
+  margin: 0;
+}
+
+.editor-texto .er-large {
+  font-size: var(--font-lg);
+}
+
+.editor-texto .er-title {
+  font-size: var(--font-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.editor-texto .er-ul,
+.editor-texto .er-ol {
+  position: relative;
+  padding-left: 1.4em;
+}
+
+.editor-texto .er-ul::before {
+  content: "•";
+  position: absolute;
+  left: 0.4em;
+}
+
+.editor-texto .er-ol::before {
+  content: attr(data-n) ".";
+  position: absolute;
+  left: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-texto .er-quote {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--line-forte);
+  color: var(--secundario);
+}
+
+.editor-texto .er-b {
+  font-weight: 700;
+}
+
+.editor-texto .er-i {
+  font-style: italic;
+}
+
+.editor-texto .er-u {
+  text-decoration: underline;
+}
+
+.editor-texto .er-s {
+  text-decoration: line-through;
+}
+
+.editor-texto .er-u.er-s {
+  text-decoration: underline line-through;
+}
+
+.editor-texto .er-ligacao {
+  color: var(--acento);
+  text-decoration: underline;
+}
+
+.editor-contador {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--discreto);
+  text-align: right;
+}
+
+.editor-contador.warn {
+  color: var(--rosa);
+}
+
+/* The composer in Focus and Grid, while folded: no toolbar until it is used. */
+.composer-card.compacto:not(:focus-within) .editor-barra,
+.composer-card.compacto:not(:focus-within) .editor-contador {
+  display: none;
+}
+
+.composer-card.compacto:not(:focus-within) .editor-texto {
+  min-height: 0;
+}
+
+@media (forced-colors: active) {
+  .editor-texto [class*="tinta-"] {
+    color: CanvasText;
+  }
+
+  .paleta-amostra {
+    forced-color-adjust: none;
+  }
+}

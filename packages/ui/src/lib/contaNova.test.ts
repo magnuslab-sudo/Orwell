@@ -52,9 +52,9 @@ describe("the channel cap and the room cap (1.3.26)", () => {
     expect(translateError(CHANNELS, { channel: "!x", convite: true })).toContain("You cannot make a link for this channel.")
     expect(translateError(CHANNELS)).toContain("You created the maximum number of channels for one account.")
     definirLingua("pt")
-    expect(translateError(CHANNELS, { maximo: 5, contaNova: false })).toContain("Criaste 5 canais. Uma conta não pode criar mais.")
-    expect(translateError(CHANNELS, { maximo: 1, contaNova: true })).toContain("A tua conta é nova. Nos primeiros 3 dias podes criar 1 canal.")
-    expect(translateError(CHANNELS, { convite: true })).toContain("Não podes criar um link para este canal.")
+    expect(translateError(CHANNELS, { maximo: 5, contaNova: false })).toContain("Criaste 5 comunidades. Uma conta não pode criar mais.")
+    expect(translateError(CHANNELS, { maximo: 1, contaNova: true })).toContain("A tua conta é nova. Nos primeiros 3 dias podes criar 1 comunidade.")
+    expect(translateError(CHANNELS, { convite: true })).toContain("Não podes criar um link para esta comunidade.")
   })
 
   it("the room cap says the number and how to free a place", () => {
@@ -72,7 +72,7 @@ describe("the channel cap and the room cap (1.3.26)", () => {
   it("the sentences of the tip of a + at a cap", () => {
     definirLingua("pt")
     expect(strings.sidebar.channelLimit({ maximo: 5, contaNova: false })).toBe(
-      "Criaste 5 canais. Uma conta não pode criar mais. Podes entrar noutros canais com um link.",
+      "Criaste 5 comunidades. Uma conta não pode criar mais. Podes entrar noutras comunidades com um link.",
     )
     definirLingua("en")
     expect(strings.sidebar.channelLimit({ maximo: 1, contaNova: true })).toBe(

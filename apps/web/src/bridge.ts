@@ -32,12 +32,13 @@ import {
   CAPACIDADE_REVOGACAO,
   TYPING_TTL_MS,
   descreverNavegador,
+  lerRich,
   nascePrivada,
   type Payload,
   type Sobreposicao,
   type UserAddress,
 } from "@enclave/protocol"
-import { aoFalharUmOuvinte, ehIos, guardChannelReads, recordDiagnostic, type DefinicoesDoPush, type EnclaveBridge, type Profile } from "@enclave/ui"
+import { aoFalharUmOuvinte, ehIos, guardChannelReads, recordDiagnostic, type DefinicoesDoPush, type EnclaveBridge, type ExploreBridge, type Profile } from "@enclave/ui"
 import { BrowserVaultBackend, type MotivoDaPerda } from "./vault-backend.js"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
 import { miniaturistaDaWeb } from "./miniaturista.js"
@@ -438,6 +439,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     salaAfk: (channel: string, room: string): boolean => session.salaAfk(channel)?.room === room,
     // Screen sharing is a role power (12/11/2026). See `podeTransmitir` in `CallBridge`.
     podeTransmitir: (channel: string, room: string, address: UserAddress): boolean => session.mayTransmit(channel, room, address),
+    // A timed-out member in voice (1.4.11): the community's timeout. See `caladoAte` in `CallBridge`.
+    caladoAte: (channel: string, address: UserAddress): number | null => session.moderacao.silenciadoAte(channel, address),
     // Voice rooms take calls, text rooms do not (1.4.0). See `roomTakesCalls` in `CallBridge`.
     roomTakesCalls: (channel: string, room: string): boolean => session.roomTakesCalls(channel, room),
 
@@ -490,6 +493,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       sfuPedirFotogramaChave: (transport, consumer) => session.sfuPedirFotogramaChave(transport, consumer),
     },
   })
+  // A timeout given or lifted (1.4.11): the call turns media off or back on. See `reverSilencios`.
+  session.on("members", () => call.reverSilencios())
 
   /**
    * The SFU alerts reach the call engine.
@@ -1111,6 +1116,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
             })),
             links: extras.links ?? [],
             ...(extras.title ? { title: extras.title } : {}),
+            ...(extras.rich ? { rich: extras.rich } : {}),
           },
           video,
         )
@@ -1297,6 +1303,27 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // to avoid offering a gesture that will be rejected.
       mayAttend: (channel) => session.may(channel, "atender"),
       mayModerate: (channel, address) => session.mayModerate(channel, address),
+      // Photos too (12/2026), widened to the protocol shape like `social.post` does.
+      postNaSala: (channel, room, caption, tags, extras) =>
+        session.postNaSala(channel, room, caption, tags, {
+          ...(extras?.rich ? { rich: extras.rich } : {}),
+          ...(extras?.media
+            ? {
+                media: extras.media.map((item) => ({
+                  url: "",
+                  inline: item.inline,
+                  key: "",
+                  nonce: "",
+                  digest: "",
+                  kind: kindOf(item.mediaType),
+                  name: item.name,
+                  mediaType: item.mediaType,
+                  byteLength: item.inline.length,
+                })),
+              }
+            : {}),
+        }),
+      accaoNaSalaDeFeed: (channel, room, target, accao) => session.accaoNaSalaDeFeed(channel, room, target, accao),
       nicknames: (channel) => session.nicknamesOf(channel),
       setNickname: async (channel, subject, nick) => {
         await session.setNickname(channel, subject, nick)
@@ -1342,6 +1369,16 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         return { ok: true }
       },
       adminRole: (channel) => session.adminRole(channel),
+      founderRole: (channel) => session.founderRole(channel),
+      setFounderRole: async (channel, name, colour) => {
+        await session.setFounderRole(channel, { name, colour })
+        return { ok: true }
+      },
+      roleStyles: (channel) => session.roleStyles(channel),
+      setRoleStyle: async (channel, role, estilo) => {
+        await session.setRoleStyle(channel, role, estilo)
+        return { ok: true }
+      },
       rolesFor: (channel, address) => session.rolesFor(channel, address),
       setRoles: async (channel, address, roles) => {
         await session.assignRoles(channel, address, roles)
@@ -1364,6 +1401,26 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       ban: async (channel, address, banned) => {
         await session.banMember(channel, address, banned)
         return { ok: true }
+      },
+      // Timeouts and slow mode (1.4.11): the core holds the rules; see `sessao/moderacao.ts`.
+      moderacao: {
+        podeSilenciar: (channel, address) => session.moderacao.podeSilenciar(channel, address),
+        geresSilencios: (channel) => session.moderacao.geresSilencios(channel),
+        silenciados: (channel) => session.moderacao.silenciados(channel),
+        silenciadoAte: (channel, address) => session.moderacao.silenciadoAte(channel, address),
+        silenciar: async (channel, address, ate) => {
+          await session.moderacao.silenciar(channel, address, ate)
+          return { ok: true }
+        },
+        podeModoLento: (channel, room) => session.moderacao.podeModoLento(channel, room),
+        modoLento: (channel, room) => session.moderacao.modoLento(channel, room),
+        definirModoLento: async (channel, room, segundos) => {
+          await session.moderacao.definirModoLento(channel, room, segundos)
+          return { ok: true }
+        },
+        proximaMensagem: (channel, room) => session.moderacao.proximaMensagem(channel, room),
+        podeDarCargo: (channel, address, role, ter) => session.moderacao.podeDarCargo(channel, address, role, ter),
+        entrouEm: (channel, address) => session.moderacao.entrouEm(channel, address),
       },
       // The real guard is in the core and rejects just the same; this only opens the gate to those who could already cross it.
       expel: async (channel, address) => {
@@ -1455,6 +1512,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     }),
 
     localBots: localBots.port,
+    explore: exploreDaSessao(session, () => `${window.location.origin}/app`),
     invites: {
       // The short one when the server gave a short code; otherwise the long one (1.0 "Arca", 5b-2).
       create: async (channel, policy) => {
@@ -1494,6 +1552,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
           links: extras?.links ?? [],
           ...(extras?.title ? { title: extras.title } : {}),
           ...(extras?.poll ? { poll: extras.poll } : {}),
+          ...(extras?.rich ? { rich: extras.rich } : {}),
         })
         return { ok: true }
       },
@@ -1502,8 +1561,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         return { ok: true }
       },
       feedChannel: async () => session.feedChannel,
-      edit: async (id, caption) => {
-        await session.editPost(id, caption)
+      edit: async (id, caption, rich) => {
+        await session.editPost(id, caption, rich)
         return { ok: true }
       },
       remove: async (id) => {
@@ -1514,8 +1573,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         await session.reactToPost(channel, target, emoji, remove)
         return { ok: true }
       },
-      comment: async (channel, target, body) => {
-        await session.commentOnPost(channel, target, body)
+      comment: async (channel, target, body, extras) => {
+        await session.commentOnPost(channel, target, body, extras?.parent ? { parent: extras.parent } : {})
         return { ok: true }
       },
       removeComment: async (channel, id) => {
@@ -1640,6 +1699,9 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
           ...(profile.statusText !== undefined ? { statusText: profile.statusText } : {}),
           ...(profile.bio !== undefined ? { bio: profile.bio } : {}),
           ...(profile.email !== undefined ? { email: profile.email } : {}),
+          // The place and the About page (12/2026): the core checks both before they go out.
+          ...(profile.place !== undefined ? { place: profile.place } : {}),
+          ...((sobre) => (sobre ? { about: sobre } : {}))(lerRich(profile.about)),
           ...(profile.avatarDataUrl !== undefined ? { avatarDataUrl: profile.avatarDataUrl } : {}),
           // The portrait already in the store (Task 10): without this, changing the status deleted it.
           ...(profile.avatarDataUrl === undefined && profile.avatarRef !== undefined ? { avatarRef: profile.avatarRef } : {}),
@@ -1853,5 +1915,38 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     },
 
     emChamada: () => call.channel !== null,
+  }
+}
+
+/** Explore and invite links (1.4.9), straight on the session. The desktop app mirrors this in `main/index.ts`. */
+function exploreDaSessao(session: Session, origem: () => string): ExploreBridge {
+  return {
+    available: async () => session.explore().available(),
+    index: () => session.explore().index(),
+    join: (listing) => session.explore().join(listing as Parameters<ReturnType<Session["explore"]>["join"]>[0]),
+    canManage: async (channel) => session.explore().canManage(channel),
+    stateOf: (channel) => session.explore().stateOf(channel),
+    freeSlots: () => session.explore().freeSlots(),
+    publish: async (channel, choice) => {
+      await session.explore().publish(channel, choice)
+      return { ok: true }
+    },
+    withdraw: async (channel) => {
+      await session.explore().withdraw(channel)
+      return { ok: true }
+    },
+    linkCreate: (channel) => session.inviteLinks().create(channel, { origin: origem() }),
+    linkJoin: (url) => session.inviteLinks().join(url),
+    linkRevoke: async (channel, linkId) => {
+      await session.inviteLinks().revoke(channel, linkId)
+      return { ok: true }
+    },
+    links: async (channel) => session.inviteLinks().linksOf(channel),
+    report: async (listing, choice) => {
+      await session.explore().report(listing as Parameters<ReturnType<Session["explore"]>["report"]>[0], choice)
+      return { ok: true }
+    },
+    beforeRoleChange: (channel, who, roles) => session.explore().beforeRoleChange(channel, who, roles),
+    listedStates: (channels) => session.explore().listedStates(channels),
   }
 }

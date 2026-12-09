@@ -82,6 +82,21 @@ which is pure JavaScript.
 
 Test: `packages/crypto/src/group.sem-ed25519-nativo.test.ts`.
 
+## `ts-mls+1.6.2.patch`: `directPath` never loops (12/2026, 1.4.11)
+
+`treemath.js` `directPath(nodeIndex, leafWidth)` climbs from a node to the root with
+`parent()` until it meets the root, pushing each step. A node whose ancestors never meet
+that root (a leaf far past the tree's width) climbed for ever. `firstMatchAncestor`
+(`applyUpdatePathSecret` < `processCommit`) reached it while a phone caught up on 20
+communities: the WebKit tab grew to 16 GB in seconds and died
+(`scripts/e2e-sincronizar-telemovel.mjs --motor webkit`, sampled with `sample`; the same in
+1.4.10). The patch throws `InternalError("node is not in the tree")` when the path passes
+32 steps (indices are 32-bit, no tree is taller) or the index is not a non-negative
+integer. A leaf just past the width still meets the root: external commits ask for it.
+
+Test: `packages/crypto/src/treemath.guarda.test.ts` (before the patch the calls never
+return: Node ran out of heap).
+
 ## Upgrading clients
 
 A patched client refuses a removal commit without a path, as the RFC requires.

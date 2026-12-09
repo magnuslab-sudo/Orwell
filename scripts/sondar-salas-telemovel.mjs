@@ -188,12 +188,12 @@ try {
     console.log("CARLA TOCOU NO COMUM:", JSON.stringify(await medir(c)))
     if (CAPTURAS) await c.screenshot({ path: join(CAPTURAS, "c-2-comum.png") })
   }
-  await a.getByRole("button", { name: "Criar canal" }).first().click()
+  await a.getByRole("button", { name: "Criar comunidade" }).first().click()
   await a.locator("form.prompt input").first().fill("nexo")
   await a.locator("form.prompt button.primary").first().click()
   await a.getByRole("heading", { name: "nexo" }).waitFor({ timeout: 30_000 })
   for (const extra of (process.env.SONDA_CANAIS ?? "").split(",").filter(Boolean)) {
-    await a.getByRole("button", { name: "Criar canal" }).first().click()
+    await a.getByRole("button", { name: "Criar comunidade" }).first().click()
     await a.locator("form.prompt input").first().fill(extra)
     await a.locator("form.prompt button.primary").first().click()
     await a.getByRole("heading", { name: extra }).waitFor({ timeout: 30_000 })
@@ -240,7 +240,7 @@ try {
     if (CAPTURAS) await b.screenshot({ path: join(CAPTURAS, "b-0-falhou.png") })
     throw e
   })
-  await b.getByRole("heading", { name: "Convite para um canal" }).waitFor({ timeout: 90_000 })
+  await b.getByRole("heading", { name: "Convite para uma comunidade" }).waitFor({ timeout: 90_000 })
   await b.getByRole("button", { name: "Entrar", exact: true }).click()
   await wait(4000)
   // And a room created AFTER Bruno joins.

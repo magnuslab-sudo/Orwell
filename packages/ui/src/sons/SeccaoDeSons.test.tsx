@@ -92,7 +92,7 @@ describe("Configurações › Notificações › Sons", () => {
   it('"Som das mensagens nos canais" vem ligado, desliga-se, e a menção tem o seu interruptor', async () => {
     const user = userEvent.setup()
     montar()
-    const caixa = screen.getByLabelText("Som das mensagens nos canais") as HTMLInputElement
+    const caixa = screen.getByLabelText("Som das mensagens nas comunidades") as HTMLInputElement
     expect(caixa.checked).toBe(true)
     expect((screen.getByLabelText("Quando alguém te menciona") as HTMLInputElement).checked).toBe(true)
     await user.click(caixa)

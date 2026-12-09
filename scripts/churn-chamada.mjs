@@ -171,7 +171,7 @@ async function montarCanalProprio(bots) {
   await dono.page.getByRole("button", { name: "Comunidades" }).click()
   // "Create channel", not "Create channel": `e2e-call.mjs` still uses the old name
   // so we can't copy from there blindly.
-  await dono.page.getByRole("button", { name: "Criar canal" }).first().click()
+  await dono.page.getByRole("button", { name: "Criar comunidade" }).first().click()
   await dono.page.getByPlaceholder("geral").fill(NOME_CANAL)
   await dono.page.getByRole("button", { name: "Confirmar" }).click()
   await dono.page.getByRole("heading", { name: NOME_CANAL }).waitFor({ timeout: 60_000 })
