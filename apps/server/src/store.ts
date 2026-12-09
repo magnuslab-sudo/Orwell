@@ -1364,6 +1364,24 @@ export class Store {
     this.#db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").run(endpoint)
   }
 
+  /**
+   * How many subscriptions each push service host holds, for the operator's
+   * line (`linhaDoPush`). The host only: the endpoint path names one device.
+   */
+  contarPushPorServico(): Record<string, number> {
+    const contagem: Record<string, number> = {}
+    for (const linha of this.#db.prepare("SELECT endpoint FROM push_subscriptions").all() as unknown as { endpoint: string }[]) {
+      let anfitriao: string
+      try {
+        anfitriao = new URL(linha.endpoint).hostname.toLowerCase()
+      } catch {
+        anfitriao = "?"
+      }
+      contagem[anfitriao] = (contagem[anfitriao] ?? 0) + 1
+    }
+    return contagem
+  }
+
   pushSubscriptionsDaConta(address: string): SubscricaoDePush[] {
     const linhas = this.#db.prepare("SELECT * FROM push_subscriptions WHERE address = ? ORDER BY rowid").all(address)
     return (linhas as unknown as LinhaDePush[]).map(daLinhaDePush)

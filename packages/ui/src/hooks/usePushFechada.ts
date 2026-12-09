@@ -84,3 +84,30 @@ export function usePushFechada(
     // `chave` stands for the settings: a new object each render must not resend.
   }, [push, prefs.pushFechada, connection, chave])
 }
+
+/**
+ * Turn on "Notifications when the app is closed" from a tap: the settings
+ * switch and the card after sign-in (`PropostaDeAvisos`) share it.
+ *
+ * Call it synchronously inside the tap handler. iOS asks for the permission
+ * only from a direct gesture in the app on the Home Screen, so
+ * `requestPermission` must start before any `await`. Then the browser
+ * subscription and `push.subscribe` (`ligar`). Rejects with Error 791 when the
+ * person or the browser says no; the caller turns the preference on only when
+ * this resolves.
+ */
+export function ligarPushComGesto(
+  push: Pick<NonNullable<EnclaveBridge["push"]>, "ligar">,
+  definicoes: DefinicoesDoPush,
+): Promise<void> {
+  const permissao =
+    typeof Notification === "undefined" || Notification.permission === "granted"
+      ? Promise.resolve<NotificationPermission>("granted")
+      : Notification.requestPermission()
+  return permissao
+    .then((resultado) => {
+      if (resultado !== "granted") throw new Error("the browser refused the notification subscription")
+      return push.ligar(definicoes)
+    })
+    .then(() => {})
+}

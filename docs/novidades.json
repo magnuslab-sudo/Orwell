@@ -1,5 +1,44 @@
 [
   {
+    "versao": "1.4.10",
+    "nome": "Verbum",
+    "data": "2026-12-09",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "The founder can create a poll in a private polls room again. Before, a new private room gave its founder no \"New poll\" button."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The founder always has every permission, in every room: open, private, and in a category whose permissions limit everyone else."
+      },
+      {
+        "tipo": "fix",
+        "texto": "When a room manager makes a private room, the founder and the administrators get it at once, and the manager can change who sees it (was Error 397). A private room a manager made on 1.4.9 gets its founder and administrators when the manager opens this version."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "\"New room\" and \"Private room\" show for everyone who may manage rooms."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The downloads page shows Linux as \"Coming soon\"."
+      },
+      {
+        "tipo": "nova",
+        "texto": "After you sign in, Orwell offers notifications: \"Turn on notifications\". One tap turns on a notice for private messages and calls, also when the app is closed. On an iPhone, it works in the Orwell app on the Home Screen; in Safari, the card shows how to add it."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Settings › Notifications always shows \"Notifications when the app is closed\", with its real state. When notifications are off in the iPhone settings, it tells you where to turn them on."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The Orwell app on the iPhone Home Screen now gets its notices when it is in the background. Before, the server could think the app was still open and send nothing."
+      }
+    ]
+  },
+  {
     "versao": "1.4.9",
     "nome": "Verbum",
     "data": "2026-12-08",

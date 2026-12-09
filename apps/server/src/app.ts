@@ -9,7 +9,7 @@ import { ehSalaComum, loadOrCreatePushKey, loadOrCreateServerKey, type ServerCon
 import { ArmazemDeBlobs, registarBlobs, VARRER_BLOBS_MS } from "./blobs.js"
 import { Federation, type LigacaoAosPares } from "./federation.js"
 import { Gateway, MAX_FRAME_BYTES, type PushDoGateway } from "./gateway.js"
-import { CarteiroDoPush } from "./push.js"
+import { CarteiroDoPush, linhaDoPush } from "./push.js"
 import { MotorDeMedia } from "./media.js"
 import { ORCAMENTO_DE_VIDEO_MBPS, linhaDaSaida } from "./orcamento-de-saida.js"
 import { VigiaDaQuota } from "./quota-mensal.js"
@@ -350,6 +350,25 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     : undefined
   saidaTimer?.unref()
 
+  /*
+    Web Push delivery, every minute, for the operator (`docker logs`): the
+    subscriptions per push service host, and what the services answered in
+    that minute, with the last refusal's short reason. Hosts and numbers only:
+    no endpoint path, no account. Written on the first minute and then only
+    when something changed or something was sent.
+  */
+  let linhaDoPushAnterior = ""
+  const pushTimer = push
+    ? setInterval(() => {
+        const minuto = push.carteiro.lerMinuto()
+        const linha = linhaDoPush(store.contarPushPorServico(), minuto, push.carteiro.motivos())
+        if (linha === linhaDoPushAnterior && Object.keys(minuto).length === 0) return
+        linhaDoPushAnterior = linha
+        process.stderr.write(`enclave: push: ${linha}\n`)
+      }, 60_000)
+    : undefined
+  pushTimer?.unref()
+
   // Video cut-off near the monthly quota, when the host writes the file
   // (`infra/quota-vnstat.sh`). See `quota-mensal.ts`.
   const pararQuota =
@@ -391,6 +410,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
       clearInterval(suspensasTimer)
       gateway.stopCardWatches()
       if (saidaTimer) clearInterval(saidaTimer)
+      if (pushTimer) clearInterval(pushTimer)
       pararQuota?.()
       pararCampanha?.()
       clearInterval(sweepTimer)

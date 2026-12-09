@@ -209,7 +209,8 @@ const DESCRICAO = { tipo: "mac", cliente: "Orwell app" }
 
 /** A new account on `core` (`{ label, mod }`), in the common room, connected. */
 async function account(core, name, server) {
-  const vault = new core.mod.Vault(new MemoryVaultBackend())
+  const backend = new MemoryVaultBackend()
+  const vault = new core.mod.Vault(backend)
   await vault.create("frase-passe-de-teste")
   const session = new core.mod.Session(vault, { armazem: new core.mod.ArmazemEmMemoria(), descricaoDoAparelho: DESCRICAO })
   const identity = await session.createIdentity(server.NOME)
@@ -217,7 +218,7 @@ async function account(core, name, server) {
   await session.connect()
   open.push(session)
   await session.updateProfile({ displayName: name, donations: [] })
-  return { name: `${name} (${core.label})`, core, session, vault, address: identity.address }
+  return { name: `${name} (${core.label})`, core, session, vault, backend, address: identity.address }
 }
 
 function pairPhase(session, phase, ms = 30_000) {
@@ -389,11 +390,15 @@ async function pollsRound(version, round) {
   check(`${tag}: P3 this core reads the old app's comment`, await until(() => onScreen(newOne, channel, `c-old-${v}`)?.payload?.replyTo === `p-new-${v}`))
 
   // P4. The old app has no gate: a poll in the text room reads as text here; in the polls room, a poll.
+  //     1.4.9 has the gate (`ERRO_VOTACAO_FORA_DA_SALA`): it plays an altered app (the gate answered away).
+  const comPortao = typeof oldOne.core.mod.ERRO_VOTACAO_FORA_DA_SALA === "string"
+  if (comPortao) oldOne.session.roomRefusal = () => null
   await oldOne.session.send(channel, pollIn(`p-old-geral-${v}`, `Fora ${tag}?`, "geral"))
   await oldOne.session.send(channel, pollIn(`p-old-votos-${v}`, `Dentro ${tag}?`, "votos"))
   check(`${tag}: P4 the old app's poll in the polls room is a poll here`, await until(() => onScreen(newOne, channel, `p-old-votos-${v}`)?.payload?.poll?.question === `Dentro ${tag}?`))
   const fora = onScreen(newOne, channel, `p-old-geral-${v}`)
   check(`${tag}: P4 the old app's poll in the text room reads as text here`, fora !== undefined && fora.payload.poll === undefined && fora.payload.body === `Fora ${tag}?\n1. Sim\n2. Não`)
+  // The sender keeps its own card (a sender does not judge its own line), the forging 1.4.9 included.
   check(`${tag}: P4 the old app keeps its own card`, onScreen(oldOne, channel, `p-old-geral-${v}`)?.payload?.poll?.question === `Fora ${tag}?`)
   let refused = ""
   await newOne.session.send(channel, pollIn(`p-new-geral-${v}`, "Não sai?", "geral")).catch((e) => (refused = String(e?.message)))
@@ -591,6 +596,71 @@ async function rondaDasSalasPrivadas(version) {
     JSON.stringify({ antes: cofreAntes, depois: bruno.session.estatisticasDoCofre }),
   )
   check(`${tag}: the server refused none of Bruno's vault writes`, bruno.session.estatisticasDoCofre.recusadas === cofreAntes.recusadas, JSON.stringify(bruno.session.estatisticasDoCofre))
+
+  // 2c (fix/founder-polls, 12/2026). A manager (gerirsalas, not founder nor admin) on THIS core makes
+  //     a private room with an empty access list: it names itself, so it seats the founder. In Ana's
+  //     community (founder on this core), and in Bruno's (founder on the OLD core): the old founder
+  //     accepts the sheet and is seated, by the same rule it always ran.
+  if (comSalasPrivadas) {
+    await ana.session.defineRole(pai, { role: "gestor", name: "Gestor", powers: ["gerirsalas"], rank: 1 })
+    await ana.session.assignRoles(pai, carla.address, ["equipa", "gestor"])
+    await until(() => carla.session.permissoesEm(pai, carla.address).includes("gerirsalas"))
+    const daCarla = await carla.session.salasPrivadas.criar(pai, { acesso: { roles: [], members: [] }, salas: [{ room: "da-gestora", name: "da-gestora", kind: "text", layout: "polls", position: 120 }] })
+    check(`${tag}: the manager's private room names its creator`, (carla.session.salasPrivadas.acessoDe(daCarla)?.members ?? []).includes(carla.address))
+    check(`${tag}: the founder (${novo.label}) is seated in the manager's private room`, await until(() => ana.session.channels.includes(daCarla), 90_000))
+    check(`${tag}: Bruno (${old.label}, no access) is not seated there`, !bruno.session.channels.includes(daCarla))
+    await bruno.session.defineRole(doBruno, { role: "gestor", name: "Gestor", powers: ["gerirsalas"], rank: 1 })
+    await bruno.session.assignRoles(doBruno, ana.address, ["gestor"])
+    await until(() => ana.session.permissoesEm(doBruno, ana.address).includes("gerirsalas"), 60_000)
+    const daAna = await ana.session.salasPrivadas.criar(doBruno, { acesso: { roles: [], members: [] }, salas: [{ room: "da-ana", name: "da-ana", kind: "text", layout: "polls", position: 130 }] })
+    check(`${tag}: the OLD founder (${old.label}) is seated in the manager's private room`, await until(() => bruno.session.channels.includes(daAna), 90_000))
+    await ana.session.send(daAna, { ...line(`gestora ${tag}`), room: "da-ana" })
+    check(`${tag}: the old founder reads it`, await until(() => hears(bruno, daAna, `gestora ${tag}`)))
+    check(`${tag}: no channel is deaf on the old founder's device`, (bruno.session.deafChannels?.() ?? []).length === 0)
+
+    // 2d. The repair. Gil, a manager on the OLD core, makes a private room the old way: Gil is
+    //     not on its list, and the founder (Ana, this core) is never seated. Gil updates to THIS
+    //     core (same vault): on connecting, Gil seats the founder and the admin (Hugo, OLD core);
+    //     the founder's device puts Gil on the list instead of removing him.
+    const gil = await account(old, "Gil", srv)
+    const hugo = await account(old, "Hugo", srv)
+    for (const conta of [gil, hugo]) {
+      await ana.session.seat(pai, conta.address)
+      await until(() => conta.session.channels.includes(pai))
+    }
+    await ana.session.assignRoles(pai, hugo.address, ["admin"])
+    await ana.session.assignRoles(pai, gil.address, ["gestor"])
+    await until(() => gil.session.permissoesEm(pai, gil.address).includes("gerirsalas") && gil.session.rolesFor(pai, hugo.address).includes("admin"), 60_000)
+    const doGil = await gil.session.salasPrivadas.criar(pai, { acesso: { roles: [], members: [] }, salas: [{ room: "do-gil", name: "do-gil", kind: "text", position: 140 }] })
+    await gil.session.send(doGil, { ...line(`do gil antigo ${tag}`), room: "do-gil" })
+    await wait(8_000)
+    // A core from 1.4.10 on names the creator at creation (`comOCriador`): the founder is seated at once.
+    // Before 1.4.10 the founder is left out until the manager updates (the repair below).
+    const [, menor, remendo] = version.split(".").map(Number)
+    const comOCriadorNaLista = menor > 4 || (menor === 4 && remendo >= 10)
+    if (comOCriadorNaLista) check(`${tag}: on ${old.label}, the manager's room seats the founder at once`, await until(() => ana.session.channels.includes(doGil), 90_000))
+    else check(`${tag}: on ${old.label}, the manager's room leaves the founder out`, !ana.session.channels.includes(doGil))
+    await gil.session.flush?.()
+    gil.session.disconnect()
+    const cofre = new current.Vault(gil.backend)
+    await cofre.unlock("frase-passe-de-teste")
+    const gilNovo = new current.Session(cofre, { armazem: new current.ArmazemEmMemoria(), descricaoDoAparelho: DESCRICAO })
+    gilNovo.loadIdentity()
+    await gilNovo.connect()
+    open.push(gilNovo)
+    check(`${tag}: after the update, the founder is seated in the manager's room`, await until(() => ana.session.channels.includes(doGil), 120_000, 500))
+    check(`${tag}: the admin (${old.label}) is seated too`, await until(() => hugo.session.channels.includes(doGil), 120_000, 500))
+    check(`${tag}: the founder's device puts the manager on the list`, await until(() => (ana.session.salasPrivadas.acessoDe(doGil)?.members ?? []).includes(gil.address), 60_000))
+    // An OLD admin earlier in the turn order may remove the manager first (plain rule); the founder's
+    // device then puts it back on the list, and it is seated again.
+    check(`${tag}: the manager is in the room it made`, await until(() => gilNovo.channels.includes(doGil), 90_000, 500))
+    await wait(8_000)
+    check(`${tag}: and stays there`, gilNovo.channels.includes(doGil))
+    await ana.session.send(doGil, { ...line(`reparada ${tag}`), room: "do-gil" })
+    check(`${tag}: the manager reads the founder`, await until(() => entries(cofre, doGil).some((e) => e.payload?.body === `reparada ${tag}`)))
+    check(`${tag}: the old admin reads the founder`, await until(() => hears(hugo, doGil, `reparada ${tag}`)))
+    check(`${tag}: no channel is deaf on the old admin's device`, (hugo.session.deafChannels?.() ?? []).length === 0)
+  }
 
   // 3. Carla's second device, on the old core.
   const carla2 = await pairDevice(carla, old)

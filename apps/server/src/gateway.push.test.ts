@@ -465,6 +465,51 @@ describe("a page that sleeps with its socket open (push.away)", () => {
   })
 })
 
+describe("an iPhone app on the Home Screen, sent to the background (iOS push, 1.4.10)", () => {
+  it("hidden with its socket still open: it says away, the socket keeps answering, and the next private message wakes it", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    const aparelho = servico.novoAparelho()
+    const iphone = await entrar(b)
+    expect(await subscrever(iphone, aparelho, { privados: [canal] })).toMatchObject({ ok: true })
+
+    // The app goes to the background: `visibilitychange` to hidden sends away, with no `pagehide`.
+    iphone.enviar({ t: "push.away", away: true })
+    await iphone.ateAoPong()
+    // The socket stays alive: WebKit's network process keeps answering. It must not count as "connected".
+    iphone.enviar({ t: "ping" } as ClientFrame)
+    await iphone.proximoDe("pong")
+    await mensagem(a, canal)
+    expect(servico.quantos(aparelho)).toBe(1)
+    const [recebido] = servico.recebidos.filter((r) => r.id === aparelho.id)
+    // What the Service Worker reads: the language only, never the message.
+    expect(recebido?.texto).toBe("pt")
+    // And the operator sees the delivery, by host only.
+    expect(servidor.enclave.push?.carteiro.resultados()["push.test"]?.["201"]).toBeGreaterThanOrEqual(1)
+    a.fechar()
+    iphone.fechar()
+  })
+})
+
+describe("subscrições por serviço (o registo do operador)", () => {
+  it("conta as linhas pelo anfitrião do endpoint, sem endereços nem caminhos", () => {
+    const store = servidor.enclave.store
+    const antes = store.contarPushPorServico()
+    const base = { p256dh: servico.novoAparelho().p256dh, auth: new Uint8Array(16), lingua: "pt" as const, privados: [], silenciados: [], calarAteMinute: 0, expiresMinute: null }
+    const [x, y] = [0, 1].map(() => generateIdentity(servidor.casa)) as [Identity, Identity]
+    store.putPushSubscription({ ...base, address: x.address, deviceKey: x.deviceSigningPublicKey, endpoint: "https://web.push.apple.com/QH1-contar" })
+    store.putPushSubscription({ ...base, address: y.address, deviceKey: y.deviceSigningPublicKey, endpoint: "https://web.push.apple.com/QH2-contar" })
+    const depois = store.contarPushPorServico()
+    expect((depois["web.push.apple.com"] ?? 0) - (antes["web.push.apple.com"] ?? 0)).toBe(2)
+    expect(JSON.stringify(depois)).not.toContain("QH1")
+    store.deletePushSubscription(x.address, x.deviceSigningPublicKey)
+    store.deletePushSubscription(y.address, y.deviceSigningPublicKey)
+  })
+})
+
 describe("limpeza", () => {
   it("revogar o aparelho apaga a linha, e a mensagem seguinte não o acorda", async () => {
     const ia = generateIdentity(servidor.casa)

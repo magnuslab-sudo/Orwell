@@ -1,7 +1,7 @@
 import { p256 } from "@noble/curves/nist.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { SERVICOS_DE_PUSH } from "./config.js"
-import { CarteiroDoPush, endpointPermitido, type TransporteDoPush } from "./push.js"
+import { CarteiroDoPush, endpointPermitido, linhaDoPush, type TransporteDoPush } from "./push.js"
 import { ServicoDePushFalso } from "../testes/servico-de-push-falso.js"
 
 /**
@@ -200,5 +200,89 @@ describe("o endpoint", () => {
     "não é url",
   ])("%s não passa", (url) => {
     expect(endpointPermitido(url, SERVICOS_DE_PUSH)).toBeNull()
+  })
+})
+
+/*
+  Delivery results per push service (iOS push, 1.4.10). Production had pushes
+  that nobody could see: the sender counted totals only and wrote nothing. The
+  operator now reads, per push service host, how many answers of each code came
+  back, with the service's short reason for a refusal. Never the endpoint path
+  (it names one device), never an account.
+*/
+describe("os resultados por serviço de push", () => {
+  it("conta cada resposta pelo anfitrião do endpoint e pelo código, sem caminho", async () => {
+    const respostas = new Map<string, number>([
+      ["/a", 201],
+      ["/b", 410],
+      ["/c", 413],
+      ["/d", 404],
+    ])
+    const c = carteiro({
+      transporte: async (url) => respostas.get(new URL(url).pathname) ?? 201,
+    })
+    const chaves = servico.novoAparelho()
+    c.enviar({ ...chaves, endpoint: "https://web.push.apple.com/a", lingua: "pt" })
+    c.enviar({ ...chaves, endpoint: "https://web.push.apple.com/b", lingua: "pt" })
+    c.enviar({ ...chaves, endpoint: "https://web.push.apple.com/c", lingua: "pt" })
+    c.enviar({ ...chaves, endpoint: "https://fcm.googleapis.com/d", lingua: "en" })
+    await c.ocioso()
+    expect(c.resultados()).toEqual({
+      "web.push.apple.com": { "201": 1, "410": 1, "413": 1 },
+      "fcm.googleapis.com": { "404": 1 },
+    })
+    expect(JSON.stringify(c.resultados())).not.toMatch(/\/a|\/b|\/c|\/d/)
+  })
+
+  it("um 429 repetido conta as duas tentativas; uma falha de rede conta como rede", async () => {
+    const estados = [429, 201]
+    const c = carteiro({ transporte: async () => estados.shift() ?? 201 })
+    c.enviar({ ...servico.novoAparelho(), endpoint: "https://web.push.apple.com/x", lingua: "pt" })
+    await c.ocioso()
+    const r = carteiro({
+      transporte: async () => {
+        throw new Error("ECONNRESET")
+      },
+    })
+    r.enviar({ ...servico.novoAparelho(), endpoint: "https://web.push.apple.com/y", lingua: "pt" })
+    await r.ocioso()
+    expect(c.resultados()).toEqual({ "web.push.apple.com": { "429": 1, "201": 1 } })
+    expect(r.resultados()).toEqual({ "web.push.apple.com": { rede: 2 } })
+  })
+
+  it("guarda o motivo curto de uma recusa (o BadJwtToken da Apple), limpo", async () => {
+    const c = carteiro({
+      transporte: async () => ({ estado: 403, motivo: '{"reason":"BadJwtToken"}' }),
+    })
+    c.enviar({ ...servico.novoAparelho(), endpoint: "https://web.push.apple.com/z", lingua: "pt" })
+    await c.ocioso()
+    expect(c.resultados()).toEqual({ "web.push.apple.com": { "403": 1 } })
+    expect(c.motivos()).toEqual({ "web.push.apple.com": "403 BadJwtToken" })
+  })
+
+  it("o minuto lê-se e esvazia-se; o total fica", async () => {
+    const c = carteiro({ transporte: async () => 201 })
+    c.enviar({ ...servico.novoAparelho(), endpoint: "https://web.push.apple.com/m", lingua: "pt" })
+    await c.ocioso()
+    expect(c.lerMinuto()).toEqual({ "web.push.apple.com": { "201": 1 } })
+    expect(c.lerMinuto()).toEqual({})
+    expect(c.resultados()).toEqual({ "web.push.apple.com": { "201": 1 } })
+  })
+})
+
+describe("linhaDoPush (o registo do operador)", () => {
+  it("diz as subscrições por serviço e os resultados do minuto, sem endereços", () => {
+    const linha = linhaDoPush(
+      { "web.push.apple.com": 2, "fcm.googleapis.com": 1 },
+      { "web.push.apple.com": { "201": 3, "410": 1 } },
+      { "web.push.apple.com": "410 Unregistered" },
+    )
+    expect(linha).toBe(
+      "subscriptions fcm.googleapis.com=1 web.push.apple.com=2 total=3; last minute web.push.apple.com 201=3 410=1 (last refusal: 410 Unregistered)",
+    )
+  })
+
+  it("sem resultados no minuto, só as subscrições", () => {
+    expect(linhaDoPush({}, {}, {})).toBe("subscriptions total=0")
   })
 })

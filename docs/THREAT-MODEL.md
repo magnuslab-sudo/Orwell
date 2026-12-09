@@ -313,6 +313,18 @@ and no table growth, and Apple and Google stay out of the path.
   push back. **What the server learns in addition:** for those devices only, the
   moments the page sleeps and wakes, about when the screen locks or the app goes
   to the background. Nothing is stored: the flag lives on the connection.
+- **An iPhone app in the background (1.4.10).** An iPhone app on the Home
+  Screen also says `push.away` when it is hidden (`visibilitychange`), not only
+  on `pagehide`: iOS does not always send `pagehide` on the way to the Home
+  Screen or to another app, and the app is suspended within seconds with its
+  socket kept. Not with a call open, and not on other systems. The server learns
+  the same thing as above, a little more often on an iPhone.
+- **What the operator log shows (1.4.10).** Once a minute, when something
+  changed, the server writes one `enclave: push:` line: the number of
+  subscriptions per push service host, and the answers of each push service in
+  that minute by HTTP code, with the last refusal's short reason as the service
+  gives it (for example `410 Unregistered`, `403 BadJwtToken`). Hosts and
+  numbers only: no endpoint path (it names one device), no account, no channel.
 - **The VAPID key** (`push.key.json`, mode 0600, next to `server.key.json`) only
   identifies the server to the push services. It reads nothing. It is created
   on the first start with push on, in the data volume, and belongs in the

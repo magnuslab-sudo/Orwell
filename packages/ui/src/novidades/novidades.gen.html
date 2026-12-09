@@ -46,6 +46,19 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Verbum 1.4</p>
   <section class="versao">
+    <h2><span class="numero">1.4.10</span> <time class="data" datetime="2026-12-09">December 9, 2026</time></h2>
+    <ul>
+      <li><span class="tipo tipo-nova">New</span><span class="texto">After you sign in, Orwell offers notifications: &quot;Turn on notifications&quot;. One tap turns on a notice for private messages and calls, also when the app is closed. On an iPhone, it works in the Orwell app on the Home Screen; in Safari, the card shows how to add it.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">&quot;New room&quot; and &quot;Private room&quot; show for everyone who may manage rooms.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">The downloads page shows Linux as &quot;Coming soon&quot;.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Settings › Notifications always shows &quot;Notifications when the app is closed&quot;, with its real state. When notifications are off in the iPhone settings, it tells you where to turn them on.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The founder can create a poll in a private polls room again. Before, a new private room gave its founder no &quot;New poll&quot; button.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The founder always has every permission, in every room: open, private, and in a category whose permissions limit everyone else.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">When a room manager makes a private room, the founder and the administrators get it at once, and the manager can change who sees it (was Error 397). A private room a manager made on 1.4.9 gets its founder and administrators when the manager opens this version.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The Orwell app on the iPhone Home Screen now gets its notices when it is in the background. Before, the server could think the app was still open and send nothing.</span></li>
+    </ul>
+  </section>
+  <section class="versao">
     <h2><span class="numero">1.4.9</span> <time class="data" datetime="2026-12-08">December 8, 2026</time></h2>
     <ul>
       <li><span class="tipo tipo-nova">New</span><span class="texto">Polls live in polls rooms. Create one with New room and the Polls type. Each poll has a comment thread: reply, see the count, and a moderator can delete a comment. A poll you made earlier in another room stays readable and closed (Error 880 if you try to make a poll outside a polls room).</span></li>

@@ -91,6 +91,7 @@ describe("readPrefs / writePrefs", () => {
       sensibilidadeAutomatica: false,
       limiarDoMicrofone: -37,
       pushFechada: true,
+      propostaDeAvisosFechada: true,
       tema: "claro" as const,
     }
     writePrefs(chosen)

@@ -108,10 +108,11 @@ const foto = async (page, nome) => {
 
 const linhas = (address) => consultar(srv.base, "SELECT endpoint, lingua FROM push_subscriptions WHERE address = ?", address)
 
-/** Settings > Notifications, on a phone-sized screen (the list of sections comes first). */
+/** Settings > Notifications on the phone: Settings lives in the "Tu" tab (the bell is another "Notificações": not that one). */
 async function irParaAvisos(page) {
-  await page.getByRole("button", { name: "Configurações", exact: true }).first().click()
-  await page.getByRole("button", { name: "Notificações", exact: true }).first().click()
+  await page.getByRole("button", { name: "Tu", exact: true }).first().click()
+  await page.getByRole("button", { name: /^Configurações/ }).first().click()
+  await page.locator(".settings, .settings-screen, main").getByRole("button", { name: "Notificações", exact: true }).first().click()
 }
 
 const interruptor = (page, nome) => page.getByRole("switch", { name: nome })
@@ -159,7 +160,7 @@ try {
     const antes = tramas.filter((t) => t === "push.subscribe").length
     await page.reload({ waitUntil: "domcontentloaded" })
     const campo = page.locator('.gate-card input[type="password"]').first()
-    await campo.or(page.getByRole("button", { name: "Configurações", exact: true }).first()).first().waitFor({ timeout: 60_000 })
+    await campo.or(page.getByRole("button", { name: "Tu", exact: true }).first()).first().waitFor({ timeout: 60_000 })
     if (await campo.isVisible().catch(() => false)) {
       await campo.fill(FRASE)
       await page.getByRole("button", { name: "Entrar", exact: true }).click()
@@ -173,12 +174,16 @@ try {
     const deNovo = interruptor(page, "Avisos com a app fechada: mensagens e chamadas privadas")
     await deNovo.waitFor({ timeout: 20_000 })
     await deNovo.click()
-    const apagou = await ate(async () => linhas(address).length === 0, 10_000, 300).then(() => true, () => false)
-    check(`${nome}: desligar manda push.unsubscribe e apaga a linha`, apagou && tramas.includes("push.unsubscribe"), tramas.join(","))
+    // Both, in one wait: Playwright's Firefox reports a sent frame later than the server deletes the row.
+    const apagou = await ate(async () => linhas(address).length === 0 && tramas.includes("push.unsubscribe"), 10_000, 300).then(() => true, () => false)
+    check(`${nome}: desligar manda push.unsubscribe e apaga a linha`, apagou, tramas.join(","))
   }
 
   const carla = await abrir(webkit, "Carla", { semPushManager: true })
-  await criarConta(carla.page, { nome: "Carla", frase: FRASE, servidor: srv.NOME })
+  // WebKit opens the share sheet for the account file, and the phone width has no "Configurações" button to
+  // download it later: leave the file for later, as e2e-push-ios does.
+  await criarConta(carla.page, { nome: "Carla", frase: FRASE, servidor: srv.NOME, ficheiro: false })
+  await carla.page.getByRole("button", { name: "Fazer mais tarde", exact: true }).click({ timeout: 60_000 })
   await dentro(carla.page)
   const { apareceu: naCarla, semSistema } = await ligarAvisos(carla)
   // Wait for the push state to settle before saying the toggle is not there.

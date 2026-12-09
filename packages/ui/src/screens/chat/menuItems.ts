@@ -65,6 +65,8 @@ export function itensDoCanal(ctx: {
   porLer: boolean
   /** Can organize rooms and change properties (permission "rename"). */
   podeOrganizar: boolean
+  /** Can create rooms ("gerirsalas", 12/2026), for "Nova sala". Absent: `podeOrganizar`, as before. */
+  podeCriarSalas?: boolean | undefined
   /** Can invite (permission "invite"). */
   podeConvidar: boolean
   /**
@@ -134,11 +136,13 @@ export function itensDoCanal(ctx: {
     where you see and change roles, name and icon; they stay visible to everyone,
     because seeing who is in charge does not depend on being in charge.
   */
+  // "Nova sala" asks for its own power, `gerirsalas` (12/2026): `podeCriarSalas`, or organizing when absent.
+  const novaSala = (ctx.podeCriarSalas ?? ctx.podeOrganizar) ? ctx.accoes.novaSala : undefined
+  if (novaSala) itens.push({ label: strings.menu.newRoom, separatorBefore: true, onSelect: novaSala })
   if (ctx.podeOrganizar) {
-    if (ctx.accoes.novaSala) itens.push({ label: strings.menu.newRoom, separatorBefore: true, onSelect: ctx.accoes.novaSala })
-    itens.push({ label: strings.menu.newCategory, separatorBefore: !ctx.accoes.novaSala, onSelect: ctx.accoes.novaCategoria })
+    itens.push({ label: strings.menu.newCategory, separatorBefore: !novaSala, onSelect: ctx.accoes.novaCategoria })
   }
-  itens.push({ label: strings.menu.properties, separatorBefore: !ctx.podeOrganizar, onSelect: ctx.accoes.propriedades })
+  itens.push({ label: strings.menu.properties, separatorBefore: !ctx.podeOrganizar && !novaSala, onSelect: ctx.accoes.propriedades })
 
   /**
    * The end of the menu: leave, and end the channel.

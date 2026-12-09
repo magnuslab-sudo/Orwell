@@ -1262,6 +1262,10 @@ export class Session extends Emitter<SessionEvents> {
     this.on("epoch", ({ channel }) => {
       if (this.#salasPrivadas || (this.vault.unlocked && this.vault.contents.filhos !== undefined)) this.salasPrivadas.epocaMudou(channel)
     })
+    // On connecting, a private room this device sits in without being entitled is checked (12/2026, `aoLigar`).
+    this.on("connection", ({ state }) => {
+      if (state === "online" && this.vault.unlocked && this.vault.contents.filhos !== undefined) this.salasPrivadas.aoLigar()
+    })
   }
 
   get identity(): Identity {
@@ -7543,6 +7547,8 @@ What was left behind:
    * and do not take any key from anyone.
    */
   async setSobreposicoes(channel: string, lugar: Lugar, perms: Sobreposicao[]): Promise<void> {
+    // A private room reserved without a group (D2): this first act makes it, as a first message does (12/2026).
+    if (this.vault.contents.filhosPorNascer?.[channel]) await this.salasPrivadas.materializar(channel)
     if (!this.#membroDe(channel)) throw naoMembro(channel)
     if (this.#eDirecta(channel)) throw new Error(SEM_ADMINISTRACAO_EM_CONVERSA, { cause: { channel } })
     const lidas = Sobreposicao.array().max(16).parse(perms)

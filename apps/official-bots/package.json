@@ -1,6 +1,6 @@
 {
   "name": "@enclave/official-bots",
-  "version": "1.4.9",
+  "version": "1.4.10",
   "private": true,
   "type": "module",
   "description": "The official Orwell bots (RSS, GitHub, uptime, welcome and rules), as plugins of orwell-bot. Owner-hosted members of a community, encrypted like any client.",

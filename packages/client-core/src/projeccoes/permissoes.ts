@@ -100,6 +100,13 @@ export class ProjeccaoDasPermissoes {
    */
   mandaEm(channel: string, address: string): boolean {
     if (this.#p.eDirecta(channel)) return false
+    // A room reserved and not made yet (D2) has no group and no founder of its own: its
+    // community's founder and admins run it (12/2026). Only this device holds it, so no
+    // receiver judges by this.
+    if (this.#p.vault().contents.filhosPorNascer?.[channel]) {
+      const estado = this.estadoDePermissoes(channel)
+      return estado.fundador !== null && (estado.fundador === address || estado.cargosDe(address).includes(ADMIN_ROLE))
+    }
     const fundador = this.fundadorConhecido(channel)
     if (!fundador) return false
     if (fundador === address) return true
@@ -211,9 +218,10 @@ export class ProjeccaoDasPermissoes {
    * the vault, with founding still to save (`fundadorConhecido`).
    */
   estadoDePermissoes(channel: string): EstadoDePermissoes {
-    // A private room's authority is its parent's (1.4.0). See `SalasPrivadas.estadoDoFilho`.
+    // A private room's authority is its parent's (1.4.0), a room reserved and not made yet included (D2, 12/2026). See `SalasPrivadas.estadoDoFilho`.
     const proprio = this.#p.estadoProprio(channel)
-    return this.#p.vault().contents.filhos?.[channel] ? this.#p.estadoDoFilho(channel, proprio) : proprio
+    const conteudo = this.#p.vault().contents
+    return conteudo.filhos?.[channel] || conteudo.filhosPorNascer?.[channel] ? this.#p.estadoDoFilho(channel, proprio) : proprio
   }
 
   /**

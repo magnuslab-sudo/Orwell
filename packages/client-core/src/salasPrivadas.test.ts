@@ -209,7 +209,10 @@ describe("mudanças de cargo", () => {
     const { m, salas } = mundo(BRUNO)
     const filho = "filho:t"
     m.grupos.add(filho)
+    // The founder and the admin are in the room (as always outside the 1.4.9 case below).
     m.folhas.set(filho, [
+      { address: ANA, aparelho: `${ANA}-1` },
+      { address: DARIO, aparelho: `${DARIO}-1` },
       { address: BRUNO, aparelho: `${BRUNO}-1` },
       { address: CARLA, aparelho: `${CARLA}-1` },
     ])
@@ -217,6 +220,20 @@ describe("mudanças de cargo", () => {
     await salas.reconciliar(filho)
     expect(m.tirados).toEqual([])
     expect(m.sentados).toEqual([])
+  })
+
+  it("quem não tem acesso e está sentado senta só o fundador e os admins que faltam, e não tira ninguém (sala de um gestor na 1.4.9, 12/2026)", async () => {
+    const { m, salas } = mundo(BRUNO)
+    const filho = "filho:t"
+    m.grupos.add(filho)
+    m.folhas.set(filho, [
+      { address: BRUNO, aparelho: `${BRUNO}-1` },
+      { address: CARLA, aparelho: `${CARLA}-1` },
+    ])
+    m.conteudo.filhos = { [filho]: { meta: { t: "filho.meta", parent: PAI, access: { roles: [], members: [] }, removed: false, updatedAt: 1 }, autor: BRUNO, seq: 1 } }
+    await salas.reconciliar(filho)
+    expect(m.tirados).toEqual([])
+    expect(m.sentados.map((s) => s.address).sort()).toEqual([ANA, DARIO].sort())
   })
 })
 

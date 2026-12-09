@@ -369,6 +369,21 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   */
   document.addEventListener("freeze", () => session.setPushAway(true))
   document.addEventListener("resume", () => session.setPushAway(false))
+  /*
+    iOS push (1.4.10): an iPhone app on the Home Screen that goes to the
+    background is suspended within seconds, and WebKit keeps its socket. The
+    `pagehide` that suspends it (and says "away" from `Session.pausar`) does not
+    always come when the person goes to the Home Screen or to another app;
+    `visibilitychange` always does. So on iOS a hidden page says it sleeps, and
+    a visible one that it is awake. Not with a call open: the call keeps the
+    page alive. Not elsewhere: a hidden desktop tab still runs and shows its own
+    notice. `ehIos` and the call are read when the event comes.
+  */
+  document.addEventListener("visibilitychange", () => {
+    if (!ehIos()) return
+    if (document.visibilityState === "visible") session.setPushAway(false)
+    else if (call.channel === null) session.setPushAway(true)
+  })
   // Back from the back-forward cache: batched writes seal in the Worker again.
   window.addEventListener("pageshow", () => {
     if (!escritaParada) vault.semFundo = false

@@ -49,6 +49,7 @@ const TEXTOS = {
           new messages when the window is closed. And it keeps your keys outside the page that shows the
           conversations.`,
     instalar: { macOS: "Download for macOS", Windows: "Download for Windows" },
+    emBreve: "Coming soon",
     movel: {
       sistema: "Android and iOS",
       meta: `In the phone browser, added to the Home screen. There is no app in the
@@ -115,6 +116,7 @@ const TEXTOS = {
     lead: `A aplicação para computador faz tudo o que a versão do browser faz, e mais duas coisas. Avisa-te de
           mensagens novas com a janela fechada. E guarda as tuas chaves fora da página que mostra as conversas.`,
     instalar: { macOS: "Descarregar para macOS", Windows: "Descarregar para Windows" },
+    emBreve: "Em breve",
     movel: {
       sistema: "Android e iOS",
       meta: `Pelo browser do telemóvel, posta no ecrã principal. Não há aplicação nas
@@ -235,6 +237,16 @@ export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVers
     .join("\n")
 
   /*
+    Linux, last and switched off, as on the front page (12/2026): no file, no link, no checksum.
+    Existing classes only, so the site's stylesheet keeps its name (the pages already served
+    load it by name).
+    */
+  const linux = `          <li class="instalador instalador-linux instalador-em-breve" aria-disabled="true">
+            <span class="botao-instalador" aria-disabled="true">Linux</span>
+            <p class="instalador-meta">${t.emBreve}</p>
+          </li>`
+
+  /*
     Two file-less paths: mobile and browser. Android and iOS labeled as they are,
     the browser app on the home screen, no store. The steps are on the entry page,
     in the drawer `#telemovel`, which opens when the link arrives there (`src/gaveta.ts`).
@@ -319,6 +331,7 @@ export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVers
       <section class="seccao transferir">
         <ul class="instaladores">
 ${linhas}
+${linux}
         </ul>
 
 ${caminhos}

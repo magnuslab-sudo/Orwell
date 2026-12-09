@@ -244,6 +244,12 @@ export interface Prefs {
    */
   pushFechada: boolean
   /**
+   * The card after sign-in that offers notifications (iOS push, 1.4.10) was
+   * closed with "Not now" or "OK". Per device: it is about this browser. See
+   * `components/PropostaDeAvisos.tsx`.
+   */
+  propostaDeAvisosFechada: boolean
+  /**
    * "Join calls with microphone muted". On, every entry to a voice room or
    * call starts with the mic silenced (`micMuted`), and the person unmutes
    * when ready to speak. Off by default, for the same reason as `micMuted`:
@@ -408,6 +414,7 @@ export const DEFAULT_PREFS: Prefs = {
   bloqueioAutomatico: 15,
   pausaAte: 0,
   pushFechada: false,
+  propostaDeAvisosFechada: false,
   entrarSilenciado: false,
   ecraLigadoNaChamada: false,
   avisarAmigosOnline: true,
@@ -626,6 +633,7 @@ export function readPrefs(storage: Pick<Storage, "getItem"> = localStorage): Pre
           ? parsed.pausaAte
           : 0,
       pushFechada: parsed?.pushFechada === true,
+      propostaDeAvisosFechada: parsed?.propostaDeAvisosFechada === true,
       entrarSilenciado: parsed?.entrarSilenciado === true,
       ecraLigadoNaChamada: parsed?.ecraLigadoNaChamada === true,
       // On by factory default: only an explicit `false` turns it off.
@@ -733,6 +741,7 @@ export type PreferenciaDaFase4 =
   | "bloqueioAutomatico"
   | "pausaAte"
   | "pushFechada"
+  | "propostaDeAvisosFechada"
   | "entrarSilenciado"
   | "ecraLigadoNaChamada"
   | "avisarAmigosOnline"

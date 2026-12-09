@@ -65,14 +65,16 @@ function fichas(...directas: string[]): void {
   })
 }
 
-function montar(push: ReturnType<typeof ponteDoPush> | undefined): void {
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+
+function montar(push: ReturnType<typeof ponteDoPush> | undefined, connection: ConnectionState = "online"): void {
   const bridge = { applyMediaPrefs: vi.fn(), ...(push ? { push } : {}) } as unknown as EnclaveBridge
   render(
     <BridgeContext.Provider value={bridge}>
       <ToastProvider>
         <SettingsScreen
           address="@me:casa.pt"
-          connection="online"
+          connection={connection}
           connectionDetail={null}
           onLock={() => {}}
           micMuted={false}
@@ -135,12 +137,68 @@ describe("o interruptor", () => {
     }
   })
 
-  it("só com as notificações do sistema ligadas", async () => {
+  /*
+    iOS push (1.4.10), proposal (b): the switch hid under "System notifications"
+    off, so a person who never turned those on never saw it. It shows always now.
+  */
+  it("com as notificações do sistema desligadas, aparece na mesma", async () => {
     writePrefs({ ...readPrefs(), notifications: false })
+    permissao = "default"
     const push = ponteDoPush()
     montar(push)
-    await new Promise((r) => setTimeout(r, 20))
+    await waitFor(() => expect(interruptor()).not.toBeNull())
+    expect(interruptor()?.getAttribute("aria-checked")).toBe("false")
+  })
+
+  it("com a permissão bloqueada no iPhone: desligado, inactivo, e diz onde se liga nas Definições", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(IPHONE)
+    permissao = "denied"
+    writePrefs({ ...readPrefs(), notifications: false })
+    montar(ponteDoPush())
+    await waitFor(() => expect(interruptor()).not.toBeNull())
+    expect(interruptor()?.getAttribute("aria-checked")).toBe("false")
+    expect((interruptor() as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(strings.settings.pushBloqueadoIos)).toBeTruthy()
+    vi.restoreAllMocks()
+  })
+
+  it("com a permissão bloqueada fora do iPhone: inactivo, sem o caminho do iPhone", async () => {
+    permissao = "denied"
+    montar(ponteDoPush())
+    await waitFor(() => expect(interruptor()).not.toBeNull())
+    expect((interruptor() as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByText(strings.settings.pushBloqueadoIos)).toBeNull()
+  })
+
+  it("um servidor sem push, com a ligação feita, diz que este servidor não envia avisos", async () => {
+    montar(ponteDoPush("sem-servidor"))
+    await waitFor(() => expect(screen.getByText(strings.settings.pushSemServidor)).toBeTruthy())
     expect(interruptor()).toBeNull()
+  })
+
+  it("sem ligação, sem-servidor não quer dizer nada: não diz nada", async () => {
+    const push = ponteDoPush("sem-servidor")
+    montar(push, "connecting")
+    await waitFor(() => expect(push.estado).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText(strings.settings.pushSemServidor)).toBeNull()
+  })
+
+  it("ligar com a permissão por pedir: pede-a no gesto, e só depois subscreve", async () => {
+    const user = userEvent.setup()
+    writePrefs({ ...readPrefs(), notifications: false })
+    permissao = "default"
+    pedir.mockImplementationOnce(async () => {
+      permissao = "granted"
+      return permissao
+    })
+    const push = ponteDoPush()
+    montar(push)
+    await waitFor(() => expect(interruptor()).not.toBeNull())
+    await user.click(interruptor() as HTMLElement)
+    await waitFor(() => expect(readPrefs().pushFechada).toBe(true))
+    expect(pedir).toHaveBeenCalledTimes(1)
+    expect(push.ligar).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -198,6 +198,7 @@ import { FolhaDoFicheiroDaConta } from "./components/FicheiroDaConta.js"
 import { FaixaDoFicheiroContext } from "./components/FaixaDoFicheiro.js"
 import { activeAccountId, forgetAccountName, rememberAccountName } from "./lib/accountNames.js"
 import { CartaoDeAparelhoNovo } from "./components/CartaoDeAparelhoNovo.js"
+import { PropostaDeAvisos } from "./components/PropostaDeAvisos.js"
 import { APARELHOS_MUDARAM, FICHEIRO_GUARDADO, ficheiroPorTratar, marcarFicheiroTratado } from "./lib/ficheiroDaConta.js"
 import { Social } from "./screens/social/Social.js"
 import { Marketplace } from "./screens/marketplace/Marketplace.js"
@@ -9190,6 +9191,17 @@ function Shell({
   // Only in the open app: this runs on every render, and with the vault locked or going
   // away (a removed device) the session has no identity to answer with.
   const editaOCanal = stage === "ready" && active !== null && (bridge.channels.mayEdit?.(active) ?? false)
+  /**
+   * Whether this account creates rooms in `canal`: `gerirsalas`, the power the core asks to
+   * create one (`upsertRoom`) and the one its help text names (12/2026). It was `renomear`
+   * (`mayEdit`): a manager with "gerir salas" saw no "Nova sala", and someone with only
+   * "mudar o nome" saw one the core refused. A bridge without `permissoes` keeps `mayEdit`.
+   */
+  const criaSalasEm = (canal: string): boolean =>
+    bridge.channels.permissoes
+      ? address !== null && bridge.channels.permissoes.em(canal, address).includes("gerirsalas")
+      : (bridge.channels.mayEdit?.(canal) ?? false)
+  const criaSalas = stage === "ready" && active !== null && criaSalasEm(active)
   const esperaDaBarra = useMemo(
     () =>
       aEsperaDeEntrada.map((linha) => ({
@@ -10350,9 +10362,9 @@ function Shell({
           voicePresence={presencaNaVozDaBarra}
           onRoomMenu={barra.menuDaSala}
           {...(editaOCanal ? { onCategoryMenu: barra.menuDaCategoria } : {})}
-          onNewRoom={editaOCanal && canCreateRoom ? barra.novaSala : undefined}
-          onNewRoomInCategory={editaOCanal && canCreateRoom ? barra.novaSalaNaCategoria : undefined}
-          {...(editaOCanal && !canCreateRoom && roomQuota ? { roomCapTip: strings.sidebar.roomLimit(roomQuota) } : {})}
+          onNewRoom={criaSalas && canCreateRoom ? barra.novaSala : undefined}
+          onNewRoomInCategory={criaSalas && canCreateRoom ? barra.novaSalaNaCategoria : undefined}
+          {...(criaSalas && !canCreateRoom && roomQuota ? { roomCapTip: strings.sidebar.roomLimit(roomQuota) } : {})}
           presenceForChannel={presenceForChannel}
           presenceHint={presenceHint}
           active={canalDaBarra}
@@ -10733,6 +10745,7 @@ function Shell({
                     emChamada: callChannel === menu.channel,
                     porLer: (unreads.get(menu.channel) ?? 0) > 0,
                     podeOrganizar: bridge.channels.mayEdit?.(menu.channel) ?? false,
+                    podeCriarSalas: criaSalasEm(menu.channel),
                     podeConvidar: (bridge.channels.mayInvite?.(menu.channel) ?? true) || conviteParaOrwellEm(menu.channel),
                     /*
                       From the core, in full. `mayDeleteChannel` combines the ability
@@ -10954,6 +10967,8 @@ function Shell({
             }
           />
         )}
+        {/* "Turn on notifications" (iOS push, 1.4.10): once per device, never over the card above. */}
+        {!cartaoDeAparelho && <PropostaDeAvisos bridge={bridge} connection={connection} />}
         {folhaDoFicheiro && address && (
           <FolhaDoFicheiroDaConta
             address={address}
@@ -11544,8 +11559,9 @@ function Shell({
             {...(bridge.channels.permissoes && (bridge.channels.mayEdit?.(novaSalaEm) ?? false)
               ? { cargos: papeisDe(novaSalaEm) }
               : {})}
-            /* The "Private room" switch (1.4.0), for whoever organizes the channel. Starts by the D2 rule. */
-            {...(bridge.channels.privadas && (bridge.channels.mayEdit?.(novaSalaEm) ?? false)
+            /* The "Private room" switch (1.4.0), for whoever creates rooms: gerirsalas, as the core asks
+               (`podeDefinirAcesso`), not renomear (12/2026). Starts by the D2 rule. */
+            {...(bridge.channels.privadas && criaSalasEm(novaSalaEm)
               ? { privada: { porOmissao: bridge.channels.privadas.nascePrivada(novaSalaEm) } }
               : {})}
             onCancel={fecharNovaSala}

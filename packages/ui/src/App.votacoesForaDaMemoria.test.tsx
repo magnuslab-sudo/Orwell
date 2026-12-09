@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import type { EnclaveBridge } from "./bridge.js"
 import { App } from "./App.js"
 import { strings } from "./strings.js"
+import { FECHO_DAS_VOTACOES_FORA_DA_SALA } from "./lib/votacoes.js"
 import { moradaDeTeste } from "../testes/moradas.js"
 
 const MURAL_EU = moradaDeTeste("mural eu", "casa.pt")
@@ -287,12 +288,15 @@ describe("revisão do diag-votacao", () => {
 
   it("B2: na conversa, uma votação aberta com 250 votos não aparece com uma contagem errada", async () => {
     const naConversa = { ...votacaoDe("contada-0001", ANA, "Jantar na sexta?", 1) }
-    naConversa.payload = { ...naConversa.payload, room: "conversa" }
+    // An old poll in the conversation, voted before the cut: after it, votes outside a polls room do
+    // not count (`fechosForaDaSala`), so "now" would test the cut, not the count (12/2026).
+    const antesDoCorte = FECHO_DAS_VOTACOES_FORA_DA_SALA - 3_600_000
+    naConversa.payload = { ...naConversa.payload, room: "conversa", sentAt: antesDoCorte - 60_000 }
     const votos = Array.from({ length: 250 }, (_, i) => ({
       channel: LAGAR,
       seq: 2 + i,
       sender: `@v${i}:casa.pt`,
-      payload: { t: "post.reaction", id: `voto-c${i}`, target: "contada-0001", emoji: "", at: Date.now() - 20_000, remove: false, vote: 0 },
+      payload: { t: "post.reaction", id: `voto-c${i}`, target: "contada-0001", emoji: "", at: antesDoCorte, remove: false, vote: 0 },
     }))
     historico = [naConversa, ...votos, ...Array.from({ length: 5 }, (_, i) => conversa(300 + i))]
     await abrirSala("conversa")

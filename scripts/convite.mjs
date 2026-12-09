@@ -99,7 +99,9 @@ export async function aceitarConvite(convidado, etiqueta, { espera = 30_000 } = 
     .locator(".direct-list li.direct-row button.direct-open")
     .filter({ hasText: "Convido-te para" })
     .first()
-  if (!(await conversa.isVisible({ timeout: espera }).catch(() => false))) return false
+  // `waitFor`, not `isVisible({ timeout })`: isVisible answers at once and ignores the timeout, so an
+  // invite still on its way read as "no invite" (12/2026).
+  if (!(await conversa.waitFor({ timeout: espera }).then(() => true, () => false))) return false
   await conversa.click()
 
   /*
@@ -109,16 +111,36 @@ export async function aceitarConvite(convidado, etiqueta, { espera = 30_000 } = 
    * page with an active call is not this one. Anchor on the card.
    */
   const entrar = convidado.locator(`${CARTAO} .pedido-accoes button.primary`).first()
-  if (!(await entrar.isVisible({ timeout: espera }).catch(() => false))) return false
-  await entrar.click()
+  // A friend invited by address is seated at once: the card says so, with no button (12/2026).
+  const jaDentro = convidado.locator(CARTAO, { hasText: "Já estás neste canal." }).first()
+  if (!(await entrar.or(jaDentro).first().waitFor({ timeout: espera }).then(() => true, () => false))) return false
+  if (await entrar.isVisible()) await entrar.click()
 
   // Now the proof, not the toast: the channel in the sidebar of the person who
   // accepted. The toast says "You are already in there" from a guess about who
   // is online; this waits for the channel.
   await convidado.getByRole("button", { name: "Comunidades", exact: true }).first().click()
-  const naBarra = convidado.locator(".channel-list .channel-name", { hasText: textoDaEtiqueta(etiqueta) }).first()
-  return await naBarra
-    .waitFor({ timeout: espera })
+  return naConta(convidado, etiqueta, espera)
+}
+
+/**
+ * The community is in the account, visible or not (as `temComunidade`): its sidebar line, or its
+ * face on the rail. A touch device lays the app out as a phone, where the sidebar lists only the
+ * chosen community, so waiting for a VISIBLE line failed although the person was in (12/2026).
+ */
+async function naConta(convidado, etiqueta, espera) {
+  const padrao = textoDaEtiqueta(etiqueta)
+  return await convidado
+    .waitForFunction(
+      ({ fonte, bandeiras }) => {
+        const re = new RegExp(fonte, bandeiras)
+        const linhas = [...document.querySelectorAll(".channel-list .channel-name")].map((el) => el.textContent ?? "")
+        const caras = [...document.querySelectorAll(".carril-comunidade")].map((el) => el.getAttribute("aria-label") ?? "")
+        return [...linhas, ...caras].some((texto) => re.test(texto))
+      },
+      { fonte: padrao.source, bandeiras: padrao.flags },
+      { timeout: espera },
+    )
     .then(() => true)
     .catch(() => false)
 }

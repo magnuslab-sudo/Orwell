@@ -18,8 +18,70 @@ import { cabecalhoVapid, cifrarPush } from "./push-cifra.js"
  * is on the server, and the app reads it when it opens.
  */
 
-/** POST `corpo` to `url` with these headers; resolve with the HTTP status. */
-export type TransporteDoPush = (url: string, cabecalhos: Record<string, string>, corpo: Uint8Array, prazoMs: number) => Promise<number>
+/**
+ * POST `corpo` to `url` with these headers; resolve with the HTTP status, or
+ * with the status and the start of the body when the service refused (Apple
+ * says why in it: `{"reason":"BadJwtToken"}`).
+ */
+export type TransporteDoPush = (
+  url: string,
+  cabecalhos: Record<string, string>,
+  corpo: Uint8Array,
+  prazoMs: number,
+) => Promise<number | { estado: number; motivo?: string }>
+
+/** What a push service answered, per host and per code: `"201"`, `"410"`, or `"rede"` for no answer. */
+export type ResultadosDoPush = Record<string, Record<string, number>>
+
+/** How much of a refusal body is read: the reason is a short word. */
+const MOTIVO_MAX_BYTES = 512
+
+/**
+ * The service's reason for a refusal, as one short clean word: `reason` from
+ * Apple's JSON, or the first line of a text body. Only letters, digits, and
+ * `._- `, at most 60 characters: it goes to the operator's log as it is.
+ */
+export function motivoLimpo(corpo: string): string {
+  let texto = corpo.trim()
+  try {
+    const json = JSON.parse(texto) as { reason?: unknown }
+    if (typeof json?.reason === "string") texto = json.reason
+  } catch {
+    // Not JSON: the first line.
+  }
+  return (texto.split("\n")[0] ?? "").replace(/[^A-Za-z0-9._ -]/g, "").trim().slice(0, 60)
+}
+
+function contar(resultados: ResultadosDoPush, anfitriao: string, codigo: string): void {
+  const doServico = (resultados[anfitriao] ??= {})
+  doServico[codigo] = (doServico[codigo] ?? 0) + 1
+}
+
+/**
+ * The operator's line, every minute it changes (`app.ts`): the subscriptions
+ * per push service, and what the services answered in the last minute, with
+ * the last refusal's reason. Hosts and numbers only.
+ */
+export function linhaDoPush(
+  subscricoes: Record<string, number>,
+  minuto: ResultadosDoPush,
+  motivos: Record<string, string>,
+): string {
+  const ordenar = <T,>(registo: Record<string, T>): [string, T][] => Object.entries(registo).sort(([a], [b]) => a.localeCompare(b))
+  const total = Object.values(subscricoes).reduce((soma, n) => soma + n, 0)
+  const partes = ordenar(subscricoes).map(([anfitriao, n]) => `${anfitriao}=${n}`)
+  let linha = `subscriptions ${[...partes, `total=${total}`].join(" ")}`
+  const servicos = ordenar(minuto)
+  if (servicos.length > 0) {
+    const resultados = servicos.map(([anfitriao, codigos]) => {
+      const motivo = motivos[anfitriao]
+      const contagem = ordenar(codigos).map(([codigo, n]) => `${codigo}=${n}`).join(" ")
+      return `${anfitriao} ${contagem}${motivo ? ` (last refusal: ${motivo})` : ""}`
+    })
+    linha += `; last minute ${resultados.join("; ")}`
+  }
+  return linha
+}
 
 export interface DestinoDoPush {
   endpoint: string
@@ -53,9 +115,22 @@ export const transporteHttps: TransporteDoPush = (url, cabecalhos, corpo, prazoM
       url,
       { method: "POST", lookup: guardedLookup, timeout: prazoMs, headers: { ...cabecalhos, "content-length": String(corpo.length) } },
       (resposta) => {
-        // The body says nothing we use: drain it so the socket is released.
-        resposta.resume()
-        resolve(resposta.statusCode ?? 0)
+        const estado = resposta.statusCode ?? 0
+        if (estado >= 200 && estado < 300) {
+          // The body says nothing we use: drain it so the socket is released.
+          resposta.resume()
+          resolve(estado)
+          return
+        }
+        // A refusal: keep the start of the body, where the service says why.
+        const pedacos: Buffer[] = []
+        let lidos = 0
+        resposta.on("data", (pedaco: Buffer) => {
+          if (lidos < MOTIVO_MAX_BYTES) pedacos.push(pedaco)
+          lidos += pedaco.length
+        })
+        resposta.on("end", () => resolve({ estado, motivo: Buffer.concat(pedacos).subarray(0, MOTIVO_MAX_BYTES).toString("utf8") }))
+        resposta.on("error", () => resolve(estado))
       },
     )
     pedido.on("timeout", () => pedido.destroy(new Error("push service timed out")))
@@ -82,6 +157,13 @@ export class CarteiroDoPush {
   static RENOVAR_JWT_S = 3600
 
   readonly metricas = { enviados: 0, expirados: 0, falhados: 0, repetidos: 0, descartados: 0 }
+
+  /** Every answer since the start, per host and code. See `resultados`. */
+  #resultados: ResultadosDoPush = {}
+  /** The answers since the last `lerMinuto`. */
+  #minuto: ResultadosDoPush = {}
+  /** The last refusal per host: `"<code> <reason>"`. */
+  #motivos: Record<string, string> = {}
 
   #fila: Pendente[] = []
   #emVoo = 0
@@ -110,6 +192,27 @@ export class CarteiroDoPush {
   /** Queue one push. Never throws, never waits. */
   enviar(destino: DestinoDoPush): void {
     this.#porNaFila({ destino, tentativa: 0 })
+  }
+
+  /**
+   * What the push services answered since the start, per endpoint host and
+   * per code (`"rede"`: no answer). Each try counts, so a 429 and its repeat
+   * are two. Hosts only: an endpoint path names one device.
+   */
+  resultados(): ResultadosDoPush {
+    return structuredClone(this.#resultados)
+  }
+
+  /** The answers since the last call, then empty. For the operator's line every minute. */
+  lerMinuto(): ResultadosDoPush {
+    const minuto = this.#minuto
+    this.#minuto = {}
+    return minuto
+  }
+
+  /** The last refusal per host, with the service's short reason. */
+  motivos(): Record<string, string> {
+    return { ...this.#motivos }
   }
 
   /** Pushes not yet answered: queued, in flight, or waiting to repeat. */
@@ -161,13 +264,17 @@ export class CarteiroDoPush {
   async #entregar(pendente: Pendente): Promise<void> {
     const { destino } = pendente
     let estado: number
+    let motivo = ""
     try {
       const corpo = cifrarPush(new TextEncoder().encode(destino.lingua), destino).mensagem
-      estado = await this.#transporte(destino.endpoint, this.#cabecalhos(destino.endpoint), corpo, CarteiroDoPush.PRAZO_MS)
+      const resposta = await this.#transporte(destino.endpoint, this.#cabecalhos(destino.endpoint), corpo, CarteiroDoPush.PRAZO_MS)
+      estado = typeof resposta === "number" ? resposta : resposta.estado
+      if (typeof resposta !== "number" && resposta.motivo) motivo = motivoLimpo(resposta.motivo)
     } catch {
       // Network failure or timeout: treated like a 5xx.
       estado = 0
     }
+    this.#registar(destino.endpoint, estado, motivo)
     if (estado >= 200 && estado < 300) {
       this.metricas.enviados += 1
       return
@@ -188,6 +295,19 @@ export class CarteiroDoPush {
       return
     }
     this.metricas.falhados += 1
+  }
+
+  #registar(endpoint: string, estado: number, motivo: string): void {
+    let anfitriao: string
+    try {
+      anfitriao = new URL(endpoint).hostname.toLowerCase()
+    } catch {
+      anfitriao = "?"
+    }
+    const codigo = estado === 0 ? "rede" : String(estado)
+    contar(this.#resultados, anfitriao, codigo)
+    contar(this.#minuto, anfitriao, codigo)
+    if (estado < 200 || estado >= 300) this.#motivos[anfitriao] = motivo ? `${codigo} ${motivo}` : codigo
   }
 
   /**

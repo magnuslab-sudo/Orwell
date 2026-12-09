@@ -3228,7 +3228,11 @@ export const pt = {
        `pushCorpo`, and the Service Worker holds the same text (`pwa.test.ts`). */
     pushFechada: "Avisos com a app fechada: mensagens e chamadas privadas",
     pushFechadaNota: "O aviso não tem nome nem texto. Para o ler, abre a app.",
-    pushIosNota: "Para ter avisos com a app fechada, põe o Orwell no ecrã principal.",
+    pushIosNota:
+      "Para ter avisos com a app fechada, põe o Orwell no ecrã principal. No Safari, toca em Partilhar e depois em Adicionar ao ecrã principal. Depois abre o Orwell a partir do ecrã principal.",
+    /* iOS push (1.4.10): the switch shows always, and says where the permission is off. */
+    pushBloqueadoIos: "Desligado nas definições do iPhone. Para ligar, abre Definições › Notificações › Orwell e liga Permitir notificações.",
+    pushSemServidor: "Este servidor não envia avisos com a app fechada.",
     pushCorpo: "Nova mensagem ou chamada privada",
     pushPrivadasNota: "Só as conversas privadas enviam este aviso. Os canais não.",
     avisosDeAmigos: "Avisos de amigos",
@@ -3406,6 +3410,23 @@ export const pt = {
     somNota: 'Estes sons ficam neste aparelho. "Ocupado" e "Invisível" silenciam todos, menos a chamada.',
   },
 
+  /*
+    The card after sign-in that offers notifications (iOS push, 1.4.10). Production
+    had no push subscription at all: the switch was off by default, hidden under
+    "Notificações do sistema", and the app never offered it. On an iPhone in
+    Safari (not on the Home Screen) the card is a short guide instead, because
+    iOS sends web push only to the app on the Home Screen.
+  */
+  propostaDeAvisos: {
+    titulo: "Ligar os avisos",
+    texto: "Recebe um aviso das mensagens e chamadas privadas, também com a app fechada. O aviso não tem nome nem texto.",
+    ligar: "Ligar",
+    agoraNao: "Agora não",
+    iosTitulo: "Põe o Orwell no ecrã principal",
+    iosTexto: "Num iPhone, os avisos só chegam à app do ecrã principal. No Safari, toca em Partilhar e depois em Adicionar ao ecrã principal.",
+    iosConta: "A app do ecrã principal guarda os seus próprios dados. Abre-a, escolhe Entrar com outro aparelho e junta-a a partir deste.",
+    entendido: "OK",
+  },
   notifications: {
     title: "Orwell",
     /* A report arrived in a channel I founded. No name, no channel: it only says there is one. */

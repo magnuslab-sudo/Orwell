@@ -24,6 +24,8 @@ let enviar = vi.fn(async () => ({ ok: true }))
 let apagar = vi.fn(async () => ({ ok: true }))
 let historico: unknown[] = []
 let podeEditar = true
+/** The bridge's `permissoes.em` for this account: `null` is an older bridge without it. */
+let meusPoderes: string[] | null = null
 /** The bridge's vault read of reactions; `null`: an older bridge without it. */
 let arquivo: unknown[] = []
 let moderadores = new Set<string>()
@@ -36,6 +38,7 @@ beforeEach(() => {
   apagar = vi.fn(async () => ({ ok: true }))
   historico = []
   podeEditar = true
+  meusPoderes = null
   arquivo = []
   moderadores = new Set()
   aoVivo = null
@@ -72,6 +75,9 @@ function ponte(): EnclaveBridge {
       mayCreatePoll: () => poder.criar,
       mayModerate: (_canal: string, quem: string) => moderadores.has(quem),
       mayEdit: () => podeEditar,
+      ...(meusPoderes !== null
+        ? { permissoes: { em: () => meusPoderes, todos: () => ({ powers: [] }) }, privadas: { nascePrivada: () => false, salas: () => [], paiDe: () => null, acesso: () => null, porActualizar: () => 0 } }
+        : {}),
       conversaArquivada: async (_canal: string, cursor?: number | null) =>
         paginasDoArquivo ? paginasDoArquivo(cursor) : { entradas: arquivo, seguinte: null },
       temConversaArquivada: async () => arquivo.length > 0,
@@ -190,5 +196,44 @@ describe("criar sala numa categoria", () => {
     podeEditar = false
     await abrirSala("conversa")
     expect(screen.queryByRole("button", { name: strings.sidebar.criarSalaNaCategoriaRotulo("Cave") })).toBeNull()
+  })
+
+  /*
+    "Nova sala" asks for the power that creates rooms, `gerirsalas`, as its help text says and
+    as the core asks (`upsertRoom`), not `renomear` (12/2026). Before, a manager with
+    "gerir salas" saw no "Nova sala", and someone with only "mudar o nome" saw one the core refused.
+  */
+  it("com «gerir salas» e sem «mudar o nome», há «Nova sala», o + da categoria e «Nova sala» no menu da comunidade", async () => {
+    podeEditar = false
+    meusPoderes = ["escrever", "gerirsalas"]
+    await abrirSala("conversa")
+    expect(document.querySelector(".room-new")).not.toBeNull()
+    expect(screen.getByRole("button", { name: strings.sidebar.criarSalaNaCategoriaRotulo("Cave") })).toBeTruthy()
+    const canal = [...document.querySelectorAll<HTMLElement>(".channel-row")].find((row) => /lagar/.test(row.textContent ?? "")) as HTMLElement
+    await act(async () => {
+      fireEvent.contextMenu(canal.querySelector("button") ?? canal, { clientX: 10, clientY: 10 })
+      await Promise.resolve()
+    })
+    expect(screen.getByRole("menuitem", { name: strings.menu.newRoom })).toBeTruthy()
+    // "Sala privada" asks the same power: the core lets gerirsalas make one (`podeDefinirAcesso`).
+    await act(async () => {
+      screen.getByRole("menuitem", { name: strings.menu.newRoom }).click()
+      await Promise.resolve()
+    })
+    expect(screen.getByRole("switch", { name: strings.newRoom.privateLabel })).toBeTruthy()
+  })
+
+  it("com «mudar o nome» e sem «gerir salas», não há «Nova sala» (o core recusava)", async () => {
+    podeEditar = true
+    meusPoderes = ["escrever", "renomear"]
+    await abrirSala("conversa")
+    expect(document.querySelector(".room-new")).toBeNull()
+    expect(screen.queryByRole("button", { name: strings.sidebar.criarSalaNaCategoriaRotulo("Cave") })).toBeNull()
+    const canal = [...document.querySelectorAll<HTMLElement>(".channel-row")].find((row) => /lagar/.test(row.textContent ?? "")) as HTMLElement
+    await act(async () => {
+      fireEvent.contextMenu(canal.querySelector("button") ?? canal, { clientX: 10, clientY: 10 })
+      await Promise.resolve()
+    })
+    expect(screen.queryByRole("menuitem", { name: strings.menu.newRoom })).toBeNull()
   })
 })

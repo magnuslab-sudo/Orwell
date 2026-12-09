@@ -32,13 +32,14 @@ const DADOS = {
 
 type Lingua = "en" | "pt"
 type Botoes = { macOS: string; Windows: string }
-const VERSOES: { lingua: Lingua; inicio: string; legais: string[]; botoes: Botoes; nota: string }[] = [
+const VERSOES: { lingua: Lingua; inicio: string; legais: string[]; botoes: Botoes; nota: string; emBreve: string }[] = [
   {
     lingua: "en",
     inicio: "/",
     legais: ["/privacy.html", "/terms.html", "/ambassadors.html"],
     botoes: { macOS: "Download for macOS", Windows: "Download for Windows" },
     nota: "This page runs a single script, from this origin, to put the file for your system first.",
+    emBreve: "Coming soon",
   },
   {
     lingua: "pt",
@@ -46,6 +47,7 @@ const VERSOES: { lingua: Lingua; inicio: string; legais: string[]; botoes: Botoe
     legais: ["/pt/privacidade.html", "/pt/termos.html", "/pt/embaixadores.html"],
     botoes: { macOS: "Descarregar para macOS", Windows: "Descarregar para Windows" },
     nota: "Esta página corre um só guião, desta origem, para pôr primeiro o ficheiro do teu sistema.",
+    emBreve: "Em breve",
   },
 ]
 
@@ -180,6 +182,17 @@ describe.each(VERSOES)("a página de transferências ($lingua)", (versao) => {
     }
     // The old card with just "Download" is gone.
     expect(html).not.toMatch(/class="botao[^"]*"[^>]*>(Download|Descarregar)<\/a>/)
+  })
+
+  it("Linux aparece depois dos instaladores, desligado: sem ligação nem soma, com «Em breve» (como a homepage)", () => {
+    const instaladores = /<ul class="instaladores">([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? ""
+    const linux = /<li class="instalador instalador-linux instalador-em-breve" aria-disabled="true">([\s\S]*?)<\/li>/.exec(instaladores)?.[1]
+    expect(linux).toBeDefined()
+    expect(linux).toContain('<span class="botao-instalador" aria-disabled="true">Linux</span>')
+    expect(linux).toContain(`<p class="instalador-meta">${versao.emBreve}</p>`)
+    expect(linux).not.toMatch(/<a\b|href=|SHA-256|<code/)
+    // Last: the files the visitor can take come first.
+    expect(instaladores.lastIndexOf("<li")).toBe(instaladores.indexOf('<li class="instalador instalador-linux'))
   })
 
   it("um sistema sem botão faz falhar a página, em vez de a escrever sem rótulo", () => {

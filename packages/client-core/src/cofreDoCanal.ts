@@ -174,9 +174,7 @@ export class CofreDoCanal {
     const itens: ItemRelatado[] = []
     for (let pagina = 0; pagina < 64; pagina++) {
       const ref = novaRef()
-      const resposta = this.#p.esperar("cofre.entradas", ref)
-      this.#p.enviar({ t: "cofre.get", escopo, desdeVersao: desde, ref })
-      const frame = await resposta
+      const frame = await this.#pedir("cofre.entradas", { t: "cofre.get", escopo, desdeVersao: desde, ref })
       if (frame.t !== "cofre.entradas") return
       if (frame.completo && pagina === 0) conhecidas.clear()
       for (const { chave: nome } of frame.lapides) conhecidas.delete(nome)
@@ -263,9 +261,7 @@ export class CofreDoCanal {
     for (let i = 0; i < porEscrever.length; i += COFRE_ENTRADAS_POR_TRAMA) {
       const lote = porEscrever.slice(i, i + COFRE_ENTRADAS_POR_TRAMA)
       const ref = novaRef()
-      const resposta = this.#p.esperar("cofre.put.result", ref)
-      this.#p.enviar({ t: "cofre.put", escopo: escopoDe(canal), entradas: lote.map(({ chave: nome, conteudo }) => ({ chave: nome, conteudo })), ref })
-      const frame = await resposta
+      const frame = await this.#pedir("cofre.put.result", { t: "cofre.put", escopo: escopoDe(canal), entradas: lote.map(({ chave: nome, conteudo }) => ({ chave: nome, conteudo })), ref })
       if (frame.t !== "cofre.put.result") return
       const aceites = new Set(frame.aceites.map((aceite) => aceite.chave))
       for (const entrada of lote) if (aceites.has(entrada.chave)) conhecidas.set(entrada.chave, entrada.conhecida)
@@ -283,9 +279,7 @@ export class CofreDoCanal {
     for (const nome of [...velhas].slice(0, REGRAS_DO_COFRE.APAGAR_POR_VEZ)) {
       velhas.delete(nome)
       const ref = novaRef()
-      const resposta = this.#p.esperar("cofre.del.result", ref)
-      this.#p.enviar({ t: "cofre.del", escopo: escopoDe(canal), chave: nome, ref })
-      await resposta.catch(() => undefined)
+      await this.#pedir("cofre.del.result", { t: "cofre.del", escopo: escopoDe(canal), chave: nome, ref }).catch(() => undefined)
     }
   }
 
@@ -306,6 +300,23 @@ export class CofreDoCanal {
       !this.#p.eDirecta(canal) &&
       !this.#p.eMural(canal)
     )
+  }
+
+  /**
+   * Sends a request and waits for its answer, registered first (the server answers in order).
+   * When the send itself throws (no `auth.ok` yet, or paused), the wait already registered is
+   * handled before the error goes up: left alone, its timeout was an unhandled rejection, which
+   * ends a Node process (12/2026).
+   */
+  #pedir(tipo: ServerFrame["t"], frame: ClientFrame & { ref: string }): Promise<ServerFrame> {
+    const resposta = this.#p.esperar(tipo, frame.ref)
+    try {
+      this.#p.enviar(frame)
+    } catch (erro) {
+      resposta.catch(() => {})
+      throw erro
+    }
+    return resposta
   }
 
   #capaz(): boolean {

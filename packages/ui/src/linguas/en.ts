@@ -1818,7 +1818,10 @@ export const en: Traducao = {
     notifPreview: "Show names and text in notifications",
     pushFechada: "Notifications when the app is closed: private messages and calls",
     pushFechadaNota: "The notice has no name and no text. Open the app to read it.",
-    pushIosNota: "To get notifications when the app is closed, add Orwell to the Home Screen.",
+    pushIosNota:
+      "To get notifications when the app is closed, put Orwell on the Home Screen. In Safari, tap Share, then Add to Home Screen. Then open Orwell from the Home Screen.",
+    pushBloqueadoIos: "Off in the iPhone settings. To turn on, open Settings › Notifications › Orwell, then turn on Allow Notifications.",
+    pushSemServidor: "This server does not send notifications when the app is closed.",
     pushCorpo: "New private message or call",
     pushPrivadasNota: "Only private conversations send this notice. Channels do not.",
     avisarAmigosOnline: "When a friend comes online",
@@ -1941,6 +1944,17 @@ export const en: Traducao = {
     somNota: "These sounds stay on this device. \"Busy\" and \"Invisible\" silence all of them, except the call.",
   },
 
+  /** The card after sign-in that offers notifications (iOS push, 1.4.10). See `pt.ts`. */
+  propostaDeAvisos: {
+    titulo: "Turn on notifications",
+    texto: "Get a notice for private messages and calls, also when the app is closed. The notice has no name and no text.",
+    ligar: "Turn on",
+    agoraNao: "Not now",
+    iosTitulo: "Put Orwell on the Home Screen",
+    iosTexto: "On an iPhone, notifications come only to the app on the Home Screen. In Safari, tap Share, then Add to Home Screen.",
+    iosConta: "The app on the Home Screen keeps its own data. Open it, choose Sign in with another device, and add it from this one.",
+    entendido: "OK",
+  },
   notifications: {
     title: "Orwell",
     reportCopy: "New report in the channel",

@@ -16,6 +16,7 @@ import {
   moradaDeSala,
   nascePrivada,
   partirCopia,
+  permissoesEm,
   type Payload,
   planoDeMembros,
   type PlanoDeMembros,
@@ -187,11 +188,15 @@ export class SalasPrivadas {
    * The permission state of a child: the PARENT's founder, roles and `@todos`,
    * with the child's own rooms, categories and overrides. A channel that is not a
    * known child (or whose parent is not held) gets its own state back.
+   *
+   * A room reserved and not made yet (D2) composes its parent too (12/2026). Without it the
+   * founder had only the `@todos` powers there: no "Nova votação" in a private polls room,
+   * which has no message box, so nothing made the group and the room stayed closed to polls.
    */
   estadoDoFilho(canal: string, proprio: EstadoDePermissoes): EstadoDePermissoes {
-    const g = this.#guardado(canal)
-    if (!g || !this.#h.tenhoGrupo(g.meta.parent)) return proprio
-    const pai = this.#h.estadoProprio(g.meta.parent)
+    const doPai = this.#guardado(canal)?.meta.parent ?? this.#porNascer(canal)?.pai
+    if (doPai === undefined || !this.#h.tenhoGrupo(doPai)) return proprio
+    const pai = this.#h.estadoProprio(doPai)
     return { ...proprio, fundador: pai.fundador, cargosDe: pai.cargosDe, cargo: pai.cargo, todos: pai.todos }
   }
 
@@ -240,6 +245,7 @@ export class SalasPrivadas {
     if (this.eFilho(pai)) throw new Error("a private room cannot hold private rooms")
     const eu = this.#h.eu()
     const estado = this.#h.estadoProprio(pai)
+    opcoes = { ...opcoes, acesso: this.acessoDeCriacao(estado, eu, opcoes.acesso) }
     if (!podeDefinirAcesso(estado, eu, undefined, opcoes.acesso)) {
       throw new Error("you may not manage this private room", { cause: { channel: pai } })
     }
@@ -326,7 +332,9 @@ export class SalasPrivadas {
   criarPreguicoso(pai: string, opcoes: OpcoesDaSalaPrivada): string {
     if (!this.#h.tenhoGrupo(pai)) throw new Error("not a member of this channel", { cause: { channel: pai } })
     if (this.eFilho(pai)) throw new Error("a private room cannot hold private rooms")
-    if (!podeDefinirAcesso(this.#h.estadoProprio(pai), this.#h.eu(), undefined, opcoes.acesso)) {
+    const estado = this.#h.estadoProprio(pai)
+    opcoes = { ...opcoes, acesso: this.acessoDeCriacao(estado, this.#h.eu(), opcoes.acesso) }
+    if (!podeDefinirAcesso(estado, this.#h.eu(), undefined, opcoes.acesso)) {
       throw new Error("you may not manage this private room", { cause: { channel: pai } })
     }
     const filho = moradaDeSala(this.#h.servidor())
@@ -343,6 +351,14 @@ export class SalasPrivadas {
     }
     this.#h.gravarEmBreve()
     return filho
+  }
+
+  /**
+   * The access list a room is born with (`comOCriador`). A public question, like `mayWrite`,
+   * so a test can play a 1.4.9 client, which left the creator off, by answering the list as given.
+   */
+  acessoDeCriacao(estado: EstadoDePermissoes, criador: string, acesso: AcessoDoFilho): AcessoDoFilho {
+    return comOCriador(estado, criador, acesso)
   }
 
   /** Whether this address is a private room reserved here and not yet made. */
@@ -746,6 +762,20 @@ export class SalasPrivadas {
     this.#agendadas.set(filho, cancelar)
   }
 
+  /**
+   * On connecting (12/2026): every child this device sits in without being entitled is checked,
+   * so a room a manager made on 1.4.9 gets its founder and admins (see `plano`). Only those: a
+   * plan reads every member's manifest, and an entitled member is already called by each change.
+   */
+  aoLigar(): void {
+    const eu = this.#h.eu()
+    for (const [filho, g] of Object.entries(this.#h.conteudo().filhos ?? {})) {
+      if (g.meta.removed || !this.#h.tenhoGrupo(filho) || !this.#h.tenhoGrupo(g.meta.parent)) continue
+      const estado = this.#h.estadoProprio(g.meta.parent)
+      if (direitoAoFilho(estado, eu, g.meta.access, this.#h.membrosDe(g.meta.parent).includes(eu)) === "nao") this.agendar(filho)
+    }
+  }
+
   /** The plan for a child, now. `null` when this device cannot judge or must not act. */
   async plano(filho: string): Promise<PlanoDeMembros | null> {
     const g = this.#guardado(filho)
@@ -763,7 +793,14 @@ export class SalasPrivadas {
       folhas: [{ address: eu, aparelho: "" }],
       aparelhosDe: () => [],
     })
-    if (meu.porSaber || meu.tirar.length > 0) return null
+    if (meu.porSaber) return null
+    /*
+      Not entitled, and seated (12/2026): a room a manager made on 1.4.9, which left its creator
+      off the list, so nobody entitled was ever in it. This device seats only the founder and the
+      admins, and removes nobody; they then run the full plan. Receivers judge an Add by its
+      target (`adicoesIndevidas`), and the founder and admins are entitled on every version.
+    */
+    const soOsQueMandam = meu.tirar.length > 0
     const manifestos = new Map<string, AparelhoDoFilho[] | undefined>()
     for (const address of membrosDoPai) {
       const chaves = await this.#h.manifestoDe(address)
@@ -772,7 +809,7 @@ export class SalasPrivadas {
         chaves?.map((aparelho) => ({ aparelho, declara: !this.#incapazes.has(aparelho) })),
       )
     }
-    return planoDeMembros({
+    const plano = planoDeMembros({
       estado,
       acesso: g.meta.access,
       removido: g.meta.removed,
@@ -780,6 +817,40 @@ export class SalasPrivadas {
       folhas: this.#h.folhasDe(filho),
       aparelhosDe: (address) => manifestos.get(address),
     })
+    if (!soOsQueMandam) return plano
+    return { ...plano, sentar: plano.sentar.filter(({ address }) => mandaNosCargos(estado, address)), tirar: [], porActualizar: [] }
+  }
+
+  /**
+   * Before a founder's or admin's device applies a plan, a room's creator that is not on its own
+   * list goes on it (12/2026), so the plan never removes it, or seats it again. A room made by a manager on 1.4.9 left its
+   * creator off; once the founder is seated, the plan would remove the person who made the room.
+   * The creator is the author of the stored `filho.meta`, and it still has `gerirsalas` in the
+   * parent. A founder's or admin's `filho.meta` is accepted by every version since 1.4.0. An old
+   * founder device does not do this, and removes the creator by the plain rule.
+   *
+   * Inline, not `definirAcesso`: that reconciles, and this runs inside a reconciliation.
+   * Returns whether the list changed (the caller plans again).
+   */
+  async #nomearOCriador(filho: string): Promise<boolean> {
+    const g = this.#guardado(filho)
+    if (!g || g.meta.removed) return false
+    const eu = this.#h.eu()
+    const estado = this.#h.estadoProprio(g.meta.parent)
+    const criador = g.autor
+    if (criador === eu || !mandaNosCargos(estado, eu)) return false
+    // Not only when this plan removes the creator: an OLD admin's device, earlier in the turn order,
+    // may have removed it already. While the stored list is still the creator's own, it goes on it.
+    const membroDoPai = this.#h.membrosDe(g.meta.parent).includes(criador)
+    if (!membroDoPai || direitoAoFilho(estado, criador, g.meta.access, true) === "sim") return false
+    if (!permissoesEm(estado, criador).includes("gerirsalas")) return false
+    const access = { roles: [...g.meta.access.roles], members: [...g.meta.access.members, criador] }
+    if (!podeDefinirAcesso(estado, eu, g.meta.access, access)) return false
+    const meta: FilhoMeta = { ...g.meta, access, updatedAt: nextStamp(g.meta.updatedAt) }
+    delete (meta as { autoria?: unknown }).autoria
+    this.#guardar(filho, { meta, autor: eu, seq: -1 })
+    await this.#h.enviar(filho, meta)
+    return true
   }
 
   /**
@@ -802,7 +873,9 @@ export class SalasPrivadas {
   }
 
   async #reconciliarAgora(filho: string): Promise<void> {
-    const plano = await this.plano(filho)
+    let plano = await this.plano(filho)
+    if (!plano) return
+    if (await this.#nomearOCriador(filho)) plano = await this.plano(filho)
     if (!plano) return
     const eu = this.#h.eu()
     const porConta = new Map<string, string[]>()
@@ -937,4 +1010,22 @@ export class SalasPrivadas {
     for (const cancelar of this.#agendadas.values()) cancelar()
     this.#agendadas.clear()
   }
+}
+
+/**
+ * The access list a new private room is born with: the creator's, plus the creator itself
+ * when nothing else entitles it (a manager with `gerirsalas`, not founder nor `admin`), 12/2026.
+ *
+ * Without it the creator was not entitled to its own room. Only an entitled member seats
+ * others (`plano`), so nobody seated the founder and the admins, whom the access sheet
+ * promises the room; and the creator's own save of that sheet was refused (Erro 397,
+ * `podeDefinirAcesso` asks the actor to be entitled to the room as it stands).
+ *
+ * No rule changes: the creator naming itself is a change every version since 1.4.0 accepts
+ * (`podeDefinirAcesso` skips the actor in the people it checks). Founder and `admin` are
+ * entitled already, so their rooms are born exactly as before.
+ */
+export function comOCriador(estado: EstadoDePermissoes, criador: string, acesso: AcessoDoFilho): AcessoDoFilho {
+  if (estado.fundador === null || direitoAoFilho(estado, criador, acesso, true) === "sim") return acesso
+  return { roles: [...acesso.roles], members: [...acesso.members, criador] }
 }

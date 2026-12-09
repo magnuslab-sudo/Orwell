@@ -199,4 +199,30 @@ describe("votações só em salas de votações, entre clientes reais", () => {
     await ana.session.upsertRoom(canal, { room: "geral", name: "Geral", layout: "polls" })
     for (const conta of [bruno, carla]) await ate(() => disposicao(conta, "geral") === "polls", `${conta.nome} recebe a disposição da Ana`, 30_000)
   }, 300_000)
+  it("o fundador cria uma votação numa sala de votações privada ainda reservada (sem grupo), e ela chega a quem tem acesso", async () => {
+    Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO = 0
+    const [ana, bruno] = await contasDeTeste(servidor, ["Ana", "Bruno"], { salaComum: false })
+    abertas.push(ana!, bruno!)
+    const pai = await canalComTodos(servidor, ana!, [bruno!])
+    // "Nova sala" with "Votações" and "Sala privada" on: reserved, no group yet (D2).
+    const { canal: filho, privada } = await ana!.session.salasPrivadas.criarSalaD2(
+      pai,
+      { room: "votos", name: "Votações", kind: "text", layout: "polls", position: 100 },
+      { escolha: "privada" },
+    )
+    expect(privada).toBe(true)
+    expect(ana!.session.salasPrivadas.eAdiado(filho)).toBe(true)
+    // The founder's powers in the reserved room are the community's: she may create polls there.
+    expect(ana!.session.permissoesEm(filho, ana!.address)).toEqual(expect.arrayContaining(["votacoes", "gerirsalas"]))
+    expect(ana!.session.mayCreatePoll(filho)).toBe(true)
+    // The poll is the room's first line: it makes the group, and goes into the polls room.
+    await ana!.session.send(filho, votacao("ana-privada-01", "Jantar na sexta?", "votos"))
+    expect(ana!.session.salasPrivadas.eAdiado(filho)).toBe(false)
+    expect(noEcra(ana!, filho, "ana-privada-01")?.payload["poll"]).toMatchObject({ question: "Jantar na sexta?" })
+    // Bruno is given access: he receives the room and the poll, as a poll.
+    await ana!.session.salasPrivadas.definirAcesso(filho, { roles: [], members: [bruno!.address] })
+    await ate(() => noEcra(bruno!, filho, "ana-privada-01") !== undefined, "o Bruno recebe a votação da sala privada", 60_000)
+    expect(bruno!.session.roomsOf(filho).find((sala) => sala.room === "votos")?.layout).toBe("polls")
+    expect(noEcra(bruno!, filho, "ana-privada-01")?.payload["poll"]).toMatchObject({ question: "Jantar na sexta?" })
+  }, 300_000)
 })

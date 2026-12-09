@@ -586,7 +586,7 @@ export function SettingsScreen({
             {/* Web Push: web only, with the server's capability. Outside the branch above:
                 on iOS outside the Home Screen there is no `Notification`, and the note
                 saying how to get push is exactly for that case. See `AvisosComAppFechada`. */}
-            <AvisosComAppFechada bridge={bridge} connection={connection} notificacoesLigadas={notificationsOn} />
+            <AvisosComAppFechada bridge={bridge} connection={connection} />
 
             {/* MSN-style warnings (item 6, and the others since November 3, 2026).
                 Outside browser permission: without it the warning shows inside
