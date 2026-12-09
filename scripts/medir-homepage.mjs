@@ -63,7 +63,9 @@ const DIST = join(SITE, "dist")
 // and the slides only when the carousel comes near the screen (`loading="lazy"`). What the first
 // screen needs (HTML, stylesheet, script, font, mark) is about 55 kB. Measured: 177 kB (en) and
 // 236.5 kB (pt) by this file's sum.
-const TECTO_KB = Number(process.argv.find((a) => a.startsWith("--tecto="))?.split("=")[1] ?? 250)
+// 100 again as of December 2026 (later the same month): the screenshot carousel left the homepage
+// for the phone install steps, drawn with icons. Measured: 54.5 kB (en) and 55.1 kB (pt).
+const TECTO_KB = Number(process.argv.find((a) => a.startsWith("--tecto="))?.split("=")[1] ?? 100)
 
 /** The share card never loads: only link scrapers request it, and the browser
  *  of someone visiting the page does not download it. */

@@ -352,9 +352,9 @@ describe.each(VERSOES)("a homepage ($lingua)", (versao) => {
     expect(textoDe(rodape)).toMatch(/Discord Inc/)
   })
 
-  it("as capturas têm texto alternativo e dimensões", () => {
+  it("as imagens, se as houver, têm texto alternativo e dimensões", () => {
+    // December 2026: the screenshot carousel left the homepage; the rule stays for any image that comes back.
     const imagens = [...html.matchAll(/<img\b[^>]*>/g)].map((m) => m[0])
-    expect(imagens.length).toBeGreaterThan(0)
     for (const img of imagens) {
       expect(img).toMatch(/alt="[^"]+"/)
       expect(img).toMatch(/width="\d+"/)

@@ -204,12 +204,14 @@ const TEXTOS = {
   "index.html": {
     botao: "Buy Orwell a coffee on Ko\u2011fi",
     paraQue: "Support pays for the servers and for the time to build new things.",
-    partilha: "Tell a friend about Orwell",
+    semDinheiro: ["Star the code on GitHub", "Report a bug", "Help with translations in the official Orwell community"],
+    semAmigo: /Tell a friend|Copy the link/,
   },
   "pt/index.html": {
     botao: "Pagar um café ao Orwell no Ko\u2011fi",
     paraQue: "O apoio paga os servidores e o tempo para construir coisas novas.",
-    partilha: "Falar do Orwell a um amigo",
+    semDinheiro: ["Dar uma estrela ao código no GitHub", "Reportar um erro", "Ajudar a traduzir na comunidade oficial do Orwell"],
+    semAmigo: /a um amigo|Copiar a ligação/,
   },
 } as const
 const textoDe = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
@@ -241,7 +243,14 @@ describe.each(ENTRADAS)("a secção Apoiar (%s)", (nome) => {
 
   it("diz para que serve o dinheiro, e o que pode fazer quem não pode doar", () => {
     expect(textoDe(apoio)).toContain(TEXTOS[nome].paraQue)
-    expect(textoDe(apoio)).toContain(TEXTOS[nome].partilha)
+    for (const forma of TEXTOS[nome].semDinheiro) expect(textoDe(apoio)).toContain(forma)
+  })
+
+  it("já não tem o \"copiar a ligação para um amigo\", nem o seu guião", () => {
+    // December 2026: removed from the page, with its button, live region and clipboard code.
+    expect(textoDe(apoio)).not.toMatch(TEXTOS[nome].semAmigo)
+    expect(apoio).not.toMatch(/class="copy|copy-live|data-done=/)
+    expect(ler("homepage/main.js")).not.toMatch(/clipboard|\.copy\b|copy-live/)
   })
 
   it("continua a ser a última secção da página", () => {

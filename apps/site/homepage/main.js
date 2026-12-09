@@ -1,3 +1,5 @@
+import { phoneOf } from "./platform.js";
+
 // The homepage demos. Loaded as a module from this origin (the site policy has no inline script).
 // Without JavaScript every demo has a static fallback (see `html:not(.js)` in style.css).
 (() => {
@@ -42,7 +44,9 @@
     return { h, chars, intro: h.dataset.dx === "intro", delay: +(h.dataset.dxDelay || 300) };
   });
   const prog = (o) => {
-    if (o.intro) return Math.max(0, Math.min(1, (performance.now() - t0 - o.delay * K()) / (1600 * K())));
+    // An entrance runs from the moment it is first on screen. On a phone the E2E line sits below the
+    // fold, so it starts when it is scrolled into view, without the load delay.
+    if (o.intro) return o.start == null ? 0 : Math.max(0, Math.min(1, (performance.now() - o.start) / (1600 * K())));
     if (sd) { const v = parseFloat(getComputedStyle(o.h).getPropertyValue("--dxp")); if (!isNaN(v)) return v; }
     const r = o.h.getBoundingClientRect(), vh = innerHeight, X = RM.matches ? 0.62 : 0.5;
     return Math.max(0, Math.min(1, (vh - r.top) / (X * (vh + r.height))));
@@ -66,7 +70,7 @@
   const kick = () => { if (!raf) raf = requestAnimationFrame(loop); };
   const dio = new IntersectionObserver((es) => es.forEach((e) => {
     const o = dxs.find((x) => x.h === e.target);
-    if (e.isIntersecting) live.add(o); else { live.delete(o); render(o, false); }
+    if (e.isIntersecting) { live.add(o); if (o.intro && o.start == null) { const now = performance.now(); o.start = now + (now - t0 < 300 ? o.delay * K() : 0); } } else { live.delete(o); render(o, false); }
     kick();
   }), { rootMargin: "10% 0px 10% 0px" });
   dxs.forEach((o) => { render(o, false); dio.observe(o.h); });
@@ -181,14 +185,6 @@
     const n = b.querySelector("span"); n.textContent = String(+n.textContent + (p ? 1 : -1));
   }));
 
-  /* tell a friend: copy the link */
-  $$(".copy").forEach((b) => b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(b.dataset.url); } catch (e) {}
-    const was = b.textContent; b.textContent = b.dataset.done; b.classList.add("done");
-    const lv = $("#copy-live"); if (lv) lv.textContent = b.dataset.done;
-    setTimeout(() => { b.textContent = was; b.classList.remove("done"); }, 2400 * K());
-  }));
-
   /* community switcher in the live app */
   const rbs = $$(".rbtn");
   const showView = (b) => rbs.forEach((x) => { const on = x === b; x.setAttribute("aria-pressed", on); $("#" + x.dataset.view).hidden = !on; });
@@ -204,27 +200,12 @@
   const ct = $("#crop"), jr = $("#jr");
   ct.addEventListener("click", () => { const on = ct.getAttribute("aria-pressed") !== "true"; ct.setAttribute("aria-pressed", on); jr.classList.toggle("cropped", on); $("span", ct).textContent = on ? T.cropOff : T.cropOn; });
 
-  /* 7. carousel: native scroll-snap track, plus buttons, dots and keys */
-  const tr = $("#car-track"), sls = $$(".slide", tr), dots = $$(".dot"), pv = $("#car-prev"), nx = $("#car-next");
-  let cs = 0;
-  const goTo = (i) => { i = Math.max(0, Math.min(sls.length - 1, i)); tr.scrollTo({ left: sls[i].offsetLeft - tr.offsetLeft - 2, behavior: RM.matches ? "auto" : "smooth" }); };
-  const mark = (i) => {
-    cs = i;
-    dots.forEach((dt, k) => { if (k === i) dt.setAttribute("aria-current", "true"); else dt.removeAttribute("aria-current"); });
-    pv.setAttribute("aria-disabled", i === 0); nx.setAttribute("aria-disabled", i === sls.length - 1);
-  };
-  const cio = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) mark(sls.indexOf(e.target)); }), { root: tr, threshold: 0.6 });
-  sls.forEach((s) => cio.observe(s));
-  pv.addEventListener("click", () => goTo(cs - 1));
-  nx.addEventListener("click", () => goTo(cs + 1));
-  dots.forEach((dt, k) => dt.addEventListener("click", () => goTo(k)));
-  tr.addEventListener("keydown", (e) => {
-    const m = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (m) { e.preventDefault(); goTo(cs + m); }
-    if (e.key === "Home") { e.preventDefault(); goTo(0); }
-    if (e.key === "End") { e.preventDefault(); goTo(sls.length - 1); }
-  });
-  mark(0);
+  /* 7. install on a phone: this visitor's phone first (without JS, iPhone comes first) */
+  const ph = phoneOf({ userAgent: navigator.userAgent, platform: navigator.platform || "", maxTouchPoints: navigator.maxTouchPoints || 0 });
+  if (ph) {
+    const mine = $("#inst-" + ph), box = $("#inst");
+    if (mine && box) { box.prepend(mine); mine.classList.add("is-yours"); $(".inst-yours", mine).hidden = false; }
+  }
 
   /* 6. post-quantum steps */
   const dg = $(".dg"), steps = $$(".step");

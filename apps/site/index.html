@@ -81,6 +81,10 @@
 <symbol id="i-win" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5V11.5H3zM12 4.3 21 3V11.5H12zM3 12.5H10.5V19.5L3 18.5zM12 12.5H21V21L12 19.7z"/></symbol>
 <symbol id="i-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M2 14h20M9 21h6M12 17v4"/></symbol>
 <symbol id="i-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10H6.5A1.5 1.5 0 0 0 5 11.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H16M12 15V3M8.5 6.5 12 3l3.5 3.5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></symbol>
 <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
 <symbol id="i-face1" viewBox="0 0 24 24"><g fill="none" stroke="#1d1830" stroke-width="1.7" stroke-linecap="round"><circle cx="8.6" cy="10" r=".9" fill="#1d1830"/><circle cx="15.4" cy="10" r=".9" fill="#1d1830"/><path d="M8.2 14.2q3.8 3.6 7.6 0"/></g></symbol>
 <symbol id="i-face2" viewBox="0 0 24 24"><circle cx="6.4" cy="13.6" r="1.6" fill="#ff6f7d" opacity=".45"/><circle cx="17.6" cy="13.6" r="1.6" fill="#ff6f7d" opacity=".45"/><g fill="#1d1830"><circle cx="8.6" cy="10" r="1"/><circle cx="15.4" cy="10" r="1"/><path d="M8.3 13.6h7.4a3.7 3.7 0 0 1-7.4 0z"/></g></symbol>
@@ -178,7 +182,7 @@
         <div class="seam no-js-hide" role="slider" tabindex="0" aria-label="Divider between what your friends see and what our server sees" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="grip"><svg aria-hidden="true" focusable="false"><use href="#i-grip"/></svg></span></div>
         <p class="sr">Our server stores the same messages as locked data, for example e131 a58f 3aff aa9d a8c8 14fd fa2a 4fa3.</p>
       </div>
-      <figcaption class="stage-cap"><p>The same chat, twice. Your crew sees the plan. Our server only sees locked data that it cannot open.</p><span class="no-js-hide x-6b8b63d5">Drag the line, or use the arrow keys.</span></figcaption>
+      <figcaption class="stage-cap"><p>What you see vs what the server sees.</p><span class="no-js-hide x-6b8b63d5">Drag the line, or use the arrow keys.</span></figcaption>
     </figure>
   </div>
 </section>
@@ -430,22 +434,38 @@
   </div>
 </section>
 
-<section class="sec" aria-labelledby="shots-h">
+<section class="sec inst-sec" id="phone" aria-labelledby="phone-h">
   <div class="wrap">
     <div class="sec-head">
-      <h2 class="h2" id="shots-h" data-dx>The real app.</h2>
-      <p class="lead">Screenshots from Orwell, not drawings. Swipe, or use the arrows.</p>
+      <h2 class="h2" id="phone-h" data-dx>Put Orwell on your phone.</h2>
+      <p class="lead">There is no app in the app stores. You add the web app to your Home Screen, and it opens in its own window.</p>
     </div>
-    <div class="car">
-      <div class="car-track" id="car-track" tabindex="0" role="region" aria-roledescription="carousel" aria-label="Screenshots of Orwell">
-        <figure class="slide" role="group" aria-roledescription="slide" aria-label="1 of 3" id="sl-1"><div class="frame"><img src="homepage/img/feed.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Orwell feed in Focus view: a 16:9 video post and the comments on the right"></div><figcaption>Post the best clip of the night. Your friends talk about it right next to it.</figcaption></figure><figure class="slide" role="group" aria-roledescription="slide" aria-label="2 of 3" id="sl-2"><div class="frame"><img class="only-dark" src="homepage/img/profile-dark.webp" width="1280" height="900" loading="lazy" decoding="async" alt="Orwell profile page with posts in justified rows: tall, wide and panorama photos and text tiles"><img class="only-light" src="homepage/img/profile-light.webp" width="1280" height="900" loading="lazy" decoding="async" alt="Orwell profile page with posts in justified rows: tall, wide and panorama photos and text tiles"></div><figcaption>Share photos from the campaign, whole, the way you took them.</figcaption></figure><figure class="slide is-phone" role="group" aria-roledescription="slide" aria-label="3 of 3" id="sl-3"><div class="frame"><img src="homepage/img/phone.webp" width="585" height="1170" loading="lazy" decoding="async" alt="Orwell feed on a phone: a row of friends at the top and a video post below"></div><figcaption>Check the team standup from your phone, in the web app.</figcaption></figure>
-      </div>
-      <div class="car-ctl no-js-hide">
-        <button class="car-btn" type="button" id="car-prev" aria-controls="car-track" aria-label="Previous screenshot"><svg class="x-a4f025b6" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></button>
-        <div class="dots"><button class="dot" type="button" aria-controls="car-track" aria-label="Show screenshot 1 of 3" aria-current="true"><span></span></button><button class="dot" type="button" aria-controls="car-track" aria-label="Show screenshot 2 of 3"><span></span></button><button class="dot" type="button" aria-controls="car-track" aria-label="Show screenshot 3 of 3"><span></span></button></div>
-        <button class="car-btn" type="button" id="car-next" aria-controls="car-track" aria-label="Next screenshot"><svg aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></button>
-      </div>
+    <div class="inst" id="inst">
+      <article class="inst-os" id="inst-ios" aria-labelledby="inst-ios-h">
+        <p class="inst-yours" hidden>Your phone</p>
+        <h3 id="inst-ios-h">iPhone and iPad <span class="inst-in">in Safari</span></h3>
+        <ol class="inst-steps" id="steps-ios">
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-globe"/></svg></span><span class="inst-t">Open Safari and go to <b class="inst-url">orwell.pt/app/</b>. Use this address, not the homepage.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-share"/></svg></span><span class="inst-t">Tap &quot;Share&quot;.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></span><span class="inst-t">Tap &quot;Add to Home Screen&quot;, then &quot;Add&quot;.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-marca"/></svg></span><span class="inst-t">Open Orwell from the new icon.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-phone"/></svg></span><span class="inst-t">Sign in with your other device.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-bell"/></svg></span><span class="inst-t">To get notifications, tap &quot;Turn on&quot; on the notifications card. This needs iOS 16.4 or later.</span></li>
+        </ol>
+      </article>
+      <article class="inst-os" id="inst-android" aria-labelledby="inst-android-h">
+        <p class="inst-yours" hidden>Your phone</p>
+        <h3 id="inst-android-h">Android <span class="inst-in">in Chrome</span></h3>
+        <ol class="inst-steps" id="steps-android">
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-globe"/></svg></span><span class="inst-t">Open Chrome and go to <b class="inst-url">orwell.pt/app/</b>.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-dots"/></svg></span><span class="inst-t">Tap the menu: the three dots next to the address bar.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></span><span class="inst-t">Tap &quot;Install app&quot; or &quot;Add to Home screen&quot;.</span></li>
+          <li><span class="inst-ic" aria-hidden="true"><svg aria-hidden="true" focusable="false"><use href="#i-marca"/></svg></span><span class="inst-t">Open Orwell from the icon and sign in.</span></li>
+        </ol>
+      </article>
     </div>
+    <p class="inst-cta"><a class="btn btn-p inst-open" href="/app/">Open orwell.pt/app/</a></p>
+    <p class="inst-note"><svg aria-hidden="true" focusable="false"><use href="#i-bell"/></svg><span>On an iPhone, notifications only work in the app on the Home Screen.</span></p>
   </div>
 </section>
 
@@ -534,7 +554,6 @@
           <ul>
             <li><a href="https://github.com/magnuslab-sudo/orwell" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" focusable="false"><use href="#i-star"/></svg>Star the code on GitHub</a></li>
             <li><a href="https://github.com/magnuslab-sudo/orwell/issues" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" focusable="false"><use href="#i-bug"/></svg>Report a bug</a></li>
-            <li class="friend"><svg aria-hidden="true" focusable="false"><use href="#i-heart"/></svg><span>Tell a friend about Orwell</span><button class="copy no-js-hide" type="button" data-url="https://orwell.pt/" data-done="Link copied">Copy the link</button><span class="sr" aria-live="polite" id="copy-live"></span></li>
             <li><a href="/app/"><svg aria-hidden="true" focusable="false"><use href="#i-globe"/></svg>Help with translations in the official Orwell community</a></li>
           </ul>
         </div>

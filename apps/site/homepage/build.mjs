@@ -69,6 +69,10 @@ ${marcaSymbol}
 <symbol id="i-win" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5V11.5H3zM12 4.3 21 3V11.5H12zM3 12.5H10.5V19.5L3 18.5zM12 12.5H21V21L12 19.7z"/></symbol>
 <symbol id="i-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M2 14h20M9 21h6M12 17v4"/></symbol>
 <symbol id="i-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10H6.5A1.5 1.5 0 0 0 5 11.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H16M12 15V3M8.5 6.5 12 3l3.5 3.5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></symbol>
 <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
 <symbol id="i-face1" viewBox="0 0 24 24"><g fill="none" stroke="#1d1830" stroke-width="1.7" stroke-linecap="round"><circle cx="8.6" cy="10" r=".9" fill="#1d1830"/><circle cx="15.4" cy="10" r=".9" fill="#1d1830"/><path d="M8.2 14.2q3.8 3.6 7.6 0"/></g></symbol>
 <symbol id="i-face2" viewBox="0 0 24 24"><circle cx="6.4" cy="13.6" r="1.6" fill="#ff6f7d" opacity=".45"/><circle cx="17.6" cy="13.6" r="1.6" fill="#ff6f7d" opacity=".45"/><g fill="#1d1830"><circle cx="8.6" cy="10" r="1"/><circle cx="15.4" cy="10" r="1"/><path d="M8.3 13.6h7.4a3.7 3.7 0 0 1-7.4 0z"/></g></symbol>
@@ -124,7 +128,6 @@ function mini(t, server) {
 // `up` is the path from the written page back to `apps/site/`: "" for index.html, "../" for pt/index.html.
 // Vite resolves every `src`/`href` below from the page and gives the built file a content hash.
 function page(t, up) {
-  const img = (f) => `${up}homepage/img/${f}`;
   // The words main.js needs, read from `<body data-texts>` (no inline script under the policy).
   const T = { heart: t.heart, mute: t.mute, unmute: t.unmute, running: t.running, off: t.off, typing: t.typing, cropOn: t.cropOn, cropOff: t.cropOff, inviteCaptionIdle: t.inviteCaptionIdle, inviteCaptionDone: t.inviteCaptionDone, seamValue: t.seamValue };
   const isEn = t.home === "/";
@@ -462,30 +465,23 @@ ${sprite}
   </div>
 </section>
 
-<section class="sec" aria-labelledby="shots-h">
+<section class="sec inst-sec" id="phone" aria-labelledby="phone-h">
   <div class="wrap">
     <div class="sec-head">
-      <h2 class="h2" id="shots-h" data-dx>${esc(t.screensTitle)}</h2>
-      <p class="lead">${esc(t.screensLead)}</p>
+      <h2 class="h2" id="phone-h" data-dx>${esc(t.instTitle)}</h2>
+      <p class="lead">${esc(t.instLead)}</p>
     </div>
-    <div class="car">
-      <div class="car-track" id="car-track" tabindex="0" role="region" aria-roledescription="carousel" aria-label="${esc(t.carLabel)}">
-        ${t.slides.map(([k, cap], i, all) => {
-          const A = { feed: t.altFeed, profile: t.altProfile, phone: t.altPhone, market: t.altMarket }[k];
-          const im = (f, w, h, cls = "") => `<img${cls ? ` class="${cls}"` : ""} src="${img(f)}" width="${w}" height="${h}" loading="lazy" decoding="async" alt="${esc(A)}">`;
-          const media = k === "feed" ? im("feed.webp", 1280, 800)
-            : k === "profile" ? im("profile-dark.webp", 1280, 900, "only-dark") + im("profile-light.webp", 1280, 900, "only-light")
-            : k === "phone" ? im("phone.webp", 585, 1170)
-            : im("marketplace-dark.webp", 1280, 800, "only-dark") + im("marketplace-light.webp", 1280, 800, "only-light");
-          return `<figure class="slide${k === "phone" ? " is-phone" : ""}" role="group" aria-roledescription="slide" aria-label="${esc(t.carSlide(i + 1, all.length))}" id="sl-${i + 1}"><div class="frame">${media}</div><figcaption>${esc(cap)}</figcaption></figure>`;
-        }).join("")}
-      </div>
-      <div class="car-ctl no-js-hide">
-        <button class="car-btn" type="button" id="car-prev" aria-controls="car-track" aria-label="${esc(t.carPrev)}">${ic("chev", ' style="transform:scaleX(-1)"')}</button>
-        <div class="dots">${t.slides.map((_, i, all) => `<button class="dot" type="button" aria-controls="car-track" aria-label="${esc(t.carDot(i + 1, all.length))}"${i === 0 ? ' aria-current="true"' : ""}><span></span></button>`).join("")}</div>
-        <button class="car-btn" type="button" id="car-next" aria-controls="car-track" aria-label="${esc(t.carNext)}">${ic("chev")}</button>
-      </div>
+    <div class="inst" id="inst">
+      ${[["ios", t.instIos, t.instIosSteps], ["android", t.instAndroid, t.instAndroidSteps]].map(([id, [name, where], steps]) => `<article class="inst-os" id="inst-${id}" aria-labelledby="inst-${id}-h">
+        <p class="inst-yours" hidden>${esc(t.instYours)}</p>
+        <h3 id="inst-${id}-h">${esc(name)} <span class="inst-in">${esc(where)}</span></h3>
+        <ol class="inst-steps" id="steps-${id}">
+          ${steps.map(([icon, text]) => `<li><span class="inst-ic" aria-hidden="true">${ic(icon)}</span><span class="inst-t">${esc(text).replace("orwell.pt/app/", '<b class="inst-url">orwell.pt/app/</b>')}</span></li>`).join("\n          ")}
+        </ol>
+      </article>`).join("\n      ")}
     </div>
+    <p class="inst-cta"><a class="btn btn-p inst-open" href="/app/">${esc(t.instOpen)}</a></p>
+    <p class="inst-note">${ic("bell")}<span>${esc(t.instNote)}</span></p>
   </div>
 </section>
 
@@ -574,7 +570,6 @@ ${sprite}
           <ul>
             <li><a href="https://github.com/magnuslab-sudo/orwell" target="_blank" rel="noopener noreferrer">${ic("star")}${esc(t.supStar)}</a></li>
             <li><a href="https://github.com/magnuslab-sudo/orwell/issues" target="_blank" rel="noopener noreferrer">${ic("bug")}${esc(t.supBug)}</a></li>
-            <li class="friend">${ic("heart")}<span>${esc(t.supFriend)}</span><button class="copy no-js-hide" type="button" data-url="https://orwell.pt${self}" data-done="${esc(t.supCopied)}">${esc(t.supCopy)}</button><span class="sr" aria-live="polite" id="copy-live"></span></li>
             <li><a href="/app/">${ic("globe")}${esc(t.supTranslate)}</a></li>
           </ul>
         </div>
