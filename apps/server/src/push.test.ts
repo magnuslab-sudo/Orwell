@@ -68,6 +68,66 @@ describe("o pedido ao serviço de push", () => {
   })
 })
 
+describe("Apple's push service (web.push.apple.com)", () => {
+  /** The headers of one push to `endpoint`, from a transport that answers `estado`. */
+  async function headersFor(endpoint: string, estado = 201) {
+    const pedidos: { url: string; cabecalhos: Record<string, string> }[] = []
+    const expirados: string[] = []
+    const c = carteiro({
+      expirados,
+      transporte: async (url, cabecalhos) => {
+        pedidos.push({ url, cabecalhos })
+        return estado
+      },
+    })
+    c.enviar({ ...servico.novoAparelho(), endpoint, lingua: "pt" })
+    await c.ocioso()
+    return { pedidos, expirados, c }
+  }
+
+  // Apple answers 400 BadWebPushTopic to `Topic: m` (production, 1.4.11), and
+  // its documentation lists Topic as optional: no Topic goes to Apple.
+  it("sends no Topic, and every other header follows Apple's rules", async () => {
+    const { pedidos } = await headersFor("https://web.push.apple.com/QGx1c3Rlcg")
+    expect(pedidos).toHaveLength(1)
+    const h = pedidos[0]!.cabecalhos
+    expect(Object.keys(h).map((k) => k.toLowerCase())).not.toContain("topic")
+    // TTL: a positive number. Urgency: one of the four values. aes128gcm.
+    expect(Number(h.ttl)).toBeGreaterThan(0)
+    expect(["very-low", "low", "normal", "high"]).toContain(h.urgency)
+    expect(h["content-encoding"]).toBe("aes128gcm")
+    // Authorization: `vapid t=<JWT>, k=<base64url public key>`, the key being ours.
+    const m = /^vapid t=([\w-]+\.[\w-]+\.[\w-]+), k=([\w-]+)$/.exec(h.authorization ?? "")
+    expect(m).not.toBeNull()
+    expect(Buffer.from(m![2]!, "base64url")).toEqual(Buffer.from(chave.publicKey))
+    // The JWT: aud is the push service origin, sub a URL or mailto, exp within a day.
+    const claims = JSON.parse(Buffer.from(m![1]!.split(".")[1]!, "base64url").toString("utf8"))
+    expect(claims.aud).toBe("https://web.push.apple.com")
+    expect(claims.sub).toMatch(/^(https:\/\/|mailto:)/)
+    expect(claims.exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 86_400)
+  })
+
+  it("410 from Apple still deletes the subscription, and a 201 counts as sent", async () => {
+    const gone = await headersFor("https://web.push.apple.com/gone", 410)
+    expect(gone.expirados).toEqual(["https://web.push.apple.com/gone"])
+    expect(gone.c.metricas.expirados).toBe(1)
+    const ok = await headersFor("https://web.push.apple.com/ok", 201)
+    expect(ok.c.metricas.enviados).toBe(1)
+    expect(ok.c.resultados()).toEqual({ "web.push.apple.com": { "201": 1 } })
+  })
+
+  it("FCM, Mozilla and Windows keep Topic: m", async () => {
+    for (const endpoint of [
+      "https://fcm.googleapis.com/fcm/send/x",
+      "https://updates.push.services.mozilla.com/wpush/v2/x",
+      "https://wns2-par02p.notify.windows.com/w/?token=x",
+    ]) {
+      const { pedidos } = await headersFor(endpoint)
+      expect(pedidos[0]!.cabecalhos.topic).toBe("m")
+    }
+  })
+})
+
 describe("as respostas do serviço de push", () => {
   it.each([404, 410])("%i apaga a subscrição, sem repetir", async (codigo) => {
     const aparelho = servico.novoAparelho()

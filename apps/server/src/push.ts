@@ -108,6 +108,12 @@ export function endpointPermitido(raw: string, servicos: readonly string[]): URL
   return listado ? url : null
 }
 
+/** Apple's push service: `web.push.apple.com`, or any other `*.push.apple.com`. */
+function isApplePushHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return host === "push.apple.com" || host.endsWith(".push.apple.com")
+}
+
 /** The production transport: HTTPS, with the same name guard as link previews. */
 export const transporteHttps: TransporteDoPush = (url, cabecalhos, corpo, prazoMs) =>
   new Promise((resolve, reject) => {
@@ -313,17 +319,21 @@ export class CarteiroDoPush {
   /**
    * The request headers. `Urgency: high` wakes an Android phone in Doze;
    * `Topic: m` lets the push service fold undelivered pushes into one, and the
-   * name says nothing.
+   * name says nothing. Apple refuses `Topic: m` with 400 BadWebPushTopic
+   * (seen in production, 1.4.11) and documents Topic as optional, so a push to
+   * Apple goes without it.
    */
   #cabecalhos(endpoint: string): Record<string, string> {
-    return {
-      authorization: this.#vapid(new URL(endpoint).origin),
+    const url = new URL(endpoint)
+    const headers: Record<string, string> = {
+      authorization: this.#vapid(url.origin),
       "content-encoding": "aes128gcm",
       "content-type": "application/octet-stream",
       ttl: String(CarteiroDoPush.TTL_S),
       urgency: "high",
-      topic: "m",
     }
+    if (!isApplePushHost(url.hostname)) headers.topic = "m"
+    return headers
   }
 
   /** One VAPID token per push service origin, signed again after an hour. */
