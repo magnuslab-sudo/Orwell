@@ -60,6 +60,7 @@ describe("readPrefs / writePrefs", () => {
       autoGainControl: false,
       filtroDeMicrofone: false,
       videoQuality: "720p" as const,
+      screenShareQuality: "1080p" as const,
       micMuted: true,
       soundOff: false,
       inputDeviceId: "mic-abc",
@@ -163,6 +164,14 @@ describe("readPrefs / writePrefs", () => {
     // The old name was written by `1.0.7` and `1.0.8` with no choice, and no longer matters.
     localStorage.setItem(PREFS_KEY, JSON.stringify({ overlayDeJogo: true }))
     expect(readPrefs()).toMatchObject({ overlayDeJogoLigada: false })
+  })
+
+  it("a qualidade da partilha de ecrã vem em 720p; só um 1080p guardado a sobe", () => {
+    expect(readPrefs().screenShareQuality).toBe("720p")
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ screenShareQuality: "1080p" }))
+    expect(readPrefs().screenShareQuality).toBe("1080p")
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ screenShareQuality: "4k" }))
+    expect(readPrefs().screenShareQuality).toBe("720p")
   })
 
   it("tolera JSON estragado", () => {

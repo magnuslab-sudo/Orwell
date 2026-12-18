@@ -651,6 +651,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     echoCancellation?: boolean
     autoGainControl?: boolean
     videoQuality?: "auto" | "360p" | "720p" | "1080p"
+    screenShareQuality?: "720p" | "1080p"
     inputDeviceId?: string
     inputGain?: number
     filtroDeMicrofone?: boolean
@@ -667,6 +668,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       ...(next.inputDeviceId ? { inputDeviceId: next.inputDeviceId } : {}),
     }
     if (next.videoQuality) call.videoQuality = next.videoQuality
+    if (next.screenShareQuality) call.screenShareQuality = next.screenShareQuality
     if (next.inputGain !== undefined) call.inputGain = next.inputGain
     if (next.filtroDeMicrofone !== undefined) call.filtroDeMicrofone = next.filtroDeMicrofone
     // The chosen camera (phase 4). Empty is the absence of choice, and the core treats

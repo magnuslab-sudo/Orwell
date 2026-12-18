@@ -1029,6 +1029,14 @@ export class Call extends Emitter<CallEvents> {
   videoQuality: "auto" | "360p" | "720p" | "1080p" = "720p"
 
   /**
+   * The largest size a screen share is captured at: 720p by default, the same
+   * default as the interface (`usePrefs`). Only the capture size changes: the
+   * frame rate and the `TECTO_DO_ECRA` bitrate cap are the same for both, in
+   * every kind of room. See `TAMANHOS_DO_ECRA`.
+   */
+  screenShareQuality: QualidadeDoEcra = "720p"
+
+  /**
    * Which camera to open. Empty means "whatever the system picks".
    *
    * Requested with `exact`, for the same reasons as the microphone
@@ -3777,6 +3785,7 @@ export class Call extends Emitter<CallEvents> {
       return false
     }
 
+    const tamanho = tamanhoDoEcra(this.screenShareQuality)
     let fluxo: MediaStream
     try {
       fluxo = await media.getDisplayMedia({
@@ -3792,9 +3801,9 @@ export class Call extends Emitter<CallEvents> {
             Voice has priority over screen (`prioridade.ts`).
           */
           frameRate: { ideal: 30, max: 30 },
-          // 720p by default (1.3.40): `TAMANHO_DO_ECRA`.
-          width: { max: TAMANHO_DO_ECRA.largura },
-          height: { max: TAMANHO_DO_ECRA.altura },
+          // 720p by default (1.3.40), 1080p when chosen: `screenShareQuality`.
+          width: { max: tamanho.largura },
+          height: { max: tamanho.altura },
         },
         /*
           SCREEN AUDIO, requested. It was `audio: false`, and that was the bug of
@@ -6443,12 +6452,27 @@ function novoJoinId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
+/** The screen-share sizes a person can choose on their device. */
+export type QualidadeDoEcra = "720p" | "1080p"
+
 /**
- * The size of a screen share: 720p (1.3.40), a cap and not a request. The
- * capture keeps the shape of the screen and is scaled down to fit inside this
- * box. There is no setting for it yet; changing these two numbers is enough.
+ * The size of a screen share, a cap and not a request. The capture keeps the
+ * shape of the screen and is scaled down to fit inside this box. 720p is the
+ * default (1.3.40); 1080p is a choice on the device (`Call.screenShareQuality`).
+ * Both go out under the same `TECTO_DO_ECRA`, so the server pays the same.
  */
-export const TAMANHO_DO_ECRA = { largura: 1280, altura: 720 } as const
+export const TAMANHOS_DO_ECRA = {
+  "720p": { largura: 1280, altura: 720 },
+  "1080p": { largura: 1920, altura: 1080 },
+} as const satisfies Record<QualidadeDoEcra, { largura: number; altura: number }>
+
+/** The default screen-share size, 720p. */
+export const TAMANHO_DO_ECRA = TAMANHOS_DO_ECRA["720p"]
+
+/** The box for a chosen quality. Anything unknown falls back to 720p. */
+export function tamanhoDoEcra(qualidade: string): { largura: number; altura: number } {
+  return qualidade === "1080p" ? TAMANHOS_DO_ECRA["1080p"] : TAMANHO_DO_ECRA
+}
 
 /** Resolution requested from the browser. It gives what it can, never more than this. */
 /**

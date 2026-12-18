@@ -3353,6 +3353,8 @@ export const pt = {
     camara: "Câmara",
     videoQuality: "Qualidade de vídeo",
     videoAuto: "Automática",
+    screenShareQuality: "Qualidade da partilha de ecrã",
+    screenShareQualityNote: "O tamanho máximo com que o teu ecrã é partilhado. 1080p fica mais nítido numa ligação rápida e usa o mesmo limite de largura de banda.",
 
     title: "Configurações",
     /* On the phone the screen opens with the list of sections (1.3.6). */

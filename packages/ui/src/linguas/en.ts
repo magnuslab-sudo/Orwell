@@ -1976,6 +1976,8 @@ export const en: Traducao = {
     camara: "Camera",
     videoQuality: "Video quality",
     videoAuto: "Automatic",
+    screenShareQuality: "Screen share quality",
+    screenShareQualityNote: "The largest size your screen is shared at. 1080p is sharper on a fast connection and uses the same bandwidth limit.",
 
     title: "Settings",
     seccoesDoEcra: "Settings sections",

@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const motor = {
   audioSettings: null as Record<string, unknown> | null,
   videoQuality: "auto" as string,
+  screenShareQuality: "720p" as string,
   videoDeviceId: "" as string,
   inputGain: 1 as number,
   filtroDeMicrofone: false,
@@ -44,6 +45,9 @@ vi.mock("@enclave/client-core", async (original) => ({
     }
     set videoQuality(valor: string) {
       motor.videoQuality = valor
+    }
+    set screenShareQuality(valor: string) {
+      motor.screenShareQuality = valor
     }
     set videoDeviceId(valor: string) {
       motor.videoDeviceId = valor
@@ -91,6 +95,7 @@ const { createBrowserBridge } = await import("./bridge.js")
 beforeEach(() => {
   motor.audioSettings = null
   motor.videoQuality = "auto"
+  motor.screenShareQuality = "720p"
   motor.videoDeviceId = ""
   motor.inputGain = 1
   motor.filtroDeMicrofone = false
@@ -139,6 +144,19 @@ describe("a ponte do browser leva as preferências ao motor", () => {
 
     expect(motor.videoQuality).toBe("720p")
     expect(motor.inputGain).toBe(1.5)
+  })
+
+  it("a qualidade da partilha de ecrã chega ao seu campo, e quem não a envia não lhe toca", () => {
+    const bridge = createBrowserBridge()
+
+    bridge.applyMediaPrefs?.({ screenShareQuality: "1080p" })
+    expect(motor.screenShareQuality).toBe("1080p")
+
+    bridge.applyMediaPrefs?.({ inputGain: 1.2 })
+    expect(motor.screenShareQuality).toBe("1080p")
+
+    bridge.applyMediaPrefs?.({ screenShareQuality: "720p" })
+    expect(motor.screenShareQuality).toBe("720p")
   })
 
   it("o filtro do microfone chega ao campo que o núcleo lê", () => {

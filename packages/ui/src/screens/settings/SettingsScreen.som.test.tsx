@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { BridgeContext } from "../../App.js"
 import type { EnclaveBridge } from "../../bridge.js"
@@ -71,9 +71,21 @@ describe("Configurações — o som chega ao motor", () => {
     const applyMediaPrefs = vi.fn()
     montar(applyMediaPrefs)
 
-    await user.click(screen.getByRole("button", { name: "720p" }))
+    const camara = screen.getByRole("group", { name: strings.settings.videoQuality })
+    await user.click(within(camara).getByRole("button", { name: "720p" }))
 
     expect(applyMediaPrefs.mock.calls.at(-1)?.[0]).toMatchObject({ videoQuality: "720p" })
+  })
+
+  it("a qualidade da partilha de ecrã segue o mesmo caminho, e a da câmara fica onde estava", async () => {
+    const user = userEvent.setup()
+    const applyMediaPrefs = vi.fn()
+    montar(applyMediaPrefs)
+
+    const ecra = screen.getByRole("group", { name: strings.settings.screenShareQuality })
+    await user.click(within(ecra).getByRole("button", { name: "1080p" }))
+
+    expect(applyMediaPrefs.mock.calls.at(-1)?.[0]).toMatchObject({ screenShareQuality: "1080p", videoQuality: "720p" })
   })
 
   it("leva SEMPRE o conjunto todo, e não só o que mudou", async () => {

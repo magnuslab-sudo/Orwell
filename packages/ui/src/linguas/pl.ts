@@ -1958,6 +1958,8 @@ export const pl: Traducao = {
     camara: "Kamera",
     videoQuality: "Jakość wideo",
     videoAuto: "Auto",
+    screenShareQuality: "Jakość udostępniania ekranu",
+    screenShareQualityNote: "Największy rozmiar, w jakim udostępniany jest twój ekran. 1080p jest ostrzejsze przy szybkim połączeniu i korzysta z tego samego limitu przepustowości.",
 
     title: "Ustawienia",
     seccoesDoEcra: "Sekcje ustawień",

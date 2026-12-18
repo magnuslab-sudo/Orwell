@@ -137,6 +137,11 @@ export interface Prefs {
   /** Requested resolution when entering with video. The browser gives what it can. */
   videoQuality: VideoQuality
   /**
+   * The largest size a screen share is captured at, on this device. 720p by
+   * default; 1080p goes out under the same bitrate cap, in every room.
+   */
+  screenShareQuality: ScreenShareQuality
+  /**
    * The microphone is muted.
    *
    * Lives here, not in the call, because the choice comes before it: on the
@@ -371,6 +376,9 @@ export const EMOJI_RECENTS_MAX = 24
 /** Requested video resolution. "auto" lets the browser choose. */
 export type VideoQuality = "auto" | "360p" | "720p" | "1080p"
 
+/** The largest screen-share size. 720p by default (1.3.40), 1080p by choice. */
+export type ScreenShareQuality = "720p" | "1080p"
+
 export const DEFAULT_PREFS: Prefs = {
   activity: "online",
   /** Cyan (was Lilac, in the same place). Stored prefs carry an index, so
@@ -411,6 +419,7 @@ export const DEFAULT_PREFS: Prefs = {
    * due to lack of cap (measured in `scripts/sfu-prova-720p/`).
    */
   videoQuality: "720p",
+  screenShareQuality: "720p",
   /** Off by factory default: entering a call and nobody hearing us is a fault,
    *  not a factory state. */
   micMuted: false,
@@ -606,6 +615,8 @@ export function readPrefs(storage: Pick<Storage, "getItem"> = localStorage): Pre
         parsed?.videoQuality === "1080p"
           ? parsed.videoQuality
           : DEFAULT_PREFS.videoQuality,
+      // Only an explicit 1080p is 1080p: anything else reads as the default.
+      screenShareQuality: parsed?.screenShareQuality === "1080p" ? "1080p" : DEFAULT_PREFS.screenShareQuality,
       // Only an explicit `true` mutes. Junk reads as "not muted", which is the
       // safe state for these two: reading wrong means a person is heard when they
       // did not expect it-bad-but the reverse is a person speaking to empty air
@@ -804,6 +815,7 @@ export function usePrefs(): {
         | "autoGainControl"
         | "filtroDeMicrofone"
         | "videoQuality"
+        | "screenShareQuality"
         | "inputDeviceId"
         | "inputGain"
         | "videoDeviceId"

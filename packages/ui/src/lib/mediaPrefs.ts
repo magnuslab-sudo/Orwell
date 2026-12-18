@@ -22,6 +22,7 @@ export const CHAVES_DE_MEDIA = [
   "echoCancellation",
   "autoGainControl",
   "videoQuality",
+  "screenShareQuality",
   "inputDeviceId",
   "inputGain",
   "filtroDeMicrofone",
@@ -38,6 +39,8 @@ export function prefsDeMediaParaONucleo(prefs: Prefs): PrefsDeMedia {
     echoCancellation: prefs.echoCancellation,
     autoGainControl: prefs.autoGainControl,
     videoQuality: prefs.videoQuality,
+    // The screen-share size (720p or 1080p). The bridge writes it to `call.screenShareQuality`.
+    screenShareQuality: prefs.screenShareQuality,
     // Empty travels as empty: the caller decides whether the absence of a choice becomes an
     // `exact` on "". That bridge is the decision, and it must receive the empty choice.
     inputDeviceId: prefs.inputDeviceId,

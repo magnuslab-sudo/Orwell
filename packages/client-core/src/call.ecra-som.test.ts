@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   Call,
   primeiroMidDeVideo,
+  TAMANHO_DO_ECRA,
+  tamanhoDoEcra,
   tectoDoEcra,
   ultimoMidDeAudio,
   type CallBridge,
@@ -320,6 +322,22 @@ describe("o tamanho do ecrã: 720p por omissão (1.3.40)", () => {
     expect(chamada.videoQuality).toBe("720p")
     chamada.videoQuality = "1080p"
     expect(chamada.videoQuality).toBe("1080p")
+  })
+
+  it("a partilha de ecrã fica em 720p até alguém escolher 1080p", () => {
+    const chamada = new Call(ponte(ALICE))
+    expect(chamada.screenShareQuality).toBe("720p")
+    expect(tamanhoDoEcra("1080p")).toEqual({ largura: 1920, altura: 1080 })
+    expect(tamanhoDoEcra("4k")).toEqual(TAMANHO_DO_ECRA)
+  })
+
+  it("com 1080p escolhido, pede no máximo 1920x1080, às mesmas 30 imagens por segundo", async () => {
+    const { alice } = await dois()
+    alice.screenShareQuality = "1080p"
+    await alice.startScreenShare()
+    expect(pedidos[0]).toMatchObject({
+      video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
+    })
   })
 
   it("pede no máximo 1280x720, a 30 imagens por segundo", async () => {

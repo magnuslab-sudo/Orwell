@@ -2375,6 +2375,11 @@ export interface EnclaveBridge {
     echoCancellation?: boolean
     autoGainControl?: boolean
     videoQuality?: "auto" | "360p" | "720p" | "1080p"
+    /**
+     * The largest screen-share size. An old host that does not read it shares
+     * at 720p, as it always has.
+     */
+    screenShareQuality?: "720p" | "1080p"
     /** Which microphone to open. Empty means "whatever the system decides". */
     inputDeviceId?: string
     /** How much to amplify the input. 1 is raw system capture. */

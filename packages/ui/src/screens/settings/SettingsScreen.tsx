@@ -828,7 +828,7 @@ export function SettingsScreen({
               </div>
               <div className="choice">
                 <p className="field-label">{strings.settings.videoQuality}</p>
-                <div className="kind-choice">
+                <div className="kind-choice" role="group" aria-label={strings.settings.videoQuality}>
                   {(["auto", "360p", "720p", "1080p"] as const).map((nivel) => (
                     <Button
                       key={nivel}
@@ -839,6 +839,23 @@ export function SettingsScreen({
                     </Button>
                   ))}
                 </div>
+              </div>
+              {/* The screen-share size. Same path to the engine as the camera quality
+                  (`prefsDeMediaParaONucleo`); the bitrate cap is the same for both. */}
+              <div className="choice">
+                <p className="field-label">{strings.settings.screenShareQuality}</p>
+                <div className="kind-choice" role="group" aria-label={strings.settings.screenShareQuality}>
+                  {(["720p", "1080p"] as const).map((nivel) => (
+                    <Button
+                      key={nivel}
+                      variant={prefs.screenShareQuality === nivel ? "primary" : "ghost"}
+                      onClick={() => setMediaPref({ screenShareQuality: nivel })}
+                    >
+                      {nivel}
+                    </Button>
+                  ))}
+                </div>
+                <p className="field-note">{strings.settings.screenShareQualityNote}</p>
               </div>
               <Interruptor
                 ligado={prefs.espelharCamara}
