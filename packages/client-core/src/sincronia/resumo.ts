@@ -357,6 +357,13 @@ const TIPOS_DO_HISTORICO: ReadonlySet<TipoDoResumo> = new Set([
 
 /** The item of a history entry, with the source. */
 function itemDaEntrada(entrada: StoredChatMessage): ItemDoResumo | null {
+  /*
+    The marker of a message this version cannot read (1.4.17, `marcadorDeDesconhecido`)
+    is local. A newer device holds the real message under its own type, so
+    counting the marker as a message would make the two summaries differ for
+    ever, and each would ask the other for what it cannot give.
+  */
+  if ((entrada.payload as Record<string, unknown>)["porActualizar"] === true) return null
   const item = itemDoPayload(entrada.sender, entrada.payload)
   if (!item || !TIPOS_DO_HISTORICO.has(item.tipo)) return null
   return { ...item, fonte: fonteDe(entrada) }

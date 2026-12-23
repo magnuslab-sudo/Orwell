@@ -4,10 +4,12 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import type { EnclaveBridge, LinkCard } from "../../bridge.js"
 import { BridgeContext } from "../../App.js"
 import { strings } from "../../strings.js"
-import { LinkAttach } from "./LinkAttach.js"
+import { esquecerCartoesDaSessao, LinkAttach } from "./LinkAttach.js"
 
 afterEach(() => {
   cleanup()
+  // The cards live for the session since 1.4.17: each test starts with none.
+  esquecerCartoesDaSessao()
   hostPreview.mockReset()
   hostPreview.mockRejectedValue(new Error("o hospedeiro não conseguiu"))
 })
@@ -177,5 +179,29 @@ describe("LinkAttach: every link enters on its own (1.4.16, F14)", () => {
     render(<Harness url="https://youtube.com.exemplo.pt/watch?v=aqz-KE-bpKQ" registo={(c) => mudancas.push(c)} />)
     expect(mudancas[0]?.kind).toBe("link")
     await waitFor(() => expect(hostPreview).toHaveBeenCalledWith("https://youtube.com.exemplo.pt/watch?v=aqz-KE-bpKQ"), { timeout: 3000 })
+  })
+})
+
+describe("LinkAttach: an answer that comes late (R1-08)", () => {
+  it("A, then B, then A again, with B answering late: the card of A is not replaced by B's", async () => {
+    const respostas = new Map<string, (valor: { title: string }) => void>()
+    hostPreview.mockImplementation((alvo) => new Promise((resolve) => respostas.set(alvo, resolve)))
+    const A = "https://a.exemplo.pt/um"
+    const B = "https://b.exemplo.pt/dois"
+    const cartoes: (LinkCard | null)[] = []
+    const { rerender } = render(<Harness url={A} registo={(c) => cartoes.push(c)} />)
+    await waitFor(() => expect(respostas.has(A)).toBe(true), { timeout: 3000 })
+    rerender(<Harness url={B} registo={(c) => cartoes.push(c)} />)
+    await waitFor(() => expect(respostas.has(B)).toBe(true), { timeout: 3000 })
+    rerender(<Harness url={A} registo={(c) => cartoes.push(c)} />)
+    respostas.get(B)!({ title: "Título de B" })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(cartoes.some((c) => c?.url === A && c.title === "Título de B")).toBe(false)
+    expect(cartoes.every((c) => c === null || c.url !== B || c.title === undefined)).toBe(true)
+    expect(screen.queryByText("Título de B")).toBeNull()
+    // What came for B is kept: back at B, its card needs no second request.
+    rerender(<Harness url={B} registo={(c) => cartoes.push(c)} />)
+    await waitFor(() => expect(screen.getByText("Título de B")).toBeTruthy())
+    expect(hostPreview.mock.calls.filter(([alvo]) => alvo === B)).toHaveLength(1)
   })
 })

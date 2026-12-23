@@ -1,5 +1,6 @@
 import type { MarketplaceTheme } from "./catalogue.js"
 import type { OfficialBotId } from "@enclave/protocol"
+import { GITHUB_LOGO_WHITE } from "./githubLogo.js"
 
 /**
  * Each official bot's tile (12/2026): a saturated gradient and a white glyph,
@@ -11,7 +12,8 @@ import type { OfficialBotId } from "@enclave/protocol"
  */
 export const BOT_COLOURS: Record<OfficialBotId, readonly [string, string]> = {
   rss: ["#c2410c", "#9a3412"],
-  github: ["#6d28d9", "#4c1d95"],
+  // The GitHub bot's photo colour (F19, 1.4.17): the tile matches it.
+  github: ["#24292f", "#24292f"],
   uptime: ["#047857", "#065f46"],
   welcome: ["#1d4ed8", "#be185d"],
 }
@@ -48,7 +50,10 @@ export function botTileStyle(bot: OfficialBotId): React.CSSProperties {
   return { "--tile-from": from, "--tile-to": to } as React.CSSProperties
 }
 
-/** The bot's white glyph. Decorative: the name is always written next to it. */
+/**
+ * The bot's white glyph. Decorative: the name is always written next to it.
+ * The GitHub bot shows the GitHub logo instead, with alt "GitHub".
+ */
 export function BotGlyph({ bot, size = 28 }: { bot: OfficialBotId; size?: number }): React.JSX.Element {
   const common = {
     width: size,
@@ -72,16 +77,8 @@ export function BotGlyph({ bot, size = 28 }: { bot: OfficialBotId; size?: number
     )
   }
   if (bot === "github") {
-    // A generic branch: no brand mark.
-    return (
-      <svg {...common}>
-        <circle cx="6" cy="5" r="2.2" />
-        <circle cx="6" cy="19" r="2.2" />
-        <circle cx="18" cy="8" r="2.2" />
-        <path d="M6 7.2v9.6" />
-        <path d="M18 10.2c0 4-6 3.2-11.2 7" />
-      </svg>
-    )
+    // The GitHub mark itself (F19, 1.4.17), white, as the founder asked.
+    return <img src={GITHUB_LOGO_WHITE} alt="GitHub" width={size} height={size} draggable={false} />
   }
   if (bot === "uptime") {
     return (

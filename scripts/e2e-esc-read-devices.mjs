@@ -139,10 +139,17 @@ try {
     check(`${nome}: "Barro" fica por ler`, await salaPorLer(page).first().waitFor({ timeout: 60_000 }).then(() => true, () => false))
   }
 
-  // Esc in A's text box.
+  // Esc in A's text box: the open room only (1.4.17). "Barro" is not open, so it stays unread, here and on B.
   await caixa(a).click()
   await a.keyboard.press("Escape")
-  check(`A: o Esc dá "Barro" por lido`, await salaPorLer(a).first().waitFor({ state: "detached", timeout: 10_000 }).then(() => true, () => false))
+  await wait(3_000)
+  check(`A: o Esc não dá "Barro" por lido (não é a sala aberta)`, (await salaPorLer(a).count()) === 1)
+  check(`B: e "Barro" continua por ler`, (await salaPorLer(b).count()) === 1)
+
+  // Shift+Esc in A's text box: every room of the community.
+  await caixa(a).click()
+  await a.keyboard.press("Shift+Escape")
+  check(`A: o Shift+Esc dá "Barro" por lido`, await salaPorLer(a).first().waitFor({ state: "detached", timeout: 10_000 }).then(() => true, () => false))
   const inicio = Date.now()
   const noB = await salaPorLer(b).first().waitFor({ state: "detached", timeout: 10_000 }).then(() => true, () => false)
   check(`2 aparelhos: B mostra "Barro" lido em menos de 10 s, sem tocar em B`, noB, noB ? `${Date.now() - inicio} ms` : "ainda por ler")

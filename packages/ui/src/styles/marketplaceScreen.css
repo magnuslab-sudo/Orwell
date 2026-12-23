@@ -395,6 +395,14 @@
   flex: none;
 }
 
+/* The GitHub bot's default photo (F19): the logo in white on #24292f, like the PNG the bot sends. */
+.marketplace-photo-default {
+  box-sizing: border-box;
+  padding: 10px;
+  object-fit: contain;
+  background: #24292f;
+}
+
 .marketplace-photo-actions {
   display: flex;
   flex-wrap: wrap;

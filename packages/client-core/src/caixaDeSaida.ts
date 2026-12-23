@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { fromBase64 } from "@enclave/protocol"
 import { chaveDoEvento } from "./dobras.js"
 import { abrirRegisto, selarRegisto } from "./grupos/armazemDeGrupos.js"
+import { DIRECTA_A_ESPERA } from "./sessao/directaAEspera.js"
 import type { Session } from "./session.js"
 import { chaveConfirmada, type VaultContents } from "./vault.js"
 
@@ -38,6 +39,15 @@ import { chaveConfirmada, type VaultContents } from "./vault.js"
  * file), with the record's name as additional data. Without a group store
  * (an older vault before its migration, a backend without records) the outbox
  * stays in memory, as before.
+ *
+ * Deleting, editing and reacting (1.4.17). These acts went straight to the
+ * session: applied on this device, then sent. With a dead connection and a
+ * reload the act never reached anyone, and this device showed it as done. Now
+ * an act is a record too (`agir`), with its own form number. It carries the id
+ * and the time of the act, so the act sent again is the same event. The record
+ * goes with the server's echo. What waits goes out again, oldest first, when
+ * the session is online (`repetirActos`). The interface does not list acts:
+ * `recarregar` returns messages only.
  */
 
 /** The backend side: where the records live. Optional on `VaultBackend` (`caixa`). Written apart from the vault. */
@@ -63,6 +73,49 @@ export interface EntradaDaCaixa {
   at: number
 }
 
+/** What a person does to a message already said. Plain JSON. */
+export type ActoDaCaixa =
+  | { t: "edit"; target: string; body: string; closePoll?: true }
+  | { t: "redact"; target: string }
+  | { t: "reaction"; target: string; emoji: string; remove: boolean }
+
+/** One act that waits to go out. */
+export interface ActoPendente {
+  /** The event id of an edit or a delete. A reaction has no id on the wire: this one names its record only. */
+  id: string
+  channel: string
+  /** When the person did it. An edit and a delete carry it on every try. */
+  at: number
+  acto: ActoDaCaixa
+}
+
+/**
+ * Core errors that mean "it did not go out, and it can go out later". An act
+ * that hits one of these waits in the outbox. Any other error is a refusal:
+ * the record goes and the error goes up. The first four are the interface's
+ * `SEM_LIGACAO`; the others are a tab that stopped writing, a deaf room and a
+ * direct that waits for the other person.
+ */
+export const ACTO_ESPERA: ReadonlySet<string> = new Set([
+  "no connection to the server",
+  "the connection dropped",
+  "could not reach the homeserver",
+  "the connection was replaced",
+  "this tab no longer writes",
+  "the session ended",
+  "this device is not receiving this channel",
+  DIRECTA_A_ESPERA,
+])
+
+/** An act older than this is dropped: the server's retention already took its target. */
+export const ACTO_VALIDADE_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * How an act goes out. `"guardado"`: the server stored it before this resolved
+ * (the public room), so no echo will come and the record goes now.
+ */
+export type EnvioDeActo = (entrada: ActoPendente) => Promise<void | "guardado">
+
 export interface PortaDaCaixa {
   /** Where the records live; absent: no persistence. */
   readonly registos: RegistosDaCaixa | undefined
@@ -73,8 +126,15 @@ export interface PortaDaCaixa {
 }
 
 const FORMA_DA_CAIXA = 2
+/** Acts (1.4.17). A client up to 1.4.16 does not know this form. */
+const FORMA_DOS_ACTOS = 3
+/** The highest form this client reads. A record of a later form is kept, not deleted: a newer client wrote it. */
+const FORMA_MAXIMA = FORMA_DOS_ACTOS
 const INFO_DA_CHAVE = new TextEncoder().encode("orwell outbox records v1")
 const ID_VALIDO = /^[A-Za-z0-9_-]{1,64}$/
+
+/** What a bridge answers to `outbox.guardar` when the entry is not on disk (R1-40). Not shown to the person: the interface keeps its question before closing. */
+export const ERRO_DA_CAIXA_FORA_DO_DISCO = "the outbox did not reach the disk"
 
 export function nomeDoRegistoDaCaixa(id: string): string {
   return `caixa.${id}`
@@ -102,6 +162,24 @@ function eEntrada(valor: unknown): valor is EntradaDaCaixa {
   )
 }
 
+function eActo(valor: unknown): valor is ActoPendente {
+  if (typeof valor !== "object" || valor === null) return false
+  const e = valor as Record<string, unknown>
+  if (typeof e["id"] !== "string" || !ID_VALIDO.test(e["id"]) || typeof e["channel"] !== "string") return false
+  if (typeof e["at"] !== "number" || !Number.isFinite(e["at"])) return false
+  const a = e["acto"] as Record<string, unknown> | null | undefined
+  if (typeof a !== "object" || a === null || typeof a["target"] !== "string") return false
+  if (a["t"] === "redact") return true
+  if (a["t"] === "edit") return typeof a["body"] === "string" && (a["closePoll"] === undefined || a["closePoll"] === true)
+  if (a["t"] === "reaction") return typeof a["emoji"] === "string" && typeof a["remove"] === "boolean"
+  return false
+}
+
+/** Two reactions of this account on the same message with the same emoji: the newer one replaces the older. */
+function chaveDaReaccao(channel: string, acto: ActoDaCaixa): string | null {
+  return acto.t === "reaction" ? `${channel}\u0000${acto.target}\u0000${acto.emoji}` : null
+}
+
 export class CaixaDeSaida {
   /** The most records an account keeps. Past it a message stays in memory only, as before 1.3.42. */
   static MAXIMO = 1_000
@@ -113,6 +191,22 @@ export class CaixaDeSaida {
   readonly #aGravar = new Map<string, Promise<boolean>>()
   /** Ids whose echo came while their write was in flight: deleted when it lands. */
   readonly #ecoados = new Set<string>()
+  /** The acts this session knows (1.4.17): written now, or read by `repetirActos`. Never mixed with the messages. */
+  readonly #actos = new Map<string, ActoPendente>()
+  /** How an act goes out: the session's edit, delete or reaction. Set by the host (`caixaDoAnfitriao`). */
+  #envioDeActos: EnvioDeActo | null = null
+  /** The acts on disk were read once in this session. */
+  #actosLidos = false
+  /**
+   * Acts whose frame left on this connection and that wait for the echo. A
+   * replay does not send them again: the `channels` event fires more than once
+   * per connection, and the echo takes a moment. Cleared when the connection
+   * drops (`ligacaoCaiu`): then the frame may be lost, and the act goes again.
+   */
+  readonly #aVoar = new Set<string>()
+  /** One replay at a time; a call during a replay asks for one more pass. */
+  #aRepetir: Promise<void> | null = null
+  #repetirOutraVez = false
 
   constructor(porta: PortaDaCaixa) {
     this.#porta = porta
@@ -189,8 +283,12 @@ export class CaixaDeSaida {
     this.aposEnvio(entrada)
   }
 
-  /** The server's echo of our message `id`: the record goes. */
+  /** The server's echo of our message `id`, or of our edit or delete `id`: the record goes. */
   aoEco(id: string): void {
+    if (this.#actos.has(id)) {
+      void this.#apagarActo(id)
+      return
+    }
     if (!this.#conhecidas.has(id)) return
     if (this.#aGravar.has(id)) {
       this.#ecoados.add(id)
@@ -213,13 +311,190 @@ export class CaixaDeSaida {
     await registos.apagar(nomeDoRegistoDaCaixa(id)).catch(() => {})
   }
 
-  /** Our message `id` in this channel is stored with the server's `seq`. */
-  confirmada(channel: string, id: string): boolean {
+  /** Our message `id` in this channel is stored with the server's `seq`. `t`: an edit or a delete instead. */
+  confirmada(channel: string, id: string, t: "message" | "edit" | "redact" = "message"): boolean {
     const conteudo = this.#porta.conteudo()
     const eu = this.#porta.eu()
     if (!conteudo || !eu) return false
-    const chave = chaveDoEvento({ sender: eu, payload: { t: "message", id } as never })
+    const chave = chaveDoEvento({ sender: eu, payload: { t, id } as never })
     return chave !== null && chaveConfirmada(conteudo, channel, chave)
+  }
+
+  /** The host says how an act goes out. See `caixaDoAnfitriao`. */
+  ligarActos(envio: EnvioDeActo): void {
+    this.#envioDeActos = envio
+  }
+
+  /**
+   * A person's delete, edit or reaction, through the outbox (1.4.17): on disk
+   * first, then the session's send.
+   *
+   *  - `"saiu"`: the frame left. The record stays until the server's echo.
+   *  - `"espera"`: there is no path now (`ACTO_ESPERA`). The record stays and
+   *    the act goes out when the session is online again. Not an error.
+   *  - any other error is a refusal (not the author, a bad emoji): the record
+   *    goes and the error goes up.
+   *
+   * A newer reaction on the same message with the same emoji replaces the one
+   * that waits: sent again later, the older one would undo the newer.
+   */
+  async agir(channel: string, acto: ActoDaCaixa): Promise<"saiu" | "espera"> {
+    const envio = this.#envioDeActos
+    if (!envio) throw new Error("the outbox has no way to send acts")
+    const entrada: ActoPendente = { id: crypto.randomUUID(), channel, at: Date.now(), acto }
+    const mesma = chaveDaReaccao(channel, acto)
+    if (mesma !== null) {
+      for (const outra of [...this.#actos.values()]) {
+        if (chaveDaReaccao(outra.channel, outra.acto) === mesma) await this.#apagarActo(outra.id)
+      }
+    }
+    await this.#porActo(entrada)
+    return this.#enviarActo(entrada, envio)
+  }
+
+  /** The server's echo of our reaction: its record goes. */
+  aoEcoDaReaccao(channel: string, target: string, emoji: string, remove: boolean): void {
+    for (const entrada of [...this.#actos.values()]) {
+      const a = entrada.acto
+      if (entrada.channel === channel && a.t === "reaction" && a.target === target && a.emoji === emoji && a.remove === remove) {
+        void this.#apagarActo(entrada.id)
+      }
+    }
+  }
+
+  /** The connection dropped: what left on it may be lost, so every act that waits is tried again on the next one. */
+  ligacaoCaiu(): void {
+    this.#aVoar.clear()
+  }
+
+  /** The acts that wait, oldest first. For tests and for the page's "leave?" question. */
+  actosPendentes(): ActoPendente[] {
+    return [...this.#actos.values()].sort((a, b) => a.at - b.at)
+  }
+
+  /**
+   * Send again every act that waits, oldest first: after a start (the records
+   * on disk are read once) and each time the session is online again. Stops at
+   * the first act that has no path, so the order holds. Never throws.
+   */
+  repetirActos(): Promise<void> {
+    if (this.#aRepetir) {
+      this.#repetirOutraVez = true
+      return this.#aRepetir
+    }
+    const corrida = (async () => {
+      do {
+        this.#repetirOutraVez = false
+        await this.#repetirUmaVez().catch(() => {})
+      } while (this.#repetirOutraVez)
+    })().finally(() => {
+      this.#aRepetir = null
+    })
+    this.#aRepetir = corrida
+    return corrida
+  }
+
+  async #repetirUmaVez(): Promise<void> {
+    const envio = this.#envioDeActos
+    if (!envio) return
+    await this.#lerActos()
+    for (const entrada of this.actosPendentes()) {
+      if (!this.#actos.has(entrada.id) || this.#aVoar.has(entrada.id)) continue
+      if (Date.now() - entrada.at > ACTO_VALIDADE_MS) {
+        await this.#apagarActo(entrada.id)
+        continue
+      }
+      try {
+        if ((await this.#enviarActo(entrada, envio)) === "espera") return
+      } catch {
+        // Refused for good (the person no longer moderates, the channel is gone): `#enviarActo` dropped the record.
+      }
+    }
+  }
+
+  /** One try of an act. See `agir` for the three ends. */
+  async #enviarActo(entrada: ActoPendente, envio: EnvioDeActo): Promise<"saiu" | "espera"> {
+    const { acto } = entrada
+    // An edit or a delete the server already has (its echo was lost with the page): not sent again.
+    if (acto.t !== "reaction" && this.confirmada(entrada.channel, entrada.id, acto.t)) {
+      await this.#apagarActo(entrada.id)
+      return "saiu"
+    }
+    let fim: void | "guardado"
+    try {
+      fim = await envio(entrada)
+    } catch (erro) {
+      if (erro instanceof Error && ACTO_ESPERA.has(erro.message)) return "espera"
+      await this.#apagarActo(entrada.id)
+      throw erro
+    }
+    // The server stored it before the send resolved (the public room), or the
+    // session found it on the server while it waited for the channel's recovery.
+    if (fim === "guardado" || (acto.t !== "reaction" && this.confirmada(entrada.channel, entrada.id, acto.t))) {
+      await this.#apagarActo(entrada.id)
+    } else if (this.#actos.has(entrada.id)) this.#aVoar.add(entrada.id)
+    return "saiu"
+  }
+
+  /** Write an act to disk. Never throws: without a disk the act lives in memory for this session. */
+  async #porActo(entrada: ActoPendente): Promise<boolean> {
+    this.#actos.set(entrada.id, entrada)
+    const registos = this.#porta.registos
+    const chave = this.#chave()
+    if (!registos || !chave) return false
+    if (this.#actos.size + this.#conhecidas.size > CaixaDeSaida.MAXIMO) {
+      chave.fill(0)
+      return false
+    }
+    const nome = nomeDoRegistoDaCaixa(entrada.id)
+    const registo = selarRegisto(chave, nome, FORMA_DOS_ACTOS, new TextEncoder().encode(JSON.stringify(entrada)))
+    chave.fill(0)
+    const escrita = registos.gravar(nome, registo).then(
+      () => true,
+      () => false,
+    )
+    this.#aGravar.set(entrada.id, escrita)
+    const feito = await escrita
+    if (this.#aGravar.get(entrada.id) === escrita) this.#aGravar.delete(entrada.id)
+    return feito
+  }
+
+  async #apagarActo(id: string): Promise<void> {
+    this.#actos.delete(id)
+    this.#aVoar.delete(id)
+    const registos = this.#porta.registos
+    if (!registos || !ID_VALIDO.test(id)) return
+    await this.#aGravar.get(id)
+    await registos.apagar(nomeDoRegistoDaCaixa(id)).catch(() => {})
+  }
+
+  /** The acts on disk, once per session. A record that does not open is deleted; a later form is kept. */
+  async #lerActos(): Promise<void> {
+    if (this.#actosLidos) return
+    const registos = this.#porta.registos
+    const chave = this.#chave()
+    if (!registos || !chave) return
+    try {
+      for (const nome of await registos.listar()) {
+        if (!nome.startsWith("caixa.")) continue
+        const id = nome.slice("caixa.".length)
+        if (this.#actos.has(id) || this.#conhecidas.has(id)) continue
+        const lido = await registos.ler(nome).catch(() => null)
+        if (!lido) continue
+        try {
+          const { forma, bytes } = abrirRegisto(chave, nome, lido)
+          if (forma !== FORMA_DOS_ACTOS) continue
+          const entrada = JSON.parse(new TextDecoder().decode(bytes)) as unknown
+          if (eActo(entrada) && entrada.id === id) this.#actos.set(id, entrada)
+          else await registos.apagar(nome).catch(() => {})
+        } catch {
+          // Does not open: `recarregar` deletes it, as before.
+        }
+      }
+      this.#actosLidos = true
+    } finally {
+      chave.fill(0)
+    }
   }
 
   /**
@@ -236,16 +511,21 @@ export class CaixaDeSaida {
         if (!nome.startsWith("caixa.")) continue
         const id = nome.slice("caixa.".length)
         if (this.#conhecidas.has(id)) continue
+        if (this.#actos.has(id)) continue
         const lido = await registos.ler(nome).catch(() => null)
         let entrada: unknown = null
+        // An act (`repetirActos` reads it), or a form a newer client wrote: not a message, and not deleted (1.4.17).
+        let deOutraForma = false
         try {
           if (lido) {
             const { forma, bytes } = abrirRegisto(chave, nome, lido)
             if (forma === FORMA_DA_CAIXA) entrada = JSON.parse(new TextDecoder().decode(bytes))
+            else if (forma === FORMA_DOS_ACTOS || forma > FORMA_MAXIMA) deOutraForma = true
           }
         } catch {
           entrada = null
         }
+        if (deOutraForma) continue
         if (!eEntrada(entrada) || entrada.id !== id || this.confirmada(entrada.channel, entrada.id)) {
           await registos.apagar(nome).catch(() => {})
           continue
@@ -269,8 +549,26 @@ export class CaixaDeSaida {
  * The outbox of a host (the web tab, the desktop main process): bound to the
  * session's vault and to its echoes. Both hosts build it the same way.
  */
+/** An act of the outbox, as the session sends it. */
+export async function enviarActo(
+  session: Pick<Session, "editMessage" | "deleteMessage" | "reactToMessage" | "salaPublica">,
+  entrada: ActoPendente,
+): Promise<void | "guardado"> {
+  const { acto } = entrada
+  if (acto.t === "edit") {
+    await session.editMessage(entrada.channel, acto.target, acto.body, {
+      ...(acto.closePoll ? { closePoll: true as const } : {}),
+      id: entrada.id,
+      at: entrada.at,
+    })
+  } else if (acto.t === "redact") await session.deleteMessage(entrada.channel, acto.target, { id: entrada.id, at: entrada.at })
+  else await session.reactToMessage(entrada.channel, acto.target, acto.emoji, acto.remove)
+  // The public room signs and waits for the server's answer: a send there resolves when the server stored it.
+  if (session.salaPublica.canal === entrada.channel) return "guardado"
+}
+
 export function caixaDoAnfitriao(
-  session: Pick<Session, "on" | "identity">,
+  session: Pick<Session, "on" | "identity" | "editMessage" | "deleteMessage" | "reactToMessage" | "salaPublica">,
   vault: { readonly unlocked: boolean; readonly contents: VaultContents },
   registos: RegistosDaCaixa | undefined,
 ): CaixaDeSaida {
@@ -286,5 +584,22 @@ export function caixaDoAnfitriao(
     },
   })
   session.on("eco", (evento) => caixa.aoEco(evento.id))
+  // Deleting, editing and reacting (1.4.17): the session's own calls, with the record's id and time.
+  caixa.ligarActos((entrada) => enviarActo(session, entrada))
+  session.on("ecoDaReaccao", (evento) => caixa.aoEcoDaReaccao(evento.channel, evento.target, evento.emoji, evento.remove))
+  /*
+    What waits goes out again at the `channels` event: each connection fires
+    it after the session has marked its channels to recover. At the `online`
+    event itself nothing is marked yet, and an act the server already has would
+    go out a second time instead of being recognised by the recovery (the
+    session's send waits for it). The event also fires when a channel comes or
+    goes; with nothing waiting that costs nothing, and with no connection the
+    send has no path and the act keeps waiting.
+  */
+  session.on("channels", () => void caixa.repetirActos())
+  // A frame that left on a connection that died may be lost: its act is tried again on the next one.
+  session.on("connection", ({ state }) => {
+    if (state !== "online") caixa.ligacaoCaiu()
+  })
   return caixa
 }

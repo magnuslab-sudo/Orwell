@@ -127,3 +127,103 @@ describe("preVisualizarLink — o resto da Internet", () => {
     expect(opcoes[0]?.referrerPolicy).toBe("no-referrer")
   })
 })
+
+/**
+ * The page is read as a stream, to a ceiling (1.4.17).
+ *
+ * `resposta.text()` read the whole answer into the memory of the main process,
+ * which holds the vault and the MLS state, and only then cut it. A link to a
+ * large file, or to an answer that never ends, filled that memory. Since the
+ * cards are automatic, pasting the link was enough.
+ */
+describe("preVisualizarLink: bounded reading (R1-10)", () => {
+  /** A body that never ends: 64 KB of filler per pull, and a count of what was asked. */
+  function corpoSemFim(cabeca = ""): { corpo: ReadableStream<Uint8Array>; lidos: () => number; cancelado: () => boolean } {
+    let lidos = 0
+    let cancelado = false
+    let primeira = true
+    const corpo = new ReadableStream<Uint8Array>({
+      pull(controlador) {
+        const parte = new TextEncoder().encode(primeira ? cabeca.padEnd(64 * 1024, " ") : " ".repeat(64 * 1024))
+        primeira = false
+        lidos += parte.byteLength
+        controlador.enqueue(parte)
+      },
+      cancel() {
+        cancelado = true
+      },
+    })
+    return { corpo, lidos: () => lidos, cancelado: () => cancelado }
+  }
+
+  it("a page with no end is cancelled at the ceiling, and what was read before it still counts", async () => {
+    const pagina = corpoSemFim('<html><head><meta property="og:title" content="Um título"></head>')
+    const buscar = vi.fn(async () => new Response(pagina.corpo, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }))
+    const lida = await preVisualizarLink("https://exemplo.pt/sem-fim", { fetchImpl: buscar as unknown as typeof fetch })
+    expect(lida.title).toBe("Um título")
+    expect(pagina.cancelado()).toBe(true)
+    // The ceiling is 256 KB: a few pulls past it at most, never megabytes.
+    expect(pagina.lidos()).toBeLessThanOrEqual(512 * 1024)
+  })
+
+  it("an answer that is not a page is not read at all", async () => {
+    const video = corpoSemFim()
+    const buscar = vi.fn(async () => new Response(video.corpo, { status: 200, headers: { "content-type": "video/mp4" } }))
+    await expect(preVisualizarLink("https://exemplo.pt/filme.mp4", { fetchImpl: buscar as unknown as typeof fetch })).rejects.toThrow("the page is not a web page")
+    expect(video.lidos()).toBeLessThanOrEqual(64 * 1024)
+    expect(video.cancelado()).toBe(true)
+  })
+
+  it("an image that declares more than the ceiling is not read; one that lies about it is cancelled at the ceiling", async () => {
+    const pagina = '<html><head><meta property="og:title" content="T"><meta property="og:image" content="https://exemplo.pt/grande.png"></head></html>'
+    const declarada = corpoSemFim()
+    const buscarDeclarada = vi.fn(async (alvo: string) =>
+      alvo.endsWith(".png")
+        ? new Response(declarada.corpo, { status: 200, headers: { "content-type": "image/png", "content-length": String(50_000_000) } })
+        : new Response(pagina, { status: 200, headers: { "content-type": "text/html" } }),
+    )
+    const comDeclarada = await preVisualizarLink("https://exemplo.pt/a", { fetchImpl: buscarDeclarada as unknown as typeof fetch })
+    expect(comDeclarada).toEqual({ title: "T" })
+    expect(declarada.lidos()).toBeLessThanOrEqual(64 * 1024)
+
+    const mentirosa = corpoSemFim()
+    const buscarMentirosa = vi.fn(async (alvo: string) =>
+      alvo.endsWith(".png")
+        ? new Response(mentirosa.corpo, { status: 200, headers: { "content-type": "image/png" } })
+        : new Response(pagina, { status: 200, headers: { "content-type": "text/html" } }),
+    )
+    const comMentirosa = await preVisualizarLink("https://exemplo.pt/a", { fetchImpl: buscarMentirosa as unknown as typeof fetch })
+    expect(comMentirosa).toEqual({ title: "T" })
+    expect(mentirosa.cancelado()).toBe(true)
+    expect(mentirosa.lidos()).toBeLessThanOrEqual(2_000_000 + 128 * 1024)
+  })
+
+  it("only http and https addresses up to 2 048 characters are asked for", async () => {
+    const buscar = vi.fn(async () => new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } }))
+    for (const endereco of ["file:///etc/hosts", "javascript:alert(1)", "ftp://exemplo.pt/a", "não é um endereço", `https://exemplo.pt/${"a".repeat(2100)}`, 42 as unknown as string]) {
+      await expect(preVisualizarLink(endereco, { fetchImpl: buscar as unknown as typeof fetch })).rejects.toThrow("the address is not a web address")
+    }
+    expect(buscar).not.toHaveBeenCalled()
+  })
+
+  it("two requests at a time at most: a third is refused, and a place frees when one ends", async () => {
+    const soltar: (() => void)[] = []
+    const buscar = vi.fn(
+      () =>
+        new Promise<Response>((resolve) =>
+          soltar.push(() => resolve(new Response("<html><head><title>x</title></head></html>", { status: 200, headers: { "content-type": "text/html" } }))),
+        ),
+    )
+    const deps = { fetchImpl: buscar as unknown as typeof fetch }
+    const primeira = preVisualizarLink("https://exemplo.pt/1", deps)
+    const segunda = preVisualizarLink("https://exemplo.pt/2", deps)
+    await expect(preVisualizarLink("https://exemplo.pt/3", deps)).rejects.toThrow("too many link previews at once")
+    expect(buscar).toHaveBeenCalledTimes(2)
+    soltar.splice(0).forEach((fazer) => fazer())
+    await Promise.all([primeira, segunda])
+    const quarta = preVisualizarLink("https://exemplo.pt/4", deps)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    soltar.splice(0).forEach((fazer) => fazer())
+    await expect(quarta).resolves.toBeTruthy()
+  })
+})

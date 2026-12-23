@@ -631,6 +631,27 @@ describe("cada pedido chama o método certo, com os argumentos por ordem", () =>
     })
   }
 
+  it("with the outbox, edit, delete and react go through it and never straight to the session (R1-02)", async () => {
+    feito.length = 0
+    const pedidos = new Map<string, (...argumentos: unknown[]) => unknown>()
+    const actos: unknown[] = []
+    ligarCanais({
+      registarPedido: (canal, ouvinte) => void pedidos.set(canal, ouvinte as (...argumentos: unknown[]) => unknown),
+      registarLeitura: () => {},
+      sessao: sessaoFalsa(),
+      actos: { agir: async (channel, acto) => void actos.push({ channel, acto }) },
+    })
+    expect(await pedidos.get(CANAIS_DE_CANAL.emendarMensagem)!(CANAL, "m1", "assim", { closePoll: true })).toEqual({ ok: true })
+    expect(await pedidos.get(CANAIS_DE_CANAL.apagarMensagem)!(CANAL, "m2")).toEqual({ ok: true })
+    expect(await pedidos.get(CANAIS_DE_CANAL.reagir)!(CANAL, "m3", "👍")).toEqual({ ok: true })
+    expect(actos).toEqual([
+      { channel: CANAL, acto: { t: "edit", target: "m1", body: "assim", closePoll: true } },
+      { channel: CANAL, acto: { t: "redact", target: "m2" } },
+      { channel: CANAL, acto: { t: "reaction", target: "m3", emoji: "👍", remove: false } },
+    ])
+    expect(feito).toEqual([])
+  })
+
   it("abrir um ticket devolve o identificador, que é para onde a interface vai a seguir", async () => {
     const { pedidos } = montar()
 
@@ -752,8 +773,8 @@ describe("o que o renderer manda para o modelo de permissões é verificado aqui
 describe("a ligação no processo principal", () => {
   const index = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.ts"), "utf8")
 
-  it("chama `ligarCanais` com a sessão de verdade", () => {
-    expect(index).toContain("ligarCanais({ registarPedido, registarLeitura, sessao: session })")
+  it("chama `ligarCanais` com a sessão de verdade, e com a caixa de saída para apagar, editar e reagir (1.4.17)", () => {
+    expect(index).toContain("ligarCanais({ registarPedido, registarLeitura, sessao: session, actos: caixa })")
   })
 
   it("as leituras são `ipcMain.on` com `returnValue`, e nunca `handle`", () => {

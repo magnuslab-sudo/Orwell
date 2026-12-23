@@ -137,6 +137,8 @@ export const pl: Traducao = {
     somaNota: "Sprawdź tę wartość po pobraniu. Jeśli się nie zgadza, nie instaluj.",
     webTexto: "Nowa wersja. Odśwież, aby kontynuować.",
     webDetalhe: "Ta karta nie wysyła ani nie odbiera już wiadomości.",
+    webTextoEmChamada: "Nowa wersja. Odśwież po zakończeniu rozmowy.",
+    webDetalheEmChamada: "Jeśli odświeżysz teraz, rozmowa się zakończy.",
     webRecarregar: "Odśwież",
     emVerificacao: (quando: string): string => `Nowa wersja w weryfikacji. Zainstaluje się od ${quando}.`,
     emVerificacaoNota: "Aplikacja zaktualizuje się samoczynnie lub najpierw o to zapyta. Nie musisz jej pobierać.",
@@ -642,6 +644,7 @@ export const pl: Traducao = {
     messageModerateTitle: (nome: string): string => `Usunąć wiadomość użytkownika ${nome}?`,
     messageModerateConfirm: "Aplikacje członków ukryją wiadomość. Osoby, które już ją przeczytały, zdążyły ją zobaczyć.",
     messageModerated: "Wiadomość usunięta przez moderację",
+    porActualizar: "Tę wiadomość wysłała nowsza wersja Orwella. Ta wersja nie może jej pokazać. Zaktualizuj Orwella, aby zobaczyć następne.",
     messagePin: "Przypnij do pokoju",
     messageUnpin: "Odepnij",
     pinnedTitle: "Przypięte",
@@ -2576,6 +2579,12 @@ export const pl: Traducao = {
     obterApp: "Pobierz aplikację Orwell",
     /** The download page, on the same server as this web app. */
     caminhoDasTransferencias: "/transferencias/",
+    entrarTitulo: (nome: string): string => `Dołączyć do ${nome}?`,
+    entrarTituloSemNome: "Dołączyć do tej społeczności?",
+    entrarCorpo: (servidor: string): string =>
+      `Otwarto link zaproszenia do społeczności na serwerze ${servidor}. Jeśli dołączysz, osoby w społeczności zobaczą twój adres i twój profil.`,
+    entrarCorpoSemNome: (servidor: string): string =>
+      `Otwarto link zaproszenia do społeczności na serwerze ${servidor}. Nazwę społeczności zobaczysz dopiero po dołączeniu. Jeśli dołączysz, osoby w społeczności zobaczą twój adres i twój profil.`,
   },
 
   prompts: {

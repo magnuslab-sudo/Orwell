@@ -18,7 +18,8 @@
  * Olaria open on its first room, Ana comes back and writes 3 messages in "Barro", whose
  * line turns unread. "Ir para" open, Esc only closes it: "Barro" stays unread. Then Esc
  * in the text box: "Barro" is read, and the status region says "Sala marcada como
- * lida.". One more message, Shift+Esc: read, "Comunidade marcada como lida.". Mod+/
+ * lida.", and a room that is not open stays unread (1.4.17). One more message, Shift+Esc:
+ * read, "Comunidade marcada como lida.". Mod+/
  * opens "Atalhos de teclado", and Esc closes it. Chromium only, two real tabs of the
  * same profile: tab B takes over and shows "Barro" read.
  *
@@ -152,8 +153,10 @@ async function parteLer(page, motor, contexto, canais) {
   // Esc in the text box.
   await caixa(page).click()
   await page.keyboard.press("Escape")
-  check(`${motor} read: o Esc dá a sala por lida`, await salaPorLer(page, BARRO).waitFor({ state: "detached", timeout: 10_000 }).then(() => true, () => false))
-  check(`${motor} read: e a região de estado di-lo`, await until(async () => (await anuncio(page)) === "Sala marcada como lida.", 5_000), await anuncio(page))
+  check(`${motor} read: a região de estado diz que a sala aberta foi marcada`, await until(async () => (await anuncio(page)) === "Sala marcada como lida.", 5_000), await anuncio(page))
+  // 1.4.17: Esc marks the open room only. "Barro" was never opened, so it stays unread.
+  await wait(1_500)
+  check(`${motor} read: o Esc não dá por lida uma sala que não está aberta`, (await salaPorLer(page, BARRO).count()) === 1)
 
   // Shift+Esc.
   await anaEscreve(canais[OLARIA], 1)
@@ -264,7 +267,13 @@ async function parteIrPara(page, motor, enviados) {
   check(`${motor} go-to: e a sala`, await until(async () => (await salaAberta(page)) === FORNOS, 15_000), await salaAberta(page))
   await wait(1_500)
   const depois = enviados.slice(antes)
-  const comOTexto = depois.filter((linha) => linha.toLowerCase().includes(PROCURA))
+  /*
+    Without the sealed values: a ciphertext is random base64, and a long one (a
+    link card with its thumbnail) holds any four letters by chance once in a
+    while. The typed text in the clear is never inside such a value.
+  */
+  const semCifras = (linha) => linha.replace(/"[A-Za-z0-9_+/=-]{40,}"/g, '""')
+  const comOTexto = depois.filter((linha) => semCifras(linha).toLowerCase().includes(PROCURA))
   check(`${motor} go-to: nada do que saiu leva o texto escrito (${depois.length} pedidos e tramas desde a primeira letra)`, comOTexto.length === 0, comOTexto.slice(0, 2).join(" | ").slice(0, 300))
   // The page talks to the server through this socket: had it sent nothing at all, the check above would prove nothing.
   check(`${motor} go-to: a escuta vê o que a página envia (${enviados.length} no total)`, enviados.length > 0)

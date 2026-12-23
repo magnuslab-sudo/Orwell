@@ -200,8 +200,20 @@ export const guardedLookup: Lookup = ((anfitriao, opcoes, callback) => {
 
 /** How many redirects to follow. A site that answers 302 to itself would trap us. */
 export const REDIRECT_MAX = 3
-/** Maximum time for a request. Short: someone is waiting on this. */
+/** Maximum idle time of one request. Short: someone is waiting on this. */
 export const REQUEST_TIMEOUT_MS = 6000
+/**
+ * Maximum time for a whole preview: the page, its redirects and its image. The
+ * idle timeout above does not bound it: a page that sends one byte every few
+ * seconds never trips it, and held a preview place for hours.
+ */
+export const PREVIEW_TOTAL_MS = 10_000
+
+/** What every request of one preview shares. `lookup` is for the tests only: everything else resolves through `guardedLookup`. */
+interface FetchOptions {
+  signal?: AbortSignal
+  lookup?: Lookup
+}
 /** Just enough for Open Graph, which lives in the `<head>`. */
 export const PAGE_MAX_BYTES = 256_000
 /** The thumbnail is shrunk on the client; this is only the cap on what we transport. */
@@ -230,7 +242,7 @@ interface RespostaCrua {
  * to `127.0.0.1` is exactly how these defenses fall. Here each redirect passes
  * through `urlPermitida` and `guardedLookup` again.
  */
-async function buscar(url: URL, maxBytes: number, saltos = 0): Promise<RespostaCrua> {
+async function buscar(url: URL, maxBytes: number, saltos = 0, opcoes: FetchOptions = {}): Promise<RespostaCrua> {
   if (saltos > REDIRECT_MAX) throw new Error("demasiados redireccionamentos")
 
   return new Promise<RespostaCrua>((resolve, reject) => {
@@ -239,8 +251,10 @@ async function buscar(url: URL, maxBytes: number, saltos = 0): Promise<RespostaC
       url,
       {
         method: "GET",
-        lookup: guardedLookup,
+        lookup: opcoes.lookup ?? guardedLookup,
         timeout: REQUEST_TIMEOUT_MS,
+        // The deadline of the whole preview: at it, the request and its socket are destroyed.
+        ...(opcoes.signal ? { signal: opcoes.signal } : {}),
         headers: {
           // We say what we are. A client disguised as a browser is a needless lie,
           // and some sites serve a client that identifies as a preview fetcher
@@ -262,7 +276,7 @@ async function buscar(url: URL, maxBytes: number, saltos = 0): Promise<RespostaC
             seguinte = null
           }
           if (!seguinte) return reject(new Error("redireccionamento não permitido"))
-          buscar(seguinte, maxBytes, saltos + 1).then(resolve, reject)
+          buscar(seguinte, maxBytes, saltos + 1, opcoes).then(resolve, reject)
           return
         }
         if (codigo < 200 || codigo >= 300) {
@@ -311,11 +325,11 @@ async function buscar(url: URL, maxBytes: number, saltos = 0): Promise<RespostaC
 
 /** An image already fetched, as a data URL, or `undefined`. Never throws: a
  * thumbnail that fails to arrive does not spoil the title that already did. */
-async function buscarImagem(endereco: string): Promise<string | undefined> {
+async function buscarImagem(endereco: string, opcoes: FetchOptions = {}): Promise<string | undefined> {
   try {
     const alvo = urlPermitida(endereco)
     if (!alvo) return undefined
-    const bytes = await buscar(alvo, IMAGE_MAX_BYTES)
+    const bytes = await buscar(alvo, IMAGE_MAX_BYTES, 0, opcoes)
     const tipo = bytes.contentType.split(";")[0]?.trim() ?? ""
     if (!tipo.startsWith("image/") || bytes.body.length === 0 || bytes.body.length > IMAGE_MAX_BYTES) return undefined
     return `data:${tipo};base64,${bytes.body.toString("base64")}`
@@ -335,13 +349,13 @@ async function buscarImagem(endereco: string): Promise<string | undefined> {
  * The ID is validated in `youtubeIdOf` before it goes into any URL (eleven
  * characters from a known alphabet), because the publisher chose the link.
  */
-async function preverYoutube(id: string, finalUrl: string): Promise<LinkPreviewResult> {
+async function preverYoutube(id: string, finalUrl: string, opcoes: FetchOptions = {}): Promise<LinkPreviewResult> {
   let title: string | undefined
   let siteName: string | undefined
   const oembedUrl = urlPermitida(youtubeOembedUrl(id))
   try {
     if (!oembedUrl) throw new Error("endereço do oEmbed não permitido")
-    const oembed = await buscar(oembedUrl, 64_000)
+    const oembed = await buscar(oembedUrl, 64_000, 0, opcoes)
     const dados = JSON.parse(oembed.body.toString("utf8")) as {
       title?: unknown
       author_name?: unknown
@@ -356,8 +370,8 @@ async function preverYoutube(id: string, finalUrl: string): Promise<LinkPreviewR
 
   let image: string | undefined
   for (const endereco of youtubeThumbnailUrls(id)) {
-    image = await buscarImagem(endereco)
-    if (image) break
+    image = await buscarImagem(endereco, opcoes)
+    if (image || opcoes.signal?.aborted) break
   }
 
   return {
@@ -375,18 +389,26 @@ async function preverYoutube(id: string, finalUrl: string): Promise<LinkPreviewR
  * plain text splitting, never a third-party HTML parser, and a single copy: two
  * hand-written lists end up disagreeing.
  */
-export async function fetchLinkPreview(raw: string): Promise<LinkPreviewResult> {
+export async function fetchLinkPreview(raw: string, limites: { totalMs?: number; lookup?: Lookup } = {}): Promise<LinkPreviewResult> {
   const url = urlPermitida(raw)
   if (!url) throw new Error("endereço não permitido")
 
-  const videoId = youtubeIdOf(url.href)
-  if (videoId) return preverYoutube(videoId, url.href)
+  const signal = AbortSignal.timeout(limites.totalMs ?? PREVIEW_TOTAL_MS)
+  const opcoes: FetchOptions = { signal, ...(limites.lookup ? { lookup: limites.lookup } : {}) }
+  const tarde = (): Error => new Error("the page took too long")
 
-  const pagina = await buscar(url, PAGE_MAX_BYTES)
+  const videoId = youtubeIdOf(url.href)
+  if (videoId) return preverYoutube(videoId, url.href, opcoes)
+
+  const pagina = await buscar(url, PAGE_MAX_BYTES, 0, opcoes).catch((erro: unknown) => {
+    throw signal.aborted ? tarde() : erro
+  })
+  // Cut at the deadline in the middle of the body: half a page is not a preview.
+  if (signal.aborted) throw tarde()
   const html = pagina.body.toString("utf8")
   const analisada: ParsedPreview = parsePreviewHtml(html, pagina.finalUrl)
 
-  const image = analisada.image ? await buscarImagem(analisada.image) : undefined
+  const image = analisada.image ? await buscarImagem(analisada.image, opcoes) : undefined
 
   return {
     finalUrl: pagina.finalUrl,

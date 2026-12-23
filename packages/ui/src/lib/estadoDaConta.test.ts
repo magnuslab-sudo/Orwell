@@ -191,6 +191,22 @@ describe("a migração única do `localStorage` para a sessão", () => {
     expect(lerEstadoDaConta().lidas).toEqual({})
   })
 
+  it("deleting the account also takes every key of this browser that names the account's address (R1-41)", () => {
+    const EU = "@k4x7m2pq8rtvw3yz5abc6def7ghj8kmn:orwell.pt"
+    const OUTRA = "@zz9y8x7w6v5u4t3s2r1q0ponmlkjihgf:orwell.pt"
+    localStorage.setItem(`enclave.ordemDasComunidades:${EU}`, JSON.stringify(["!a:orwell.pt", "!b:orwell.pt"]))
+    localStorage.setItem(`orwell:feed:vista:${EU}`, "123")
+    localStorage.setItem("enclave.algumaLista", JSON.stringify({ dono: EU, itens: [1] }))
+    // Another account of this device, and what is not of any account, stay.
+    localStorage.setItem(`enclave.ordemDasComunidades:${OUTRA}`, JSON.stringify(["!c:orwell.pt"]))
+    localStorage.setItem("enclave.lingua", "pt")
+    esquecerEstadoDoBrowser(EU)
+    const tudo = Object.keys(localStorage).map((chave) => `${chave}=${localStorage.getItem(chave)}`).join("\n")
+    expect(tudo).not.toContain(EU)
+    expect(localStorage.getItem(`enclave.ordemDasComunidades:${OUTRA}`)).not.toBeNull()
+    expect(localStorage.getItem("enclave.lingua")).toBe("pt")
+  })
+
   it("as lidas do modo local ficam no ecrã enquanto a sessão não responde", async () => {
     localStorage.setItem(LAST_READ_KEY, JSON.stringify({ "!a:s": 100 }))
     const sessao = sessaoFalsa()

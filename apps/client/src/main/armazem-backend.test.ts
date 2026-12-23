@@ -12,14 +12,15 @@ const disco = vi.hoisted(() => {
   const estado = { codigo: null as string | null }
   const falso = async (original: () => Promise<unknown>): Promise<unknown> => {
     const fs = (await original()) as typeof import("node:fs")
-    const writeFileSync = (...argumentos: Parameters<typeof fs.writeFileSync>): void => {
+    // Since 1.4.17 `escreverInteiro` writes by `openSync`, `writeSync`, `fsyncSync`: the disk fills in the write.
+    const writeSync = ((...argumentos: unknown[]): number => {
       if (estado.codigo !== null) {
-        fs.writeFileSync(argumentos[0], "meio")
+        ;(fs.writeSync as (...a: unknown[]) => number)(argumentos[0], "meio")
         throw Object.assign(new Error(`${estado.codigo}: no space left on device, write`), { code: estado.codigo })
       }
-      fs.writeFileSync(...argumentos)
-    }
-    return { ...fs, default: { ...fs, writeFileSync }, writeFileSync }
+      return (fs.writeSync as (...a: unknown[]) => number)(...argumentos)
+    }) as typeof fs.writeSync
+    return { ...fs, default: { ...fs, writeSync }, writeSync }
   }
   return { estado, falso }
 })

@@ -553,6 +553,49 @@ describe("useOutbox: the persistent outbox (1.3.42, P-01)", () => {
   })
 })
 
+describe("useOutbox: a write that failed (R1-40)", () => {
+  it("a waiting message that did not reach the disk makes the close ask, and a discard ends that", async () => {
+    const guardar = vi.fn(async () => {
+      throw new Error("the outbox did not reach the disk")
+    })
+    const send = vi.fn(async () => ({ ok: true }))
+    const ponte = { channels: { send }, outbox: { pendentes: async () => [], descartar: vi.fn(async () => {}), duravel: async () => true, guardar } } as unknown as EnclaveBridge
+    const { result } = renderHook(() => useOutbox(ponte, "reconnecting", vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    act(() => result.current.send("!geral:s", "com o disco cheio"))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(result.current.entries[0]?.state).toBe("waiting")
+    const fechar = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(fechar)
+    expect(fechar.defaultPrevented).toBe(true)
+
+    act(() => result.current.discard(result.current.entries[0]!.id))
+    const depois = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(depois)
+    expect(depois.defaultPrevented).toBe(false)
+  })
+
+  it("a waiting message that is on disk still asks nothing", async () => {
+    const guardar = vi.fn(async () => {})
+    const ponte = { channels: { send: vi.fn(async () => ({ ok: true })) }, outbox: { pendentes: async () => [], descartar: vi.fn(), duravel: async () => true, guardar } } as unknown as EnclaveBridge
+    const { result } = renderHook(() => useOutbox(ponte, "reconnecting", vi.fn()))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    act(() => result.current.send("!geral:s", "no disco"))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const fechar = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(fechar)
+    expect(fechar.defaultPrevented).toBe(false)
+  })
+})
+
 describe("useOutbox: the disk read waits for the unlock (1.3.42 battery)", () => {
   it("a read while the vault is locked finds nothing; the next connection change reads the disk and sends", async () => {
     let aberto = false

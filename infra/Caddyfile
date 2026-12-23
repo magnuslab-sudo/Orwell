@@ -25,9 +25,29 @@
 # changes subnets, this number changes with it. In standalone mode there's no
 # proxy in front and none of this applies (incoming connections arrive with
 # their own IP).
+#
+# The log keeps nothing of who asked (1.4.16.1). Caddy writes no access log here,
+# but when a request fails it logs the request with it: the caller's address
+# (`remote_ip`, `client_ip`), the port, and every header, which carry
+# X-Forwarded-For, X-Real-IP and the browser (User-Agent, Sec-Ch-Ua). Those fields
+# are deleted from every log line before it is written. What stays is what an
+# operator needs: the time, the path, the status and the error.
+# `scripts/prove-caddy-privacy.sh` proves it against a real Caddy.
 {
 	servers {
 		trusted_proxies static 172.18.0.1/32
+	}
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+				request>tls delete
+			}
+		}
 	}
 }
 
@@ -66,7 +86,12 @@
 	handle /app/* {
 		root * /srv
 
-		@hashed path /app/assets/*
+		# Only for a file that exists: a 404 here (a bundle of another version, asked
+		# for during a deploy or after a step back) must not be kept for a year.
+		@hashed {
+			path /app/assets/*
+			file
+		}
 		header @hashed Cache-Control "public, max-age=31536000, immutable"
 
 
@@ -105,9 +130,16 @@
 
 	# The installers, served from their own volume: publishing a new file
 	# must not force a rebuild of the image.
+	#
+	# No folder listing (1.4.16.1): a folder with no index.html answers 404. With
+	# `browse`, any folder somebody forgot to give an index.html showed its files.
+	# Folders named `d-<id>` hold documents sent to one person by link: crawlers
+	# are told to stay out of them.
 	handle /transferencias/* {
 		root * /srv
-		file_server browse
+		@privado path /transferencias/d-*
+		header @privado X-Robots-Tag "noindex, nofollow"
+		file_server
 	}
 
 	# The same page in Portuguese, since 3 November 2026. It lives in the same

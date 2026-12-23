@@ -10,6 +10,7 @@ import { strings, traduzirErro, translateError } from "../../strings.js"
 import { DispositivoIcon, NuvemIcon } from "../../icons.js"
 import { BotHeaderTile, BotManifest } from "./BotCard.js"
 import { botTileStyle } from "./botVisual.js"
+import { GITHUB_LOGO_WHITE } from "./githubLogo.js"
 import { runtimeAvailable, type BotItem, type MarketplaceEntitlements } from "./catalogue.js"
 import { buildEntry, emptyForm, formFromEntry, type BotForm, type BotFormField } from "./botSetup.js"
 import { GithubFields, RssFields, UptimeFields, WelcomeFields, type FieldKit } from "./BotFields.js"
@@ -210,7 +211,14 @@ export function AddBotDialog({ item, communities, save, editing, onRemove, entit
         <fieldset className="marketplace-photo">
           <legend>{text.form.photo}</legend>
           <div className="marketplace-photo-row">
-            {photo ? <img className="marketplace-photo-preview" src={photo} alt="" /> : <span className="marketplace-photo-preview vazio" aria-hidden="true" />}
+            {/* No chosen photo: the GitHub bot shows its default, the logo (F19), with no "Remove". */}
+            {photo ? (
+              <img className="marketplace-photo-preview" src={photo} alt="" />
+            ) : bot === "github" ? (
+              <img className="marketplace-photo-preview marketplace-photo-default" src={GITHUB_LOGO_WHITE} alt="" />
+            ) : (
+              <span className="marketplace-photo-preview vazio" aria-hidden="true" />
+            )}
             <span className="marketplace-photo-actions">
               <label className="ghost file">
                 {text.form.choosePhoto}

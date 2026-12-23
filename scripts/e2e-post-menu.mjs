@@ -91,6 +91,8 @@ try {
     await cartao(ana.page, texto).waitFor({ timeout: 60_000 })
     const mais = cartao(ana.page, texto).getByRole("button", { name: "Mais ações", exact: true })
     check(`${motor}: o "…" diz Mais ações e abre um menu`, (await mais.getAttribute("aria-haspopup")) === "menu")
+    // In front, as the tab a person uses: a page behind another draws no frame, and the defect below never shows there.
+    await ana.page.bringToFront()
     await mais.focus()
     await ana.page.keyboard.press("Enter")
     const itens = await ana.page.getByRole("menuitem").allInnerTexts()
@@ -99,15 +101,20 @@ try {
     check(`${motor}: Escape fecha e devolve o foco ao "…"`, (await ana.page.getByRole("menuitem").count()) === 0 && (await mais.evaluate((b) => b === document.activeElement)))
 
     // 2. Copy link.
-    // WebKit: right after Escape gives the focus back to the "…", a mouse press on it blurs it, and the release lands
-    // on the card a few px off (traced: pointerdown on the "…", pointerup and click on the card), so no menu. A second
-    // click opens it. Seen in 2 of 3 runs here, never in Chromium or Firefox; the keyboard path above is the strict check.
+    /*
+      A mouse press on the "…" right after Escape gave it the focus back (1.4.17). WebKit does not focus a
+      button on a press, so the focus left the card; the card has `content-visibility: auto`, and WebKit then
+      skipped its content in the hit test: the release and the click landed on the card and no menu opened.
+      A card under the pointer is always drawn now (`vistasDoFeed.css`). One click, in every engine.
+    */
     const copiar = ana.page.getByRole("menuitem", { name: "Copiar link", exact: true })
-    await mais.click()
-    if (!(await copiar.waitFor({ timeout: 5_000 }).then(() => true, () => false))) {
-      console.log(`   ${motor}: o primeiro clique no "…" não abriu o menu; segundo clique`)
-      await mais.click()
-    }
+    // Pressed and released as a hand does, 120 ms apart, so a frame is drawn between the two.
+    const alvo = await mais.boundingBox()
+    await ana.page.mouse.move(alvo.x + alvo.width / 2, alvo.y + alvo.height / 2)
+    await ana.page.mouse.down()
+    await ana.page.waitForTimeout(120)
+    await ana.page.mouse.up()
+    check(`${motor}: um clique no "…" depois do Escape abre o menu`, await copiar.waitFor({ timeout: 5_000 }).then(() => true, () => false))
     await copiar.click()
     const ligacao = await ana.page.evaluate(() => window.__copiado)
     check(`${motor}: Copiar link dá o link da publicação`, typeof ligacao === "string" && ligacao.includes("/app/m#/publicacao/"), String(ligacao))

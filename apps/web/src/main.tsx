@@ -1,4 +1,5 @@
 import { mostrarFaixa } from "./faixa.js"
+import { pararPelaVersaoNova } from "./versao-nova.js"
 import { definirPerfilDeMemoria, marcarArranque } from "@enclave/client-core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
@@ -130,15 +131,27 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
 function bloquearPorVersao(): void {
   if (versaoVelha) return
   versaoVelha = true
-  mostrarFaixa(
-    strings.actualizacao.webTexto,
-    { rotulo: strings.actualizacao.webRecarregar, aoCarregar: () => reloadPage("update-banner") },
-    strings.actualizacao.webDetalhe,
-  )
   // The "Update available" sound, following the rules of the other sounds
   // (Busy, Away, the pause). Once: `versaoVelha` does not allow repeats.
   tocarSomDeActualizacao()
-  void posse.largar()
+  /*
+    With a call open, the tab stops writing when the call ends (1.4.17): see
+    `versao-nova.ts`. The banner says which of the two it is, and the one of a
+    tab that waits gives way to the other when the tab stops.
+  */
+  let faixa: HTMLElement | null = null
+  pararPelaVersaoNova({
+    emChamada: () => bridge?.emChamada() ?? false,
+    avisar: (aEspera) => {
+      faixa?.remove()
+      faixa = mostrarFaixa(
+        aEspera ? strings.actualizacao.webTextoEmChamada : strings.actualizacao.webTexto,
+        { rotulo: strings.actualizacao.webRecarregar, aoCarregar: () => reloadPage("update-banner") },
+        aEspera ? strings.actualizacao.webDetalheEmChamada : strings.actualizacao.webDetalhe,
+      )
+    },
+    parar: () => void posse.largar(),
+  })
 }
 
 // The Aurora sheet follows the theme from here on (`folha-da-aurora.ts`). On
@@ -197,9 +210,20 @@ ouvirBloqueios(NOME_DA_CONTA)
     reloading does not fix it: tell the user to close it.
 */
 let avisouOutroEscritor = false
+/** This browser has no Web Locks and no BroadcastChannel: no tab can tell another that it opened. */
+function semProteccaoEntreSeparadores(): boolean {
+  return posse.estado.t === "dono" && posse.estado.via === "nenhuma"
+}
+
 function perdeuAFicha(motivo: MotivoDaPerda): void {
   const parado = bridge?.pararDeEscrever({ gravar: false }) ?? Promise.resolve()
-  if (motivo === "outro-dono") {
+  /*
+    With protection, the reload puts this tab in the queue behind the new owner.
+    Without it (R1-42) there is no queue: a reload would claim the record again,
+    the other tab would lose it at its next write and reload, and so on forever.
+    So this tab stops and says so, with the notice of the other-writer case.
+  */
+  if (motivo === "outro-dono" && !semProteccaoEntreSeparadores()) {
     void parado.then(() => reloadPage("outro-dono"))
     return
   }
@@ -265,7 +289,7 @@ function mostrarArmazenamentoBloqueado(): void {
   )
 }
 
-function abrirAplicacao(via: "trinco" | "difusao" | "nenhuma"): void {
+function abrirAplicacao(): void {
   if (versaoVelha) return
   if (browserStorageBlocked()) {
     mostrarArmazenamentoBloqueado()
@@ -274,7 +298,7 @@ function abrirAplicacao(via: "trinco" | "difusao" | "nenhuma"): void {
   const nova = !bridge
   bridge ??= createBrowserBridge({ aoPerderPosse: perdeuAFicha, canalDaConta: NOME_DA_CONTA })
   const ponte = bridge
-  if (!nova || via === "nenhuma") {
+  if (!nova) {
     desenharAplicacao(ponte)
     return
   }
@@ -282,6 +306,10 @@ function abrirAplicacao(via: "trinco" | "difusao" | "nenhuma"): void {
     The ownership record BEFORE the gate reads the vault. It is what stops writes
     from an old owner that wakes up after this, and from a tab running old code.
     Without it there is never a write: a refusal shows the failure and lets you try again.
+
+    Also with no protection between tabs (`via` "nenhuma", R1-42): the record needs
+    neither Web Locks nor BroadcastChannel. There nothing tells the older tab that
+    this one opened; its next write is refused by the record, and it stops.
     */
   const tentar = (): void => {
     void ponte.assumirPosse(posse.id).then(
@@ -297,12 +325,12 @@ function abrirAplicacao(via: "trinco" | "difusao" | "nenhuma"): void {
   `then` not `await`: `convite-arranque.test.ts` reads this file and forbids
   any `await`, so nothing gets ahead of reading the invite.
 */
-function arrancarComoDono(via: "trinco" | "difusao" | "nenhuma"): void {
+function arrancarComoDono(): void {
   if (!esperou || bridge) {
-    abrirAplicacao(via)
+    abrirAplicacao()
     return
   }
-  void versaoMudou().then((mudou) => (mudou ? bloquearPorVersao() : abrirAplicacao(via)))
+  void versaoMudou().then((mudou) => (mudou ? bloquearPorVersao() : abrirAplicacao()))
 }
 
 /*
@@ -368,7 +396,7 @@ function desenhar(estado: EstadoDaPosse): void {
   }
   switch (estado.t) {
     case "dono":
-      arrancarComoDono(estado.via)
+      arrancarComoDono()
       if (estado.via === "nenhuma") mostrarFaixa(strings.separadores.semProteccao)
       return
     case "espera":

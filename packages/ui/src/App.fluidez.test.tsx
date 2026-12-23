@@ -710,6 +710,71 @@ describe("1.4.16 F10a: the file banner waits for the first message of a new acco
   })
 })
 
+describe("1.4.17: on the phone, a new account is asked for its file after the first message", () => {
+  /** 390 x 844, a finger: the same stub as `App.telemovel.test.tsx`. */
+  function telemovel(): void {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((consulta: string) => ({
+        matches: consulta === "(max-width: 840px)" || consulta.includes("pointer: coarse") || consulta.includes("hover: none"),
+        media: consulta,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+      })),
+    )
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("account loss: the banner shows on the phone after the first message, and closing the sheet does not take it away", async () => {
+    telemovel()
+    const user = userEvent.setup()
+    const { bridge, ligar, canais, send } = bancada({ cofre: "nao-existe", aparelhos: () => 1 })
+    bridge.channels.list = async () => [FEED, GERAL]
+    render(<App bridge={bridge} />)
+    await criarContaNoPortao(user)
+    await waitFor(() => expect(document.querySelector(".app.telemovel")).not.toBeNull())
+    // Two screens and two fields: no file step between the form and the app.
+    expect(screen.queryByRole("heading", { name: strings.entrada.guardarTitulo })).toBeNull()
+    ligar()
+    canais([FEED, GERAL])
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    })
+    expect(screen.queryByText(strings.entrada.faixa)).toBeNull()
+
+    const sala = await waitFor(() => {
+      const botao = document.querySelector<HTMLElement>("button.channel")
+      expect(botao).not.toBeNull()
+      return botao!
+    })
+    await user.click(sala)
+    const caixa = await screen.findByPlaceholderText(strings.chat.composerPlaceholder)
+    // On a touch keyboard Enter is a new line: the button sends.
+    await user.type(caixa, "a primeira")
+    await user.click(screen.getByRole("button", { name: strings.chat.send }))
+    await waitFor(() => expect(send).toHaveBeenCalled())
+    expect((await screen.findAllByText(strings.entrada.faixa)).length).toBeGreaterThan(0)
+
+    // No way out without an action: the banner has one button, and closing its sheet keeps the banner.
+    const faixa = document.querySelector<HTMLElement>(".faixa-do-ficheiro")!
+    expect(within(faixa).getAllByRole("button")).toHaveLength(1)
+    await user.click(within(faixa).getByRole("button", { name: strings.entrada.faixaGuardar }))
+    expect(await screen.findByRole("heading", { name: strings.entrada.guardarTitulo })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: strings.common.close }))
+    expect(screen.getAllByText(strings.entrada.faixa).length).toBeGreaterThan(0)
+  })
+
+  it("an account opened from a vault on the phone, with no saved file, sees the banner", async () => {
+    telemovel()
+    const { bridge, ligar } = bancada({ exportar: true, aparelhos: () => 1 })
+    render(<App bridge={bridge} />)
+    ligar()
+    expect((await screen.findAllByText(strings.entrada.faixa)).length).toBeGreaterThan(0)
+  })
+})
+
 describe("um aparelho que entrou noutro sítio (21/11/2026)", () => {
   const entrou = (chave: string) => ({
     detail: `${chave}|${Math.floor(Date.now() / 1000)}`,
@@ -790,7 +855,7 @@ describe("um aparelho que entrou noutro sítio (21/11/2026)", () => {
     expect(screen.queryByText(strings.entrada.faixa)).toBeNull()
   })
 
-  it("never in the phone layout, also with no file saved; on the desktop, only when the file was never saved nor imported (hotfix 1.3.26-2)", async () => {
+  it("the phone and the desktop follow one rule since 1.4.17: only when the file was never saved nor imported", async () => {
     const nada = (): void => {}
     const telemovel = vi.fn(
       (consulta: string) =>
@@ -799,13 +864,19 @@ describe("um aparelho que entrou noutro sítio (21/11/2026)", () => {
     const original = window.matchMedia
     window.matchMedia = telemovel as unknown as typeof window.matchMedia
     try {
-      // The phone: an account with no file saved and one device, the case the desktop shows it for.
-      const { bridge, ligar } = bancada({ exportar: true, aparelhos: () => 1 })
+      // The phone, imported: the file was in hand, so no banner.
+      const { bridge, ligar } = bancada({ exportar: true, aparelhos: () => 1, entrouPorFicheiro: true })
       render(<App bridge={bridge} />)
       ligar()
       await new Promise((resolve) => setTimeout(resolve, 200))
       expect(document.querySelector(".app.telemovel")).not.toBeNull()
       expect(screen.queryByText(strings.entrada.faixa)).toBeNull()
+      cleanup()
+      // The phone, never saved nor imported: it shows, as on the desktop (the hotfix 1.3.26-2 hid it).
+      const nunca = bancada({ exportar: true, aparelhos: () => 1 })
+      render(<App bridge={nunca.bridge} />)
+      nunca.ligar()
+      expect((await screen.findAllByText(strings.entrada.faixa)).length).toBeGreaterThan(0)
     } finally {
       window.matchMedia = original
     }

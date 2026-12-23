@@ -1,8 +1,9 @@
-import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises"
+import { appendFile, chmod, mkdir, readdir, stat, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { CorpoDoRelato, RELATO_MAX_BYTES, ROTA_DO_RELATO } from "@enclave/protocol"
 import type { FastifyInstance } from "fastify"
 import { verificarPedidoAssinado, type NoncesVistos } from "./pedido-assinado.js"
+import { requestNetwork } from "./request-network.js"
 import type { Store } from "./store.js"
 
 /**
@@ -150,7 +151,7 @@ export function registarRelatos(
         serverName: deps.serverName,
         nonces: deps.nonces,
         // IP first: many accounts on the same machine cannot get around the cap.
-        tecto: (endereco) => corpo !== null && porIp.tentar(request.ip) && porEndereco.tentar(endereco),
+        tecto: (endereco) => corpo !== null && porIp.tentar(requestNetwork(request.ip)) && porEndereco.tentar(endereco),
       })
       if (!verificado.ok) {
         return reply.code(401).send({ error: verificado.razao === "stale-request" ? "stale-request" : "unauthorized" })
@@ -163,12 +164,15 @@ export function registarRelatos(
       const agora = new Date()
       const ficheiro = join(pasta, `${dataDoFicheiro(agora)}-${enderecoCurto(verificado.endereco)}.txt`)
       const cabecalho = `--- ${agora.toISOString()} · ${verificado.endereco} · versão ${corpo.versao}\n`
-      await mkdir(pasta, { recursive: true })
+      await mkdir(pasta, { recursive: true, mode: 0o700 })
       await appendFile(ficheiro, `${cabecalho}${corpo.texto}\n\n`, { encoding: "utf8", mode: 0o600 })
       return { ok: true }
     },
   )
 
+  // A folder an older server made is open to every user of the machine: close it.
+  // Each file name carries a date and the start of an account address.
+  void chmod(pasta, 0o700).catch(() => undefined)
   void varrerRelatos(pasta)
   const varrimento = setInterval(() => {
     porEndereco.limpar()

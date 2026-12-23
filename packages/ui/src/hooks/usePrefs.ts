@@ -545,159 +545,183 @@ export function readPrefs(storage: Pick<Storage, "getItem"> = localStorage): Pre
   try {
     const raw = storage.getItem(PREFS_KEY)
     if (!raw) return DEFAULT_PREFS
-    const parsed = JSON.parse(raw) as (Partial<Prefs> & { chosen?: boolean }) | null
-    const chosen = parsed?.chosen === true
-    let accent =
-      typeof parsed?.accent === "number" && Number.isInteger(parsed.accent) && parsed.accent >= 0 && parsed.accent < ACCENTS.length
-        ? parsed.accent
-        : DEFAULT_PREFS.accent
-    if (!chosen && accent === 0) accent = DEFAULT_PREFS.accent
-    const density: Density = parsed?.density === "compacta" ? "compacta" : "confortavel"
-    const activity: Prefs["activity"] =
-      parsed?.activity === "ocupado" || parsed?.activity === "ausente" || parsed?.activity === "invisivel"
-        ? parsed.activity
-        : "online"
-    // A volume outside 0–100, or not a number at all, is junk: take the default
-    // rather than a value that would either deafen or silence by accident.
-    const soundVolume =
-      typeof parsed?.soundVolume === "number" &&
-      Number.isFinite(parsed.soundVolume) &&
-      parsed.soundVolume >= 0 &&
-      parsed.soundVolume <= 100
-        ? Math.round(parsed.soundVolume)
-        : DEFAULT_PREFS.soundVolume
-    // Anything that is not exactly `true` means off: the safe reading of junk.
-    return {
-      activity,
-      accent,
-      density,
-      tema: temaValido(parsed?.tema),
-      tamanhoDoTexto: tamanhoValido(parsed?.tamanhoDoTexto),
-      // On by factory default; on the desktop app, on once after review
-      // (see `avisosDaAppRevistos`). After that, only an explicit `false` turns them off.
-      notifications:
-        temAnfitriaoDeAvisos() && parsed?.avisosDaAppRevistos !== true ? true : parsed?.notifications !== false,
-      avisosDaAppRevistos: temAnfitriaoDeAvisos() || parsed?.avisosDaAppRevistos === true,
-      notifyPreview: parsed?.conteudoDosAvisosEscolhido === true ? parsed.notifyPreview === true : true,
-      conteudoDosAvisosEscolhido: parsed?.conteudoDosAvisosEscolhido === true,
-      // Default-on, so the safe reading flips: only an explicit `false` mutes.
-      sounds: parsed?.sounds !== false,
-      soundVolume,
-      // Outside 0-2, or not a number, defaults to 1: the sound as it arrives. A
-      // value read from junk is the difference between hearing and getting an earful.
-      outputVolume:
-        typeof parsed?.outputVolume === "number" &&
-        Number.isFinite(parsed.outputVolume) &&
-        parsed.outputVolume >= 0 &&
-        parsed.outputVolume <= 2
-          ? parsed.outputVolume
-          : 1,
-      // Same: on by factory default, only an explicit `false` turns them off.
-      noiseSuppression: parsed?.noiseSuppression !== false,
-      echoCancellation: parsed?.echoCancellation !== false,
-      autoGainControl: parsed?.autoGainControl !== false,
-      filtroDeMicrofone: parsed?.filtroDeMicrofone !== false,
-      // Whoever chose, chose-including whoever chose "auto". What changes is
-      // only what is read from storage with nothing written: 720p, as above.
-      videoQuality:
-        parsed?.videoQuality === "auto" ||
-        parsed?.videoQuality === "360p" ||
-        parsed?.videoQuality === "720p" ||
-        parsed?.videoQuality === "1080p"
-          ? parsed.videoQuality
-          : DEFAULT_PREFS.videoQuality,
-      // Only an explicit `true` mutes. Junk reads as "not muted", which is the
-      // safe state for these two: reading wrong means a person is heard when they
-      // did not expect it-bad-but the reverse is a person speaking to empty air
-      // and losing the conversation with nothing to explain it.
-      micMuted: parsed?.micMuted === true,
-      soundOff: parsed?.soundOff === true,
-      inputDeviceId: typeof parsed?.inputDeviceId === "string" ? parsed.inputDeviceId : "",
-      // Outside the range, or not a number, defaults to 1: capture as the system
-      // gives it. A gain read from junk is the difference between a normal voice
-      // and a distorted voice, and the safe value is to touch nothing.
-      inputGain:
-        typeof parsed?.inputGain === "number" && parsed.inputGain >= 0 && parsed.inputGain <= 2
-          ? parsed.inputGain
-          : 1,
-      emojiRecents: readEmojiRecents(parsed?.emojiRecents),
-      emojiUsos: readEmojiUsos(parsed?.emojiUsos),
-      tomDePele:
-        typeof parsed?.tomDePele === "number" && Number.isInteger(parsed.tomDePele) && parsed.tomDePele >= 0 && parsed.tomDePele <= 5
-          ? parsed.tomDePele
-          : 0,
-      reaccoesRapidas: readReaccoesRapidas(parsed?.reaccoesRapidas),
-      atalhosDeVoz: lerMapaDeAtalhos(parsed?.atalhosDeVoz),
-      frasesVistas: lerFrasesVistas(parsed?.frasesVistas),
-      // Outside 0-1 defaults to 1: the music comes out as played. A value read from
-      // junk cannot mute the broadcast without the DJ knowing why.
-      volumeDaEmissao:
-        typeof parsed?.volumeDaEmissao === "number" &&
-        Number.isFinite(parsed.volumeDaEmissao) &&
-        parsed.volumeDaEmissao >= 0 &&
-        parsed.volumeDaEmissao <= 1
-          ? parsed.volumeDaEmissao
-          : 1,
-      musicasCaladas: lerMusicasCaladas(parsed?.musicasCaladas),
-      silenciados: lerSilenciados(parsed?.silenciados),
-      // Only one of the offered durations. Junk defaults to the factory 15 minutes,
-      // not "Never": reading wrong cannot leave a vault open for ever.
-      bloqueioAutomatico: (TEMPOS_DE_BLOQUEIO as readonly unknown[]).includes(parsed?.bloqueioAutomatico)
-        ? (parsed?.bloqueioAutomatico as BloqueioAutomatico)
-        : DEFAULT_PREFS.bloqueioAutomatico,
-      // Junk reads as "no pause": reading wrong cannot mute alerts without the
-      // person knowing.
-      pausaAte:
-        typeof parsed?.pausaAte === "number" && Number.isFinite(parsed.pausaAte) && parsed.pausaAte > 0
-          ? parsed.pausaAte
-          : 0,
-      pushFechada: parsed?.pushFechada === true,
-      propostaDeAvisosFechada: parsed?.propostaDeAvisosFechada === true,
-      entrarSilenciado: parsed?.entrarSilenciado === true,
-      ecraLigadoNaChamada: parsed?.ecraLigadoNaChamada === true,
-      // On by factory default: only an explicit `false` turns it off.
-      avisarAmigosOnline: parsed?.avisarAmigosOnline !== false,
-      // The same ones, read separately: turning off the online one in an old value
-      // does not turn these off, and an old value without these keys gets them on.
-      avisarAmigosNaVoz: parsed?.avisarAmigosNaVoz !== false,
-      avisarAmigosNoEcra: parsed?.avisarAmigosNoEcra !== false,
-      avisarAmigosNaComunidade: parsed?.avisarAmigosNaComunidade !== false,
-      videoDeviceId: typeof parsed?.videoDeviceId === "string" ? parsed.videoDeviceId : "",
-      espelharCamara: parsed?.espelharCamara !== false,
-      // Junk defaults to "Everyone", which is the behaviour before this option:
-      // reading wrong cannot hide requests without the person knowing why.
-      pedidosDeAmizade: (REGRAS_DE_PEDIDOS as readonly unknown[]).includes(parsed?.pedidosDeAmizade)
-        ? (parsed?.pedidosDeAmizade as QuemPodePedir)
-        : "todos",
-      mostrarOnline: parsed?.mostrarOnline !== false,
-      // On by factory default: only an explicit `false` turns it off.
-      overlayDeJogoLigada: parsed?.overlayDeJogoLigada === true,
-      // Outside 0.2-1 defaults to 0.45 (was 0.6 until 2/11/2026: "raises the transparency a bit"): an invisible pill read from junk would not be found.
-      opacidadeDaOverlay:
-        typeof parsed?.opacidadeDaOverlay === "number" &&
-        Number.isFinite(parsed.opacidadeDaOverlay) &&
-        parsed.opacidadeDaOverlay >= 0.2 &&
-        parsed.opacidadeDaOverlay <= 1
-          ? parsed.opacidadeDaOverlay
-          : DEFAULT_PREFS.opacidadeDaOverlay,
-      // Only an explicit `false` switches to manual: reading wrong cannot mute
-      // anyone's microphone over a line they never set.
-      sensibilidadeAutomatica: parsed?.sensibilidadeAutomatica !== false,
-      // Outside -80 to 0, or not a number, defaults to the factory line.
-      limiarDoMicrofone:
-        typeof parsed?.limiarDoMicrofone === "number" &&
-        Number.isFinite(parsed.limiarDoMicrofone) &&
-        parsed.limiarDoMicrofone >= LIMIAR_MINIMO &&
-        parsed.limiarDoMicrofone <= LIMIAR_MAXIMO
-          ? Math.round(parsed.limiarDoMicrofone)
-          : LIMIAR_POR_OMISSAO,
-      // Off unless explicitly on: reading junk must not send full-size files.
-      enviarOriginais: parsed?.enviarOriginais === true,
-      // On unless explicitly off.
-      previsaoDeVideo: parsed?.previsaoDeVideo !== false,
-    }
+    // One message that arrives reads the preferences up to four times. The stored
+    // text is parsed once and the same value is given while the text, and the
+    // host that changes how it reads, stay the same (R1-45, 1.4.17). The value is
+    // frozen: it is shared, so a reader that changed it would change it for all.
+    const anfitriao = temAnfitriaoDeAvisos()
+    if (ultimaLeitura && ultimaLeitura.raw === raw && ultimaLeitura.anfitriao === anfitriao) return ultimaLeitura.prefs
+    const prefs = congelar(lerDoTexto(raw))
+    ultimaLeitura = { raw, anfitriao, prefs }
+    return prefs
   } catch {
     return DEFAULT_PREFS
+  }
+}
+
+let ultimaLeitura: { raw: string; anfitriao: boolean; prefs: Prefs } | null = null
+
+/** Freezes a value and everything inside it. Only plain data comes out of `lerDoTexto`. */
+function congelar<T>(valor: T): T {
+  if (valor !== null && typeof valor === "object" && !Object.isFrozen(valor)) {
+    for (const dentro of Object.values(valor)) congelar(dentro)
+    Object.freeze(valor)
+  }
+  return valor
+}
+
+/** Reads the stored text into preferences. Throws on text that is not JSON. */
+function lerDoTexto(raw: string): Prefs {
+  const parsed = JSON.parse(raw) as (Partial<Prefs> & { chosen?: boolean }) | null
+  const chosen = parsed?.chosen === true
+  let accent =
+    typeof parsed?.accent === "number" && Number.isInteger(parsed.accent) && parsed.accent >= 0 && parsed.accent < ACCENTS.length
+      ? parsed.accent
+      : DEFAULT_PREFS.accent
+  if (!chosen && accent === 0) accent = DEFAULT_PREFS.accent
+  const density: Density = parsed?.density === "compacta" ? "compacta" : "confortavel"
+  const activity: Prefs["activity"] =
+    parsed?.activity === "ocupado" || parsed?.activity === "ausente" || parsed?.activity === "invisivel"
+      ? parsed.activity
+      : "online"
+  // A volume outside 0–100, or not a number at all, is junk: take the default
+  // rather than a value that would either deafen or silence by accident.
+  const soundVolume =
+    typeof parsed?.soundVolume === "number" &&
+    Number.isFinite(parsed.soundVolume) &&
+    parsed.soundVolume >= 0 &&
+    parsed.soundVolume <= 100
+      ? Math.round(parsed.soundVolume)
+      : DEFAULT_PREFS.soundVolume
+  // Anything that is not exactly `true` means off: the safe reading of junk.
+  return {
+    activity,
+    accent,
+    density,
+    tema: temaValido(parsed?.tema),
+    tamanhoDoTexto: tamanhoValido(parsed?.tamanhoDoTexto),
+    // On by factory default; on the desktop app, on once after review
+    // (see `avisosDaAppRevistos`). After that, only an explicit `false` turns them off.
+    notifications:
+      temAnfitriaoDeAvisos() && parsed?.avisosDaAppRevistos !== true ? true : parsed?.notifications !== false,
+    avisosDaAppRevistos: temAnfitriaoDeAvisos() || parsed?.avisosDaAppRevistos === true,
+    notifyPreview: parsed?.conteudoDosAvisosEscolhido === true ? parsed.notifyPreview === true : true,
+    conteudoDosAvisosEscolhido: parsed?.conteudoDosAvisosEscolhido === true,
+    // Default-on, so the safe reading flips: only an explicit `false` mutes.
+    sounds: parsed?.sounds !== false,
+    soundVolume,
+    // Outside 0-2, or not a number, defaults to 1: the sound as it arrives. A
+    // value read from junk is the difference between hearing and getting an earful.
+    outputVolume:
+      typeof parsed?.outputVolume === "number" &&
+      Number.isFinite(parsed.outputVolume) &&
+      parsed.outputVolume >= 0 &&
+      parsed.outputVolume <= 2
+        ? parsed.outputVolume
+        : 1,
+    // Same: on by factory default, only an explicit `false` turns them off.
+    noiseSuppression: parsed?.noiseSuppression !== false,
+    echoCancellation: parsed?.echoCancellation !== false,
+    autoGainControl: parsed?.autoGainControl !== false,
+    filtroDeMicrofone: parsed?.filtroDeMicrofone !== false,
+    // Whoever chose, chose-including whoever chose "auto". What changes is
+    // only what is read from storage with nothing written: 720p, as above.
+    videoQuality:
+      parsed?.videoQuality === "auto" ||
+      parsed?.videoQuality === "360p" ||
+      parsed?.videoQuality === "720p" ||
+      parsed?.videoQuality === "1080p"
+        ? parsed.videoQuality
+        : DEFAULT_PREFS.videoQuality,
+    // Only an explicit `true` mutes. Junk reads as "not muted", which is the
+    // safe state for these two: reading wrong means a person is heard when they
+    // did not expect it-bad-but the reverse is a person speaking to empty air
+    // and losing the conversation with nothing to explain it.
+    micMuted: parsed?.micMuted === true,
+    soundOff: parsed?.soundOff === true,
+    inputDeviceId: typeof parsed?.inputDeviceId === "string" ? parsed.inputDeviceId : "",
+    // Outside the range, or not a number, defaults to 1: capture as the system
+    // gives it. A gain read from junk is the difference between a normal voice
+    // and a distorted voice, and the safe value is to touch nothing.
+    inputGain:
+      typeof parsed?.inputGain === "number" && parsed.inputGain >= 0 && parsed.inputGain <= 2
+        ? parsed.inputGain
+        : 1,
+    emojiRecents: readEmojiRecents(parsed?.emojiRecents),
+    emojiUsos: readEmojiUsos(parsed?.emojiUsos),
+    tomDePele:
+      typeof parsed?.tomDePele === "number" && Number.isInteger(parsed.tomDePele) && parsed.tomDePele >= 0 && parsed.tomDePele <= 5
+        ? parsed.tomDePele
+        : 0,
+    reaccoesRapidas: readReaccoesRapidas(parsed?.reaccoesRapidas),
+    atalhosDeVoz: lerMapaDeAtalhos(parsed?.atalhosDeVoz),
+    frasesVistas: lerFrasesVistas(parsed?.frasesVistas),
+    // Outside 0-1 defaults to 1: the music comes out as played. A value read from
+    // junk cannot mute the broadcast without the DJ knowing why.
+    volumeDaEmissao:
+      typeof parsed?.volumeDaEmissao === "number" &&
+      Number.isFinite(parsed.volumeDaEmissao) &&
+      parsed.volumeDaEmissao >= 0 &&
+      parsed.volumeDaEmissao <= 1
+        ? parsed.volumeDaEmissao
+        : 1,
+    musicasCaladas: lerMusicasCaladas(parsed?.musicasCaladas),
+    silenciados: lerSilenciados(parsed?.silenciados),
+    // Only one of the offered durations. Junk defaults to the factory 15 minutes,
+    // not "Never": reading wrong cannot leave a vault open for ever.
+    bloqueioAutomatico: (TEMPOS_DE_BLOQUEIO as readonly unknown[]).includes(parsed?.bloqueioAutomatico)
+      ? (parsed?.bloqueioAutomatico as BloqueioAutomatico)
+      : DEFAULT_PREFS.bloqueioAutomatico,
+    // Junk reads as "no pause": reading wrong cannot mute alerts without the
+    // person knowing.
+    pausaAte:
+      typeof parsed?.pausaAte === "number" && Number.isFinite(parsed.pausaAte) && parsed.pausaAte > 0
+        ? parsed.pausaAte
+        : 0,
+    pushFechada: parsed?.pushFechada === true,
+    propostaDeAvisosFechada: parsed?.propostaDeAvisosFechada === true,
+    entrarSilenciado: parsed?.entrarSilenciado === true,
+    ecraLigadoNaChamada: parsed?.ecraLigadoNaChamada === true,
+    // On by factory default: only an explicit `false` turns it off.
+    avisarAmigosOnline: parsed?.avisarAmigosOnline !== false,
+    // The same ones, read separately: turning off the online one in an old value
+    // does not turn these off, and an old value without these keys gets them on.
+    avisarAmigosNaVoz: parsed?.avisarAmigosNaVoz !== false,
+    avisarAmigosNoEcra: parsed?.avisarAmigosNoEcra !== false,
+    avisarAmigosNaComunidade: parsed?.avisarAmigosNaComunidade !== false,
+    videoDeviceId: typeof parsed?.videoDeviceId === "string" ? parsed.videoDeviceId : "",
+    espelharCamara: parsed?.espelharCamara !== false,
+    // Junk defaults to "Everyone", which is the behaviour before this option:
+    // reading wrong cannot hide requests without the person knowing why.
+    pedidosDeAmizade: (REGRAS_DE_PEDIDOS as readonly unknown[]).includes(parsed?.pedidosDeAmizade)
+      ? (parsed?.pedidosDeAmizade as QuemPodePedir)
+      : "todos",
+    mostrarOnline: parsed?.mostrarOnline !== false,
+    // On by factory default: only an explicit `false` turns it off.
+    overlayDeJogoLigada: parsed?.overlayDeJogoLigada === true,
+    // Outside 0.2-1 defaults to 0.45 (was 0.6 until 2/11/2026: "raises the transparency a bit"): an invisible pill read from junk would not be found.
+    opacidadeDaOverlay:
+      typeof parsed?.opacidadeDaOverlay === "number" &&
+      Number.isFinite(parsed.opacidadeDaOverlay) &&
+      parsed.opacidadeDaOverlay >= 0.2 &&
+      parsed.opacidadeDaOverlay <= 1
+        ? parsed.opacidadeDaOverlay
+        : DEFAULT_PREFS.opacidadeDaOverlay,
+    // Only an explicit `false` switches to manual: reading wrong cannot mute
+    // anyone's microphone over a line they never set.
+    sensibilidadeAutomatica: parsed?.sensibilidadeAutomatica !== false,
+    // Outside -80 to 0, or not a number, defaults to the factory line.
+    limiarDoMicrofone:
+      typeof parsed?.limiarDoMicrofone === "number" &&
+      Number.isFinite(parsed.limiarDoMicrofone) &&
+      parsed.limiarDoMicrofone >= LIMIAR_MINIMO &&
+      parsed.limiarDoMicrofone <= LIMIAR_MAXIMO
+        ? Math.round(parsed.limiarDoMicrofone)
+        : LIMIAR_POR_OMISSAO,
+    // Off unless explicitly on: reading junk must not send full-size files.
+    enviarOriginais: parsed?.enviarOriginais === true,
+    // On unless explicitly off.
+    previsaoDeVideo: parsed?.previsaoDeVideo !== false,
   }
 }
 

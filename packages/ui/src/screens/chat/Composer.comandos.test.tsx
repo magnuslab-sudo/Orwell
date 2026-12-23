@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { useState, type ComponentProps } from "react"
 import type { EnclaveBridge } from "../../bridge.js"
 import { BridgeContext } from "../../App.js"
@@ -69,6 +69,21 @@ describe("Composer: /nick, /topic, /kick", () => {
     expect(onTopic).toHaveBeenCalledWith("Regras novas")
     await waitFor(() => expect(composer().textContent).toContain(strings.barra.topicPosto))
     expect(caixa().value).toBe("")
+  })
+
+  it("a command that ends late does not erase what the person wrote in the meantime (R1-63)", async () => {
+    let acabar: () => void = () => {}
+    const onTopic = vi.fn(() => new Promise<void>((resolve) => (acabar = resolve)))
+    render(<Caixa onTopic={onTopic} />)
+    enviar("/topic Regras novas")
+    expect(onTopic).toHaveBeenCalledWith("Regras novas")
+    // The host is slow; the person goes on and writes the next message.
+    fireEvent.change(caixa(), { target: { value: "a mensagem seguinte" } })
+    await act(async () => {
+      acabar()
+      await Promise.resolve()
+    })
+    expect(caixa().value).toBe("a mensagem seguinte")
   })
 
   it("/topic alone says what to write and changes nothing", () => {

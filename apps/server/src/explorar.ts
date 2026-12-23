@@ -25,6 +25,7 @@ import { z } from "zod"
 import { ehSalaComum, type ServerConfig } from "./config.js"
 import { verificarPedidoAssinado, type NoncesVistos } from "./pedido-assinado.js"
 import { JanelaDeUmaHora } from "./relato.js"
+import { requestNetwork } from "./request-network.js"
 import type { Store } from "./store.js"
 
 /**
@@ -80,6 +81,9 @@ export class AnunciosDoExplorar {
     `)
   }
 
+  /** Goes up with every write that can change the public page. Memory only: the page kept by the route is compared with it. */
+  revision = 0
+
   anuncioDe(canal: string): Linha | undefined {
     return this.#db.prepare("SELECT * FROM explorar_anuncios WHERE channel = ?").get(canal) as Linha | undefined
   }
@@ -95,6 +99,7 @@ export class AnunciosDoExplorar {
 
   guardar(linha: Omit<Linha, "publicado_em" | "estado" | "estado_desde" | "motivo">, agora: number): void {
     const antes = this.anuncioDe(linha.channel)
+    this.revision += 1
     this.#db
       .prepare(
         `INSERT INTO explorar_anuncios (channel, signer, anuncio, prova, em, publicado_em, estado, estado_desde, motivo)
@@ -104,19 +109,28 @@ export class AnunciosDoExplorar {
            estado_desde = CASE WHEN explorar_anuncios.estado = 'escondido' THEN explorar_anuncios.estado_desde ELSE excluded.estado_desde END`,
       )
       .run(linha.channel, linha.signer, linha.anuncio, linha.prova, linha.em, antes?.publicado_em ?? agora, agora)
+    // The icon the listing had before, when no listing names it any more: it would stay for ever.
+    const before = antes ? iconeDoTexto(antes.anuncio) : undefined
+    if (before && before !== iconeDoTexto(linha.anuncio)) this.#dropIconIfUnused(before)
   }
 
-  apagar(canal: string): void {
-    const linha = this.anuncioDe(canal)
-    this.#db.prepare("DELETE FROM explorar_anuncios WHERE channel = ?").run(canal)
-    this.#db.prepare("DELETE FROM explorar_contagens WHERE channel = ?").run(canal)
-    const sha = linha ? iconeDoTexto(linha.anuncio) : undefined
-    if (sha && !this.#db.prepare("SELECT 1 FROM explorar_anuncios WHERE anuncio LIKE ?").get(`%${sha}%`)) {
+  #dropIconIfUnused(sha: string): void {
+    if (!this.#db.prepare("SELECT 1 FROM explorar_anuncios WHERE anuncio LIKE ?").get(`%${sha}%`)) {
       this.#db.prepare("DELETE FROM explorar_icones WHERE sha = ?").run(sha)
     }
   }
 
+  apagar(canal: string): void {
+    const linha = this.anuncioDe(canal)
+    this.revision += 1
+    this.#db.prepare("DELETE FROM explorar_anuncios WHERE channel = ?").run(canal)
+    this.#db.prepare("DELETE FROM explorar_contagens WHERE channel = ?").run(canal)
+    const sha = linha ? iconeDoTexto(linha.anuncio) : undefined
+    if (sha) this.#dropIconIfUnused(sha)
+  }
+
   mudarEstado(canal: string, estado: EstadoDoAnuncio, motivo: string | null, agora = Date.now()): void {
+    this.revision += 1
     this.#db.prepare("UPDATE explorar_anuncios SET estado = ?, estado_desde = ?, motivo = ? WHERE channel = ?").run(estado, agora, motivo, canal)
   }
 
@@ -189,9 +203,17 @@ export class AnunciosDoExplorar {
   }
 }
 
+/**
+ * The icon a stored listing names. The stored text is the signed listing: its
+ * `corpo` is itself JSON text, and the icon is inside it. (Reading `icone` from
+ * the outer object found nothing, so no icon ever left the database.)
+ */
 function iconeDoTexto(texto: string): string | undefined {
   try {
-    return (JSON.parse(texto) as { icone?: { sha?: string } }).icone?.sha
+    const fora = JSON.parse(texto) as { corpo?: unknown; icone?: { sha?: unknown } }
+    const dentro = typeof fora.corpo === "string" ? (JSON.parse(fora.corpo) as { icone?: { sha?: unknown } }) : fora
+    const sha = dentro.icone?.sha
+    return typeof sha === "string" && /^[A-Za-z0-9_-]{43}$/.test(sha) ? sha : undefined
   } catch {
     return undefined
   }
@@ -250,10 +272,20 @@ export function registarExplorar(
   const contestacoes = new JanelaDeUmaHora(CONTESTACOES_POR_HORA)
   const estados = new JanelaDeUmaHora(ESTADOS_POR_HORA)
   const leituras = new JanelaDeUmaHora(LEITURAS_DO_INDICE_POR_MINUTO, 60_000)
+  /**
+   * The public page, kept for a minute per page number. It was built and hashed on
+   * every read, 120 a minute per address, by anyone with no account. A write
+   * through this server's store changes `revision` and the kept page is not used,
+   * so a publish shows at once; the member counts and what the operator's script
+   * changes from another process show within the minute.
+   */
+  const PAGE_KEPT_MS = 60_000
+  const PAGES_KEPT_MAX = 64
+  const kept = new Map<number, { at: number; revision: number; body: unknown; etag: string }>()
   const off: Resposta = { ok: false, code: "explorar-off" }
   const recusa = (code: CodigoDeRecusaDoExplorar): Resposta => ({ ok: false, code })
 
-  const verificar = (corpo: unknown, rota: RotaAssinadaDoExplorar, janela: JanelaDeUmaHora) =>
+  const verificar = (corpo: unknown, rota: RotaAssinadaDoExplorar, janela: Pick<JanelaDeUmaHora, "tentar">) =>
     verificarPedidoAssinado(corpo, rota, { store: deps.store, serverName: deps.config.serverName, nonces: deps.nonces, tecto: (e) => janela.tentar(e) })
 
   /** A community this server can list: local, claimed, said to be a community, not the common room, a direct, an account channel or a blocked one. */
@@ -277,9 +309,10 @@ export function registarExplorar(
 
   app.post(ROTAS_DO_EXPLORAR.publicar, { bodyLimit: 128 * 1024 }, async (request): Promise<Resposta> => {
     if (!ligado()) return off
-    const ip = request.ip
-    if (!porIp.tentar(ip)) return { ok: false, code: "explorar-ritmo", retryAfterMs: 3_600_000 }
-    const v = verificar(request.body, ROTAS_DO_EXPLORAR.publicar, porConta)
+    // The address is counted only for a request whose signature holds: one that fails
+    // it would spend the cap of an address many people may share. By network: an IPv6 /64 is one caller.
+    const network = requestNetwork(request.ip)
+    const v = verificar(request.body, ROTAS_DO_EXPLORAR.publicar, { tentar: (e) => porIp.tentar(network) && porConta.tentar(e) })
     if (!v.ok) return recusa("explorar-assinatura")
     if (!v.coube) return { ok: false, code: "explorar-ritmo", retryAfterMs: 3_600_000 }
     if (deps.store.estaSuspensa(v.endereco)) return recusa("explorar-assinatura")
@@ -391,11 +424,17 @@ export function registarExplorar(
 
   app.get(ROTAS_DO_EXPLORAR.indice, async (request, reply) => {
     if (!ligado()) return off
-    if (!leituras.tentar(request.ip)) {
+    if (!leituras.tentar(requestNetwork(request.ip))) {
       reply.code(429).header("retry-after", "60")
       return { ok: false, code: "explorar-ritmo", retryAfterMs: 60_000 }
     }
     const pagina = Math.max(1, Math.min(1_000, Number((request.query as { pagina?: string }).pagina ?? 1) || 1))
+    const guardada = kept.get(pagina)
+    if (guardada && guardada.revision === anuncios.revision && agora() - guardada.at < PAGE_KEPT_MS) {
+      reply.header("cache-control", "public, max-age=60").header("etag", guardada.etag)
+      if (request.headers["if-none-match"] === guardada.etag) return reply.code(304).send()
+      return guardada.body
+    }
     const total = anuncios.contarVisiveis()
     const instante = agora()
     const lista: AnuncioNoIndice[] = anuncios.visiveis(pagina).map((linha) => {
@@ -416,6 +455,8 @@ export function registarExplorar(
         : null
     const corpo = { total, paginas: Math.max(1, Math.ceil(total / EXPLORAR_POR_PAGINA)), anuncios: lista, ...(oficial ? { oficial } : {}) }
     const etag = `"${createHash("sha256").update(JSON.stringify(corpo)).digest("base64url").slice(0, 27)}"`
+    if (kept.size >= PAGES_KEPT_MAX) kept.clear()
+    kept.set(pagina, { at: instante, revision: anuncios.revision, body: corpo, etag })
     reply.header("cache-control", "public, max-age=60").header("etag", etag)
     if (request.headers["if-none-match"] === etag) return reply.code(304).send()
     return corpo
@@ -436,6 +477,8 @@ export function registarExplorar(
   })
 
   const arrumar = () => {
+    // The rate windows forget keys with nothing in their last window: they grew for ever.
+    for (const janela of [porConta, porIp, contestacoes, estados, leituras]) janela.limpar()
     if (!ligado()) return
     anuncios.arrumar(agora(), (a) => deps.store.estaSuspensa(a), (c) => deps.store.localSubscribers(c).length, (c, a) => deps.store.isSubscribed(c, a))
   }

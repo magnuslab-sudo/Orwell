@@ -328,7 +328,9 @@ describe("POST /_enclave/denuncia", () => {
       expect(resposta.atraso).toBeGreaterThanOrEqual(ATRASO_DA_RESPOSTA_MS[0])
       expect(ficheirosDeDenuncia().length).toBe(antes + 1)
       expect(falha).toHaveBeenCalledTimes(1)
-      expect(erros.mock.calls.some(([texto]) => String(texto).includes("disco cheio"))).toBe(true)
+      // The failure is logged by its code or class, never by its message (1.4.16.1): a file system message carries the path.
+      expect(erros.mock.calls.some(([texto]) => String(texto).includes("a fila das denúncias não se escreveu: Error"))).toBe(true)
+      expect(erros.mock.calls.some(([texto]) => String(texto).includes("disco cheio"))).toBe(false)
     } finally {
       falha.mockRestore()
       erros.mockRestore()

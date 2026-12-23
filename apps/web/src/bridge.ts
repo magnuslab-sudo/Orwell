@@ -5,6 +5,7 @@ import {
   erroDaChamada,
   mensagemAEnviar,
   caixaDoAnfitriao,
+  ERRO_DA_CAIXA_FORA_DO_DISCO,
   antigasNaSala,
   fonteDeBlob,
   pendingImportKeysInLocalStorage,
@@ -40,6 +41,7 @@ import {
 } from "@enclave/protocol"
 import { aoFalharUmOuvinte, ehIos, guardChannelReads, recordDiagnostic, type DefinicoesDoPush, type EnclaveBridge, type ExploreBridge, type Profile } from "@enclave/ui"
 import { BrowserVaultBackend, type MotivoDaPerda } from "./vault-backend.js"
+import { cacheTabKey, clearAllTabKeys, clearTabKey, readTabKey, stampTabKeys, unstampTabKeys } from "./tab-key.js"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
 import { miniaturistaDaWeb } from "./miniaturista.js"
 import { derivarNoWorker } from "./kdf.js"
@@ -63,15 +65,8 @@ import pacote from "../package.json" with { type: "json" }
  * and `docs/THREAT-MODEL.md` records that difference.
  */
 /**
- * Reload-survival for the vault key, scoped to this tab.
- *
- * sessionStorage, never localStorage: it survives F5 — the complaint it
- * exists to fix — and dies with the tab. What is cached is the Argon2id
- * output, never the passphrase people reuse elsewhere. "Bloquear agora" and
- * destroy clear it. The honest caveat stands: any script running in this
- * origin could read it — but such a script could equally read the unlocked
- * session out of memory, so the added exposure is the closed-but-open-tab
- * window, which is exactly what the person accepted by not locking.
+ * The name of the tab key in `sessionStorage`. What it holds, and why it is
+ * wrapped since 1.4.17 (R1-23), is in `tab-key.ts`.
  */
 const SESSION_KEY = "enclave-session-key"
 
@@ -84,46 +79,6 @@ const ESPERA_DO_PERFIL_AO_TRANCAR_MS = 2_000
  */
 function chaveDoSeparadorDa(conta: string): string {
   return conta === CONTA_PRINCIPAL ? SESSION_KEY : `${SESSION_KEY}:${conta}`
-}
-
-function cacheSessionKey(bytes: Uint8Array, chave = SESSION_KEY): void {
-  try {
-    sessionStorage.setItem(chave, btoa(String.fromCharCode(...bytes)))
-  } catch {
-    // Storage full or blocked: the cache is a convenience, never a requirement.
-  }
-}
-
-function readSessionKey(chave = SESSION_KEY): Uint8Array | null {
-  // Blocked storage reads as "no key" (UX-11): the gate then asks for the
-  // password, and `main.tsx` already said that storage is blocked.
-  try {
-    const stored = sessionStorage.getItem(chave)
-    if (!stored) return null
-    return Uint8Array.from(atob(stored), (char) => char.charCodeAt(0))
-  } catch {
-    return null
-  }
-}
-
-function clearSessionKey(chave = SESSION_KEY): void {
-  try {
-    sessionStorage.removeItem(chave)
-  } catch {
-    // Without sessionStorage there is no key to erase.
-  }
-}
-
-/** The tab keys for all accounts: this is what "Lock Now" on another tab erases. */
-function clearAllSessionKeys(): void {
-  try {
-    for (let i = sessionStorage.length - 1; i >= 0; i--) {
-      const chave = sessionStorage.key(i)
-      if (chave === SESSION_KEY || chave?.startsWith(`${SESSION_KEY}:`)) sessionStorage.removeItem(chave)
-    }
-  } catch {
-    // Without sessionStorage there's nothing to erase.
-  }
 }
 
 /**
@@ -175,7 +130,7 @@ export function ouvirBloqueios(canal: string): void {
   try {
     new BroadcastChannel(canal).addEventListener("message", (evento: MessageEvent<unknown>) => {
       const dados = evento.data as { t?: unknown } | null
-      if (dados?.t === "bloqueei") clearAllSessionKeys()
+      if (dados?.t === "bloqueei") clearAllTabKeys(SESSION_KEY)
     })
   } catch {
     // Idem.
@@ -299,9 +254,11 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   })
   // A listener of the interface that throws (React error 185 in a `setState`) goes to the log and the crash card.
   session.onListenerError = aoFalharUmOuvinte
+  /** Keep the open vault's key for a reload of this tab, wrapped (`tab-key.ts`). Never throws. */
+  const cacheSessionKey = (): Promise<void> => cacheTabKey(vault.exportSessionKey(), chaveDoSeparador, backend.tabKey)
   // The account password changed on another device (1.3.26): the tab key follows the vault key, or a reload asks again.
   session.on("status", (evento) => {
-    if (evento.code === "account-password-changed" && vault.unlocked && !vault.provisorio) cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+    if (evento.code === "account-password-changed" && vault.unlocked && !vault.provisorio) void cacheSessionKey()
   })
   opcoes.aoCriar?.({ session, vault })
   // The persistent outbox (1.3.42, P-01): the person's messages on disk before they are encrypted. See `caixaDeSaida.ts`.
@@ -346,6 +303,16 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     it is the best that `pagehide` offers, and it costs nothing to try. A locked
     vault refuses, and the refusal matters to no one.
   */
+  /*
+    The tab key is good for a short time once the page goes away (R1-23): a reload
+    opens, a tab restored later asks for the passphrase. A page that is shown
+    again (back-forward cache, an app switch on a phone) has no end again.
+  */
+  window.addEventListener("pagehide", () => stampTabKeys(SESSION_KEY))
+  window.addEventListener("pageshow", () => unstampTabKeys(SESSION_KEY))
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") unstampTabKeys(SESSION_KEY)
+  })
   window.addEventListener("pagehide", () => {
     // Stopped is stopped: the vault is now another tab's, or this tab is stale.
     if (escritaParada) return
@@ -756,7 +723,10 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   return {
     outbox: {
       pendentes: async () => (await caixa.recarregar()) as Awaited<ReturnType<NonNullable<EnclaveBridge["outbox"]>["pendentes"]>>,
-      guardar: async (entrada) => void (await caixa.por(caixa.entrada(entrada.channel, entrada.body, entrada.room, entrada.extras, entrada.id, entrada.at))),
+      guardar: async (entrada) => {
+        // Said, not swallowed (R1-40): with the disk full the interface keeps its question before the tab closes.
+        if (!(await caixa.por(caixa.entrada(entrada.channel, entrada.body, entrada.room, entrada.extras, entrada.id, entrada.at)))) throw new Error(ERRO_DA_CAIXA_FORA_DO_DISCO)
+      },
       descartar: (id) => caixa.apagar(id),
       duravel: async () => caixa.duravel(),
     },
@@ -765,7 +735,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       status: () => vault.estado(),
       create: async (passphrase) => {
         await vault.create(passphrase)
-        cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        await cacheSessionKey()
         pedirPersistencia()
         return { ok: true }
       },
@@ -775,18 +745,20 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
           // remembered session (F1), which survives closing the browser, then the
           // tab key, which only survives F5.
           if (await vault.abrirMemorizada()) {
-            cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+            await cacheSessionKey()
             pedirPersistencia()
             return { ok: true }
           }
-          const cached = readSessionKey(chaveDoSeparador)
+          const cached = await readTabKey(chaveDoSeparador, backend.tabKey)
           if (!cached) throw new Error("this vault needs a passphrase")
           await vault.unlockWithKey(cached)
+          // Again: the record of the page before had its end stamped, and one from before 1.4.17 was not wrapped.
+          await cacheSessionKey()
           pedirPersistencia()
           return { ok: true }
         }
         await vault.unlock(passphrase)
-        cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        await cacheSessionKey()
         pedirPersistencia()
         return { ok: true }
       },
@@ -807,26 +779,29 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // the core refuses with 136; it exists for parity with the other bridges.
       definirPalavraPasse: async (frase) => {
         await vault.definirPalavraPasse(frase)
-        cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        await cacheSessionKey()
         return { ok: true }
       },
       // 1.3.26: the tab key follows the new vault key, or a reload would ask again.
       mudarPalavraPasse: async (actual, nova) => {
         // Through the session: the new record goes to the other devices of the account.
         await session.mudarPalavraPasse(actual, nova)
-        cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        await cacheSessionKey()
         return { ok: true }
       },
       // S4: "I forgot the current password". The web has no system re-auth: the open vault is the proof (THREAT-MODEL.md).
       changePasswordWithOpenVault: async (nova) => {
         await session.changePasswordWithOpenVault(nova)
-        cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        await cacheSessionKey()
         return { ok: true }
       },
       lock: async () => {
         // "Sign Out" forgets the remembered session BEFORE locking: if the tab dies
         // mid-way, what remains is a closed vault, never a session that opens by itself.
         await vault.esquecerSessao().catch(() => {})
+        // And the key that wraps the tab keys (R1-23): a tab the browser discarded hears no notice, and its copy must open nothing.
+        clearTabKey(chaveDoSeparador)
+        await backend.tabKey?.erase().catch(() => {})
         // Order matters: disconnect flushes what is buffered, reset drops the
         // in-memory group secrets, and only then does the vault key go away —
         // from memory and from the tab's reload cache alike.
@@ -847,7 +822,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // The blobs in the queue reach the disk before locking: once locked, the queue no longer touches it.
         await session.drenarArmazem()
         vault.lock()
-        clearSessionKey(chaveDoSeparador)
+        clearTabKey(chaveDoSeparador)
         if (opcoes.canalDaConta) avisarBloqueio(opcoes.canalDaConta)
         return { ok: true }
       },
@@ -870,7 +845,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         session.disconnect()
         session.reset()
         await vault.destroy()
-        clearSessionKey(chaveDoSeparador)
+        clearTabKey(chaveDoSeparador)
+        await backend.tabKey?.erase().catch(() => {})
         // With more accounts in the browser, the deleted one leaves the list and the
         // active one becomes another; the caller reloads. With only one, nothing changes.
         await contas.esquecerActiva()
@@ -915,7 +891,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
           throw erro
         }
         // The imported account has its own passphrase; the old tab key is void.
-        clearSessionKey(chaveDoSeparador)
+        clearTabKey(chaveDoSeparador)
         return { ok: true, ...resultado }
       },
       // Without `cacheSessionKey`: the tab key stays the tab key of whatever account
@@ -947,12 +923,12 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         if (!contas.lista.contas.some((c: { id: string }) => c.id === id)) throw new Error("there is no such account on this device")
         const nome = nomeDaContaAberta()
         await contas.mudar(id, nome)
-        if (contas.activa !== conta) clearSessionKey(chaveDoSeparador)
+        if (contas.activa !== conta) clearTabKey(chaveDoSeparador)
         return { ok: true }
       },
       acrescentar: async () => {
         await contas.acrescentar(nomeDaContaAberta())
-        clearSessionKey(chaveDoSeparador)
+        clearTabKey(chaveDoSeparador)
         return { ok: true }
       },
     },
@@ -1016,7 +992,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // and the computer does not publish a device that did not stick here.
         if (vault.provisorio) {
           await vault.confirmarProvisorio()
-          cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+          await cacheSessionKey()
         }
         session.concluirEmparelhamento()
         return { ok: true }
@@ -1056,7 +1032,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // key stays the secondary's: the gate opens it again.
         const { address } = await session.juntarTrocar(passphrase)
         // The tab key only changes after the primary vault is on disk.
-        cacheSessionKey(vault.exportSessionKey(), chaveDoSeparador)
+        await cacheSessionKey()
         ligarPreferenciasDeVoz()
         return { address }
       },
@@ -1478,16 +1454,21 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         await session.sinalizarEscrita(channel, room, Date.now() + TYPING_TTL_MS)
         return { ok: true }
       },
+      /*
+        Through the outbox since 1.4.17, like `send`: on disk before the session
+        applies and sends it. With no connection the act waits there and goes
+        out by itself, so that is not an error. A refusal still throws.
+      */
       editMessage: async (channel, target, body, opcoes) => {
-        await session.editMessage(channel, target, body, opcoes)
+        await caixa.agir(channel, { t: "edit", target, body, ...(opcoes?.closePoll ? { closePoll: true as const } : {}) })
         return { ok: true }
       },
       deleteMessage: async (channel, target) => {
-        await session.deleteMessage(channel, target)
+        await caixa.agir(channel, { t: "redact", target })
         return { ok: true }
       },
       react: async (channel, target, emoji, remove) => {
-        await session.reactToMessage(channel, target, emoji, remove ?? false)
+        await caixa.agir(channel, { t: "reaction", target, emoji, remove: remove ?? false })
         return { ok: true }
       },
       buzz: async (channel) => {

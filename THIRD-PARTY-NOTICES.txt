@@ -1080,7 +1080,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-electron 43.8.10
+electron 43.10.1
 Licence: MIT
 Used in: desktop app
 ==============================================================================

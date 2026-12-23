@@ -14,6 +14,7 @@ import {
 } from "@enclave/protocol"
 import type { DenunciaGuardada } from "./denuncia.js"
 import type { Store } from "./store.js"
+import { errorCode } from "./error-code.js"
 
 /**
  * The authenticity proof of each item in a report.
@@ -169,6 +170,23 @@ function provarItem(store: Store, canal: string, item: ItemRelatado): ProvaDoIte
   return com("verificada", aparelho)
 }
 
+/**
+ * What is stored of an item the schema refused: the type, the id and the room when
+ * they are text (cut to 128 characters), and the size and SHA-256 of what came.
+ * Such an item proves nothing, and storing it whole let a reporter put up to
+ * 500 KiB of data of their choice on the operator's disk with each report.
+ */
+function refusedToStore(original: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const text = JSON.stringify(original) ?? ""
+  const saida: Record<string, unknown> = {}
+  for (const chave of ["t", "id", "room"] as const) {
+    const valor = original[chave]
+    if (typeof valor === "string") saida[chave] = valor.slice(0, 128)
+  }
+  saida["refused"] = { bytes: Buffer.byteLength(text, "utf8"), sha256: createHash("sha256").update(text, "utf8").digest("base64url") }
+  return saida
+}
+
 function provarSemLancar(store: Store, canal: string, item: ItemRelatado): ProvaDoItem {
   try {
     return provarItem(store, canal, item)
@@ -176,7 +194,7 @@ function provarSemLancar(store: Store, canal: string, item: ItemRelatado): Prova
     // A malformed payload that still passed the schema (a number that canonical JSON
     // does not encode): no proof, and the report goes ahead. Only the error message,
     // never the item content.
-    console.error(`enclave: a prova de um item da denúncia falhou: ${(erro as Error)?.message ?? "erro"}`)
+    console.error(`enclave: a prova de um item da denúncia falhou: ${errorCode(erro)}`)
     return { veredicto: "esquema" }
   }
 }
@@ -225,8 +243,8 @@ export function provarDenuncia(
     const daPessoa = veredictos.filter((item) => item.autor === corpo.denunciado)
     verificada = daPessoa.length > 0 && daPessoa.every((item) => item.veredicto === "verificada")
   }
-  // Every item goes out without bytes, even one the schema rejected.
-  const itens = corpo.itens.map((item, indice) => ({ ...item, p: provas[indice]!.normal ?? paraGuardar(item.p, item.p) }))
+  // An item the schema accepted goes out without bytes; one it refused goes out as a few short fields.
+  const itens = corpo.itens.map((item, indice) => ({ ...item, p: provas[indice]!.normal ?? refusedToStore(item.p) }))
   return { verificacao: { geral: verificada ? "verificada" : "nao-verificada", itens: veredictos }, itens }
 }
 

@@ -28,6 +28,16 @@ describe("ChatScreen: /nick, /topic, /kick", { timeout: 60_000 }, () => {
     await waitFor(() => expect(caixa().value).toBe(""))
   })
 
+  it("/topic with no name of the community on this device changes nothing: it would publish the local label as the name (R1-64)", async () => {
+    const setMeta = vi.fn(async () => ({ ok: true }))
+    await abrirConversa({ extra: { channels: { meta: () => null, setMeta } } })
+    enviar("/topic Regras novas")
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(setMeta).not.toHaveBeenCalled()
+    // The text stays, to try again when the name has arrived.
+    expect(caixa().value).toBe("/topic Regras novas")
+  })
+
   it("/nick changes the nickname of this account in this community", async () => {
     const setNickname = vi.fn(async () => ({ ok: true }))
     await abrirConversa({ extra: { channels: { setNickname } } })

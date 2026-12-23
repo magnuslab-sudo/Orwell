@@ -15,7 +15,9 @@
  *  (b) Desktop (the built `apps/client/out`, real main process, preload and renderer,
  *      through `secretaria.mjs`): the main process receives the link the way the
  *      system hands it, `open-url` (macOS) and `second-instance` with argv (Windows,
- *      Linux), and the app joins. The scheme is NOT registered: the app is not packaged.
+ *      Linux). Since 1.4.17 the app asks "Entrar nesta comunidade?" first: nothing joins
+ *      before the answer, "Cancelar" joins nothing, "Entrar" joins. The scheme is NOT
+ *      registered: the app is not packaged.
  *
  * Both: the secret never appears in a console line or a main-process log line.
  * One browser at a time. Local by construction (`servidor-descartavel.mjs`).
@@ -56,7 +58,7 @@ async function until(predicate, ms = 60_000, step = 250) {
 }
 
 /** The community names are this script's data (given to `createSpace`), not interface text. */
-const NOMES = { cafe: "Café", adega: "Adega", lagar: "Lagar" }
+const NOMES = { cafe: "Café", adega: "Adega", lagar: "Lagar", recusada: "Recusada" }
 const naApp = (page, nome) => page.getByText(nome, { exact: true }).first().waitFor({ timeout: 90_000 }).then(() => true, () => false)
 
 /** The secret part of a link: what must never be logged or left in the address bar. */
@@ -98,6 +100,15 @@ async function membrosVistosPelaAna(canal, quantos) {
   const ok = await until(() => ana.session.membersOf(canal).length >= quantos, 60_000)
   ana.session.disconnect()
   return ok
+}
+
+/** Ana comes back, waits a little, and counts exactly: nobody joined. */
+async function aAnaContinuaSozinha(canal) {
+  await ana.session.connect().catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 4_000))
+  const quantos = ana.session.membersOf(canal).length
+  ana.session.disconnect()
+  return quantos === 1
 }
 
 /**
@@ -244,11 +255,27 @@ try {
       await page.getByRole("button", { name: "Configurações", exact: true }).first().waitFor({ timeout: 90_000 })
       check("a app instalada não tem botão para colar um link", (await page.locator("button.join-link").count()) === 0)
 
+      /** The question of a link from the system (1.4.17). */
+      const pergunta = page.getByRole("alertdialog").filter({ hasText: "Abriste uma ligação de convite para uma comunidade" })
+
+      // A link the person refuses: nothing joins, and Ana still sees one member.
+      const recusada = await comunidadeComLigacao(NOMES.recusada)
+      await app.app.evaluate(({ app: electronApp }, url) => {
+        electronApp.emit("open-url", { preventDefault() {} }, url)
+      }, recusada.link.replace(/^https?:/, "orwell:"))
+      check("(1.4.17) uma ligação do sistema pergunta antes de entrar", await pergunta.waitFor({ timeout: 30_000 }).then(() => true, () => false))
+      await pergunta.getByRole("button", { name: "Cancelar", exact: true }).click()
+      await pergunta.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {})
+      check("(1.4.17) Cancelar: a Ana, ao voltar, continua sozinha na comunidade", await aAnaContinuaSozinha(recusada.canal))
+
       const porOpenUrl = await comunidadeComLigacao(NOMES.adega)
       const orwellA = porOpenUrl.link.replace(/^https?:/, "orwell:")
       await app.app.evaluate(({ app: electronApp }, url) => {
         electronApp.emit("open-url", { preventDefault() {} }, url)
       }, orwellA)
+      await pergunta.waitFor({ timeout: 30_000 })
+      check("(1.4.17) antes do sim, a Ana continua sozinha na comunidade", await aAnaContinuaSozinha(porOpenUrl.canal))
+      await pergunta.getByRole("button", { name: "Entrar", exact: true }).click()
       check("open-url (macOS): a app entra na comunidade", await naApp(page, NOMES.adega))
       check("open-url: a Ana, ao voltar, vê o Edu", await membrosVistosPelaAna(porOpenUrl.canal, 2))
 
@@ -257,6 +284,8 @@ try {
       await app.app.evaluate(({ app: electronApp }, url) => {
         electronApp.emit("second-instance", { preventDefault() {} }, ["/caminho/da/Orwell", "--allow-file-access-from-files", url], "/")
       }, orwellB)
+      await pergunta.waitFor({ timeout: 30_000 })
+      await pergunta.getByRole("button", { name: "Entrar", exact: true }).click()
       check("second-instance (Windows, Linux): a app entra na comunidade", await naApp(page, NOMES.lagar))
       check("second-instance: a Ana, ao voltar, vê o Edu", await membrosVistosPelaAna(porSegunda.canal, 2))
 

@@ -324,9 +324,12 @@ export type SessionEvents = {
    * The echo of our conversation message came back with the server `seq`
    * (ordem-resposta, 20/11/2026). Our send enters the screen with `seq` -1; this
    * gives that line its `seq`, so the screen orders it the way the vault does.
-   * Only for `t: "message"` entries with an `id`.
+   * For `t: "message"` entries with an `id`, and since 1.4.17 for a person's
+   * edit and delete too: the outbox drops its record by this id.
    */
   eco: { channel: string; id: string; seq: number }
+  /** The server's echo of our reaction, which has no id (1.4.17). The outbox drops its record. */
+  ecoDaReaccao: { channel: string; target: string; emoji: string; remove: boolean; seq: number }
   /**
    * The pairing of a device, step by step. See `emparelhar.ts`.
    *

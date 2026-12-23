@@ -390,6 +390,89 @@ describe("deafness: a frame that opens but is not understood", () => {
 })
 
 /**
+ * A message of a type this version does not know leaves a marker (1.4.17).
+ *
+ * The frame decrypts once. Dropped, the message is lost on this device for
+ * good, and the person never learns there was one. Now what a person said (an
+ * `id` and a `sentAt`) is kept as a line with no content, marked `porActualizar`,
+ * in its room and at its time. A signal of an unknown type leaves nothing.
+ */
+describe("a message of an unknown type leaves a marker", () => {
+  async function cifrado(group: GroupSession, payload: unknown): Promise<{ group: GroupSession; ciphertext: string }> {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload))
+    const result = await createApplicationMessage(group.state, bytes, group.suite)
+    return {
+      group: { ...group, state: result.newState },
+      ciphertext: toBase64(encodeMlsMessage({ version: "mls10", wireformat: "mls_private_message", privateMessage: result.privateMessage })),
+    }
+  }
+
+  async function sentado(): Promise<{ session: Session; socket: FakeSocket; grupo: GroupSession }> {
+    const { session, socket } = await bentoLigado()
+    const { grupo, welcome } = await canalComHistoria(keyPackagePublicado(socket), 0)
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (frame.t === "channel.backfill") return [{ t: "channel.backfill.page", channel: frame.channel, more: false, events: [] }]
+      return undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: welcome, receivedAtMinute: 0 })
+    await assentar(200)
+    expect(session.channels).toContain(CANAL)
+    return { session, socket, grupo }
+  }
+
+  const marcadores = (session: Session): { payload: Record<string, unknown>; seq: number; sender: string }[] =>
+    session.history(CANAL).filter((entry) => (entry.payload as Record<string, unknown>)["porActualizar"] === true) as never
+
+  it("live: the marker is stored once, as a line with no content, and the interface hears it", async () => {
+    const { session, socket, grupo } = await sentado()
+    const ouvidas: { seq: number; payload: Record<string, unknown> }[] = []
+    session.on("message", (evento) => {
+      if (evento.channel === CANAL) ouvidas.push({ seq: evento.seq, payload: evento.payload as unknown as Record<string, unknown> })
+    })
+    const frame = await cifrado(grupo, { t: "future.kind", id: "do-futuro-1", sentAt: 1_700_000_000_123, coisa: { nova: true } })
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 10, kind: "application", ciphertext: frame.ciphertext, receivedAtMinute: 0 })
+    await assentar(200)
+
+    const [marcador] = marcadores(session)
+    expect(marcadores(session)).toHaveLength(1)
+    expect(marcador!.seq).toBe(10)
+    expect(marcador!.payload).toMatchObject({ t: "message", id: "do-futuro-1", sentAt: 1_700_000_000_123, body: "", attachments: [], porActualizar: true, moderada: true })
+    // Nothing of the unknown payload is kept: only what the marker needs.
+    expect(JSON.stringify(marcador!.payload)).not.toContain("coisa")
+    expect(ouvidas.filter((ouvida) => ouvida.payload["porActualizar"] === true)).toHaveLength(1)
+
+    // The same frame again (a replay from recovery): refused by the ratchet, and still one marker.
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 10, kind: "application", ciphertext: frame.ciphertext, receivedAtMinute: 0 })
+    await assentar(200)
+    expect(marcadores(session)).toHaveLength(1)
+    expect(session.deafChannels()).not.toContain(CANAL)
+  }, 120_000)
+
+  it("a signal of an unknown type (no id and no sentAt) leaves nothing", async () => {
+    const { session, socket, grupo } = await sentado()
+    const frame = await cifrado(grupo, { t: "something.from.the.future", at: 1 })
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 10, kind: "application", ciphertext: frame.ciphertext, receivedAtMinute: 0 })
+    await assentar(200)
+    expect(marcadores(session)).toHaveLength(0)
+    expect(session.history(CANAL).filter((entry) => entry.seq === 10)).toHaveLength(0)
+  }, 120_000)
+
+  it("the seat still reads what it knows after a marker", async () => {
+    const { session, socket, grupo } = await sentado()
+    const desconhecida = await cifrado(grupo, { t: "future.kind", id: "do-futuro-2", sentAt: 5 })
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 10, kind: "application", ciphertext: desconhecida.ciphertext, receivedAtMinute: 0 })
+    await assentar(120)
+    const conhecida = await encryptPayload(desconhecida.group, texto("still heard"))
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 11, kind: "application", ciphertext: toBase64(conhecida.ciphertext), receivedAtMinute: 0 })
+    await assentar(120)
+    expect(marcadores(session)).toHaveLength(1)
+    expect(session.history(CANAL).some((entry) => entry.payload.t === "message" && entry.payload.body === "still heard")).toBe(true)
+  }, 120_000)
+})
+
+/**
  * What deafness leaves behind when the account goes away.
  *
  * `reset()` exists to drop everything this session holds in memory, and that is what

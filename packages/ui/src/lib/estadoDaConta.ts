@@ -414,13 +414,30 @@ async function migrar(estado: NonNullable<EnclaveBridge["estado"]>, canais: () =
  * Forget this browser's marks. After "Delete account": they belong to the account
  * that just ended, and the next account in this browser can't inherit them.
  */
-export function esquecerEstadoDoBrowser(): void {
+export function esquecerEstadoDoBrowser(endereco?: string | null): void {
   const s = armazem()
   if (!s) return
   apagar(s, LAST_READ_KEY)
   apagar(s, DM_CLOSED_KEY)
   // Room marks are also from this browser and the account that just ended.
   esquecerLidasPorSala()
+  /*
+    And every key that names the account (1.4.17): the order of its
+    communities, its feed marks and the like are kept by address, in plain
+    text. After "Delete account" they stayed in the browser's profile, with the
+    address and the list of communities. By the address, so the keys of
+    another account of this device stay.
+  */
+  if (endereco) {
+    try {
+      const chaves = Array.from({ length: s.length }, (_, indice) => s.key(indice)).filter((chave): chave is string => chave !== null)
+      for (const chave of chaves) {
+        if (chave.includes(endereco) || (s.getItem(chave) ?? "").includes(endereco)) apagar(s, chave)
+      }
+    } catch {
+      // Storage is blocked: nothing was written there either.
+    }
+  }
   doBrowser = null
   avisar()
 }

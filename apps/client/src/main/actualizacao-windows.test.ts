@@ -22,7 +22,11 @@ import {
   escreverVista,
   lerVista,
   guiaoDeElevacao,
+  guiaoElevado,
   lancarComAdministrador,
+  lerMaisAlta,
+  escreverMaisAlta,
+  SAIDA_DA_SOMA_ERRADA,
   lerDiagnosticoDoArranque,
   lerManifestoWindows,
   lerModoGuardado,
@@ -423,6 +427,24 @@ describe("instalação para todos (Program Files)", () => {
     expect(pedido).toBe(false)
   })
 
+  it("a file changed between the check and the UAC answer: the elevated part refuses it, and the code is soma-errada (R1-29)", async () => {
+    const { buscar } = servidor(assinado())
+    const estados: EstadoDoEcra[] = []
+    const recebido: { sha512?: string } = {}
+    const p = portas(buscar, {
+      semAdministrador: () => false,
+      mostrar: (e) => estados.push(e),
+      instalarComAdministrador: async (_caminho, sha512) => {
+        recebido.sha512 = sha512
+        return "soma-errada"
+      },
+    })
+    expect(await arranqueComActualizacao(p)).toEqual({ accao: "entrar", codigo: "soma-errada", versao: "1.0.7" })
+    // The sum the elevated part checks is the signed one.
+    expect(recebido.sha512).toBe(SHA512)
+    expect(estados.map((e) => e.fase)).not.toContain("a-instalar")
+  })
+
   it("sem PowerShell (ou sem conseguir perguntar): instalador-falhou, e entra", async () => {
     const { buscar } = servidor(assinado())
     const p = portas(buscar, {
@@ -455,42 +477,74 @@ describe("o pedido do UAC", () => {
   const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
   const CAMINHO = "C:\\Users\\ana\\AppData\\Local\\Temp\\orwell-actualizacao\\Orwell-1.0.7-windows-x64.exe"
 
-  it("saída 0 é aceite; 23 é recusado; outra coisa atira", async () => {
-    const correr = (saida: number | null) =>
-      lancarComAdministrador(CAMINHO, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS, lancador(saida).lancar, POWERSHELL, {})
-    expect(await correr(0)).toBe("aceite")
-    expect(await correr(SAIDA_DO_UAC_RECUSADO)).toBe("recusado")
-    await expect(correr(1)).rejects.toThrow("powershell saiu sem sucesso")
-    await expect(correr(null)).rejects.toThrow()
-    const { lancar } = lancador(null, new Error("spawn ENOENT"))
-    await expect(lancarComAdministrador(CAMINHO, [], lancar, POWERSHELL, {})).rejects.toThrow("spawn ENOENT")
+  const SOMA = "ab".repeat(64)
+  const elevar = (saida: number | null, erro?: Error) =>
+    lancarComAdministrador({ caminho: CAMINHO, sha512: SOMA }, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS, lancador(saida, erro).lancar, POWERSHELL, {})
+
+  it("saída 0 é aceite; 23 é recusado; 24 é soma-errada; outra coisa atira", async () => {
+    expect(await elevar(0)).toBe("aceite")
+    expect(await elevar(SAIDA_DO_UAC_RECUSADO)).toBe("recusado")
+    expect(await elevar(SAIDA_DA_SOMA_ERRADA)).toBe("soma-errada")
+    await expect(elevar(1)).rejects.toThrow("powershell saiu sem sucesso")
+    await expect(elevar(null)).rejects.toThrow()
+    await expect(elevar(null, new Error("spawn ENOENT"))).rejects.toThrow("spawn ENOENT")
   })
 
-  it("corre o PowerShell do sistema, escondido, com o caminho pelo ambiente e não pelo texto", async () => {
+  it("corre o PowerShell do sistema, escondido, e é o PowerShell que pede o UAC, não o instalador (R1-29)", async () => {
     const { lancar, chamadas } = lancador(0)
-    await lancarComAdministrador(CAMINHO, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS, lancar, POWERSHELL, { PATH: "x" })
+    await lancarComAdministrador({ caminho: CAMINHO, sha512: SOMA }, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS, lancar, POWERSHELL, { PATH: "x" })
     expect(chamadas).toHaveLength(1)
     const { comando, argumentos, opcoes } = chamadas[0]!
     expect(comando).toBe(POWERSHELL)
-    expect(opcoes).toMatchObject({ windowsHide: true, env: { PATH: "x", ORWELL_INSTALADOR: CAMINHO } })
+    expect(opcoes).toMatchObject({ windowsHide: true, env: { PATH: "x", ORWELL_POWERSHELL: POWERSHELL } })
     expect(argumentos.slice(0, -1)).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
     const guiao = Buffer.from(argumentos.at(-1) as string, "base64").toString("utf16le")
-    expect(guiao).toBe(guiaoDeElevacao(ARGUMENTOS_DO_INSTALADOR_PARA_TODOS))
-    expect(guiao).not.toContain(CAMINHO)
-    expect(guiao).toContain("$p.FileName = $env:ORWELL_INSTALADOR")
-  })
-
-  it("o guião pede runas, lança o instalador com /allusers, e conhece o 1223", () => {
-    const guiao = guiaoDeElevacao(ARGUMENTOS_DO_INSTALADOR_PARA_TODOS)
+    const elevado = guiaoElevado({ caminho: CAMINHO, sha512: SOMA }, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS)
+    expect(guiao).toBe(guiaoDeElevacao(elevado))
+    // What is elevated is the system PowerShell, by the path the app gave: never a file in a folder the user writes.
+    expect(guiao).toContain("$p.FileName = $env:ORWELL_POWERSHELL")
     expect(guiao).toContain("$p.Verb = 'runas'")
     expect(guiao).toContain("$p.UseShellExecute = $true")
-    expect(guiao).toContain("$p.Arguments = '--updated /S --force-run /allusers'")
+    expect(guiao).not.toContain(CAMINHO)
+    expect(guiao).not.toContain("ORWELL_INSTALADOR")
+    // It waits for the elevated part and passes its answer on.
+    expect(guiao).toContain("$q.WaitForExit()")
+    expect(guiao).toContain("exit $q.ExitCode")
     expect(guiao).toContain(`$e.NativeErrorCode -eq 1223) { exit ${SAIDA_DO_UAC_RECUSADO} }`)
+    // The elevated part travels whole inside the request.
+    const pedido = /-EncodedCommand ([A-Za-z0-9+/=]+)'/.exec(guiao)?.[1] as string
+    expect(Buffer.from(pedido, "base64").toString("utf16le")).toBe(elevado)
+  })
+
+  it("the elevated part copies the installer to a folder only administrators write, checks the signed sum there, and runs that copy (R1-29)", () => {
+    const elevado = guiaoElevado({ caminho: CAMINHO, sha512: SOMA }, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS)
+    // The path travels as base64 of UTF-16: no quote to close, no path that becomes code.
+    expect(elevado).not.toContain(CAMINHO)
+    const emBase64 = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(elevado)?.[1] as string
+    expect(Buffer.from(emBase64, "base64").toString("utf16le")).toBe(CAMINHO)
+    // Program Files by the system's own answer, not by an environment variable.
+    expect(elevado).toContain("[System.Environment]::GetFolderPath('ProgramFiles')")
+    expect(elevado).not.toContain("$env:")
+    const linhas = elevado.split("\n")
+    const posicao = (parte: string): number => linhas.findIndex((linha) => linha.includes(parte))
+    // Copy, then the sum of the COPY, then the refusal, then the start of the COPY: in this order.
+    expect(posicao("Copy-Item -LiteralPath $src -Destination $dst")).toBeGreaterThan(-1)
+    expect(posicao("[System.IO.File]::OpenRead($dst)")).toBeGreaterThan(posicao("Copy-Item"))
+    expect(posicao(`if ($sum -ne '${SOMA}')`)).toBeGreaterThan(posicao("OpenRead($dst)"))
+    expect(posicao(`exit ${SAIDA_DA_SOMA_ERRADA}`)).toBeGreaterThan(posicao("if ($sum -ne"))
+    expect(posicao("$i.FileName = $dst")).toBeGreaterThan(posicao(`exit ${SAIDA_DA_SOMA_ERRADA}`))
+    expect(elevado).toContain("$i.Arguments = '--updated /S --force-run /allusers'")
+    expect(elevado).not.toContain("$i.FileName = $src")
+    expect(SAIDA_DA_SOMA_ERRADA).not.toBe(SAIDA_DO_UAC_RECUSADO)
     expect(ARGUMENTOS_DO_INSTALADOR_PARA_TODOS).toEqual([...ARGUMENTOS_DO_INSTALADOR, "/allusers"])
   })
 
-  it("recusa um argumento que fecharia a plica", () => {
-    expect(() => guiaoDeElevacao(["--updated", "'; Remove-Item C:\\ -Recurse; '"])).toThrow("argumento recusado")
+  it("recusa um argumento que fecharia a plica, uma soma que não é uma soma e um nome que não é de instalador", () => {
+    const bom = { caminho: CAMINHO, sha512: SOMA }
+    expect(() => guiaoElevado(bom, ["--updated", "'; Remove-Item C:\\ -Recurse; '"])).toThrow("argumento recusado")
+    expect(() => guiaoElevado({ ...bom, sha512: "'; exit 0; '" }, [])).toThrow("soma recusada")
+    expect(() => guiaoElevado({ ...bom, caminho: "C:\\Temp\\a'b.exe" }, [])).toThrow("nome recusado")
+    expect(() => guiaoElevado({ ...bom, caminho: "C:\\Temp\\instalar.ps1" }, [])).toThrow("nome recusado")
   })
 })
 
@@ -920,3 +974,55 @@ describe("o instalador verificado é o que corre (revisão M5)", () => {
     expect(corridos).toEqual([])
   })
 })
+
+describe("a signed manifest older than one this device saw (R1-47)", () => {
+  /** The highest version kept in memory, the way `actualizacao-mais-alta.json` is on disk. */
+  function maisAlta(inicial: string | null): NonNullable<PortasDoArranque["maisAlta"]> & { atual: () => string | null } {
+    let versao = inicial
+    return {
+      ler: async () => versao,
+      gravar: async (nova) => {
+        versao = nova
+      },
+      atual: () => versao,
+    }
+  }
+
+  it("a manifest of 1.4.12 with 1.4.16 as the highest seen is refused, and nothing is downloaded", async () => {
+    const { buscar, pedidos } = servidor(assinado({ versao: "1.4.12", nome: "Orwell-1.4.12-windows-x64.exe" }))
+    const memoria = maisAlta("1.4.16")
+    const p = portas(buscar, { instalada: "1.4.10", maisAlta: memoria })
+    expect(await arranqueComActualizacao(p)).toEqual({ accao: "entrar", codigo: "manifesto-antigo", versao: "1.4.12" })
+    expect(pedidos.some((url) => url.endsWith(".exe"))).toBe(false)
+    expect(p.instalados).toEqual([])
+    expect(memoria.atual()).toBe("1.4.16")
+    expect(lerDiagnosticoDoArranque({ quando: 1, codigo: "manifesto-antigo", versao: "1.4.12" })?.codigo).toBe("manifesto-antigo")
+  })
+
+  it("a signed and public manifest raises the highest seen, before any wait or download", async () => {
+    const { buscar } = servidor(assinado())
+    const memoria = maisAlta(null)
+    // Seen for the first time: the wait starts, and the version is already the highest seen.
+    const p = portas(buscar, { maisAlta: memoria, vista: { ler: async () => null, gravar: async () => {} } })
+    expect(await arranqueComActualizacao(p)).toMatchObject({ accao: "entrar", codigo: "em-espera" })
+    expect(memoria.atual()).toBe("1.0.7")
+  })
+
+  it("the same version as the highest seen installs, and a manifest that is not public raises nothing", async () => {
+    const igual = maisAlta("1.0.7")
+    expect(await arranqueComActualizacao(portas(servidor(assinado()).buscar, { maisAlta: igual }))).toMatchObject({ accao: "sair" })
+    const semGithub = maisAlta(null)
+    const { buscar } = servidor(assinado(), { noGithub: null })
+    expect(await arranqueComActualizacao(portas(buscar, { maisAlta: semGithub }))).toMatchObject({ codigo: "transparencia-em-falta" })
+    expect(semGithub.atual()).toBeNull()
+  })
+
+  it("the stored record is a version or nothing", () => {
+    expect(lerMaisAlta(escreverMaisAlta("1.4.16"))).toBe("1.4.16")
+    expect(lerMaisAlta(null)).toBeNull()
+    expect(lerMaisAlta("{ junk")).toBeNull()
+    expect(lerMaisAlta('{"versao":"1.4"}')).toBeNull()
+    expect(lerMaisAlta('{"versao":"<script>"}')).toBeNull()
+  })
+})
+

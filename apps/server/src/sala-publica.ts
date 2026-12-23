@@ -895,14 +895,15 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     if (toDelete === "refused") return recusar({ code: "pub-sem-poder", message: "only the author or someone who moderates the room may delete this post" })
     let seq: number
     /*
-      Zero what this transaction frees (1.4.14), and only here: retention and
-      every MLS write keep running with secure_delete off. Not just around the
+      Zero everything this transaction frees (1.4.14), free pages included. Every
+      other write runs in FAST mode (`openDatabase`), which zeroes only inside pages. Not just around the
       deletion: a post's cell is copied whenever a later write of this log
       rebalances its page, and a copy moved with secure_delete off stays in the
       page's free space until something overwrites it (measured: the deleted
       post's sealed bytes were still in the file). Writes of this log zero what
       they move, so the deletion leaves no copy behind.
     */
+    const secureDeleteBefore = (this.#db.prepare("PRAGMA secure_delete").get() as { secure_delete: number }).secure_delete
     this.#db.exec("PRAGMA secure_delete = ON")
     try {
       this.#db.exec("BEGIN IMMEDIATE")
@@ -991,7 +992,8 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
       this.#porta.registar(`enclave: public room: store failed (${String(erro)})`)
       return recusar({ code: "pub-assinatura", message: "the event could not be stored" })
     } finally {
-      this.#db.exec("PRAGMA secure_delete = OFF")
+      // Back to what the connection had (FAST since 1.4.16.1, see `openDatabase`), never lower.
+      this.#db.exec(`PRAGMA secure_delete = ${secureDeleteBefore === 2 ? "FAST" : secureDeleteBefore === 1 ? "ON" : "OFF"}`)
     }
     if (toDelete !== null) this.#flushLogAfterDelete()
     if (permissoes) permissoes.aplicar(evento)

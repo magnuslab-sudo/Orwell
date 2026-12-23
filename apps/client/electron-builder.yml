@@ -16,7 +16,25 @@
 # security fixes without editing anything. The packager needs an exact number-
 # it downloads binaries from a specific version-and refuses to guess. When the
 # range bumps a major, this number rises with it.
-electronVersion: 43.8.10
+electronVersion: 43.10.1
+
+# The Electron fuses (R1-30, 1.4.17): bits in the binary, set when it is packaged.
+#
+# Without them a program of the same user starts Orwell as a plain Node
+# (`ELECTRON_RUN_AS_NODE`), gives it Node options or a debugger (`NODE_OPTIONS`,
+# `--inspect`), or points it at code outside the package, and that code runs as
+# Orwell: with its microphone and camera permissions and its item in the system
+# keychain. The app uses none of the three; `onlyLoadAppFromAsar` holds because
+# the app ships in one `app.asar`.
+#
+# `node scripts/verificar-fusiveis.mjs <built app>` reads them back from the
+# binary and fails on a wrong value. The same list is in that script; a test
+# holds the two together (`index.empacotada.test.ts`).
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
 
 # Names without spaces, with the OS explicit.
 #

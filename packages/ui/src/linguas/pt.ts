@@ -221,6 +221,8 @@ export const pt = {
     webTexto: "Versão nova. Recarrega para continuar.",
     /** The small line underneath, in the pill (choice B, 28 October 2026). */
     webDetalhe: "Este separador já não envia nem recebe.",
+    webTextoEmChamada: "Versão nova. Recarrega depois da chamada.",
+    webDetalheEmChamada: "Se recarregares agora, a chamada acaba.",
     webRecarregar: "Recarregar",
     /** Windows, while this device waits before installing by itself (1.3.20). No download button. */
     emVerificacao: (quando: string): string => `Versão nova em verificação. Instala-se a partir de ${quando}.`,
@@ -1088,6 +1090,7 @@ export const pt = {
     messageModerateConfirm: "As apps dos membros escondem a mensagem. Quem já a leu, já a leu.",
     /* What stays in place of the text. */
     messageModerated: "Mensagem eliminada por moderação",
+    porActualizar: "Uma versão mais recente do Orwell enviou esta mensagem. Esta versão não a consegue mostrar. Actualiza o Orwell para veres as próximas.",
     /**
      * Pinning a message to the top of the room.
      *
@@ -4231,6 +4234,12 @@ export const pt = {
     aAbrirApp: "A abrir a app do Orwell...",
     obterApp: "Obter a app do Orwell",
     caminhoDasTransferencias: "/pt/transferencias/",
+    entrarTitulo: (nome: string): string => `Entrar em ${nome}?`,
+    entrarTituloSemNome: "Entrar nesta comunidade?",
+    entrarCorpo: (servidor: string): string =>
+      `Abriste uma ligação de convite para uma comunidade em ${servidor}. Se entrares, as pessoas da comunidade podem ver o teu endereço e o teu perfil.`,
+    entrarCorpoSemNome: (servidor: string): string =>
+      `Abriste uma ligação de convite para uma comunidade em ${servidor}. Só vês o nome da comunidade depois de entrares. Se entrares, as pessoas da comunidade podem ver o teu endereço e o teu perfil.`,
   },
 
   prompts: {

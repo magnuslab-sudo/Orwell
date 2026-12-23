@@ -63,6 +63,23 @@ describe("shrinkToThumbnail", () => {
     expect(thumbnail?.startsWith("data:image/png;base64,")).toBe(true)
   })
 
+  it("a small image that is not a raster type does not pass as it is: SVG never rides in a message (R1-62)", async () => {
+    const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], { type: "image/svg+xml" })
+    const miniatura = await shrinkToThumbnail(svg)
+    // Redrawn as JPEG where there is a canvas; nothing where there is none (this test). Never the SVG itself.
+    expect(miniatura === undefined || miniatura.startsWith("data:image/jpeg")).toBe(true)
+    for (const tipo of ["text/html", "application/octet-stream", ""]) {
+      const outra = await shrinkToThumbnail(new Blob(["x"], { type: tipo }))
+      expect(outra === undefined || outra.startsWith("data:image/jpeg")).toBe(true)
+    }
+  })
+
+  it("png, jpeg, webp and gif still pass as they are when they are small", async () => {
+    for (const tipo of ["image/png", "image/jpeg", "image/webp", "image/gif"]) {
+      expect(await shrinkToThumbnail(new Blob(["bytes"], { type: tipo }))).toMatch(new RegExp(`^data:${tipo};base64,`))
+    }
+  })
+
   it("uma imagem grande de mais desiste em vez de estourar a mensagem", async () => {
     // Without canvas, and in a test environment there is none, there is no way
     // to shrink. A post without a thumbnail is better than one that does not fit

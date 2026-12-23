@@ -2,6 +2,7 @@ import {
   enviarRelato,
   mensagemAEnviar,
   caixaDoAnfitriao,
+  ERRO_DA_CAIXA_FORA_DO_DISCO,
   antigasNaSala,
   origemDoServidorDe,
   PENDING_IMPORT_KEYS_FILE,
@@ -69,6 +70,9 @@ import {
   chavePublicaDe,
   dentroDosProgramas,
   lancarComAdministrador,
+  lerMaisAlta,
+  escreverMaisAlta,
+  FICHEIRO_DA_MAIS_ALTA,
   lancarInstalador,
   lerDiagnosticoDoArranque,
   escreverModo,
@@ -95,7 +99,8 @@ import { escreverZoom, FICHEIRO_DO_ZOOM, lerZoomGuardado, proximoNivel } from ".
 import { CANAIS_DE_ATALHOS, DEFINICOES_DE_ACESSIBILIDADE, criarAtalhosGlobais } from "./atalhos.js"
 import { montarBandeja, sanearAviso, type Bandeja } from "./bandeja.js"
 import { sanearIdsDosAvisos } from "./aviso.js"
-import { ligarCanais, provarQueAtravessa, type RegistarLeitura, type Resposta } from "./canais.js"
+import { ligarCanais, PEDIDO_MAL_FORMADO, provarQueAtravessa, type RegistarLeitura, type Resposta } from "./canais.js"
+import { onlyFromWindow } from "./ipc-sender.js"
 import { embrulharErros } from "./envelope.js"
 import {
   DEFINICOES_DE_GRAVACAO_DE_ECRA,
@@ -293,6 +298,14 @@ let modoDeActualizacao: ModoDeActualizacao = (() => {
 })()
 /** Only the packaged Windows app updates itself; elsewhere the choice is not offered. */
 const actualizaSozinha = (): boolean => app.isPackaged && process.platform === "win32"
+
+/**
+ * The Vite dev server of `electron-vite dev`, and nothing in the published app
+ * (1.4.17). Read once, here: the window, the overlay, the script policy and the
+ * way out all ask this constant. Before, the published app loaded whatever
+ * address the variable named, with the app's bridge.
+ */
+const ORIGEM_DE_DESENVOLVIMENTO = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 
 /*
   The app's language, as the page last said it (`lingua:definir`), for the
@@ -532,6 +545,19 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
             else await rm(caminho, { force: true })
           },
         },
+        // The highest signed and public version this device saw: an older signed manifest is refused (R1-47).
+        maisAlta: {
+          ler: async () => {
+            try {
+              return lerMaisAlta(await readFile(join(app.getPath("userData"), FICHEIRO_DA_MAIS_ALTA), "utf8"))
+            } catch {
+              return null
+            }
+          },
+          gravar: async (versao) => {
+            await writeFile(join(app.getPath("userData"), FICHEIRO_DA_MAIS_ALTA), escreverMaisAlta(versao), "utf8")
+          },
+        },
         // "Ask first": a plain box over the startup screen, only after the
         // manifest, signature and version passed. Closing it is "Later".
         perguntar: async (versao) => {
@@ -551,9 +577,9 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
         // Downloaded by Node, not the browser, the file doesn't carry the "from Internet" mark, so SmartScreen doesn't block it. The defense is the Ed25519 signature, which has already passed by now.
         instalar: (caminho) => lancarInstalador(caminho, ARGUMENTOS_DO_INSTALADOR, spawn),
         // Program Files: the same installer with `/allusers`, through UAC. The PowerShell is the system one, by full path.
-        instalarComAdministrador: (caminho) =>
+        instalarComAdministrador: (caminho, sha512) =>
           lancarComAdministrador(
-            caminho,
+            { caminho, sha512 },
             ARGUMENTOS_DO_INSTALADOR_PARA_TODOS,
             spawn,
             join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
@@ -723,7 +749,8 @@ function createWindow(): BrowserWindow {
     // Devtools only under an explicit opt-in, and never from a menu entry: a
     // shipped app should not offer a keystroke to a console that can read the
     // decrypted timeline.
-    if (process.env.ENCLAVE_TRACE) window.webContents.openDevTools({ mode: "bottom" })
+    // And never in the published app (1.4.17): any process of the same user can set a variable.
+    if (!app.isPackaged && process.env.ENCLAVE_TRACE) window.webContents.openDevTools({ mode: "bottom" })
   })
 
   // A renderer that fails to load otherwise leaves a running process and no
@@ -735,9 +762,8 @@ function createWindow(): BrowserWindow {
   window.webContents.on("preload-error", (_event, path, error) => {
     process.stderr.write(`preload failed at ${path}: ${error.message}\n`)
   })
-  window.webContents.on("console-message", (details) => {
-    process.stderr.write(`[renderer:${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})\n`)
-  })
+  // Development only (R1-50): in the published app a console line of the interface can carry what a person wrote, and stderr can be a file.
+  if (!app.isPackaged) window.webContents.on("console-message", (details) => process.stderr.write(`[renderer:${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})\n`))
 
   // Any attempt to navigate away, or to open a window, is a bug or an attack.
   // Links go to the system browser, where the user can see where they lead.
@@ -901,7 +927,7 @@ function hardenSession(): void {
     // `renderer/index.html`'s `<meta>`, which is the policy that applies at
     // `file://`. See `packages/client-core/src/audio/README.md` and
     // `scripts/audio-electron.mjs`.
-    const scriptSrc = process.env.ELECTRON_RENDERER_URL
+    const scriptSrc = ORIGEM_DE_DESENVOLVIMENTO
       ? "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
       : "script-src 'self' 'wasm-unsafe-eval'"
     callback({
@@ -946,7 +972,7 @@ function hardenSession(): void {
    * The Vite dev server only passes if the app is bundled AND the electron-vite
    * env var is set. In the packaged app, no `localhost` passes.
    */
-  const origemDeDesenvolvimento = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
+  const origemDeDesenvolvimento = ORIGEM_DE_DESENVOLVIMENTO
   partition.webRequest.onBeforeRequest({ urls: ["*://*/*"] }, (details, callback) => {
     callback({ cancel: !podeSair(details.url, origemDeDesenvolvimento) })
   })
@@ -1031,7 +1057,8 @@ function registerIpc(window: BrowserWindow): void {
     nome: string,
     fazer: (evento: Electron.IpcMainInvokeEvent, ...argumentos: A) => R,
   ): void => {
-    ipcMain.handle(nome, embrulharErros(fazer as (...quaisquer: unknown[]) => R))
+    // Only the app window is answered (R1-48): see `ipc-sender.ts`.
+    ipcMain.handle(nome, embrulharErros(onlyFromWindow(window, fazer as (evento: Electron.IpcMainInvokeEvent, ...quaisquer: unknown[]) => R)))
   }
 
   /*
@@ -1827,7 +1854,8 @@ function registerIpc(window: BrowserWindow): void {
     const room = typeof entrada.room === "string" ? entrada.room : undefined
     const id = typeof entrada.id === "string" ? entrada.id : undefined
     const at = typeof entrada.at === "number" ? entrada.at : undefined
-    await caixa.por(caixa.entrada(entrada.channel, entrada.body, room, entrada.extras, id, at))
+    // Said, not swallowed (R1-40): with the disk full the interface keeps its question before the window closes.
+    if (!(await caixa.por(caixa.entrada(entrada.channel, entrada.body, room, entrada.extras, id, at)))) throw new Error(ERRO_DA_CAIXA_FORA_DO_DISCO)
   })
   tratar("outbox:descartar", (_event, id: string) => caixa.apagar(String(id)))
   tratar("outbox:duravel", () => caixa.duravel())
@@ -2325,6 +2353,20 @@ function registerIpc(window: BrowserWindow): void {
    * returns a promise, and a promise is truthy, that's how `mayExpel` in this
    * app spent all its time saying yes.
    */
+  /**
+   * A sync read answers only the app window (R1-48). Another sender gets the
+   * refusal in the envelope: a `sendSync` with no `returnValue` never returns.
+   */
+  const sincronoSoDaJanela = (fazer: (evento: Electron.IpcMainEvent, ...argumentos: unknown[]) => void) => {
+    const guardado = onlyFromWindow(window, fazer)
+    return (evento: Electron.IpcMainEvent, ...argumentos: unknown[]): void => {
+      try {
+        guardado(evento, ...argumentos)
+      } catch {
+        evento.returnValue = { ok: false, erro: PEDIDO_MAL_FORMADO } satisfies Resposta<never>
+      }
+    }
+  }
   const registarLeitura: RegistarLeitura = (canal, ouvinte) => {
     /*
       `ipcMain.on` with `event.returnValue`, which is the other side of
@@ -2334,12 +2376,13 @@ function registerIpc(window: BrowserWindow): void {
       in `canais.ts` -, so there's nothing to decide here: what comes in is what
       goes out. This function exists only so Electron doesn't go into that file.
     */
-    ipcMain.on(canal, (evento, ...argumentos) => {
+    const responder = sincronoSoDaJanela((evento, ...argumentos) => {
       evento.returnValue = (ouvinte as (...quaisquer: unknown[]) => Resposta<unknown>)(...argumentos)
     })
+    ipcMain.on(canal, responder)
   }
 
-  ligarCanais({ registarPedido, registarLeitura, sessao: session })
+  ligarCanais({ registarPedido, registarLeitura, sessao: session, actos: caixa })
 
   /*
     Private rooms (1.4.0): the same calls the web bridge makes (`channels.privadas`).
@@ -2628,16 +2671,16 @@ async function start(): Promise<void> {
     principal: window,
     preload: asset("preload", "overlay.cjs"),
     carregar: (janela) =>
-      process.env.ELECTRON_RENDERER_URL
-        ? janela.loadURL(`${process.env.ELECTRON_RENDERER_URL}/overlay.html`)
+      ORIGEM_DE_DESENVOLVIMENTO
+        ? janela.loadURL(`${ORIGEM_DE_DESENVOLVIMENTO}/overlay.html`)
         : janela.loadFile(asset("renderer", "overlay.html")),
     pastaDeDados: app.getPath("userData"),
   })
   app.on("will-quit", () => overlay.libertar())
   trace("window created")
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    await window.loadURL(process.env.ELECTRON_RENDERER_URL)
+  if (ORIGEM_DE_DESENVOLVIMENTO) {
+    await window.loadURL(ORIGEM_DE_DESENVOLVIMENTO)
   } else {
     await window.loadFile(asset("renderer", "index.html"))
   }

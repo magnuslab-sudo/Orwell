@@ -1,5 +1,6 @@
 import type { Session, Vault, VaultBackend } from "@enclave/client-core"
 import { OFFICIAL_BOT_PUBLIC_COMMUNITY_REFUSED, OfficialBotEntry, type OfficialBotEntryInput } from "@enclave/protocol"
+import { GITHUB_BOT_AVATAR } from "./botAvatars.js"
 import type { RunningPlugin } from "./plugin.js"
 import { startLocalBots } from "./session.js"
 import type { PluginState, StateStore } from "./state.js"
@@ -124,6 +125,14 @@ export function seatFromPerson(person: Pick<Session, "may" | "seat">): (channel:
   }
 }
 
+/**
+ * The photo a bot gets when the person chooses none (F19, 1.4.17): the GitHub
+ * bot shows the GitHub logo. A chosen photo always wins.
+ */
+function defaultAvatarOf(bot: OfficialBotEntry["bot"]): string | undefined {
+  return bot === "github" ? GITHUB_BOT_AVATAR : undefined
+}
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 export class LocalBotsManager {
@@ -181,6 +190,7 @@ export class LocalBotsManager {
   async startAll(): Promise<void> {
     if (this.#started) return
     this.#started = true
+    await this.#giveDefaultAvatars()
     const off = new Set(this.#host.offIds())
     await Promise.all(
       this.#host
@@ -191,10 +201,35 @@ export class LocalBotsManager {
     this.#changed()
   }
 
-  /** What the edit form needs: the configuration and the photo. */
+  /**
+   * Bots installed before their default photo existed (F19, 1.4.17: the GitHub
+   * bot's logo) and with no photo of their own get it once: the record keeps
+   * it, and the bot sends its profile on its next start (`profilePending`). An
+   * Off bot sends it when it is on again. A bot with a photo is not touched.
+   */
+  async #giveDefaultAvatars(): Promise<void> {
+    const records = this.#host.readRecords()
+    let given = false
+    for (const record of records) {
+      const avatar = record.avatarDataUrl ? undefined : defaultAvatarOf(record.entry.bot)
+      if (!avatar) continue
+      record.avatarDataUrl = avatar
+      record.profilePending = true
+      given = true
+    }
+    if (given) await this.#host.writeRecords(records)
+  }
+
+  /**
+   * What the edit form needs: the configuration and the chosen photo. The
+   * bot's default photo (the GitHub logo) is not a chosen one: the form shows
+   * it as the default, with no "Remove".
+   */
   details(id: string): { entry: OfficialBotEntry; avatarDataUrl?: string } | null {
     const record = this.#host.readRecords().find((r) => r.id === id)
-    return record ? { entry: record.entry, ...(record.avatarDataUrl ? { avatarDataUrl: record.avatarDataUrl } : {}) } : null
+    if (!record) return null
+    const chosen = record.avatarDataUrl && record.avatarDataUrl !== defaultAvatarOf(record.entry.bot) ? record.avatarDataUrl : undefined
+    return { entry: record.entry, ...(chosen ? { avatarDataUrl: chosen } : {}) }
   }
 
   /** The On/Off switch. Off stops the bot and keeps it off; On starts it (when the app runs bots). */
@@ -228,8 +263,10 @@ export class LocalBotsManager {
     const wasRunning = this.#running.get(id)
     await this.#stop(id, "starting")
     record.entry = entry
-    if (profile.avatarDataUrl === undefined) delete record.avatarDataUrl
-    else record.avatarDataUrl = profile.avatarDataUrl
+    // No photo chosen: the bot's default one, if it has one (the GitHub logo).
+    const avatar = profile.avatarDataUrl ?? defaultAvatarOf(entry.bot)
+    if (avatar === undefined) delete record.avatarDataUrl
+    else record.avatarDataUrl = avatar
     // The new name and photo go out from the bot's own running session (`#run`); an Off bot sends them when it is on again.
     record.profilePending = true
     await this.#host.writeRecords(this.#host.readRecords())
@@ -274,6 +311,8 @@ export class LocalBotsManager {
    */
   async install(input: OfficialBotEntryInput, invite: string, profile: LocalBotProfile = {}): Promise<string> {
     const entry = OfficialBotEntry.parse({ ...input, runtime: "local" })
+    // No photo chosen: the bot's default one, if it has one (the GitHub logo).
+    const avatarDataUrl = profile.avatarDataUrl ?? defaultAvatarOf(entry.bot)
     const id = crypto.randomUUID()
     const password = randomPassword()
     const vault = this.#host.newVault(this.#host.vaultBackend(id))
@@ -285,7 +324,7 @@ export class LocalBotsManager {
       await session.connect()
       // Before the invite is redeemed: the public community has no bots.
       if (entry.channel === session.commonRoom) throw new Error(OFFICIAL_BOT_PUBLIC_COMMUNITY_REFUSED)
-      await session.updateProfile({ displayName: entry.name, donations: [], ...(profile.avatarDataUrl ? { avatarDataUrl: profile.avatarDataUrl } : {}) })
+      await session.updateProfile({ displayName: entry.name, donations: [], ...(avatarDataUrl ? { avatarDataUrl } : {}) })
       // The person's device seats the bot now. The bot's key packages went up with its connect.
       if (this.#host.seat) await this.#host.seat(entry.channel, identity.address)
       else await session.redeemInvite(invite)
@@ -295,7 +334,7 @@ export class LocalBotsManager {
         entry,
         password,
         address: identity.address,
-        ...(profile.avatarDataUrl ? { avatarDataUrl: profile.avatarDataUrl } : {}),
+        ...(avatarDataUrl ? { avatarDataUrl } : {}),
         createdAt: Date.now(),
         state: {},
       }

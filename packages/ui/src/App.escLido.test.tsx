@@ -182,6 +182,30 @@ describe("Esc and Shift+Esc mark as read (1.4.16)", () => {
     await vi.waitFor(() => expect(anuncio()).toBe(strings.atalhos.lida))
   })
 
+  it("Escape marks only the open room, up to its newest message: the other rooms keep their count (R1-24)", async () => {
+    const { user, bridge } = await abrirApp()
+    const marcar = bridge.estado!.marcarLido as ReturnType<typeof vi.fn>
+    const aberta = mensagem(LAGAR, "na sala aberta")
+    const noutra = { ...mensagem(LAGAR, "na sala das obras"), payload: { t: "message", id: "obras-1", body: "na sala das obras", sentAt: Date.now() - 500, room: "obras" } }
+    await act(async () => {
+      onMessage?.(aberta)
+      onMessage?.(noutra)
+    })
+    const obras = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>(".room-tree .room-row, .room-tree button.room")].find((linha) => /Obras/.test(linha.textContent ?? ""))!
+    await vi.waitFor(() => expect(obras().querySelector(".badge, .unread-count, [data-por-ler]")?.textContent ?? obras().textContent).toMatch(/1/))
+    caixa().focus()
+    marcar.mockClear()
+    await user.keyboard("{Escape}")
+    await vi.waitFor(() => expect(anuncio()).toBe(strings.atalhos.lida))
+    await umInstante()
+    // Never the mark of the whole channel: that mark reads every room, on every device of the account.
+    expect(marcar.mock.calls.filter(([chave]) => chave === LAGAR)).toEqual([])
+    // And never the clock: a mark at "now" reads what was sent before and has not arrived yet.
+    for (const [, at] of marcar.mock.calls) expect(at).toBeLessThanOrEqual(aberta.payload.sentAt)
+    expect(obras().textContent).toMatch(/1/)
+  })
+
   it("the status region says the room was marked", async () => {
     const { user } = await abrirApp()
     const regiao = document.querySelector("[data-anuncio-de-lido]")

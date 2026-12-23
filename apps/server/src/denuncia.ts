@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { link, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
+import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   AvisoDeSuspensao,
@@ -24,7 +24,9 @@ import type { ServerConfig } from "./config.js"
 import { anuncioParaDenuncia, provarDenuncia, type VeredictoDoItem } from "./denuncia-prova.js"
 import { verificarPedidoAssinado, type NoncesVistos } from "./pedido-assinado.js"
 import { enderecoCurto, JanelaDeUmaHora } from "./relato.js"
+import { requestNetwork } from "./request-network.js"
 import type { Store } from "./store.js"
+import { errorCode } from "./error-code.js"
 
 /**
  * Reports, on the server
@@ -69,6 +71,26 @@ export const REVISOES_POR_DIA = 3
  * signature is verified first.
  */
 export const FOLGA_DA_COPIA_BYTES = 700_000
+
+/**
+ * How many report files the folder holds at most, open and closed together, and
+ * how many bytes. Past either, a new report gets 507 until the sweep or the
+ * operator clears the folder. An open report is never deleted by the server, so
+ * without a ceiling the folder grew for as long as somebody kept reporting, on
+ * the volume the database lives on.
+ */
+export const REPORTS_IN_FOLDER_MAX = 2_000
+export const REPORTS_FOLDER_MAX_BYTES = 256 * 1024 * 1024
+/**
+ * Sealed copies one inbox holds at most, and their bytes. Copies arrive from any
+ * account that reports in the founder's community; past the ceiling a new copy is
+ * dropped (the report itself is stored all the same). Decisions are not counted
+ * against it: a full inbox must never stop a report from being closed.
+ */
+export const COPIES_PER_INBOX_MAX = 200
+export const INBOX_MAX_BYTES = 32 * 1024 * 1024
+/** Files one inbox request reads at most, whatever the inbox holds. */
+export const INBOX_FILES_READ_MAX = 100
 
 const HORA_MS = 3_600_000
 const DIA_MS = 24 * HORA_MS
@@ -164,16 +186,108 @@ function eCodigo(erro: unknown, codigo: string): boolean {
   return (erro as NodeJS.ErrnoException | undefined)?.code === codigo
 }
 
+/** What the queue and the sweep need from one report: a few short fields, never the body. */
+interface ReportSummary {
+  numero: number
+  estado: "aberta" | "fechada"
+  recebida: string
+  fechada?: string
+  denunciado: string
+  motivo: Motivo
+  prioridade: Prioridade
+  art18: boolean
+}
+
 /**
  * The reports folder: `<numero>.json`, `contador.json` and `fila.json`.
  *
  * Everything written goes through a serial queue, so two requests at once do not grab
  * the same number or leave an old `fila.json`.
+ *
+ * The queue and the sweep work from a small index in memory (`#index`): one
+ * summary per file, read again only when the file's size or modification time
+ * changed. The operator's script writes in this folder too, so the index is
+ * checked against the folder every time, with one `stat` per file. Nothing here
+ * holds more than one report body in memory at a time.
  */
 export class ArquivoDeDenuncias {
   #emSerie: Promise<unknown> = Promise.resolve()
+  readonly #index = new Map<string, { mtimeMs: number; size: number; summary: ReportSummary | null }>()
+  readonly #maxReports: number
+  readonly #maxBytes: number
+  /** Report files read and parsed since this object was made. For the tests and for whoever measures. */
+  filesRead = 0
 
-  constructor(readonly pasta: string) {}
+  constructor(
+    readonly pasta: string,
+    ceilings: { maxReports?: number; maxBytes?: number } = {},
+  ) {
+    this.#maxReports = ceilings.maxReports ?? REPORTS_IN_FOLDER_MAX
+    this.#maxBytes = ceilings.maxBytes ?? REPORTS_FOLDER_MAX_BYTES
+  }
+
+  /**
+   * Brings the index up to date with the folder and returns the summaries, by
+   * number, with the folder's file count and bytes. One file at a time: a changed
+   * file is read, summarised and let go before the next.
+   */
+  async #refresh(): Promise<{ summaries: ReportSummary[]; files: number; bytes: number }> {
+    const nomes = await this.#nomes()
+    const seen = new Set(nomes)
+    for (const nome of this.#index.keys()) if (!seen.has(nome)) this.#index.delete(nome)
+    let bytes = 0
+    let files = 0
+    const summaries: ReportSummary[] = []
+    for (const nome of nomes) {
+      let size: number
+      let mtimeMs: number
+      try {
+        ;({ size, mtimeMs } = await stat(join(this.pasta, nome)))
+      } catch {
+        // Gone between the listing and here.
+        this.#index.delete(nome)
+        continue
+      }
+      files += 1
+      bytes += size
+      let entry = this.#index.get(nome)
+      if (!entry || entry.size !== size || entry.mtimeMs !== mtimeMs) {
+        entry = { size, mtimeMs, summary: await this.#summarise(nome) }
+        this.#index.set(nome, entry)
+      }
+      if (entry.summary) summaries.push(entry.summary)
+    }
+    return { summaries: summaries.sort((a, b) => a.numero - b.numero), files, bytes }
+  }
+
+  /** An unreadable file has no summary: it is skipped, as `listar` skips it, and still counts in the ceilings. */
+  async #summarise(nome: string): Promise<ReportSummary | null> {
+    this.filesRead += 1
+    const denuncia = await this.ler(Number(NOME_DA_DENUNCIA.exec(nome)?.[1]))
+    if (!denuncia || typeof denuncia.corpo !== "object" || denuncia.corpo === null) return null
+    return {
+      numero: denuncia.numero,
+      estado: denuncia.estado,
+      recebida: denuncia.recebida,
+      ...(denuncia.fechada !== undefined ? { fechada: denuncia.fechada } : {}),
+      denunciado: denuncia.corpo.denunciado,
+      motivo: denuncia.corpo.motivo as Motivo,
+      prioridade: denuncia.prioridade,
+      art18: denuncia.art18,
+    }
+  }
+
+  /**
+   * `guardar`, unless the folder is at one of its ceilings: then `null`, and
+   * nothing is written. The route answers 507.
+   */
+  guardarSeCouber(denuncia: Omit<DenunciaGuardada, "numero">): Promise<DenunciaGuardada | null> {
+    return this.#emFila(async () => {
+      const { files, bytes } = await this.#refresh()
+      if (files >= this.#maxReports || bytes >= this.#maxBytes) return null
+      return this.#guardar(denuncia)
+    })
+  }
 
   #emFila<T>(tarefa: () => Promise<T>): Promise<T> {
     const resultado = this.#emSerie.then(tarefa, tarefa)
@@ -187,7 +301,12 @@ export class ArquivoDeDenuncias {
    * counter deleted) skips the number instead of overwriting.
    */
   guardar(denuncia: Omit<DenunciaGuardada, "numero">): Promise<DenunciaGuardada> {
-    return this.#emFila(async () => {
+    return this.#emFila(() => this.#guardar(denuncia))
+  }
+
+  /** `guardar` without the serial queue, for callers already inside it. */
+  async #guardar(denuncia: Omit<DenunciaGuardada, "numero">): Promise<DenunciaGuardada> {
+    {
       await mkdir(this.pasta, { recursive: true, mode: 0o700 })
       let numero = await this.#proximoNumero()
       for (;;) {
@@ -206,7 +325,7 @@ export class ArquivoDeDenuncias {
         await escreverAtomico(join(this.pasta, "contador.json"), `${JSON.stringify({ proximo: numero + 1 })}\n`)
         return guardada
       }
-    })
+    }
   }
 
   async #proximoNumero(): Promise<number> {
@@ -238,7 +357,11 @@ export class ArquivoDeDenuncias {
     }
   }
 
-  /** All of them, by number. An unreadable file is skipped and does not stop the others. */
+  /**
+   * All of them, whole, by number. An unreadable file is skipped and does not stop
+   * the others. For tests and tools: the server's own paths use the index, because
+   * this holds every report body in memory at once.
+   */
   async listar(): Promise<DenunciaGuardada[]> {
     const lidas: DenunciaGuardada[] = []
     for (const nome of await this.#nomes()) {
@@ -266,16 +389,10 @@ export class ArquivoDeDenuncias {
   async #reescreverFila(): Promise<void> {
     await mkdir(this.pasta, { recursive: true, mode: 0o700 })
     const peso = (prioridade: Prioridade): number => (prioridade === "alta" ? 0 : 1)
-    const abertas = (await this.listar())
+    const abertas = (await this.#refresh()).summaries
       .filter((denuncia) => denuncia.estado === "aberta")
       .sort((a, b) => peso(a.prioridade) - peso(b.prioridade) || a.numero - b.numero)
-      .map(({ numero, corpo, prioridade, art18, recebida }) => ({
-        numero,
-        motivo: corpo.motivo as Motivo,
-        prioridade,
-        art18,
-        recebida,
-      }))
+      .map(({ numero, motivo, prioridade, art18, recebida }) => ({ numero, motivo, prioridade, art18, recebida }))
     const fila: Fila = { v: 1, abertas, revisoesPendentes: await this.#revisoesPendentes(), actualizada: new Date().toISOString() }
     await escreverAtomico(join(this.pasta, "fila.json"), `${JSON.stringify(fila, null, 2)}\n`)
   }
@@ -427,11 +544,11 @@ export class ArquivoDeDenuncias {
   varrer(agora = Date.now(), dias = DENUNCIAS_DIAS): Promise<number> {
     return this.#emFila(async () => {
       let apagadas = 0
-      for (const denuncia of await this.listar()) {
+      for (const denuncia of (await this.#refresh()).summaries) {
         if (denuncia.estado !== "fechada") continue
         const fechada = Date.parse(denuncia.fechada ?? denuncia.recebida)
         if (!Number.isFinite(fechada) || agora - fechada <= dias * DIA_MS) continue
-        if (await this.#suspensaoEmCurso(denuncia.corpo.denunciado, agora)) continue
+        if (await this.#suspensaoEmCurso(denuncia.denunciado, agora)) continue
         try {
           await unlink(join(this.pasta, `${denuncia.numero}.json`))
           apagadas += 1
@@ -528,19 +645,48 @@ const NOME_NA_CAIXA = /^([a-z0-9-]{1,64})\.json$/
  * stored (`vistos`): anything it did not list comes back on the next request.
  */
 export class CaixaDeEntrega {
-  constructor(readonly pasta: string) {}
+  readonly #maxCopies: number
+  readonly #maxBytes: number
+  /** Inbox files read and parsed since this object was made. For the tests and for whoever measures. */
+  filesRead = 0
+
+  constructor(
+    readonly pasta: string,
+    ceilings: { maxCopies?: number; maxBytes?: number } = {},
+  ) {
+    this.#maxCopies = ceilings.maxCopies ?? COPIES_PER_INBOX_MAX
+    this.#maxBytes = ceilings.maxBytes ?? INBOX_MAX_BYTES
+  }
 
   #pastaDe(endereco: string): string {
     return join(this.pasta, enderecoCurto(endereco))
   }
 
-  /** Stores `item` for `endereco`. An item with the same id overwrites it (decision `d-<n>` is the same item). */
-  async depositar(endereco: string, item: ItemDaCaixa, entregarEm: number): Promise<void> {
+  /**
+   * Stores `item` for `endereco`. An item with the same id overwrites it (decision `d-<n>` is the same item).
+   *
+   * Returns false, and stores nothing, for a NEW copy when the inbox already holds
+   * `COPIES_PER_INBOX_MAX` items or `INBOX_MAX_BYTES`. A decision always enters.
+   * Counted from the folder with one `stat` per file, never by reading the items.
+   */
+  async depositar(endereco: string, item: ItemDaCaixa, entregarEm: number): Promise<boolean> {
     const lido = ItemDaCaixa.parse(item)
     const pasta = this.#pastaDe(endereco)
     await mkdir(pasta, { recursive: true, mode: 0o700 })
+    if (lido.tipo === "copia") {
+      const nomes = await this.#nomes(pasta)
+      if (!nomes.includes(`${lido.id}.json`)) {
+        // Decisions are named `d-<n>`; everything else in the inbox is a copy.
+        const copies = nomes.filter((nome) => !nome.startsWith("d-"))
+        if (copies.length >= this.#maxCopies) return false
+        let bytes = 0
+        for (const nome of nomes) bytes += await stat(join(pasta, nome)).then((s) => s.size, () => 0)
+        if (bytes >= this.#maxBytes) return false
+      }
+    }
     const guardado: NaCaixa = { endereco, item: lido, entregarEm }
     await escreverAtomico(join(pasta, `${lido.id}.json`), `${JSON.stringify(guardado)}\n`)
+    return true
   }
 
   /** The item `id` from the inbox of `endereco`, or `null`: no file, unreadable, malformed id, or from another account. Never throws. */
@@ -551,6 +697,7 @@ export class CaixaDeEntrega {
   }
 
   async #ler(caminho: string): Promise<NaCaixa | null> {
+    this.filesRead += 1
     try {
       const lido = JSON.parse(await readFile(caminho, "utf8")) as Partial<NaCaixa>
       const item = ItemDaCaixa.safeParse(lido.item)
@@ -585,8 +732,14 @@ export class CaixaDeEntrega {
       if (guardado?.endereco !== endereco) continue
       await unlink(caminho).catch(() => undefined)
     }
+    // Decisions first (`d-<n>`), then the copies by name. At most `INBOX_FILES_READ_MAX`
+    // files are read for one request, and reading stops at a full answer: the cost of
+    // a request does not grow with the inbox. What is left comes on the next requests,
+    // once the app says it stored these.
+    const nomes = (await this.#nomes(pasta)).sort((a, b) => Number(b.startsWith("d-")) - Number(a.startsWith("d-")) || (a < b ? -1 : a > b ? 1 : 0))
     const prontos: NaCaixa[] = []
-    for (const nome of await this.#nomes(pasta)) {
+    for (const nome of nomes.slice(0, INBOX_FILES_READ_MAX)) {
+      if (prontos.length >= ITENS_DA_CAIXA_MAX) break
       const guardado = await this.#ler(join(pasta, nome))
       if (!guardado || guardado.endereco !== endereco || guardado.entregarEm > agora) continue
       if (guardado.item.tipo === "decisao" && guardado.item.decisao === "escondida" && !entende.includes("escondida")) continue
@@ -697,7 +850,7 @@ export function registarDenuncias(
       const verificado = verificar(
         request.body,
         ROTAS_DA_DENUNCIA.enviar,
-        (endereco) => porIp.tentar(request.ip) && porEndereco.tentar(endereco),
+        (endereco) => porIp.tentar(requestNetwork(request.ip)) && porEndereco.tentar(endereco),
       )
       if (!verificado.ok) return reply.code(401).send({ error: verificado.error })
       const { coube } = verificado
@@ -712,7 +865,7 @@ export function registarDenuncias(
 
       const motivo = corpo.motivo as Motivo
       const prova = provarDenuncia(deps.store, corpo)
-      await arquivo.guardar({
+      const guardada = await arquivo.guardarSeCouber({
         v: 1,
         recebida: new Date().toISOString(),
         denunciante: verificado.endereco,
@@ -723,6 +876,8 @@ export function registarDenuncias(
         corpo: { ...semCopia, itens: prova.itens },
         ...(anuncioParaDenuncia(deps.store, corpo) !== undefined ? { anuncio: anuncioParaDenuncia(deps.store, corpo) as string } : {}),
       })
+      // The folder is at its ceiling (`REPORTS_IN_FOLDER_MAX`): nothing was stored, and the app says so.
+      if (!guardada) return reply.code(507).send({ error: "report-queue-full" })
       // Copy to the founder, after the report is stored. The founder is the one the
       // server names, not the one in the body: a `fundador` that does not match, a
       // founder who is the reported user or the reporter, or who is no longer in the
@@ -737,14 +892,14 @@ export function registarDenuncias(
         ) {
           const item: ItemDaCaixa = { tipo: "copia", id: randomBytes(16).toString("hex"), canal: corpo.canal, copia: corpo.copia }
           await caixa.depositar(achado.fundador, item, Date.now() + atrasoAleatorioMs(atrasoHoras)).catch((erro: unknown) => {
-            process.stderr.write(`enclave: a cópia ao fundador não se guardou: ${(erro as Error)?.message ?? erro}\n`)
+            process.stderr.write(`enclave: a cópia ao fundador não se guardou: ${errorCode(erro)}\n`)
           })
         }
       }
       // The report is already stored: a failed queue write does not undo it, and the
       // response stays the same. The next request rewrites the whole queue.
       await arquivo.escreverFila().catch((erro: unknown) => {
-        process.stderr.write(`enclave: a fila das denúncias não se escreveu: ${(erro as Error)?.message ?? erro}\n`)
+        process.stderr.write(`enclave: a fila das denúncias não se escreveu: ${errorCode(erro)}\n`)
       })
       await new Promise<void>((resolver) => setTimeout(resolver, atrasoAleatorio()))
       return {}
@@ -802,10 +957,10 @@ export function registarDenuncias(
 
   const varrer = (): void => {
     void arquivo.varrer(Date.now(), dias).catch((erro: unknown) => {
-      process.stderr.write(`enclave: varrimento das denúncias falhou: ${(erro as Error)?.message ?? erro}\n`)
+      process.stderr.write(`enclave: varrimento das denúncias falhou: ${errorCode(erro)}\n`)
     })
     void caixa.varrer(Date.now(), dias).catch((erro: unknown) => {
-      process.stderr.write(`enclave: varrimento da caixa das denúncias falhou: ${(erro as Error)?.message ?? erro}\n`)
+      process.stderr.write(`enclave: varrimento da caixa das denúncias falhou: ${errorCode(erro)}\n`)
     })
   }
   varrer()

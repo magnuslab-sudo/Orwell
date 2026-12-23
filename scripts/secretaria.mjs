@@ -9,12 +9,18 @@
  *  1. **Another data folder** (`app.setPath("userData")`), temporary and
  *     deleted after. Without this the script would open the vault the owner
  *     has installed, in the same `Application Support` folder.
- *  2. **Another app name** (`OrwellE2E`, in the wrapper's `package.json`).
- *     macOS Keychain stores the vault key in an item named after the app
- *     ("Orwell Safe Storage"). With the real name, an unsigned Electron would
- *     ask permission for the installed app's item and macOS would prompt the
- *     owner. Scripts create the vault with a password and never reach Keychain;
- *     the name is the second lock.
+ *  2. **Another app name** (`OrwellE2E-<Electron version>`, in the wrapper's
+ *     `package.json`). macOS Keychain stores the vault key in an item named
+ *     after the app ("Orwell Safe Storage"). With the real name, an unsigned
+ *     Electron would ask permission for the installed app's item and macOS
+ *     would prompt the owner. Scripts create the vault with a password, but
+ *     the app still asks the system at start-up whether the key store works,
+ *     and that reads the item. The Electron of `node_modules` is signed ad hoc,
+ *     so the item belongs to one exact binary: after an Electron update macOS
+ *     asked the owner for the older item, in a window no script can answer,
+ *     and the main process waited for ever (1.4.17, Electron 43.10.1). With
+ *     the Electron version in the name, a new binary makes its own item and
+ *     never meets the item of another.
  *  3. **Mock microphone and camera** (the same switches Chromium scripts use),
  *     so calls have audio without touching the real hardware.
  *  4. **The requested language**: scripts search for text in Portuguese. In the
@@ -40,6 +46,8 @@ import { RAIZ } from "./servidor-descartavel.mjs"
 
 const PRINCIPAL = join(RAIZ, "apps/client/out/main/index.cjs")
 const VERSAO = JSON.parse(readFileSync(join(RAIZ, "apps/client/package.json"), "utf8")).version
+/** The app name of the wrapper: one per Electron binary (see point 2 above). */
+const NOME_DA_APP = `OrwellE2E-${JSON.parse(readFileSync(join(RAIZ, "node_modules/electron/package.json"), "utf8")).version}`
 
 const ARRANQUE = `
 const electron = require("electron")
@@ -80,7 +88,7 @@ if (process.env.ORWELL_E2E_MEDIDOR) require(process.env.ORWELL_E2E_MEDIDOR)
 export async function abrirSecretaria({ rotulo, dados, selectorReal = false, principal = PRINCIPAL, escala } = {}) {
   const pastaDaApp = mkdtempSync(join(tmpdir(), "orwell-e2e-app-"))
   const pastaDeDados = dados ?? mkdtempSync(join(tmpdir(), "orwell-e2e-dados-"))
-  writeFileSync(join(pastaDaApp, "package.json"), JSON.stringify({ name: "orwell-e2e", productName: "OrwellE2E", version: VERSAO, main: "arranque.cjs" }))
+  writeFileSync(join(pastaDaApp, "package.json"), JSON.stringify({ name: "orwell-e2e", productName: NOME_DA_APP, version: VERSAO, main: "arranque.cjs" }))
   writeFileSync(join(pastaDaApp, "arranque.cjs"), ARRANQUE)
   const executavel = (await import("electron")).default
   const registo = []
@@ -129,7 +137,7 @@ export async function abrirSecretaria({ rotulo, dados, selectorReal = false, pri
 export async function lancarSemPlaywright({ dados, principal = PRINCIPAL, medidor }) {
   const { spawn } = await import("node:child_process")
   const pastaDaApp = mkdtempSync(join(tmpdir(), "orwell-e2e-app-"))
-  writeFileSync(join(pastaDaApp, "package.json"), JSON.stringify({ name: "orwell-e2e", productName: "OrwellE2E", version: VERSAO, main: "arranque.cjs" }))
+  writeFileSync(join(pastaDaApp, "package.json"), JSON.stringify({ name: "orwell-e2e", productName: NOME_DA_APP, version: VERSAO, main: "arranque.cjs" }))
   writeFileSync(join(pastaDaApp, "arranque.cjs"), ARRANQUE)
   const executavel = (await import("electron")).default
   const filho = spawn(executavel, [pastaDaApp], {

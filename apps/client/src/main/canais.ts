@@ -1,4 +1,4 @@
-import type { EstiloDoCargo, FichaDoCanal, StoredChatMessage, Ticket, TicketLine } from "@enclave/client-core"
+import type { ActoDaCaixa, EstiloDoCargo, FichaDoCanal, StoredChatMessage, Ticket, TicketLine } from "@enclave/client-core"
 import type { Lugar, PinnedMessage, Power, RoleColour, Sobreposicao, TicketState } from "@enclave/protocol"
 
 /**
@@ -387,6 +387,12 @@ export interface PortasDosCanais {
   registarPedido: RegistarPedido
   registarLeitura: RegistarLeitura
   sessao: SessaoDeCanais
+  /**
+   * The persistent outbox, for deleting, editing and reacting (1.4.17): the act
+   * is on disk before the session applies and sends it, and with no connection
+   * it waits there. Absent (a test without one): straight to the session.
+   */
+  actos?: { agir(channel: string, acto: ActoDaCaixa): Promise<unknown> }
 }
 
 /**
@@ -409,7 +415,7 @@ export interface PortasDosCanais {
  *  - without `emendarMensagem` and `apagarMensagem`, the menu entries vanish,  *    and the delete request, which is the action with a promise behind it, can
  *    no longer be done from where the person is.
  */
-export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasDosCanais): void {
+export function ligarCanais({ registarPedido, registarLeitura, sessao, actos }: PortasDosCanais): void {
   /**
    * A read dressed in the envelope.
    *
@@ -709,17 +715,21 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao }: PortasD
     A modified client ignores it.
   */
   registarPedido(CANAIS_DE_CANAL.emendarMensagem, async (channel: string, target: string, body: string, opcoes?: { closePoll?: true }) => {
-    await sessao.editMessage(channel, target, body, opcoes?.closePoll === true ? { closePoll: true } : undefined)
+    const fecha = opcoes?.closePoll === true
+    if (actos) await actos.agir(String(channel), { t: "edit", target: String(target), body: String(body), ...(fecha ? { closePoll: true as const } : {}) })
+    else await sessao.editMessage(channel, target, body, fecha ? { closePoll: true } : undefined)
     return { ok: true }
   })
 
   registarPedido(CANAIS_DE_CANAL.apagarMensagem, async (channel: string, target: string) => {
-    await sessao.deleteMessage(channel, target)
+    if (actos) await actos.agir(String(channel), { t: "redact", target: String(target) })
+    else await sessao.deleteMessage(channel, target)
     return { ok: true }
   })
 
   registarPedido(CANAIS_DE_CANAL.reagir, async (channel: string, target: string, emoji: string, remove?: boolean) => {
-    await sessao.reactToMessage(channel, target, emoji, remove === true)
+    if (actos) await actos.agir(String(channel), { t: "reaction", target: String(target), emoji: String(emoji), remove: remove === true })
+    else await sessao.reactToMessage(channel, target, emoji, remove === true)
     return { ok: true }
   })
 }

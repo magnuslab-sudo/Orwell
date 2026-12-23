@@ -1,5 +1,6 @@
 import type { LoteDeGrupos, MemoriaDaSessao, RegistosDaCaixa, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
 import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
+import type { TabKeyWrap } from "./tab-key.js"
 
 /**
  * Vault storage for the browser: IndexedDB, and no OS key wrapping.
@@ -25,9 +26,11 @@ const KEY = "current"
  * `current` and `sessao`, where it always lived: for anyone with one account, nothing
  * moves. The others go in `cofre:<id>` and `sessao:<id>`.
  */
-export function chavesDaConta(conta: string): { cofre: string; sessao: string } {
+export function chavesDaConta(conta: string): { cofre: string; sessao: string; separador: string } {
   if (!idDeContaValido(conta)) throw new Error("there is no such account on this device")
-  return conta === CONTA_PRINCIPAL ? { cofre: KEY, sessao: "sessao" } : { cofre: `cofre:${conta}`, sessao: `sessao:${conta}` }
+  return conta === CONTA_PRINCIPAL
+    ? { cofre: KEY, sessao: "sessao", separador: "separador" }
+    : { cofre: `cofre:${conta}`, sessao: `sessao:${conta}`, separador: `separador:${conta}` }
 }
 
 /**
@@ -104,6 +107,21 @@ interface RegistoDaSessao {
   chave: CryptoKey
   iv: Uint8Array
   embrulho: ArrayBuffer
+}
+
+/**
+ * The key that wraps the tab keys of an account (R1-23), as it sits in
+ * IndexedDB. AES-GCM 256, NOT extractable. One per account in this browser:
+ * every tab wraps with it, and "Sign out" erases it. See `tab-key.ts`.
+ */
+interface TabWrapRecord {
+  v: 1
+  key: CryptoKey
+}
+
+function isTabWrapRecord(value: unknown): value is TabWrapRecord {
+  const r = value as Partial<TabWrapRecord> | null
+  return typeof r === "object" && r !== null && r.v === 1 && r.key !== undefined
 }
 
 function ehRegistoDaSessao(valor: unknown): valor is RegistoDaSessao {
@@ -243,6 +261,48 @@ export class BrowserVaultBackend implements VaultBackend {
 
   #chaveDaSessao(): string {
     return chavesDaConta(this.#conta).sessao
+  }
+
+  /**
+   * The wrapping of the tab keys (R1-23). The key is made on the first wrap and
+   * shared by every tab of this account: the write keeps a key another tab put
+   * there first, so two tabs that open at once wrap with the same one.
+   */
+  readonly tabKey: TabKeyWrap = {
+    wrap: async (key) => {
+      // The candidate BEFORE the transaction, for the reason `memoria.guardar` gives.
+      const candidate = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
+      const name = chavesDaConta(this.#conta).separador
+      const wrapping = await this.#emTransacao<CryptoKey>("readwrite", (store) => {
+        let chosen = candidate
+        const request = store.get(name)
+        request.onsuccess = () => {
+          const existing = request.result as unknown
+          if (isTabWrapRecord(existing)) chosen = existing.key
+          else store.put({ v: 1, key: candidate } satisfies TabWrapRecord, name)
+        }
+        return () => chosen
+      })
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      const wrapped = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrapping, new Uint8Array(key)))
+      return { iv, wrapped }
+    },
+    unwrap: async (iv, wrapped) => {
+      const record = await this.#lerChave(chavesDaConta(this.#conta).separador)
+      if (!isTabWrapRecord(record)) return null
+      try {
+        return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(iv) }, record.key, new Uint8Array(wrapped)))
+      } catch {
+        return null
+      }
+    },
+    erase: async () => {
+      const name = chavesDaConta(this.#conta).separador
+      await this.#emTransacao<void>("readwrite", (store) => {
+        store.delete(name)
+        return () => undefined
+      })
+    },
   }
 
   /** The vault key of this tab's account, read at the moment of each request. */

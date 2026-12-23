@@ -171,6 +171,12 @@ export interface ServerConfig {
    */
   travaoEmLoopback?: boolean
   /**
+   * How many connections that have not signed in the server holds at once, from
+   * all networks together. Absent: `Gateway.PRE_AUTH_IN_TOTAL`. Only tests set it.
+   * No environment variable reads it.
+   */
+  preAuthConnectionsInTotal?: number
+  /**
    * Caps for the encrypted vault (`cofre.*`, phase 3a). Optional for the same
    * reason as `sinal`: defaults come from `TECTOS_DO_COFRE`.
    */

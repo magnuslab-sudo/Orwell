@@ -186,6 +186,8 @@ export type CodigoDaActualizacao =
   | "sem-manifesto"
   | "sem-rede"
   | "manifesto-recusado"
+  /** Signed and public, but older than a version this device already saw signed and public (R1-47). */
+  | "manifesto-antigo"
   | "assinatura-errada"
   | "descarga-falhou"
   | "descarga-parada"
@@ -270,7 +272,8 @@ export type EstadoDoEcra =
   | { fase: "actualizada"; versao: string }
 
 /** The user's answer to the UAC dialog. */
-export type RespostaDoUac = "aceite" | "recusado"
+/** `soma-errada`: the elevated part found another file where the verified installer was (R1-29). */
+export type RespostaDoUac = "aceite" | "recusado" | "soma-errada"
 
 export interface PortasDoArranque {
   /** This app's version (`app.getVersion()`). */
@@ -296,10 +299,12 @@ export interface PortasDoArranque {
   instalar: (caminho: string) => Promise<void>
   /**
    * Runs the verified installer as admin (via UAC dialog). Resolves
-   * to `aceite` when it starts elevated, or to `recusado` when the user says "No";
-   * throws if it can't ask. See `lancarComAdministrador`.
+   * to `aceite` when it starts elevated, to `recusado` when the user says "No",
+   * or to `soma-errada` when the file is no longer the one of `sha512` (the
+   * signed sum) once it is where only administrators write; throws if it
+   * can't ask. See `lancarComAdministrador`.
    */
-  instalarComAdministrador: (caminho: string) => Promise<RespostaDoUac>
+  instalarComAdministrador: (caminho: string, sha512: string) => Promise<RespostaDoUac>
   buscar?: typeof fetch
   prazos?: Partial<Prazos>
   /** The timeout clock, so tests don't wait 30 seconds. */
@@ -322,6 +327,14 @@ export interface PortasDoArranque {
    * (`lerVista`). Missing, nothing is ever recorded, so nothing ever installs.
    */
   vista?: { ler: () => Promise<Vista | null>; gravar: (vista: Vista | null) => Promise<void> }
+  /**
+   * The highest version this device saw in a signed manifest that was public on
+   * GitHub (`actualizacao-mais-alta.json`, R1-47). The manifest has no date, so
+   * whoever serves orwell.pt could serve an older signed one, still newer than
+   * this device, and hold it on a version with known defects. A manifest below
+   * this record is refused. Missing, nothing is recorded and nothing is refused.
+   */
+  maisAlta?: { ler: () => Promise<string | null>; gravar: (versao: string) => Promise<void> }
 }
 
 /** This device saw this manifest (`hash`, SHA-256 of its bytes) on GitHub at `vistoEm`. */
@@ -384,6 +397,24 @@ export function lerModoGuardado(texto: string | null): ModoDeActualizacao {
 
 export function escreverModo(modo: ModoDeActualizacao): string {
   return `${JSON.stringify({ modo })}\n`
+}
+
+/** The file in `userData` with the highest manifest version this device saw (R1-47). */
+export const FICHEIRO_DA_MAIS_ALTA = "actualizacao-mais-alta.json"
+
+/** The stored record, validated: anything else reads as "none seen". */
+export function lerMaisAlta(texto: string | null): string | null {
+  if (!texto) return null
+  try {
+    const versao = (JSON.parse(texto) as { versao?: unknown } | null)?.versao
+    return typeof versao === "string" && VERSAO.test(versao) ? versao : null
+  } catch {
+    return null
+  }
+}
+
+export function escreverMaisAlta(versao: string): string {
+  return `${JSON.stringify({ versao })}\n`
 }
 
 /** The file in `userData` with the version this device last started. */
@@ -683,6 +714,13 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
       if (publico.codigo !== "transparencia-inacessivel") await portas.vista?.gravar(null)
       return { accao: "entrar", codigo: publico.codigo, versao }
     }
+    // Signed and public: never go back below a version this device already saw so (R1-47).
+    if (portas.maisAlta) {
+      const alta = await portas.maisAlta.ler().catch(() => null)
+      if (alta && maisNova(alta, versao)) return { accao: "entrar", codigo: "manifesto-antigo", versao }
+      // A record that does not write loses this floor, not the update.
+      if (!alta || maisNova(versao, alta)) await portas.maisAlta.gravar(versao).catch(() => {})
+    }
     const hash = sha256(procura.bytes)
     const espera = (manifesto.urgente ? ESPERA_URGENTE_HORAS : ESPERA_HORAS) * 3_600_000
     const vista = portas.vista ? await portas.vista.ler() : null
@@ -739,10 +777,15 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
         // The message before the UAC window: whoever sees it knows where it comes from.
         portas.mostrar({ fase: "a-pedir-autorizacao", versao: manifesto.versao })
         if (!(await aindaOMesmo())) return { accao: "entrar", codigo: "soma-errada", versao: manifesto.versao }
-        const resposta = await portas.instalarComAdministrador(descarga.caminho)
+        const resposta = await portas.instalarComAdministrador(descarga.caminho, manifesto.sha512)
         // Said "No": they enter with the version they have. We ask again on the
         // next startup, because the new version is still there.
         if (resposta === "recusado") return { accao: "entrar", codigo: "uac-recusado", versao: manifesto.versao }
+        // Changed while the UAC window waited (R1-29): the elevated part ran nothing.
+        if (resposta === "soma-errada") {
+          await rm(portas.pasta, { recursive: true, force: true }).catch(() => {})
+          return { accao: "entrar", codigo: "soma-errada", versao: manifesto.versao }
+        }
         portas.mostrar({ fase: "a-instalar", versao: manifesto.versao })
       }
     } catch (erro) {
@@ -781,6 +824,7 @@ const CODIGOS: ReadonlySet<string> = new Set<CodigoDaActualizacao>([
   "sem-manifesto",
   "sem-rede",
   "manifesto-recusado",
+  "manifesto-antigo",
   "assinatura-errada",
   "descarga-falhou",
   "descarga-parada",
@@ -923,8 +967,79 @@ export const SAIDA_DO_UAC_RECUSADO = 23
  *  string between single quotes, and nothing here can close the quote. */
 const ARGUMENTO_SEGURO = /^[A-Za-z0-9/=-]+$/
 
+/** The elevated part found another file where the verified installer was. Not a code PowerShell or UAC gives. */
+export const SAIDA_DA_SOMA_ERRADA = 24
+
+/** A SHA-512 in lowercase hex, as the manifest signs it and `sha512DoFicheiro` computes it. */
+const SOMA_SEGURA = /^[0-9a-f]{128}$/
+
 /**
- * The PowerShell snippet that asks for UAC and launches the installer.
+ * The part that runs elevated (R1-29, 1.4.17).
+ *
+ * Until 1.4.16 the UAC request named the installer itself, in the user's temp
+ * folder. Its sum was checked right before, but the file is opened only after
+ * the person says "Yes": a program of the same user, with no rights, could
+ * swap it while the UAC window waited, and its code ran as administrator.
+ *
+ * Now what is elevated is the system PowerShell, and it runs this:
+ *
+ *  1. copy the installer into a new folder under `Program Files`, where only
+ *     administrators write (the folder is asked from the system, not read
+ *     from an environment variable the user can set);
+ *  2. compute the SHA-512 of THE COPY and compare it with the signed sum;
+ *  3. another sum: delete the copy, exit `SAIDA_DA_SOMA_ERRADA`, run nothing;
+ *  4. the same sum: start the copy with the installer's arguments.
+ *
+ * After step 1 nobody without administrator rights can change the bytes that
+ * step 2 measures and step 4 runs.
+ *
+ * Nothing from outside enters the text as code: the path travels as base64 of
+ * UTF-16 and is decoded inside; the file name passes `NOME`, the sum passes
+ * `SOMA_SEGURA`, the arguments pass `ARGUMENTO_SEGURO`. The elevated process
+ * does not inherit this app's environment, so nothing travels by environment.
+ *
+ * Copies of older updates are removed first, when nothing holds them.
+ */
+export function guiaoElevado(instalador: { caminho: string; sha512: string }, argumentos: readonly string[]): string {
+  for (const argumento of argumentos) {
+    if (!ARGUMENTO_SEGURO.test(argumento)) throw new Error("argumento recusado", { cause: argumento })
+  }
+  if (!SOMA_SEGURA.test(instalador.sha512)) throw new Error("soma recusada")
+  const nome = instalador.caminho.split(/[\\/]/).pop() ?? ""
+  if (!NOME.test(nome)) throw new Error("nome recusado", { cause: nome })
+  const caminho = Buffer.from(instalador.caminho, "utf16le").toString("base64")
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "try {",
+    `  $src = [System.Text.Encoding]::Unicode.GetString([System.Convert]::FromBase64String('${caminho}'))`,
+    "  $root = Join-Path ([System.Environment]::GetFolderPath('ProgramFiles')) 'Orwell Update'",
+    "  if (Test-Path -LiteralPath $root) { Get-ChildItem -LiteralPath $root -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }",
+    "  $dir = Join-Path $root ([System.Guid]::NewGuid().ToString('N'))",
+    "  [void](New-Item -ItemType Directory -Path $dir -Force)",
+    `  $dst = Join-Path $dir '${nome}'`,
+    "  Copy-Item -LiteralPath $src -Destination $dst",
+    "  $sha = [System.Security.Cryptography.SHA512]::Create()",
+    "  $f = [System.IO.File]::OpenRead($dst)",
+    "  try { $sum = ([System.BitConverter]::ToString($sha.ComputeHash($f)) -replace '-', '').ToLowerInvariant() } finally { $f.Dispose(); $sha.Dispose() }",
+    `  if ($sum -ne '${instalador.sha512}') {`,
+    "    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue",
+    `    exit ${SAIDA_DA_SOMA_ERRADA}`,
+    "  }",
+    "  $i = New-Object System.Diagnostics.ProcessStartInfo",
+    "  $i.FileName = $dst",
+    `  $i.Arguments = '${argumentos.join(" ")}'`,
+    "  $i.UseShellExecute = $false",
+    "  [void][System.Diagnostics.Process]::Start($i)",
+    "  exit 0",
+    "} catch {",
+    "  exit 1",
+    "}",
+  ].join("\n")
+}
+
+/**
+ * The PowerShell snippet that asks for UAC, for the system PowerShell running
+ * `elevado` (see `guiaoElevado`), waits for it and passes its answer on.
  *
  * `Process.Start` with `UseShellExecute` and the `runas` verb, not
  * `Start-Process -Verb RunAs`. Both call the same `ShellExecuteEx`, but
@@ -932,23 +1047,27 @@ const ARGUMENTO_SEGURO = /^[A-Za-z0-9/=-]+$/
  * with only the translated message, and the 1223 gets lost. Here the `Win32Exception`
  * arrives whole, inside the PowerShell exception.
  *
- * The installer path does NOT go into the string: it goes through the environment
- * variable `ORWELL_INSTALADOR`. No quotes to escape, no path that becomes code.
+ * What is elevated is `powershell.exe` by its full path, which reaches this
+ * part through the environment variable `ORWELL_POWERSHELL`: no quotes to
+ * escape, no path that becomes code. The UAC window names Windows PowerShell,
+ * signed by Microsoft; the message on the start-up screen says it is Orwell
+ * that asks. The elevated part goes in `-EncodedCommand`, whose base64 has no
+ * character that closes the quote.
  */
-export function guiaoDeElevacao(argumentos: readonly string[]): string {
-  for (const argumento of argumentos) {
-    if (!ARGUMENTO_SEGURO.test(argumento)) throw new Error("argumento recusado", { cause: argumento })
-  }
+export function guiaoDeElevacao(elevado: string): string {
+  const pedido = Buffer.from(elevado, "utf16le").toString("base64")
   return [
     "$ErrorActionPreference = 'Stop'",
     "$p = New-Object System.Diagnostics.ProcessStartInfo",
-    "$p.FileName = $env:ORWELL_INSTALADOR",
-    `$p.Arguments = '${argumentos.join(" ")}'`,
+    "$p.FileName = $env:ORWELL_POWERSHELL",
+    `$p.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${pedido}'`,
     "$p.UseShellExecute = $true",
     "$p.Verb = 'runas'",
+    "$p.WindowStyle = 'Hidden'",
     "try {",
-    "  [void][System.Diagnostics.Process]::Start($p)",
-    "  exit 0",
+    "  $q = [System.Diagnostics.Process]::Start($p)",
+    "  $q.WaitForExit()",
+    "  exit $q.ExitCode",
     "} catch {",
     "  $e = $_.Exception",
     "  while ($e -ne $null) {",
@@ -988,30 +1107,32 @@ export function argumentosDoPowershell(guiao: string): string[] {
  *  - Windows PowerShell 5.1 comes on all Windows 10 and 11, calls
  *    `ShellExecuteEx` with `runas`, and returns the answer in an exit code.
  *
- * It waits for PowerShell to finish, not the installer: `Process.Start` returns
- * as soon as the elevated installer exists. Only then does the app exit.
+ * It waits for PowerShell to finish, not the installer: the PowerShell that
+ * asks waits for the elevated one (`guiaoElevado`), which ends as soon as the
+ * verified copy of the installer has started. Only then does the app exit.
  *
  * `powershell` is the full path (in `System32`), not a name looked up in
  * PATH: a PATH folder with open write access doesn't choose what runs here.
  */
 export function lancarComAdministrador(
-  caminho: string,
+  instalador: { caminho: string; sha512: string },
   argumentos: readonly string[],
   lancar: typeof spawn,
   powershell: string,
   ambiente: NodeJS.ProcessEnv = process.env,
 ): Promise<RespostaDoUac> {
-  const guiao = guiaoDeElevacao(argumentos)
+  const guiao = guiaoDeElevacao(guiaoElevado(instalador, argumentos))
   return new Promise<RespostaDoUac>((respondeu, falhou) => {
     const filho = lancar(powershell, argumentosDoPowershell(guiao), {
       stdio: "ignore",
       windowsHide: true,
-      env: { ...ambiente, ORWELL_INSTALADOR: caminho },
+      env: { ...ambiente, ORWELL_POWERSHELL: powershell },
     })
     filho.once("error", falhou)
     filho.once("exit", (codigo) => {
       if (codigo === 0) respondeu("aceite")
       else if (codigo === SAIDA_DO_UAC_RECUSADO) respondeu("recusado")
+      else if (codigo === SAIDA_DA_SOMA_ERRADA) respondeu("soma-errada")
       else falhou(new Error("powershell saiu sem sucesso", { cause: codigo ?? "um sinal" }))
     })
   })

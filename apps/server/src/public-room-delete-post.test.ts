@@ -167,18 +167,19 @@ describe("public room: deleting a post", () => {
     expect(await t.deletePost(t.other, "never-existed")).toMatchObject({ t: "pub.sent" })
   })
 
-  it("secure_delete is on only while the room writes its log: retention and every other delete run with it off", async () => {
+  it("secure_delete is fully on only while the room writes its log: after it, the connection is back in FAST mode", async () => {
     const t = await setUp()
     const secureDelete = (): number => (t.db.prepare("PRAGMA secure_delete").get() as { secure_delete: number }).secure_delete
-    expect(secureDelete()).toBe(0)
+    // 2 is FAST: what every other write runs with since 1.4.16.1 (`openDatabase`).
+    expect(secureDelete()).toBe(2)
     expect(await t.post(t.author, "goes")).toMatchObject({ t: "pub.sent" })
     expect(await t.deletePost(t.author, "goes")).toMatchObject({ t: "pub.sent" })
     expect(t.feedRows()).toBe(0)
-    // Right after a deletion, the connection is back to the speed of every other write.
-    expect(secureDelete()).toBe(0)
+    // Right after a deletion, the connection is back to FAST, never to off.
+    expect(secureDelete()).toBe(2)
     t.room.expirar(1, Math.floor(Date.now() / 60_000) + 2 * 24 * 60)
     t.db.prepare("DELETE FROM events WHERE received_minute < 0").run()
-    expect(secureDelete()).toBe(0)
+    expect(secureDelete()).toBe(2)
   })
 
   it("retention ages the index out with the posts", async () => {

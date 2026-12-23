@@ -179,6 +179,8 @@ export function useOutbox(
   noteOwnMessage: (message: ChatMessage) => void
 } {
   const [entries, dispatch] = useReducer(outboxReducer, [])
+  /** Waiting messages whose write to disk failed (R1-40): a durable outbox does not keep these across a close. */
+  const [foraDoDisco, setForaDoDisco] = useState<ReadonlySet<string>>(() => new Set())
 
   // Mirrored into a ref so callbacks registered once (session events, the
   // reconnect effect) always see the current list.
@@ -237,7 +239,8 @@ export function useOutbox(
       // Typed with no connection (1.3.42): on disk now, so a reload or a kill before the connection returns keeps it.
       else if (entry.state === "waiting") {
         const { state: _state, motivo: _motivo, ...guardar } = entry
-        void bridge.outbox?.guardar(guardar).catch(() => {})
+        // A write that failed (a full disk) is remembered (R1-40): the close asks for this one.
+        void bridge.outbox?.guardar(guardar).catch(() => setForaDoDisco((antes) => new Set(antes).add(entry.id)))
       }
     },
     [deliver, bridge],
@@ -409,7 +412,7 @@ export function useOutbox(
     `reload()` comes right after stopping, with no render in between.
   */
   // A durable outbox (1.3.42) keeps them across the close: then there is nothing to ask.
-  const porSair = haPorSair(entries) && !parada() && !duravel
+  const porSair = haPorSair(entries) && !parada() && (!duravel || entries.some((entry) => entry.state !== "failed" && foraDoDisco.has(entry.id)))
   useEffect(() => {
     if (!porSair) return
     const aoSair = (event: BeforeUnloadEvent): void => {

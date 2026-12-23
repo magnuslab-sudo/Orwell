@@ -46,6 +46,11 @@ export function openDatabase(path: string, relogio?: RelogioDoArranque): Databas
     // Durability matters more than throughput here: a lost commit desynchronises
     // an MLS group, which is far more disruptive than a slow write.
     aberta.exec("PRAGMA synchronous = FULL")
+    // What a delete frees inside a b-tree page is zeroed, at no extra I/O (the page
+    // is written anyway). Without it, a deleted row's bytes stayed readable in the
+    // file and in every backup of it: "deleted after 30 days" was only logical.
+    // Pages that go whole to the free list keep their bytes until a VACUUM.
+    aberta.exec("PRAGMA secure_delete = FAST")
     return aberta
   })
 

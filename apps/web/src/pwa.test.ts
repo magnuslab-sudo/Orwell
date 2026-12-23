@@ -331,7 +331,8 @@ describe("o Caddyfile", () => {
   it("só os assets com hash se guardam; o resto de /app/ revalida sempre", () => {
     // The `sw.js` and manifest live outside `/app/assets/`, with a fixed name: an
     // `immutable` cache tag that caught them would trap the Service Worker forever.
-    expect(app).toMatch(/@hashed path \/app\/assets\/\*\n\t\theader @hashed Cache-Control "public, max-age=31536000, immutable"/)
+    // Since the 1.4.16.1 server hotfix the matcher also asks for a file that exists: a 404 for a bundle of another version is not kept for a year.
+    expect(app).toMatch(/@hashed \{\n\t\t\tpath \/app\/assets\/\*\n\t\t\tfile\n\t\t\}\n\t\theader @hashed Cache-Control "public, max-age=31536000, immutable"/)
     expect(app).toMatch(/@entry not path \/app\/assets\/\*\n\t\theader @entry Cache-Control "no-cache"/)
     expect([...app.matchAll(/immutable/g)]).toHaveLength(1)
   })

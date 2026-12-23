@@ -61,7 +61,7 @@ import {
   type RazaoDeRecusaDoPush,
 } from "@enclave/protocol"
 import type { PortasDasLigacoes } from "./ligacoes.js"
-import { createHash, createHmac, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import type { WebSocket } from "ws"
 import { ehCommit, ehCommitExterno, lerCabecalhoMls } from "./cabecalho-mls.js"
 import { ehSalaComum, eVersaoAntiga, tectosDoCofre, tectosDoSinal, type ServerConfig, type TectosDoCofre } from "./config.js"
@@ -75,6 +75,8 @@ import type { ServerKeypair } from "./config.js"
 import { ed25519 } from "@noble/curves/ed25519.js"
 import type { Federation } from "./federation.js"
 import { fetchLinkPreview } from "./link-preview.js"
+import { requestNetwork } from "./request-network.js"
+import { turnCredentials } from "./turn-credentials.js"
 import { ContadoresDosLugares } from "./lugares.js"
 import { RecusaDeMedia, type MotorDeMedia } from "./media.js"
 import {
@@ -290,6 +292,12 @@ interface Connection {
    * `request.ip` is its public address (see `ip-do-cliente.test.ts`).
    */
   deLoopback: boolean
+  /**
+   * While the connection has not signed in: the key it is counted under in
+   * `#preAuth` ("" for loopback, counted only in the total). `null` once it signed
+   * in or left. A keyed hash of the network, never the address.
+   */
+  preAuthNetwork: string | null
   /** The connection announced `CAPACIDADE_PROVA_DE_TRABALHO`: it can solve the proof. */
   sabeProvaDeTrabalho: boolean
   /** The connection announced `CAPACIDADE_LIMITES_DE_CONTA_NOVA`: it understands the new-account refusals. */
@@ -432,6 +440,11 @@ export class Gateway {
    * its own: only `identificar` is used). Same HMAC with a daily salt, in memory.
    */
   readonly #identificadorDeRede = new LimiteDeRede({ porHora: 0, porDia: 0 })
+  /** Connections that have not signed in, per network key. Memory only. See `PRE_AUTH_PER_NETWORK`. */
+  readonly #preAuth = new Map<string, number>()
+  #preAuthTotal = 0
+  /** Drawn at start: the keys of `#preAuth` cannot be turned back into networks. */
+  readonly #preAuthSalt = randomBytes(16)
   /** New accounts a community invite let past the network limit, per channel and per invite maker. */
   readonly #passesDoConvite: PassesDoConvite | null = null
   /** Who made each community invite, in memory, for the cap per maker. See `CriadoresDosConvites`. */
@@ -882,6 +895,16 @@ export class Gateway {
   /** What loopback counts as for the per-network limit when a test sets `travaoEmLoopback` (RFC 5737). */
   static readonly REDE_DO_LOOPBACK_NOS_TESTES = "192.0.2.1"
 
+  /**
+   * Connections that have not signed in yet, held at once: per network (an IPv4
+   * address, or an IPv6 /64) and in total. Such a connection may wait 30 seconds
+   * (`PRAZO_DO_LOGIN_MS`), longer inside a pairing box. With no cap, one /64 could
+   * hold every connection of the front proxy. The front proxy allows 12 connections
+   * per network; 24 leaves room for a proxy that counts differently.
+   */
+  static readonly PRE_AUTH_PER_NETWORK = 24
+  static readonly PRE_AUTH_IN_TOTAL = 1024
+
   /** One UTC day: account ages are signed to the day (`account.age.get`). */
   static readonly DIA_MS = 86_400_000
 
@@ -891,6 +914,13 @@ export class Gateway {
    * and then dropped: the connection does not keep it.
    */
   accept(socket: WebSocket, ip?: string): void {
+    // Before anything is allocated for it: a connection over the cap is closed with
+    // 1013 ("try again later") and the app reconnects with its usual back-off.
+    const preAuthNetwork = this.#enterPreAuth(ip)
+    if (preAuthNetwork === null) {
+      socket.close(1013, "try again later")
+      return
+    }
     const connection: Connection = {
       socket,
       id: randomUUID(),
@@ -930,6 +960,7 @@ export class Gateway {
       membrosAoVivo: false,
       nomesDaSalaPublica: false,
       rede: null,
+      preAuthNetwork,
       deLoopback: ip !== undefined && ehLoopback(ip) && this.config.travaoEmLoopback !== true,
       sabeProvaDeTrabalho: false,
       sabeContaNova: false,
@@ -1012,6 +1043,37 @@ export class Gateway {
     if (leitor && typeof leitor._maxPayload === "number") leitor._maxPayload = bytes
   }
 
+  /**
+   * Counts one more connection that has not signed in. Returns the key it was
+   * counted under, or `null` when the network or the server is at its cap.
+   * Loopback (development, tests, tools on the same machine) is not counted per
+   * network, only in the total.
+   */
+  #enterPreAuth(ip: string | undefined): string | null {
+    const total = this.config.preAuthConnectionsInTotal ?? Gateway.PRE_AUTH_IN_TOTAL
+    if (this.#preAuthTotal >= total) return null
+    const key = ip === undefined || ehLoopback(ip) ? "" : createHash("sha256").update(this.#preAuthSalt).update(requestNetwork(ip)).digest("base64url").slice(0, 22)
+    if (key !== "") {
+      const held = this.#preAuth.get(key) ?? 0
+      if (held >= Gateway.PRE_AUTH_PER_NETWORK) return null
+      this.#preAuth.set(key, held + 1)
+    }
+    this.#preAuthTotal += 1
+    return key
+  }
+
+  /** The connection signed in or left: it stops counting. Safe to call twice. */
+  #leavePreAuth(connection: Connection): void {
+    const key = connection.preAuthNetwork
+    if (key === null) return
+    connection.preAuthNetwork = null
+    this.#preAuthTotal -= 1
+    if (key === "") return
+    const held = (this.#preAuth.get(key) ?? 1) - 1
+    if (held <= 0) this.#preAuth.delete(key)
+    else this.#preAuth.set(key, held)
+  }
+
   #armarPrazoDoLogin(connection: Connection): void {
     connection.prazoDoLogin = setTimeout(() => {
       connection.prazoDoLogin = null
@@ -1045,6 +1107,7 @@ export class Gateway {
       clearTimeout(connection.prazoDoLogin)
       connection.prazoDoLogin = null
     }
+    this.#leavePreAuth(connection)
     this.#fecharJanela(connection)
     // A nudge it never answered: closed, it cannot publish on this connection any more.
     if (connection.avisoPorResponderEm !== 0) this.lugares.notar("avisosSemPublicacao")
@@ -4219,6 +4282,7 @@ export class Gateway {
     this.store.registerDevice(pending.address, pending.signingKey, connection.contaComoUso)
 
     connection.address = pending.address
+    this.#leavePreAuth(connection)
     this.#tectoDaTrama(connection, MAX_FRAME_BYTES)
     if (connection.prazoDoLogin) {
       clearTimeout(connection.prazoDoLogin)
@@ -4286,20 +4350,11 @@ export class Gateway {
     const servers: { urls: string[]; username?: string; credential?: string }[] = []
     if (stun.length > 0) servers.push({ urls: stun })
     if (turn.length > 0 && this.config.turnSecret) {
-      const expiry = Math.floor(Date.now() / 1000) + this.config.turnTtl
-      // The name must be unique per account. It was `<expiry>:orwell` for
-      // everyone, and coturn quotas are PER USER: with a shared name, a
-      // three-person call used up everyone's quota at once and the relay began
-      // returning 486 to anyone who came later, including those already in the
-      // call when they renegotiated. Symptom: "the third one joined and dropped,
-      // and I could never hear them again".
-      //
-      // It carries the account id, which is already an opaque hash: it adds
-      // nothing the server does not know, and tells nothing to anyone watching
-      // the TURN traffic.
-      const quem = (forAddress ?? "anon").replace(/^@/, "").split(":")[0]
-      const username = `${expiry}:${quem}`
-      const credential = createHmac("sha1", this.config.turnSecret).update(username).digest("base64")
+      // The name is unique per account, because coturn quotas are PER USER: with
+      // one shared name, a three-person call used up everyone's quota at once and
+      // the relay began returning 486 to anyone who came later. It is not the
+      // account id: the TURN username is in clear on the wire. See `turnCredentials`.
+      const { username, credential } = turnCredentials(forAddress, this.config.turnSecret, this.config.turnTtl)
       servers.push({ urls: turn, username, credential })
     }
     return servers

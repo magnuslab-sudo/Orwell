@@ -1,5 +1,5 @@
 import { BOOTSTRAP_PEERS, bootstrapPeersFor } from "./bootstrap.js"
-import { CABECALHO_DO_COFRE, comCabecalho, semCabecalho } from "./cabecalhoDoCofre.js"
+import { CABECALHO_DO_COFRE, comCabecalho, semCabecalho, versaoDoFicheiro, versaoDoTexto } from "./cabecalhoDoCofre.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { derivacoesDoKdf, reporDerivacoesDoKdf } from "../testes/kdf-de-teste.js"
 import {
@@ -660,6 +660,35 @@ describe("o cabeçalho do cofre e os cofres do beta", () => {
     }
     await expect(new Vault(backend).unlock()).rejects.toThrow("this vault is from the beta")
     expect(desembrulhos).toBe(0)
+  })
+
+  it("a header that is not orwv2 and is not a beta seal is not from the beta (R1-38)", async () => {
+    const texto = (t: string): Uint8Array => new TextEncoder().encode(t)
+    expect(versaoDoFicheiro(texto('{"version":1}'))).toBe("beta")
+    expect(versaoDoFicheiro(texto("orwv2\n{}"))).toBe("orwv2")
+    // A later format in an older tab, and a record cut short: neither is a beta vault.
+    expect(versaoDoFicheiro(texto("orwv3\n{}"))).toBe("unknown")
+    expect(versaoDoFicheiro(texto("orw"))).toBe("unknown")
+    expect(versaoDoFicheiro(new Uint8Array(0))).toBe("unknown")
+    expect(versaoDoTexto("orwv3\n{}")).toBe("unknown")
+    expect(versaoDoTexto('{"version":1}')).toBe("beta")
+  })
+
+  it("a vault of a later header is refused with error 105 before the gate, and nothing offers to erase it (R1-38)", async () => {
+    const backend = new MemoryBackend()
+    await new Vault(backend).create("frase-do-futuro")
+    const corpo = semCabecalho(backend.bytes as Uint8Array) as string
+    backend.bytes = new TextEncoder().encode(`orwv3\n${corpo}`)
+    const antes = new TextDecoder().decode(backend.bytes)
+    const { vault, derivacoes } = cofreQueConta(backend)
+
+    expect(await vault.versaoNoDisco()).toBe("unknown")
+    // The gate reads `estado` first: the refusal there is the error screen, which has no button to erase.
+    await expect(vault.estado()).rejects.toThrow("this vault was written by a newer version of the app")
+    await expect(vault.unlock("frase-do-futuro")).rejects.toThrow("this vault was written by a newer version of the app")
+    await expect(vault.unlockWithKey(new Uint8Array(32))).rejects.toThrow("this vault was written by a newer version of the app")
+    expect(derivacoes()).toBe(0)
+    expect(new TextDecoder().decode(backend.bytes as Uint8Array)).toBe(antes)
   })
 
   it("apagar um cofre do beta não o lê", async () => {

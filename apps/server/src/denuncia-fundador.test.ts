@@ -463,7 +463,9 @@ describe("o servidor tira os bytes e os segredos dos anexos de cada item guardad
     expect(guardada.corpo.itens[preparada.denunciada]!.p["attachments"]).toEqual([
       { name: "foto.png", mediaType: "image/png", byteLength: 4, evicted: true },
     ])
-    expect(guardada.corpo.itens.at(-1)!.p["attachments"]).toEqual([{ name: "b.bin", mediaType: "x/y" }])
+    // An item the schema refuses keeps only what names it (1.4.16.1): no attachment list at all.
+    expect(guardada.corpo.itens.at(-1)!.p).toMatchObject({ t: "message", id: "torto" })
+    expect(guardada.corpo.itens.at(-1)!.p["attachments"]).toBeUndefined()
     // The proof does not change for this reason: the signed form only reads the name and the type.
     expect(guardada.verificacao.itens[preparada.denunciada]!.veredicto).toBe("verificada")
   }, 90_000)

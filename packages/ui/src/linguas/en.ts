@@ -141,6 +141,9 @@ export const en: Traducao = {
     somaNota: "Check this sum after downloading. If it does not match, do not install.",
     webTexto: "New version. Reload to continue.",
     webDetalhe: "This tab no longer sends or receives.",
+    /** With a call open (1.4.17): the tab stops when the call ends. Reloading ends the call. */
+    webTextoEmChamada: "New version. Reload after the call.",
+    webDetalheEmChamada: "If you reload now, the call ends.",
     webRecarregar: "Reload",
     emVerificacao: (quando: string): string => `New version in verification. It installs from ${quando}.`,
     emVerificacaoNota: "The app installs it by itself, or asks you first. You do not need to download it.",
@@ -652,6 +655,8 @@ export const en: Traducao = {
     messageModerateTitle: (nome: string): string => `Delete the message of ${nome}?`,
     messageModerateConfirm: "The apps of the members hide the message. People who already read it, read it.",
     messageModerated: "Message deleted by moderation",
+    /** A message of a type this version does not know (1.4.17). It stays true after an update: this device cannot read it again. */
+    porActualizar: "A newer version of Orwell sent this message. This version cannot show it. Update Orwell to see the next ones.",
     messagePin: "Pin to the room",
     messageUnpin: "Unpin",
     pinnedTitle: "Pinned in this room",
@@ -2600,6 +2605,17 @@ export const en: Traducao = {
     obterApp: "Get the Orwell app",
     /** The download page, on the same server as this web app. */
     caminhoDasTransferencias: "/transferencias/",
+    /*
+      The question before a link from outside the app joins (1.4.17). The name
+      comes from Explore on this server, when the community is listed there. A
+      link carries no name.
+    */
+    entrarTitulo: (nome: string): string => `Join ${nome}?`,
+    entrarTituloSemNome: "Join this community?",
+    entrarCorpo: (servidor: string): string =>
+      `You opened an invite link to a community on ${servidor}. If you join, the people in the community can see your address and your profile.`,
+    entrarCorpoSemNome: (servidor: string): string =>
+      `You opened an invite link to a community on ${servidor}. You see the name of the community only after you join. If you join, the people in the community can see your address and your profile.`,
   },
 
   prompts: {

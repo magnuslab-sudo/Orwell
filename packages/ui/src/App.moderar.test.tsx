@@ -248,6 +248,24 @@ describe("fase 3: eliminar mensagens por moderação", () => {
   })
 })
 
+describe("1.4.17: a message a newer version sent, which this version cannot read", () => {
+  it("shows as a line that says so, with no text, and offers no reply, reaction, edit or report", async () => {
+    const { user, emitir } = await abrir({ poderes: { [EU]: ["moderar"] } })
+    await emitir({
+      channel: CANAL,
+      seq: 2,
+      sender: ANA,
+      payload: { t: "message", id: "do-futuro", sentAt: QUANDO, body: "", attachments: [], moderada: true, porActualizar: true },
+    })
+    const linha = await screen.findByText(strings.chat.porActualizar)
+    expect(screen.queryByText(strings.chat.messageModerated)).toBeNull()
+    await user.pointer({ keys: "[MouseRight]", target: linha })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByText(strings.chat.messageModerate)).toBeNull()
+    expect(screen.queryByText(strings.chat.copyText)).toBeNull()
+  })
+})
+
 describe("fase 3: apelidos por canal", () => {
   it("o apelido aparece à frente do nome, na mensagem e na lista de membros", async () => {
     const { emitir } = await abrir({ apelidos: { [ANA]: "Aninhas" } })

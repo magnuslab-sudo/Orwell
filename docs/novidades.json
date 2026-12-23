@@ -1,5 +1,108 @@
 [
   {
+    "versao": "1.4.17",
+    "nome": "Verbum",
+    "data": "2026-12-23",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Invite links: a link opened from outside Orwell (the address bar, another app, the system) asks Join? before it joins. A link you click inside Orwell joins at once, as before."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Delete, edit and react wait in the outbox like a message. Offline, or after a reload, they are sent when the connection is back."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "A message of a kind this version cannot read leaves a line that says a newer version sent it. Before, it left nothing."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Web: a new version no longer ends a call. The notice asks you to reload after the call, and the tab stops writing only when the call ends."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Web: the key that keeps a tab open across a reload is wrapped by a browser key that cannot be exported. Sign out and Delete account erase that key, and a tab restored later asks for the passphrase."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The account file reminder shows on a phone too, after your first message."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Esc in the text box marks only the open room as read, up to its newest message. Shift+Esc still marks the whole community."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Link cards: no card for an address in a spoiler, in code or in a command, and one request per address. A card you close with x stays closed and is not sent."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The diagnostics log holds no address of another person, no server of a channel and no channel name."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Desktop: the app runs only its packaged code. It cannot be started as a plain Node runtime, with Node options from the environment or with a debugger attached, and it ignores development variables."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Desktop on Windows: the update that asks for administrator rights checks the signed SHA-512 of the installer on a copy only administrators can write, and runs that copy. A signed update list older than one the app has already seen is refused."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Desktop: Electron 43.10.1."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "The GitHub bot has the GitHub logo as its default photo and on its Marketplace tile."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Server, live since 23 December: failed requests leave no caller address or browser in the web log, the call relay no longer sees the account id, rate limits count one IPv6 /64 network as one caller, and the downloads folders are not listed."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Attachments stay in the room where you added them when you move to another room."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A message that could not be written to the outbox on disk is no longer lost in silence: Orwell asks before it closes while that message waits."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A vault file with a header this version does not know gives Error 105. It is no longer read as a beta vault, so there is no offer to erase it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Web: in a browser with no locks between tabs, the newer tab takes the vault and the older one stops with a notice. Before, both could write."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Safari: a click on More actions of a post after Esc opens the menu."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The emoji picker asks for its catalogue again after a failed load."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A slash command that answers late no longer erases the text you typed after it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Arrow up in an empty text box skips the line of a nickname change and edits your last message."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Delete account also removes the browser keys that name the account's address."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Desktop: the vault file is synced to disk before it takes its name, and a link preview stops reading at a size ceiling."
+      }
+    ]
+  },
+  {
     "versao": "1.4.16",
     "nome": "Verbum",
     "data": "2026-12-16",

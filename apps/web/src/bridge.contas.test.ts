@@ -79,6 +79,12 @@ vi.mock("./vault-backend.js", () => ({
     async estadoDaConta(id: string): Promise<{ temCofre: boolean; memorizada: boolean }> {
       return { temCofre: cofres.has(id), memorizada: false }
     }
+    // A stand-in for the wrapping of the tab key (R1-23); the real one is proved in `bridge.tab-key.test.ts`.
+    readonly tabKey = {
+      wrap: async (key: Uint8Array) => ({ iv: new Uint8Array(12), wrapped: key }),
+      unwrap: async (_iv: Uint8Array, wrapped: Uint8Array) => wrapped,
+      erase: async () => {},
+    }
   },
 }))
 

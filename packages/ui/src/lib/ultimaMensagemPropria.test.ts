@@ -34,6 +34,14 @@ describe("ultimaMensagemPropria", () => {
     expect(ultimaMensagemPropria(mensagens, EU)?.payload.id).toBe("a")
   })
 
+  it("skips the line a nickname change leaves: it is not text the person wrote (R1-65)", () => {
+    const mensagens = [
+      dita("a", "the one"),
+      dita("b", 'Passou a usar o apelido "Zé" nesta comunidade.', EU, { apelido: { subject: EU, nick: "Zé", at: 1 } } as never),
+    ]
+    expect(ultimaMensagemPropria(mensagens, EU)?.payload.id).toBe("a")
+  })
+
   it("null when there is none", () => {
     expect(ultimaMensagemPropria([], EU)).toBeNull()
     expect(ultimaMensagemPropria([dita("a", "hi", ANA)], EU)).toBeNull()

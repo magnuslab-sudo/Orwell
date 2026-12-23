@@ -1,6 +1,6 @@
 {
   "name": "@enclave/client",
-  "version": "1.4.16",
+  "version": "1.4.17",
   "private": true,
   "description": "End-to-end encrypted group chat. The server reads nothing.",
   "author": "Duarte Bivar",
@@ -29,7 +29,7 @@
     "@types/react-dom": "^19.2.1",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.1.1",
-    "electron": "^43.8.10",
+    "electron": "^43.10.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^4.0.1",
     "react": "^19.2.0",

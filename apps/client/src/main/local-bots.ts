@@ -1,6 +1,7 @@
 import { LocalBotsManager, localBotsPort, seatFromPerson, type LocalBotRecord, type LocalBotsPort } from "@enclave/official-bots"
 import { Session, Vault, type VaultBackend } from "@enclave/client-core"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
+import { escreverInteiro } from "./vault-backend.js"
 import { join } from "node:path"
 
 /**
@@ -24,9 +25,8 @@ class LocalBotVaultFile implements VaultBackend {
     return existsSync(this.#path) ? new Uint8Array(readFileSync(this.#path)) : null
   }
   async write(bytes: Uint8Array): Promise<void> {
-    const temporary = `${this.#path}.tmp`
-    writeFileSync(temporary, bytes, { mode: 0o600 })
-    renameSync(temporary, this.#path)
+    // Synced before it takes its name, like the account's vault (1.4.17).
+    escreverInteiro(this.#path, bytes)
   }
   async clear(): Promise<void> {
     rmSync(this.#path, { force: true })

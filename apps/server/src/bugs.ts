@@ -6,7 +6,9 @@ import type { FastifyInstance } from "fastify"
 import type { ServerConfig } from "./config.js"
 import { verificarPedidoAssinado, type NoncesVistos } from "./pedido-assinado.js"
 import { JanelaDeUmaHora } from "./relato.js"
+import { requestNetwork } from "./request-network.js"
 import type { Store } from "./store.js"
+import { errorCode } from "./error-code.js"
 
 /**
  * "Report a bug" (12/11/2026), on the server side: `POST /_enclave/bug`.
@@ -152,7 +154,7 @@ export function registarBugs(
       serverName: deps.config.serverName,
       nonces: deps.nonces,
       // Runs after the signature check, so the body is the one the account signed.
-      tecto: (endereco) => porIp.tentar(request.ip) && (eSinal(request.body) ? sinaisPorConta : porConta).tentar(endereco),
+      tecto: (endereco) => porIp.tentar(requestNetwork(request.ip)) && (eSinal(request.body) ? sinaisPorConta : porConta).tentar(endereco),
     })
     if (!verificado.ok) {
       return reply.code(401).send({ error: verificado.razao === "stale-request" ? "stale-request" : "unauthorized" })
@@ -173,7 +175,7 @@ export function registarBugs(
 
   const varrer = (): void => {
     void arquivo.varrer().catch((erro: unknown) => {
-      process.stderr.write(`enclave: varrimento dos bugs falhou: ${(erro as Error)?.message ?? erro}\n`)
+      process.stderr.write(`enclave: varrimento dos bugs falhou: ${errorCode(erro)}\n`)
     })
   }
   varrer()

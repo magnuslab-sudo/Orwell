@@ -274,6 +274,8 @@ import { planRoleRanks } from "./roleRanks.js"
 import { isServerAccepted, markServerAccepted } from "./sessao/serverAccepted.js"
 import { PushAway } from "./sessao/pushAway.js"
 import { eDirectaAEspera, guardarDirectaAEspera, reterNaDirectaAEspera } from "./sessao/directaAEspera.js"
+import { comMarcador, openedWithoutSchema } from "./sessao/desconhecido.js"
+import { esquecerEcosDeReaccao, lembrarEcoDaReaccao, tirarEcoDaReaccao } from "./sessao/ecosDeReaccao.js"
 import { irmaosPorRepor } from "./sessao/irmaosPorRepor.js"
 import { RecuoDosLugares } from "./sessao/recuoDoLugar.js"
 import { categoryTombstoneCounts, keepCategoryAuthority, keepRoomCategory, roomCategoryMove, roomTombstoneCounts } from "./sessao/categoryAuthority.js"
@@ -650,14 +652,6 @@ const POSTS_REPUBLICADOS = 30
  * still visible with plenty of margin.
  */
 const VOTOS_REPUBLICADOS = 20
-
-/**
- * Whether an ignored frame did open, and only its payload failed the schema
- * (`receive` in the crypto package says "undecodable payload"). See D-1 in `#applyEvent`.
- */
-function openedWithoutSchema(reason: string): boolean {
-  return reason.startsWith("undecodable payload")
-}
 
 /**
  * The profile repair round this version requires. See `profileRepairRound` in
@@ -2822,6 +2816,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#falharSfuPendentes("the session ended")
     this.#ownRefs.clear()
     this.#ecos.clear()
+    esquecerEcosDeReaccao(this)
     // Rate-limited retries (S6) belong to this account: none escapes to the next.
     // `vida` rises first, so whoever is already waiting for it wakes and stops.
     this.#vida += 1
@@ -5567,7 +5562,7 @@ What was left behind:
     this.#talvezVerificar(payload)
     await this.#esperarPelaRecuperacao(channel, payload, daPessoa)
     // A person's message whose id the server has never goes out again (P-01); resends to new leaves (S1) repeat it on purpose.
-    const jaSaiu = daPessoa && payload.t === "message" ? chaveDoEvento({ sender: this.identity.address, payload }) : null
+    const jaSaiu = daPessoa && ["message", "edit", "redact"].includes(payload.t) ? chaveDoEvento({ sender: this.identity.address, payload }) : null
     if (jaSaiu !== null && chaveConfirmada(this.vault.contents, channel, jaSaiu)) return ""
     // The life of this account in the session (S6): whatever waits for the rate
     // limit and wakes up after an account switch does not go out. See `#vida`.
@@ -5808,6 +5803,8 @@ What was left behind:
       const recibo = doLivro || ordemDeVoz ? this.#confirmado(ref, channel) : null
       if (marca) this.#lembrarMarcaDoLivro(ref, marca)
       if (chave !== null && marcaDoEco !== null) this.#ecos.set(ref, { channel, chave, marca: marcaDoEco })
+      // A reaction has no id: its echo is told by what it says (1.4.17, `sessao/ecosDeReaccao.ts`).
+      if (payload.t === "reaction") lembrarEcoDaReaccao(this, ref, { channel, target: payload.target, emoji: payload.emoji, remove: payload.remove === true })
       // What retries if the server refuses it by rate. The channel send does not:
       // whoever asks for it waits for this `ref`'s receipt and learns the result.
       // The ledger does, and whoever waits for its receipt also waits for the
@@ -6406,9 +6403,10 @@ What was left behind:
     const confirmou = confirmarSeq(this.vault.contents, channel, chave, seq)
     if (confirmou && chave.startsWith("friend.")) this.#avisarAmizades()
     if (confirmou) {
-      const nossa = (this.vault.contents.history[channel] ?? []).find((entrada) => entrada.seq === seq)
+      // The conversation, or the channel's kept state: an edit and a delete live there, and the outbox waits for them too (1.4.17).
+      const nossa = entradasDoCanal(this.vault.contents, channel).find((entrada) => entrada.seq === seq && chaveDoEvento(entrada) === chave)
       const id = nossa?.payload["id"]
-      if (nossa?.payload.t === "message" && typeof id === "string") this.emit("eco", { channel, id, seq })
+      if (["message", "edit", "redact"].includes(nossa?.payload.t ?? "") && typeof id === "string") this.emit("eco", { channel, id, seq })
     }
     this.#memoriaPorGravar = true
     this.#gravador.gravarJa()
@@ -17651,7 +17649,7 @@ What was left behind:
    * can send this with someone else's message id. The rule, only the author, is
    * enforced by whoever reads, against the sender authenticated by MLS.
    */
-  async editMessage(channel: string, target: string, body: string, opcoes?: { closePoll?: true }): Promise<void> {
+  async editMessage(channel: string, target: string, body: string, opcoes?: { closePoll?: true; id?: string; at?: number }): Promise<void> {
     if (opcoes?.closePoll) {
       /*
         Closing a poll: the author, or whoever moderates. The guard looks at
@@ -17664,12 +17662,13 @@ What was left behind:
       }
       await this.send(
         channel,
-        { t: "edit", id: crypto.randomUUID(), target, editedAt: Date.now(), body, closePoll: true },
+        { t: "edit", id: opcoes.id ?? crypto.randomUUID(), target, editedAt: opcoes.at ?? Date.now(), body, closePoll: true },
         { daPessoa: true },
       )
       return
     }
-    await this.send(channel, { t: "edit", id: crypto.randomUUID(), target, editedAt: Date.now(), body }, { daPessoa: true })
+    // The id and the time from the outbox (1.4.17): an edit or a delete sent again after a reload is the same event.
+    await this.send(channel, { t: "edit", id: opcoes?.id ?? crypto.randomUUID(), target, editedAt: opcoes?.at ?? Date.now(), body }, { daPessoa: true })
   }
 
   /**
@@ -17708,7 +17707,7 @@ What was left behind:
    * it. Saying otherwise to whoever taps the button would be the easiest lie to tell
    * and the worst to discover.
    */
-  async deleteMessage(channel: string, target: string): Promise<void> {
+  async deleteMessage(channel: string, target: string, opcoes?: { id?: string; at?: number }): Promise<void> {
     /*
       Someone else's message is only deleted by who has `moderar` (phase 3).
 
@@ -17722,7 +17721,7 @@ What was left behind:
     if (autor !== undefined && autor !== this.identity.address && !this.mayModerate(channel)) {
       throw new Error("only the author or a moderator may delete this message", { cause: { channel } })
     }
-    await this.send(channel, { t: "redact", id: crypto.randomUUID(), target, redactedAt: Date.now() }, { daPessoa: true })
+    await this.send(channel, { t: "redact", id: opcoes?.id ?? crypto.randomUUID(), target, redactedAt: opcoes?.at ?? Date.now() }, { daPessoa: true })
   }
 
   /** The sender of message `target` in this channel, by the vault. Absent if the vault doesn't have it. */
@@ -22543,7 +22542,7 @@ What was left behind:
           if (!live) return null
           const aberto = await receive(live, fromBase64(event.ciphertext))
           await this.#persistGroup(channel, aberto.session)
-          return aberto
+          return comMarcador(aberto)
         })
         // The channel ceased to exist mid-page, dropped, deleted. There is
         // nowhere to recover to.
@@ -23274,7 +23273,7 @@ What was left behind:
       const aberto = await receive(group, ciphertext)
       if (!aoVivo) addCatchUpCost(kind === "handshake" ? "mls.receive.commit" : "mls.receive", costNow() - decifrarDesde)
       await this.#persistGroup(channel, aberto.session)
-      return aberto
+      return comMarcador(aberto) // what a person said in an unknown type becomes a marker line (1.4.17)
     })
     if (!result) return
     if (
@@ -24569,6 +24568,7 @@ None of this touches the deafness counter: whoever reads it is the next
         this.#ecos.delete(frame.ref)
         this.#confirmarEco(eco.channel, eco.chave, frame.seq, eco.marca)
       }
+      for (const reaccao of tirarEcoDaReaccao(this, frame.ref)) this.emit("ecoDaReaccao", { ...reaccao, seq: frame.seq })
       const marcaDoLivro = this.#marcasDoLivroPorRef.get(frame.ref)
       this.#marcasDoLivroPorRef.delete(frame.ref)
       if (espera) espera.resolve(frame.seq)

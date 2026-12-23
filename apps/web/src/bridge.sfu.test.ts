@@ -287,7 +287,8 @@ describe("a ligação que volta manda refazer o caminho de media", () => {
   }
 
   it("a ponte inscreve-se mesmo no acontecimento `connection`", () => {
-    expect(ouvintes.get("connection") ?? []).toHaveLength(1)
+    // Two since 1.4.17: the bridge's, and the outbox's (`caixaDoAnfitriao`), which tries again what left on a connection that died.
+    expect(ouvintes.get("connection") ?? []).toHaveLength(2)
   })
 
   it("uma queda seguida de uma volta refaz a chamada", async () => {

@@ -1104,6 +1104,17 @@
   contain-intrinsic-size: auto 520px;
 }
 
+/* A card a person acts on is always drawn (1.4.17). WebKit left the content of a
+   card out of the hit test right after the focus left it, and it does not focus
+   a button on a mouse press: after Escape gave the focus back to a post's "…",
+   the press went to the "…" and the click went to the card. */
+.feed .card.post:hover,
+.feed .card.post:focus-within,
+.ladrilho:hover,
+.ladrilho:focus-within {
+  content-visibility: visible;
+}
+
 /* ------------------------------------------------------------ reduced motion: slower, never off */
 
 /* The rule: with reduced motion nothing stops, it moves more slowly. This

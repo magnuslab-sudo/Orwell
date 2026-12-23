@@ -43,7 +43,7 @@ describe("o IP de quem pede", () => {
 
   it("o Caddy confia só na gateway da rede do compose", () => {
     const caddy = readFileSync(fileURLToPath(new URL("../../../infra/Caddyfile", import.meta.url)), "utf8")
-    expect(caddy).toMatch(/\{\n\tservers \{\n\t\ttrusted_proxies static 172\.18\.0\.1\/32\n\t\}\n\}/)
+    expect(caddy).toMatch(/\{\n\tservers \{\n\t\ttrusted_proxies static 172\.18\.0\.1\/32\n\t\}\n/)
     expect(caddy).not.toMatch(/trusted_proxies static private_ranges/)
   })
 })

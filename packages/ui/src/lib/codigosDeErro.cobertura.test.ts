@@ -98,6 +98,16 @@ const TOLERADAS: Readonly<Record<string, string>> = {
   // Windows update: startup catches both and logs "instalador-falhou"; the app runs the version it has.
   "apps/client/src/main/actualizacao-windows.ts::argumento recusado": "apanhado no arranque, vira diagnóstico",
   "apps/client/src/main/actualizacao-windows.ts::powershell saiu sem sucesso": "apanhado no arranque, vira diagnóstico",
+  // The elevated update (1.4.17, R1-29): a sum or a file name that is not in the safe form. Same catch as the two above.
+  "apps/client/src/main/actualizacao-windows.ts::soma recusada": "caught at startup, becomes a diagnostic",
+  "apps/client/src/main/actualizacao-windows.ts::nome recusado": "caught at startup, becomes a diagnostic",
+  // The vault header nobody knows (1.4.17, R1-38): a constant from `cabecalhoDoCofre.ts`, a literal with code 105.
+  "packages/client-core/src/vault.ts::ERRO_DO_COFRE_MAIS_NOVO": "constant from `cabecalhoDoCofre.ts`, with code 105",
+  // The outbox write that failed (1.4.17, R1-40): `useOutbox` catches it and keeps the question before closing.
+  "apps/web/src/bridge.ts::ERRO_DA_CAIXA_FORA_DO_DISCO": "constant from `caixaDeSaida.ts`; caught by `useOutbox`, never shown as text",
+  "apps/client/src/main/index.ts::ERRO_DA_CAIXA_FORA_DO_DISCO": "constant from `caixaDeSaida.ts`; caught by `useOutbox`, never shown as text",
+  // A request that does not come from the app window (1.4.17, R1-48): the constant from `canais.ts`, with code 385.
+  "apps/client/src/main/ipc-sender.ts::PEDIDO_MAL_FORMADO": "constant from `canais.ts`, with code 385",
   // Voice chain: the engine fails inside the worklet or on load, and the chain continues with the native suppressor.
   "packages/client-core/src/audio/cadeia.ts::noise-suppressor-fetch-failed": "apanhado na cadeia, vira diagnóstico",
   "packages/client-core/src/audio/processador-de-voz.ts::noise-suppressor-alloc-failed": "apanhado na cadeia, vira diagnóstico",
@@ -189,6 +199,12 @@ const TOLERADAS: Readonly<Record<string, string>> = {
     "apanhado dentro de `link-preview.ts`; a interface mostra uma frase fixa",
   "apps/client/src/main/link-preview.ts::the page answered ${resposta.status}":
     "apanhado dentro de `link-preview.ts`; a interface mostra uma frase fixa",
+  // The bounded reading of 1.4.17: the card's request fails, and the interface shows its fixed sentence (`LinkAttach`).
+  "apps/client/src/main/link-preview.ts::the address is not a web address": "caught by the card (`LinkAttach`); the interface shows a fixed sentence",
+  "apps/client/src/main/link-preview.ts::too many link previews at once": "caught by the card (`LinkAttach`); the interface shows a fixed sentence",
+  "apps/client/src/main/link-preview.ts::the page is not a web page": "caught by the card (`LinkAttach`); the interface shows a fixed sentence",
+  // A host that built the outbox by hand and forgot `ligarActos`: a programming error, never a state a person reaches.
+  "packages/client-core/src/caixaDeSaida.ts::the outbox has no way to send acts": "both hosts build the outbox with `caixaDoAnfitriao`, which sets the send",
   // Interface.
   "packages/ui/src/App.tsx::App must be rendered inside a bridge provider": "erro de programação",
   // 1.4.0: the person said no to "Entrar aqui e sair de lá?"; the callers check it and show nothing.

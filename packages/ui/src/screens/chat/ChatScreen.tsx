@@ -1503,6 +1503,7 @@ export function ChatScreen({
               : {})}
             nomeDe={nameFor}
             canal={active ?? ""}
+            conversa={chaveDaConversa(active, activeRoom)}
             rascunho={draft}
             onRascunho={onDraftChange}
             connection={connection}
@@ -1534,8 +1535,10 @@ export function ChatScreen({
                      never take the community's icon with it. */
                   onTopic: async (texto: string) => {
                     const actual = bridge.channels.meta?.(active) ?? null
+                    // Without the community's name on this device the topic would go out with the local label as the name, and with no icon (1.4.17).
+                    if (actual === null) throw new Error("you cannot use this command")
                     await bridge.channels.setMeta(active, {
-                      name: actual?.name ?? labelFor(active),
+                      name: actual.name,
                       topic: texto,
                       ...(actual?.icon ? { icon: actual.icon } : {}),
                       ...(actual?.iconRef ? { iconRef: actual.iconRef } : {}),

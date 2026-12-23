@@ -1,8 +1,8 @@
 import type { LoteDeGrupos, MemoriaDaSessao, RegistosDaCaixa, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
 import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
 import { safeStorage } from "electron"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs"
+import { dirname, join } from "node:path"
 
 /**
  * Vault storage for the desktop app: a file, plus the OS credential store.
@@ -28,18 +28,54 @@ export function safeStorageProtege(porta: Pick<typeof safeStorage, "isEncryption
 /**
  * Atomic write using `.tmp` and `rename`. When disk space or user quota runs full, we surface the `QuotaExceededError` message "vault storage is full" (106) so users know what to do. Without this, the OS message "ENOSPC: no space left on device" would appear as Error 900 instead. A partial file gets cleaned up; the previous version stays intact.
  */
+/**
+ * The bytes are on the disk BEFORE the file takes its name (1.4.17): write,
+ * `fsync`, close, rename, and on POSIX `fsync` the folder, which is where the
+ * rename lives. Without the `fsync`, a power cut could leave the rename on
+ * disk and the data not: `vault.enc` or a group record came back empty or cut,
+ * and with it the keys and the MLS state.
+ */
 export function escreverInteiro(caminho: string, bytes: Uint8Array): void {
   const temporary = `${caminho}.tmp`
+  let aberto: number | null = null
   try {
-    writeFileSync(temporary, bytes, { mode: 0o600 })
+    aberto = openSync(temporary, "w", 0o600)
+    let escritos = 0
+    while (escritos < bytes.length) escritos += writeSync(aberto, bytes, escritos, bytes.length - escritos)
+    fsyncSync(aberto)
+    closeSync(aberto)
+    aberto = null
     renameSync(temporary, caminho)
   } catch (erro) {
+    if (aberto !== null) {
+      try {
+        closeSync(aberto)
+      } catch {
+        // Already failing: the first error is the one to report.
+      }
+    }
     const codigo = (erro as NodeJS.ErrnoException | null)?.code
     if (codigo === "ENOSPC" || codigo === "EDQUOT") {
       rmSync(temporary, { force: true })
       throw new Error("vault storage is full", { cause: { codigo } })
     }
     throw erro
+  }
+  sincronizarPasta(dirname(caminho))
+}
+
+/** `fsync` of a folder, so a rename inside it survives a power cut. POSIX only: Windows does not open a folder this way. */
+function sincronizarPasta(pasta: string): void {
+  if (process.platform === "win32") return
+  try {
+    const aberta = openSync(pasta, "r")
+    try {
+      fsyncSync(aberta)
+    } finally {
+      closeSync(aberta)
+    }
+  } catch {
+    // A file system that refuses it (some network mounts): the file itself is synced, which is the larger part.
   }
 }
 

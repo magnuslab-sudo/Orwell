@@ -26,7 +26,7 @@ import { chavesDeOrdem, chaveDoEvento, venceCarimbo } from "./dobras.js"
 import { comoNoEcra, lerVoto, votacaoGuardada, votacoesAbertasPresas, votosAGuardar } from "./votos.js"
 import { fixadasPresas } from "./fixadas.js"
 import { carriesBytes, entryMediaBytes, LINK_KEY, MEDIA_KEYS, thumbnailBytes } from "./medidaDeMedia.js"
-import { CABECALHO_DO_COFRE, comCabecalho, semCabecalho, versaoDoFicheiro, type VersaoDoFicheiroDoCofre } from "./cabecalhoDoCofre.js"
+import { CABECALHO_DO_COFRE, comCabecalho, ERRO_DO_COFRE_MAIS_NOVO, semCabecalho, versaoDoFicheiro, type VersaoDoFicheiroDoCofre } from "./cabecalhoDoCofre.js"
 import { registarFicha, type FichaDoCanal, type FichaQueChega } from "./tipoDoCanal.js"
 import { acabarSelo, comecarSelo, comprimentoDoFim, type SeloEmCurso, type SeloPorFazer } from "./seloDoCofre.js"
 import type { ArmazemDeMedia } from "./armazem/armazem.js"
@@ -3350,7 +3350,7 @@ function fileToOpen(raw: Uint8Array): FileToOpen {
   }
   // A layout this app does not write: the whole parse, as before.
   const json = semCabecalho(raw)
-  if (json === null) throw new Error("this vault is from the beta")
+  if (json === null) throw new Error(versaoDoFicheiro(raw) === "unknown" ? ERRO_DO_COFRE_MAIS_NOVO : "this vault is from the beta")
   const file = JSON.parse(json) as VaultFile
   let bytes: Uint8Array | null = null
   try {
@@ -3724,6 +3724,8 @@ export class Vault {
     const raw = await this.#backend.read()
     if (raw) noteVaultFileSize(raw.length)
     const versao = raw === null ? null : versaoDoFicheiro(raw)
+    // Not a vault this version reads, and not from the beta (R1-38): the gate shows the error, with no button to erase.
+    if (versao === "unknown") throw new Error(ERRO_DO_COFRE_MAIS_NOVO)
     const protection = raw === null || versao !== "orwv2" ? undefined : proteccaoEmClaro(raw)
     const memoria = this.#backend.memoria
     return {
@@ -4045,7 +4047,7 @@ export class Vault {
    */
   #lerFicheiro(raw: Uint8Array): VaultFile {
     const json = semCabecalho(raw)
-    if (json === null) throw new Error("this vault is from the beta")
+    if (json === null) throw new Error(versaoDoFicheiro(raw) === "unknown" ? ERRO_DO_COFRE_MAIS_NOVO : "this vault is from the beta")
     return JSON.parse(json) as VaultFile
   }
 
@@ -4238,7 +4240,9 @@ export class Vault {
     const raw = await this.#backend.read()
     if (!raw) throw new Error("no vault to open")
     noteVaultFileSize(raw.length)
-    if (versaoDoFicheiro(raw) !== "orwv2") throw new Error("this vault is from the beta")
+    const versao = versaoDoFicheiro(raw)
+    if (versao === "unknown") throw new Error(ERRO_DO_COFRE_MAIS_NOVO)
+    if (versao !== "orwv2") throw new Error("this vault is from the beta")
     // With an opener off the thread, only the small envelope is read here (A-079).
     if (this.abridor) {
       const partes = envelopeFromBytes(raw)

@@ -128,6 +128,14 @@ export interface ChatMessage {
      * (`semPollNoEcra`), so the polls room shows the text with a note.
      */
     votacaoSemPoder?: boolean
+    /**
+     * In a "message": the marker of a message this version cannot read (1.4.17),
+     * a type a newer client sent. Never travels: the core writes it when the
+     * frame opens and the payload fails the schema (`marcadorDeDesconhecido`).
+     * It comes with `moderada`, so the line has no content and no actions, and
+     * the screen says "A newer version of Orwell sent this message".
+     */
+    porActualizar?: boolean
     /** For "friend.request": an optional note from the sender. */
     note?: string
     acceptedAt?: number

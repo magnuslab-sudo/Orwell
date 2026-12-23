@@ -39,7 +39,19 @@ let loading: Promise<Catalog> | undefined
  * app start does not pay for it; the first opening of the picker does.
  */
 export function loadEmojiCatalog(): Promise<Catalog> {
-  loading ??= import("./emoji.js").then((module) => (loaded = module))
+  return carregarCatalogo(() => import("./emoji.js"))
+}
+
+/** `loadEmojiCatalog` with the import given, for the test of a load that fails. */
+export function carregarCatalogo(importar: () => Promise<Catalog>): Promise<Catalog> {
+  loading ??= importar().then(
+    (module) => (loaded = module),
+    (erro: unknown) => {
+      // A load that failed (a tab of the old version after a deploy, a network drop) is asked for again next time (1.4.17).
+      loading = undefined
+      throw erro
+    },
+  )
   return loading
 }
 

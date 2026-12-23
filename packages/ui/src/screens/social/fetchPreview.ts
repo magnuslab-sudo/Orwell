@@ -58,6 +58,9 @@ function base64Length(bytes: number): number {
   return Math.ceil(bytes / 3) * 4 + 64
 }
 
+/** The image types a thumbnail may keep as they came. */
+const TIPOS_DE_MINIATURA: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
+
 /**
  * The image, shrunk to fit inside a message.
  *
@@ -66,7 +69,14 @@ function base64Length(bytes: number): number {
  * without a thumbnail is better than a message that does not fit in the feed.
  */
 export async function shrinkToThumbnail(blob: Blob): Promise<string | undefined> {
-  if (base64Length(blob.size) <= THUMBNAIL_MAX_CHARS) {
+  /*
+    Only a raster image passes as it is (1.4.17). The type is what the site
+    said, and a hostile page could put a small `image/svg+xml` in the message.
+    A reader draws it in an `<img>`, where a script does not run, but a
+    document of that kind has no place inside a message. Anything else is
+    redrawn as JPEG below, or dropped.
+  */
+  if (TIPOS_DE_MINIATURA.has(blob.type.toLowerCase()) && base64Length(blob.size) <= THUMBNAIL_MAX_CHARS) {
     const raw = await blobToDataUrl(blob)
     if (raw.length <= THUMBNAIL_MAX_CHARS) return raw
   }

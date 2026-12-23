@@ -7,7 +7,8 @@
  *
  * Three browsers, through the interface:
  *  1. Chromium at 390 px, touch: a new account opens the app with no file
- *     step. No banner on a phone.
+ *     step and no banner. After its first message the banner shows on the
+ *     phone too (1.4.17), and closing its sheet does not take it away.
  *  2. Firefox at 1280 px: no banner until the first message; then "Ainda não
  *     guardaste o ficheiro da conta.". It stays after reloading and after
  *     closing its sheet; it goes when the file is saved, and does not come back.
@@ -50,7 +51,13 @@ async function abrir(motor, nome, contexto = {}) {
 }
 
 const titulo = (page) => page.getByRole("heading", { name: "Guarda o ficheiro da conta" })
-const faixa = (page) => page.locator(".faixa-do-ficheiro:visible").filter({ hasText: "Ainda não guardaste o ficheiro da conta." }).first()
+/*
+  The last one: on the phone the banner is in the column of lists and in the
+  conversation, and an open conversation covers the list. The one in the list
+  comes first in the document and is under the conversation: a tap there lands
+  on the conversation's top bar. On a computer only one shows.
+*/
+const faixa = (page) => page.locator(".faixa-do-ficheiro:visible").filter({ hasText: "Ainda não guardaste o ficheiro da conta." }).last()
 const guardar = (page) => page.getByRole("button", { name: "Guardar o ficheiro", exact: true })
 const semRolagem = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
 
@@ -75,14 +82,24 @@ async function faixaAparece(page, ms = 6_000) {
 
 let ficheiro = null
 try {
-  // 1. Chromium at 390 px: since 1.4.16 creating the account opens the app, with no file step. No banner on a phone.
+  // 1. Chromium at 390 px: since 1.4.16 creating the account opens the app, with no file step. The banner comes after the first message (1.4.17).
   const ana = await abrir(chromium, "chromium-390", TELEMOVEL)
   await criarConta(ana.page, { nome: "Ana", frase: FRASE, servidor: srv.NOME, ficheiro: false })
   check("criar a conta abre a app, sem o passo do ficheiro", await dentro(ana.page).then(() => true, () => false))
   check("e o passo nunca apareceu", (await titulo(ana.page).count()) === 0)
   await ana.page.screenshot({ path: join(CAPTURAS, "1-app-chromium-390.png"), fullPage: true })
   check("a 390 px, a app não traz rolagem horizontal", await semRolagem(ana.page))
-  check("no telemóvel, nunca a faixa", !(await faixaAparece(ana.page)))
+  check("no telemóvel, conta nova: sem a faixa antes da primeira mensagem", !(await faixaAparece(ana.page)))
+  await criarCanal(ana.page, "Bolso")
+  await dizer(ana.page, "a primeira mensagem")
+  check("no telemóvel, depois da primeira mensagem, a faixa aparece", await faixaAparece(ana.page, 30_000))
+  await ana.page.screenshot({ path: join(CAPTURAS, "1b-faixa-chromium-390.png"), fullPage: true })
+  check("a 390 px, com a faixa, a app não traz rolagem horizontal", await semRolagem(ana.page))
+  check("a faixa só tem o botão Guardar", (await faixa(ana.page).getByRole("button").count()) === 1)
+  await faixa(ana.page).getByRole("button", { name: "Guardar", exact: true }).click()
+  await titulo(ana.page).waitFor({ timeout: 15_000 })
+  await ana.page.locator(".ficheiro-da-conta-aviso").getByRole("button", { name: "Fechar", exact: true }).click()
+  check("no telemóvel, fechar a folha sem guardar não tira a faixa", await faixaAparece(ana.page, 5_000))
 
   /*
     2. Firefox at 1280 px: no banner until the first message (1.4.16 F10a); then

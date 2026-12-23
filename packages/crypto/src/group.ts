@@ -612,7 +612,59 @@ export type IncomingResult =
        * then we do not know, and we do not pretend to.
        */
       epochDoFrame?: bigint | undefined
+      /**
+       * The frame opened, its payload failed the schema, and it is something a
+       * person said (1.4.17). See `PayloadDesconhecido`. Absent otherwise.
+       */
+      desconhecido?: PayloadDesconhecido
     }
+
+/**
+ * What can be read, without the schema, from a payload this version does not
+ * know (1.4.17): a type a newer client sent, or a known type with a field past
+ * a bound.
+ *
+ * The frame decrypted, so the ratchet moved and the bytes cannot be opened
+ * again: a client that drops it has lost it for good, and updating later does
+ * not bring it back. With this the client keeps a marker in the conversation,
+ * "a newer version sent this message", in the right room and at the right time.
+ *
+ * The rule a new payload type must follow to get a marker on older clients:
+ * carry a string `id` and a numeric `sentAt`, as a message does. That is what
+ * tells something a person said from a signal (typing, a call order, state),
+ * which has neither and is dropped in silence, as before. This must be in a
+ * released client BEFORE the first release that sends a new type.
+ */
+export interface PayloadDesconhecido {
+  /** The payload's own `t`. */
+  t: string
+  id: string
+  sentAt: number
+  /** The room inside the channel, when the payload names one. */
+  room?: string
+  sender: UserAddress
+  senderLeaf: number
+  senderDeviceKey: Uint8Array
+  senderAccountKey: Uint8Array | undefined
+}
+
+const TOKEN_DO_DESCONHECIDO = /^[A-Za-z0-9._:-]{1,64}$/
+
+/** `t`, `id`, `sentAt` and `room` of an opened payload, read with no schema. `null` when it is not something a person said. */
+function lerDesconhecido(bytes: Uint8Array): Pick<PayloadDesconhecido, "t" | "id" | "sentAt" | "room"> | null {
+  let lido: unknown
+  try {
+    lido = JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    return null
+  }
+  if (typeof lido !== "object" || lido === null || Array.isArray(lido)) return null
+  const { t, id, sentAt, room } = lido as Record<string, unknown>
+  if (typeof t !== "string" || !TOKEN_DO_DESCONHECIDO.test(t)) return null
+  if (typeof id !== "string" || !TOKEN_DO_DESCONHECIDO.test(id)) return null
+  if (typeof sentAt !== "number" || !Number.isFinite(sentAt) || sentAt < 0) return null
+  return { t, id, sentAt, ...(typeof room === "string" && room.length <= 64 ? { room } : {}) }
+}
 
 /** The epoch declared in the frame header, without opening anything. */
 function epochDeclarada(message: MLSMessage): bigint | undefined {
@@ -688,11 +740,23 @@ export async function receive(session: GroupSession, ciphertext: Uint8Array): Pr
           senderAccountKey: accountKeyAtLeaf(opened.senderTree, opened.senderLeafIndex),
         }
       } catch (error) {
+        const lido = lerDesconhecido(opened.applicationData)
         return {
           kind: "ignored",
           session: next,
           reason: `undecodable payload: ${(error as Error).message}`,
           epochDoFrame,
+          ...(lido
+            ? {
+                desconhecido: {
+                  ...lido,
+                  sender,
+                  senderLeaf: opened.senderLeafIndex,
+                  senderDeviceKey,
+                  senderAccountKey: accountKeyAtLeaf(opened.senderTree, opened.senderLeafIndex),
+                },
+              }
+            : {}),
         }
       }
     }

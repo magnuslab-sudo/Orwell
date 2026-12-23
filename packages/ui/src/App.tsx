@@ -35,7 +35,7 @@ import {
 } from "./lib/conviteDeArranque.js"
 import type { StartupPairing } from "./lib/emparelhamentoDeArranque.js"
 import { ConviteChegado } from "./screens/overlays/ConviteChegado.js"
-import { CAPACIDADE_FEED_DA_SALA_PUBLICA, CARGO_TODOS, comSoLeitura, IDADE_PARA_VOTAR_MS, eMoradaOpaca, moradaDeSala, parseServerName, podeVotar as podeVotarPelaIdade, soLeituraDe, type AvisoDeSuspensao, type Power } from "@enclave/protocol"
+import { CAPACIDADE_FEED_DA_SALA_PUBLICA, CARGO_TODOS, comSoLeitura, IDADE_PARA_VOTAR_MS, eMoradaOpaca, lerLigacao, moradaDeSala, parseServerName, podeVotar as podeVotarPelaIdade, soLeituraDe, type AvisoDeSuspensao, type Power } from "@enclave/protocol"
 import { candidatoDeCargo, candidatoDeSala } from "./lib/etiquetas.js"
 import type { Activity, ChannelRoom, ConnectionState, EnclaveBridge, EstiloDoCargo, LocalBotStatus, Profile, StartupFriend, StartupLink } from "./bridge.js"
 import type { ChatMessage, MessageExtras, SocialDraft, Stage, View } from "./types.js"
@@ -161,12 +161,15 @@ import { escritaNaDirecta } from "./lib/friendship.js"
 import { mencoesNosCanais, repartirPorDestino } from "./lib/porAtender.js"
 import {
   chaveDaConversa,
+  chaveDaLidaDaSala,
   contarPorSala,
   entrarNaConversa,
   lerLidasPorSala,
+  lerSala,
   marcaDaSala,
   useLidasPorSala,
 } from "./lib/porLerPorSala.js"
+import { avisarDadoPorLido } from "./hooks/usePorLer.js"
 import { transmissaoDe, type Transmissao } from "./components/MarcaDeChamada.js"
 import { chaveDoSilencio, estaSilenciado, numeroVisivel } from "./lib/silenciados.js"
 import { avisoDoAmigoCabe, criarVigiaDosAmigos, type TipoDeAvisoDeAmigo } from "./lib/amigosOnline.js"
@@ -702,6 +705,27 @@ export function lugarPorSeq(lista: readonly ChatMessage[], message: ChatMessage)
 }
 
 /**
+ * The name of a community for the "Join?" question of an invite link (1.4.17):
+ * what Explore on this server lists for that channel, or `null`. The link has
+ * no name in it. Asked of our own server only, and never for longer than
+ * `ESPERA_PELO_NOME_MS`: the question does not wait on a slow index.
+ */
+const ESPERA_PELO_NOME_MS = 3_000
+async function nomeNoExplorar(explorar: NonNullable<EnclaveBridge["explore"]>, canal: string | undefined): Promise<string | null> {
+  if (canal === undefined) return null
+  try {
+    const indice = await Promise.race([
+      explorar.index(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), ESPERA_PELO_NOME_MS)),
+    ])
+    const nome = indice?.listings.find((listada) => listada.canal === canal)?.nome.trim()
+    return nome ? nome : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * The echo of our message gave it the server `seq` (`bridge.on.eco`, ordem-resposta).
  * The line takes it, and the lines of its channel after it that the server numbered
  * BEFORE it move in front of it, in their order: the vault's rule
@@ -1201,10 +1225,17 @@ function AppSemProteccao({
   const [ligacaoAEspera, setLigacaoAEspera] = useState<string | null>(startupLink?.link ?? null)
   const [ligacoesDoSistema, setLigacoesDoSistema] = useState<string[]>([])
   const [ligacaoInvalida, setLigacaoInvalida] = useState(startupLink?.invalid ?? false)
+  /*
+    Where the waiting link came from (1.4.17). A link from outside the app (the
+    web address, the system) never joins by itself: the `Shell` asks first. A
+    link clicked inside the app joins at once, as before.
+  */
+  const [ligacaoDeDentro, setLigacaoDeDentro] = useState(false)
   const resolverLigacao = useCallback(() => {
     startupLink?.forget()
     setLigacaoAEspera(null)
     setLigacaoInvalida(false)
+    setLigacaoDeDentro(false)
   }, [startupLink])
   const resolverLigacaoDoSistema = useCallback(() => {
     setLigacoesDoSistema((pendentes) => pendentes.slice(1))
@@ -1233,6 +1264,7 @@ function AppSemProteccao({
     } else if (ligacao.tipo === "ligacao") {
       setLigacaoInvalida(false)
       setLigacaoAEspera(ligacao.url)
+      setLigacaoDeDentro(true)
     }
   }, [])
   /*
@@ -1258,11 +1290,13 @@ function AppSemProteccao({
         destroy: async () => {
           // Read before: after the destroy another account may be the active one.
           const accountId = await activeAccountId(bridge)
+          // The address too: the keys this browser keeps by address go with the account (1.4.17).
+          const enderecoDaConta = await bridge.identity.load().then((identidade) => identidade?.address ?? null, () => null)
           const feito = await bridge.vault.destroy()
           // The account left this device: its stored display name goes too. See `lib/accountNames.ts`.
           forgetAccountName(accountId)
           // The reads and browser archive belonged to the account that ended. See `migrar`.
-          esquecerEstadoDoBrowser()
+          esquecerEstadoDoBrowser(enderecoDaConta)
           resolverConvite()
           resolverAmigo()
           resolverLigacao()
@@ -1305,6 +1339,7 @@ function AppSemProteccao({
             onLigacaoInterna={abrirLigacaoInterna}
             ligacaoAEspera={ligacoesDoSistema[0] ?? ligacaoAEspera}
             ligacaoInvalida={ligacoesDoSistema.length === 0 && ligacaoInvalida}
+            ligacaoDeFora={ligacoesDoSistema.length > 0 || !ligacaoDeDentro}
             onLigacaoResolvida={ligacoesDoSistema.length ? resolverLigacaoDoSistema : resolverLigacao}
             {...(startupPairing ? { emparelhamentoDeArranque: startupPairing } : {})}
           />
@@ -1339,6 +1374,7 @@ function Shell({
   onLigacaoInterna,
   ligacaoAEspera = null,
   ligacaoInvalida = false,
+  ligacaoDeFora = true,
   onLigacaoResolvida,
   emparelhamentoDeArranque,
 }: {
@@ -1367,6 +1403,8 @@ function Shell({
   ligacaoAEspera?: string | null
   /** The page opened from an invite link that cannot be read. */
   ligacaoInvalida?: boolean
+  /** The waiting link came from outside the app (the web address, the system): ask before joining (1.4.17). */
+  ligacaoDeFora?: boolean
   onLigacaoResolvida?: () => void
   emparelhamentoDeArranque?: StartupPairing
 }): React.JSX.Element {
@@ -1689,10 +1727,25 @@ function Shell({
   /*
     The invite link waiting (1.4.11): from the web address, from the system on the
     installed app, or clicked inside the app. Once online it is read against this
-    account's server: a `/l/` link joins at once (nobody online needed); an older
-    invite or a friend link goes the way a click inside the app goes. The secret is
-    never written anywhere: the host's copy is forgotten before the join.
+    account's server. A `/l/` link needs nobody online to join. Clicked inside
+    the app, it joins at once. From outside (the web address, the system) it
+    never joins by itself (1.4.17): a page or an email with such a link would
+    make this account join the community of whoever made the link, who then
+    sees the account's address. The app asks "Join?" first, with the name when
+    Explore on this server lists the community. An older invite or a friend
+    link goes the way a click inside the app goes. The secret is never written
+    anywhere: the host's copy is forgotten before the question.
   */
+  const canaisParaALigacao = useRef(channels)
+  canaisParaALigacao.current = channels
+  /*
+    The link an account was CREATED with: the gate said "create an account, and
+    you join it", so creating the account was the yes, as for an older invite
+    (1.4.16 F10a). Entry stays at two screens and two fields. Only for an
+    account made in this page load (`contaCriadaAgora`): signing in to an
+    account that already existed is asked, like an open session.
+  */
+  const ligacaoAceiteNoPortao = useRef<string | null>(null)
   useEffect(() => {
     if (connection !== "online" || !address) return
     if (ligacaoInvalida) {
@@ -1706,13 +1759,40 @@ function Shell({
       const explorar = bridge.explore
       if (!explorar) return
       onLigacaoResolvida?.()
-      explorar.linkJoin(lida.url).then(
-        (canalNovo) => {
-          setCanal(canalNovo)
-          setView("chat")
-        },
-        (erro: unknown) => pushToast(translateError((erro as Error)?.message ?? String(erro), (erro as Error)?.cause), "error"),
-      )
+      const entrar = (): void =>
+        void explorar.linkJoin(lida.url).then(
+          (canalNovo) => {
+            setCanal(canalNovo)
+            setView("chat")
+          },
+          (erro: unknown) => pushToast(translateError((erro as Error)?.message ?? String(erro), (erro as Error)?.cause), "error"),
+        )
+      const canalDaLigacao = lerLigacao(lida.url)?.canal
+      // Already a member: the link only opens the community.
+      if (!ligacaoDeFora || (canalDaLigacao !== undefined && canaisParaALigacao.current.includes(canalDaLigacao))) {
+        entrar()
+        return
+      }
+      const servidor = serverOf(address)
+      const aceiteNoPortao = ligacaoAceiteNoPortao.current === lida.url
+      ligacaoAceiteNoPortao.current = null
+      void (aceiteNoPortao ? contaCriadaAgora(address) : Promise.resolve(false))
+        .then((contaNova) => {
+          if (contaNova) return true
+          return nomeNoExplorar(explorar, canalDaLigacao).then((nome) =>
+            confirmarRef.current({
+              titulo: nome ? strings.ligacaoDeConvite.entrarTitulo(nome) : strings.ligacaoDeConvite.entrarTituloSemNome,
+              corpo: nome ? strings.ligacaoDeConvite.entrarCorpo(servidor) : strings.ligacaoDeConvite.entrarCorpoSemNome(servidor),
+              verbo: strings.invite.arrivedAccept,
+            }),
+          )
+        })
+        .then(
+          (sim) => {
+            if (sim) entrar()
+          },
+          () => {},
+        )
       return
     }
     onLigacaoResolvida?.()
@@ -1720,7 +1800,7 @@ function Shell({
     else if (lida.tipo === "emparelhamento") pushToast(strings.pairing.fromChat, "error")
     else if (lida.tipo !== "mensagem" && lida.tipo !== "mensagem-invalida") onLigacaoInterna?.(lida)
     // `pushToast` is declared further down this component, and is stable: read in the closure only.
-  }, [connection, address, ligacaoAEspera, ligacaoInvalida, bridge.explore, onLigacaoResolvida, onLigacaoInterna])
+  }, [connection, address, ligacaoAEspera, ligacaoInvalida, ligacaoDeFora, bridge.explore, onLigacaoResolvida, onLigacaoInterna])
   // Whether Explore is here: asked again at each connection, as the server announces it in hello.ok.
   useEffect(() => {
     if (connection !== "online" || !bridge.explore) return
@@ -7825,7 +7905,30 @@ function Shell({
     */
     marcarSalaLida: () => {
       if (!podeSaltar.current || view !== "chat" || soPalco || !active) return
-      darPorLido(active)
+      /*
+        Only the open room, and up to the newest message this device has in it
+        (1.4.17). Before, this wrote the mark of the whole channel, at the
+        clock: every other room of the community counted as read, messages
+        sent before and not yet arrived counted as read, and the mark went to
+        the other devices of the account and never goes back. A direct or a
+        feed has no rooms: there the channel's mark is the room's.
+      */
+      if (isDirect(active) || isFeed(active)) darPorLido(active)
+      else {
+        let maisNova = 0
+        for (const message of messages) {
+          if (message.channel !== active) continue
+          if (salaDeLeitura((message.payload as { room?: string }).room ?? "") !== activeRoom) continue
+          maisNova = Math.max(maisNova, stampOf(message.payload))
+        }
+        if (maisNova > 0) {
+          lerSala(active, activeRoom, maisNova)
+          const chave = chaveDaLidaDaSala(active, activeRoom)
+          if (chave !== null) marcarLido(chave, maisNova)
+        }
+        // The open conversation drops its "unread" bar, as with the menu's "Mark as read".
+        avisarDadoPorLido(active)
+      }
       anunciarLido(strings.atalhos.lida)
     },
     marcarComunidadeLida: () => {
@@ -8130,13 +8233,16 @@ function Shell({
     // A device that joined elsewhere (`device-new`) is a second device too: count again at once.
   }, [stage, address, bridge, voltaDoFicheiro, aparelhosQueEntraram])
   /*
-    Never in the phone layout (hotfix 1.3.26-2): the PWA, the
-    phone browser, iOS and Android. The export stays in Settings there, with no
-    banner. The phone is the layout's own test (`useTelemovel`), not another one.
+    On the phone too (1.4.17). The hotfix 1.3.26-2 hid the banner in the phone
+    layout while the gate still asked for the file. Since 1.4.16 the gate does
+    not ask, so the banner is the only request: a new account on a phone whose
+    browser clears the site data would be lost with no file to restore it. The
+    banner has one button and no close: it goes when a file is saved or the
+    account has a second device.
   */
   const faixaDoFicheiro = useMemo(
-    () => (ficheiroPorGuardar && !telemovel ? { guardar: () => setFolhaDoFicheiro(true) } : null),
-    [ficheiroPorGuardar, telemovel],
+    () => (ficheiroPorGuardar ? { guardar: () => setFolhaDoFicheiro(true) } : null),
+    [ficheiroPorGuardar],
   )
 
   /**
@@ -10082,6 +10188,8 @@ function Shell({
             vemDeConviteParaOrwell={amigoAEspera !== null && !amigoInvalido}
             onDone={(addr, escolha) => {
               conviteDaContaNova.escolher(escolha?.entrarNoConvite)
+              // The gate showed the link's line while this account was made: see `ligacaoAceiteNoPortao`.
+              if (ligacaoAEspera && ligacaoDeFora) ligacaoAceiteNoPortao.current = ligacaoAEspera
               enter(addr)
             }}
             onUnlockInstead={() => setStage("unlock")}

@@ -8,7 +8,7 @@ import { useBridge } from "../../App.js"
 import type { MessageExtras, OutgoingFile, OutgoingImage } from "../../types.js"
 import { Button } from "../../components/Button.js"
 import { EmojiPicker } from "../../components/EmojiPicker.js"
-import { primeiroEndereco } from "../../components/RichText.js"
+import { enderecoParaCartao } from "../../lib/enderecoParaCartao.js"
 import { useFormatacao } from "../../hooks/useAtalhosDeFormatacao.js"
 import { BarraDeFormatacao } from "./BarraDeFormatacao.js"
 import { CloseIcon, EnviarIcon, PlusIcon, SmileyIcon } from "../../icons.js"
@@ -165,6 +165,7 @@ export function Composer({
   value,
   onChange,
   onSend,
+  conversa,
   onTyping,
   mentionable = [],
   podeMencionarTodos = false,
@@ -198,6 +199,8 @@ export function Composer({
   value: string
   onChange: (text: string) => void
   onSend: (body: string, extras?: MessageExtras) => void
+  /** The channel and the room this box writes to, as one key. When it changes, the attachments and the card go (1.4.17). */
+  conversa?: string | undefined
   /**
    * A key was pressed. The signal rate is decided in `useTyping`, not here:
    * this box calls this for each keystroke and the vast majority of calls send
@@ -391,6 +394,28 @@ export function Composer({
   valorActual.current = value
   /** An address whose preview the person dismissed. The link still goes through. */
   const [dispensado, setDispensado] = useState<string | null>(null)
+  /*
+    Attachments and the dismissal of a card belong to the room where the person
+    made them (1.4.17). The box is not remounted when the room changes, so a
+    photo or a file added in one room was still in the box in the next, and
+    Enter sent it there. The text is the caller's (the per-channel draft).
+    What is still being read when the room changes is dropped when it lands.
+  */
+  const conversaActual = useRef(conversa)
+  conversaActual.current = conversa
+  const primeiraConversa = useRef(true)
+  useEffect(() => {
+    if (primeiraConversa.current) {
+      primeiraConversa.current = false
+      return
+    }
+    setImages([])
+    setFiles([])
+    // The card follows the address in the text, which the caller owns: only its dismissal is of the old room.
+    setDispensado(null)
+    setReducao(null)
+    setAvisoDoGif(null)
+  }, [conversa])
   const [aviso, setAviso] = useState<string | null>(null)
   /** A new account's refusal, in this box (F21). Goes away in another place. */
   const [limite, setLimite] = useState<{
@@ -662,11 +687,15 @@ export function Composer({
    */
   const correrComando = (feito: Promise<void>, nota: string | null): void => {
     setAviso(null)
+    // The command as it left. A slow host answers after the person wrote something else: that text stays (1.4.17).
+    const comando = valorActual.current
     void feito
       .then(() => {
-        onChange("")
-        setPicks([])
-        setMencao(null)
+        if (valorActual.current === comando) {
+          onChange("")
+          setPicks([])
+          setMencao(null)
+        }
         setNota(nota)
       })
       .catch((erro: unknown) => setAviso(traduzirErro(erro)))
@@ -697,7 +726,8 @@ export function Composer({
     setDispensada(null)
   }
 
-  const endereco = useMemo(() => primeiroEndereco(value), [value])
+  // Not in a spoiler, in code or in a command, and only with a dot in the host (1.4.17). See `enderecoParaCartao`.
+  const endereco = useMemo(() => enderecoParaCartao(value, lerComando(value) !== null), [value])
 
   // The card describes ONE address. If the address changes, the old card becomes
   // a wrong label stuck to a new link, which is worse than having none.
@@ -748,6 +778,7 @@ export function Composer({
     setReducao(null)
     setAvisoDoGif(null)
     setAComprimir(true)
+    const conversaDoPedido = conversaActual.current
     const escolhidas = escolhidasTodas.slice(0, espaço)
     // An animated GIF can weigh five photos: each one keeps its cap only if it
     // still fits in the message. See `orcamentosDaMensagem`.
@@ -780,6 +811,8 @@ export function Composer({
     )
       .then((resultados) => {
         const novas = resultados.map((resultado) => resultado.novaImagem)
+        // The person went to another room while these were read: they are not for that room (1.4.17).
+        if (conversaActual.current !== conversaDoPedido) return
         setImages((atuais) => [...atuais, ...novas].slice(0, IMAGENS_MAX))
         setReducao(resumoDaReducao(escolhidas, novas))
         setAvisoDoGif(resultados.find((resultado) => resultado.aviso)?.aviso ?? null)
@@ -889,6 +922,7 @@ export function Composer({
     }
     setAviso(null)
     setALer(true)
+    const conversaDoPedido = conversaActual.current
     try {
       let gasto = ocupado
       const novos: OutgoingFile[] = []
@@ -910,7 +944,8 @@ export function Composer({
         gasto += caracteresDeDataUrl(file.size, mediaType)
         novos.push({ dataUrl, name: file.name, mediaType, bytes: file.size })
       }
-      if (novos.length > 0) setFiles((atuais) => [...atuais, ...novos].slice(0, FICHEIROS_MAX))
+      // The person went to another room while these were read: they are not for that room (1.4.17).
+      if (novos.length > 0 && conversaActual.current === conversaDoPedido) setFiles((atuais) => [...atuais, ...novos].slice(0, FICHEIROS_MAX))
     } catch {
       setAviso(strings.chat.fileUnreadable)
     } finally {
@@ -1101,8 +1136,9 @@ export function Composer({
           // left as plain text. Since 1.4.16 (F14) every link leaves with its cold
           // card: a video as the playable facade, any other site with its domain.
           // Only a video waits for its preview, below; nothing is fetched here.
-          const cartaoActual = card && card.url === endereco ? card : null
           const mostraCartao = endereco !== null && endereco !== dispensado && !ligacoesComoTexto
+          // A card the person closed with "x" never goes, also when its request answered after the "x" (1.4.17).
+          const cartaoActual = mostraCartao && card && card.url === endereco ? card : null
           // A first-day account in the official community (F21): the link goes as text, and
           // the first time in this session the box says so, after the send.
           if (endereco !== null && ligacoesComoTexto && contaNova && !avisouLigacoes.feito) {

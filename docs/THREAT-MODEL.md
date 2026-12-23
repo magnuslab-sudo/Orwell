@@ -231,7 +231,10 @@ not expire on idle. The passphrase is never stored, the vault stays sealed by
 it, exports never carry the key, and import, pairing, deletion and "Sign out"
 erase the record. Safari on iPhone may wipe storage after seven days unused, so
 the app asks for persistent storage. Without remembering, the web build keeps
-the key per tab in `sessionStorage` (`apps/web/src/bridge.ts`).
+the key per tab in `sessionStorage` (`apps/web/src/bridge.ts`). Since 1.4.17
+that copy is wrapped by a browser key that cannot be exported: "Sign out" erases
+the wrapping key, and a tab restored more than a minute after its page went away
+asks for the passphrase. A reload still opens.
 
 **Where the passphrase can rest.** The unlock screen is a real password form, so
 the OS password manager may save it, behind the device unlock. The app asks; it

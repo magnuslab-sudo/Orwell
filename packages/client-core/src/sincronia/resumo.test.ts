@@ -245,3 +245,14 @@ describe("resumo do canal (S0)", () => {
     expect(inst.bytes).toBe(Object.values(inst.porParte).reduce((s, p) => s + p.bytes, 0))
   })
 })
+
+describe("the marker of a message this version cannot read (1.4.17)", () => {
+  it("is not an item of the summary: it is local, and no other device can give or take it", () => {
+    const c = newVaultContents()
+    c.history[CANAL] = [
+      entrada(5, ANA, { t: "message", id: "lida-0000001", sentAt: DIA, body: "x" }),
+      entrada(6, ANA, { t: "message", id: "do-futuro-01", sentAt: DIA, body: "", moderada: true, porActualizar: true } as never),
+    ]
+    expect(itensDoCanal(c, CANAL).map((item) => item.chave)).toEqual([`mensagem|${ANA}|lida-0000001`])
+  })
+})

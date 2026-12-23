@@ -429,7 +429,9 @@ who draw it read it once. If the poll is not readable, the text
 stays, that is why it travels. */}
         {/* Removed by moderation (phase 3): the line stays, the text does not. The
             fold already removed the content; this says why, in its place. */}
-        {message.payload.moderada === true && <p className="message-moderada">{strings.chat.messageModerated}</p>}
+        {message.payload.moderada === true && (
+          <p className="message-moderada">{message.payload.porActualizar === true ? strings.chat.porActualizar : strings.chat.messageModerated}</p>
+        )}
         {(message.payload.body ?? "") !== "" && !votacao && (
           <p>
             <RichText nameFor={nomeDeMencao} onMention={onMention} etiquetas={etiquetasDaLinha} semLigacoes={autorNovo}>

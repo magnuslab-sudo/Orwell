@@ -100,6 +100,10 @@
   padding: 0;
 }
 
+:root[data-theme="aurora"] .marketplace-photo-default {
+  padding: 10px;
+}
+
 :root[data-theme="aurora"] .marketplace-rows {
   margin: 0;
   padding: 0;

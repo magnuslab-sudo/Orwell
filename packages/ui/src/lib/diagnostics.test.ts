@@ -80,3 +80,44 @@ describe("formatDiagnostics", () => {
     expect(text).not.toContain("body")
   })
 })
+
+describe("the log that leaves with a report names nobody else (R1-28)", () => {
+  const ANA = "@k4x7m2pq8rtvw3yz5abc6def7ghj8kmn:orwell.pt"
+  const BRUNO = "@zz9y8x7w6v5u4t3s2r1q0ponmlkjihgf:outro.example:8448"
+  const CANAL = "!p4ubja2b6c92mm3ve3wibw25wk5p36962eyk9rws:orwell.pt"
+
+  it("an address in a detail is cut to its first characters, with no server", () => {
+    clearDiagnostics()
+    recordDiagnostic({ kind: "status", code: "member-joined", detail: `${ANA} entrou por convite` })
+    recordDiagnostic({ kind: "status", code: "call", detail: `peer ${BRUNO}: ice failed (${ANA})` })
+    const texto = formatDiagnostics(diagnosticsSnapshot(), { note: "nota" })
+    expect(texto).not.toContain(ANA)
+    expect(texto).not.toContain(BRUNO)
+    expect(texto).not.toContain("orwell.pt")
+    expect(texto).not.toContain("outro.example")
+    expect(texto).toContain("@k4x7m2p… entrou por convite")
+    expect(texto).toContain("peer @zz9y8x7…: ice failed (@k4x7m2p…)")
+  })
+
+  it("a channel address in a detail is cut the same way", () => {
+    clearDiagnostics()
+    recordDiagnostic({ kind: "status", detail: `${CANAL}: o servidor recusou uma mensagem` })
+    const texto = formatDiagnostics(diagnosticsSnapshot(), { note: "nota" })
+    expect(texto).not.toContain(CANAL)
+    expect(texto).toContain("!p4ubja2…: o servidor recusou uma mensagem")
+  })
+
+  it("the name of a deleted channel is not kept", () => {
+    clearDiagnostics()
+    recordDiagnostic({ kind: "status", code: "channel-deleted", detail: "channel-deleted: Reunião da Direcção" })
+    const texto = formatDiagnostics(diagnosticsSnapshot(), { note: "nota" })
+    expect(texto).not.toContain("Reunião")
+    expect(texto).toContain("channel-deleted")
+  })
+
+  it("a detail with no address stays as it is", () => {
+    clearDiagnostics()
+    recordDiagnostic({ kind: "connection", detail: "online depois de 3 tentativas, 12:30" })
+    expect(diagnosticsSnapshot()[0]!.detail).toBe("online depois de 3 tentativas, 12:30")
+  })
+})

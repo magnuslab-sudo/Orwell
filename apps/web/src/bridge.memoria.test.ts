@@ -73,7 +73,18 @@ vi.mock("@enclave/client-core", async (original) => ({
 vi.mock("@enclave/crypto", () => ({ kindOf: () => "application" }))
 // The media store is born with the bridge; like the vault, without IndexedDB here.
 vi.mock("./armazem-backend.js", () => ({ BrowserArmazemBackend: class {} }))
-vi.mock("./vault-backend.js", () => ({ BrowserVaultBackend: class {} }))
+vi.mock("./vault-backend.js", () => ({
+  BrowserVaultBackend: class {
+    // A stand-in for the wrapping of the tab key (R1-23); the real one is proved in `bridge.tab-key.test.ts`.
+    readonly tabKey = {
+      wrap: async (key: Uint8Array) => ({ iv: new Uint8Array(12), wrapped: key }),
+      unwrap: async (_iv: Uint8Array, wrapped: Uint8Array) => wrapped,
+      erase: async () => {
+        feito.push("apagar-chave-do-separador")
+      },
+    }
+  },
+}))
 
 const { createBrowserBridge } = await import("./bridge.js")
 
@@ -109,7 +120,7 @@ describe("a ponte do browser e a sessão memorizada", () => {
     await ponte.vault.lock()
     expect(feito.indexOf("esquecer-sessao")).toBe(0)
     // A waiting profile edit goes out while the socket is open; the blobs in the store queue reach the disk before locking.
-    expect(feito).toEqual(["esquecer-sessao", "publicar-perfil", "desligar", "esquecer-grupos", "drenar-armazem", "trancar"])
+    expect(feito).toEqual(["esquecer-sessao", "apagar-chave-do-separador", "publicar-perfil", "desligar", "esquecer-grupos", "drenar-armazem", "trancar"])
     expect(memorizada).toBe(false)
   })
 

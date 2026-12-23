@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, renderHook } from "@testing-library/react"
 import { useEmojiRecents } from "../lib/emojiFrequentes.js"
 import { ATALHOS_POR_OMISSAO } from "../lib/atalhosDeVoz.js"
@@ -618,3 +618,38 @@ describe("previsaoDeVideo (muted video preview in the feed)", () => {
     expect(readPrefs().previsaoDeVideo).toBe(true)
   })
 })
+
+describe("readPrefs reads the same text once (R1-45)", () => {
+  it("four reads of the same stored text parse it once, and a changed text is parsed again", () => {
+    let stored = JSON.stringify({ chosen: true, accent: 2, sounds: false, soundVolume: 41 })
+    const storage = { getItem: () => stored }
+    const parse = vi.spyOn(JSON, "parse")
+    try {
+      const first = readPrefs(storage)
+      // A message that arrives reads the preferences up to four times (sound, notice, preview, volume).
+      expect(readPrefs(storage)).toBe(first)
+      expect(readPrefs(storage)).toBe(first)
+      expect(readPrefs(storage)).toBe(first)
+      expect(parse).toHaveBeenCalledTimes(1)
+      expect(first.soundVolume).toBe(41)
+
+      stored = JSON.stringify({ chosen: true, accent: 2, sounds: true, soundVolume: 7 })
+      const second = readPrefs(storage)
+      expect(parse).toHaveBeenCalledTimes(2)
+      expect(second.soundVolume).toBe(7)
+      expect(second.sounds).toBe(true)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it("the value read cannot be changed by a reader: the next reader gets what the storage holds", () => {
+    const storage = { getItem: () => JSON.stringify({ chosen: true, musicasCaladas: ["@ana:s"] }) }
+    const prefs = readPrefs(storage)
+    expect(Object.isFrozen(prefs)).toBe(true)
+    expect(() => {
+      ;(prefs as { sounds: boolean }).sounds = !prefs.sounds
+    }).toThrow()
+  })
+})
+

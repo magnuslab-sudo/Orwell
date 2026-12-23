@@ -69,6 +69,35 @@ const AUTO_DELAY_MS = 700
  * the thumbnail is chosen from the disk. The promise to whoever reads stays the
  * same, because the bytes still come out from inside here.
  */
+/**
+ * What this session already asked for, and what came (1.4.17). In memory only,
+ * never on disk, and bounded: the oldest go first. By video identifier or by
+ * address, like the references they replace.
+ */
+const CARTOES_NA_SESSAO_MAX = 200
+const TENTADOS_NA_SESSAO = new Set<string>()
+const GUARDADOS_NA_SESSAO = new Map<string, PreviewFields>()
+
+function lembrarTentado(chave: string): void {
+  TENTADOS_NA_SESSAO.add(chave)
+  while (TENTADOS_NA_SESSAO.size > CARTOES_NA_SESSAO_MAX) {
+    const primeira = TENTADOS_NA_SESSAO.values().next().value
+    if (primeira === undefined) break
+    TENTADOS_NA_SESSAO.delete(primeira)
+    GUARDADOS_NA_SESSAO.delete(primeira)
+  }
+}
+
+function lembrarGuardado(chave: string, campos: PreviewFields): void {
+  if (TENTADOS_NA_SESSAO.has(chave)) GUARDADOS_NA_SESSAO.set(chave, campos)
+}
+
+/** Forget every card of the session: the account locked or changed, and the tests between cases. */
+export function esquecerCartoesDaSessao(): void {
+  TENTADOS_NA_SESSAO.clear()
+  GUARDADOS_NA_SESSAO.clear()
+}
+
 export function LinkAttach({
   url,
   card,
@@ -108,10 +137,28 @@ export function LinkAttach({
    * composer throws away the card whenever the address changes, on purpose.
    * Any other link is saved by its address.
    *
-   * References, not state: changing them is never a reason to redraw.
+   * Since 1.4.17 these live for the session, not for this component. The
+   * component unmounts each time the address leaves the box, so the same
+   * address was asked for again in every message and in every room: the
+   * homeserver (web) or the site (installed app) heard of it each time.
    */
-  const tentados = useRef(new Set<string>())
-  const guardados = useRef(new Map<string, PreviewFields>())
+  const tentados = TENTADOS_NA_SESSAO
+  const guardados = GUARDADOS_NA_SESSAO
+  /*
+    The request in flight belongs to one address and to this mounted card. An
+    answer that comes after the card was closed with "x", or after the address
+    changed, is dropped (1.4.17): it used to put the card back in the box's
+    state, and the message left with a title and a picture nobody saw.
+  */
+  const urlActual = useRef(url)
+  urlActual.current = url
+  const montado = useRef(true)
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
+    }
+  }, [])
 
   // New address, new card: the previous one doesn't describe this one.
   useEffect(() => {
@@ -124,10 +171,11 @@ export function LinkAttach({
   const chave = videoId ?? url
 
   const buscar = (automatico: boolean): void => {
-    tentados.current.add(chave)
+    lembrarTentado(chave)
     setBusy(true)
     setNote(null)
     const base: LinkCard = { url, kind: videoId ? "video" : "link" }
+    const aindaEEste = (): boolean => montado.current && urlActual.current === url
     // A video goes through the box's shared previews, so Enter waits on this same request.
     void (videoPreviews.of(url) ?? fetchPreviewViaHost(url, (alvo) => bridge.social.linkPreview(alvo)))
       .then((preview) => {
@@ -137,6 +185,9 @@ export function LinkAttach({
           ...(preview.siteName ? { siteName: preview.siteName } : {}),
           ...(preview.thumbnail ? { thumbnail: preview.thumbnail } : {}),
         }
+        // What came is kept for the session even when nobody is looking: the next card of this address needs no request.
+        if (Object.keys(campos).length > 0) lembrarGuardado(chave, campos)
+        if (!aindaEEste()) return
         if (Object.keys(campos).length === 0) {
           // An automatic search that finds nothing doesn't interrupt the writer: the
           // alert goes to whoever requested it. See the `catch` for the same reason.
@@ -147,10 +198,10 @@ export function LinkAttach({
           onChange(base)
           return
         }
-        guardados.current.set(chave, campos)
         onChange({ ...base, ...campos })
       })
       .catch(() => {
+        if (!aindaEEste()) return
         // A site that won't load even here, or a host that doesn't recognize the
         // request. There's nothing to fix on this end. What we have is the path at
         // hand, which always works and gives the same result to anyone reading it, // and in a video it's not even needed, because the preview is already reproducible.
@@ -160,7 +211,9 @@ export function LinkAttach({
         } else setSemNada(true)
         onChange(base)
       })
-      .finally(() => setBusy(false))
+      .finally(() => {
+        if (montado.current) setBusy(false)
+      })
   }
 
   /**
@@ -176,9 +229,9 @@ export function LinkAttach({
     // A card with content, at this address, is the writer's choice: we don't override it.
     if (card && card.url === url && (card.title !== undefined || card.thumbnail !== undefined)) return
 
-    const guardado = guardados.current.get(chave)
+    const guardado = guardados.get(chave)
     onChange({ url, kind: videoId ? "video" : "link", ...(guardado ?? {}) })
-    if (guardado || tentados.current.has(chave)) return
+    if (guardado || tentados.has(chave)) return
 
     const relogio = setTimeout(() => buscar(true), AUTO_DELAY_MS)
     return () => clearTimeout(relogio)

@@ -53,6 +53,29 @@ export function shortActor(address: string): string {
   return local.length > 8 ? `${local.slice(0, 8)}…` : local
 }
 
+/**
+ * An account address or a channel address anywhere in a text: the sigil, the
+ * local part, a colon, and a server with an optional port. The core writes
+ * them whole in many details ("<address> entrou por convite", the peer of a
+ * call, "<channel>: ...").
+ */
+const MORADA_NO_TEXTO = /([@!])([A-Za-z0-9._=-]{1,128}):[A-Za-z0-9.-]{1,253}(?::\d{1,5})?/g
+
+/** Codes whose detail carries a name somebody typed: only the code is kept. */
+const SO_O_CODIGO: ReadonlySet<string> = new Set(["channel-deleted"])
+
+/**
+ * A detail with nobody's identity in it (1.4.17). The log can leave the device
+ * with a bug report, and the header says it goes "with your account address":
+ * the addresses of other people, the server of a channel and the name of a
+ * channel are not this account's to send. Each address keeps its first
+ * characters, which still tells two people apart in a log.
+ */
+export function semMoradas(detail: string, code?: string): string {
+  if (code !== undefined && SO_O_CODIGO.has(code)) return code
+  return detail.replace(MORADA_NO_TEXTO, (_inteira, sigilo: string, local: string) => `${sigilo}${local.length > 7 ? `${local.slice(0, 7)}…` : local}`)
+}
+
 let log: DiagnosticEntry[] = []
 
 export function recordDiagnostic(entry: Omit<DiagnosticEntry, "at"> & { at?: number }): void {
@@ -61,6 +84,7 @@ export function recordDiagnostic(entry: Omit<DiagnosticEntry, "at"> & { at?: num
     at: at ?? Date.now(),
     ...rest,
     ...(rest.channel ? { channel: shortChannel(rest.channel) } : {}),
+    ...(rest.detail ? { detail: semMoradas(rest.detail, rest.code) } : {}),
   })
 }
 

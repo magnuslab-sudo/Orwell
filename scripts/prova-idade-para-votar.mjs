@@ -1,20 +1,30 @@
 /**
- * Only accounts created 5 days ago or more vote (17/11/2026), live.
+ * The 5-day account age for polls, as it is since 1.4.13: in a private community it does
+ * not apply, and a new account's vote counts.
  *
- *   npm run build && ORWELL_DIST_ANTIGO=<apps/web/dist of 1.3.16> \
- *     node --dns-result-order=ipv4first scripts/prova-idade-para-votar.mjs
+ *   npm run build && node --dns-result-order=ipv4first scripts/prova-idade-para-votar.mjs
+ *   ORWELL_DIST_ANTIGO=<apps/web/dist of 1.3.16> ...   (adds Carla, on the old web)
  *
- * The disposable server makes every account 30 days old (`contasDeTesteAntigas`);
- * this proof then sets two accounts back to "created now" in the test database,
- * which is what the server signs. Through the interface:
- *  - Ana (30 days, Chromium) creates a polls room and a poll, and votes: it counts.
- *  - Bruno (new, WebKit, new client) sees the options off and the sentence.
- *  - Carla (new, the OLD 1.3.16 web) votes: her old client lets her and counts
- *    it; Ana and Bruno do not count it, and her name is not in their list.
+ * History of the rule: 17/11/2026, only accounts created 5 days ago or more vote, in every
+ * community. 1.4.11: the official public community has no polls ("the public room has no
+ * posts or polls"; New room offers no polls room there). 1.4.13: the age applies in the
+ * official community only (`regraDaIdadeNoCanal`). So no poll that the age refuses can be
+ * made through the interface any more. The refusal itself (the options look normal, and
+ * the sentence comes after a tap, F21) is held by the unit tests `lib/idadeParaVotar.test.ts`
+ * and `components/Votacao.semVoto.test.tsx` in `packages/ui`.
  *
- * `ORWELL_LATENCIA_MS=150` puts that round trip on every socket (half each way,
- * in order, through `routeWebSocket`): `hello.ok` then arrives after the app has
- * asked for its own age, the race of review C1 that localhost always won.
+ * What this proves, through the interface, in a private community "lagar":
+ *  - the disposable server makes every account 30 days old (`contasDeTesteAntigas`); this
+ *    proof sets Bruno (and Carla) back to "created now" in the test database, which is
+ *    what the server signs;
+ *  - Ana (30 days, Chromium) creates a polls room and a poll, and votes: 1 vote;
+ *  - Bruno (new, WebKit) votes: no sentence about waiting, and Ana and Bruno count 2 votes,
+ *    with his name in the list;
+ *  - Carla (new, the OLD 1.3.16 web, only with `ORWELL_DIST_ANTIGO`) votes: the new apps
+ *    count 3 votes. Her own old app still applies the age everywhere and counts fewer.
+ *
+ * `ORWELL_LATENCIA_MS=150` puts that round trip on every socket (half each way, in order,
+ * through `routeWebSocket`).
  *
  * ALL LOCAL AND DISPOSABLE: ports 8958 and 8959. Captures in
  * `.verify-data/prova-idade-para-votar/`.
@@ -137,31 +147,30 @@ try {
   await cartao(ana.page).getByRole("button", { name: /^Votar em Sim$/ }).click()
   check("o voto da Ana (conta com 30 dias) conta", (await ate(async () => /1 voto/.test(await totalDe(ana.page)), 30_000)) >= 0, await totalDe(ana.page))
 
-  // Bruno (new, new client), 1.4.16 (F21): the options look normal; a tap is refused, and only then the sentence.
+  // Bruno (new account, new client): in a private community the age does not apply (1.4.13). His vote counts.
   await ate(() => linhaDaSala(bruno.page, "polls").isVisible(), 60_000)
   await linhaDaSala(bruno.page, "polls").locator("button.room").click()
   await cartao(bruno.page).waitFor({ timeout: 60_000 })
   const opcaoDoBruno = cartao(bruno.page).getByRole("button", { name: /^Votar em Não$/ })
-  check("as opções do Bruno (conta nova) parecem normais", !(await opcaoDoBruno.isDisabled()))
+  check("as opções do Bruno (conta nova) estão ligadas", !(await opcaoDoBruno.isDisabled()))
   await opcaoDoBruno.click()
-  const frase = await ate(() => bruno.page.getByText(/Poderás participar em votações dentro de/).first().isVisible(), 30_000)
-  check("depois de carregar, o Bruno lê «Poderás participar em votações dentro de …»", frase >= 0)
-  await retratar(bruno.page, "bruno-conta-nova-recusado")
+  check("na Ana, o voto do Bruno (conta nova) conta: 2 votos", (await ate(async () => /2 votos/.test(await totalDe(ana.page)), 30_000)) >= 0, await totalDe(ana.page))
+  check("no Bruno, também 2 votos", (await ate(async () => /2 votos/.test(await totalDe(bruno.page)), 30_000)) >= 0, await totalDe(bruno.page))
+  check("e o nome do Bruno está na lista de quem votou", (await quemVotou(ana.page)).includes("Bruno"), await quemVotou(ana.page))
+  check("o Bruno não lê a frase da conta nova", (await bruno.page.getByText(/Poderás participar em votações dentro de/).count()) === 0)
+  await retratar(bruno.page, "bruno-conta-nova-vota")
 
-  // Carla (new, OLD client) votes Não. Her client counts it; the new ones do not.
+  // Carla (new account, OLD client) votes Não. The new apps count it; her own old app applies the age everywhere.
   if (carla) {
     const temSala = await ate(() => linhaDaSala(carla.page, "polls").isVisible(), 60_000)
     if (temSala >= 0) await linhaDaSala(carla.page, "polls").locator("button.room").click()
     await cartao(carla.page).waitFor({ timeout: 60_000 })
     await cartao(carla.page).getByRole("button", { name: /^Votar em Não$/ }).click()
-    const naCarla = await ate(async () => /2 votos/.test(await totalDe(carla.page)), 30_000)
-    console.log(`   a Carla (1.3.16) conta o voto dela: ${naCarla >= 0} (${(await totalDe(carla.page)).replace(/\s+/g, " ")})`)
-    await retratar(carla.page, "carla-1-3-16-conta-tudo")
-    await espera(5000)
-    check("na Ana, o voto da Carla (conta nova) não conta: 1 voto", /1 voto/.test(await totalDe(ana.page)) && !/2 votos/.test(await totalDe(ana.page)), await totalDe(ana.page))
-    check("e o nome da Carla não está na lista de quem votou", !(await quemVotou(ana.page)).includes("Carla"), await quemVotou(ana.page))
-    check("no Bruno, também 1 voto", /1 voto/.test(await totalDe(bruno.page)), await totalDe(bruno.page))
-    await retratar(ana.page, "ana-so-conta-o-dela")
+    check("na Ana, o voto da Carla (conta nova, web antiga) conta: 3 votos", (await ate(async () => /3 votos/.test(await totalDe(ana.page)), 30_000)) >= 0, await totalDe(ana.page))
+    check("e o nome da Carla está na lista de quem votou", (await quemVotou(ana.page)).includes("Carla"), await quemVotou(ana.page))
+    console.log(`   a Carla (1.3.16) conta: ${(await totalDe(carla.page)).replace(/\s+/g, " ")}`)
+    await retratar(carla.page, "carla-1-3-16")
+    await retratar(ana.page, "ana-conta-os-tres")
   }
   check("ninguém tem erros na página", registo.length === 0, registo.join(" | "))
 } catch (erro) {

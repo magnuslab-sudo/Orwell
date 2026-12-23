@@ -33,6 +33,15 @@ import { parsePreviewHtml, youtubeIdOf, youtubeOembedUrl, youtubeThumbnailUrls }
 /** Only enough for Open Graph, which lives in `<head>`. Reading an entire video
  * waiting for a `<meta>` would hang the app. */
 const PAGINA_MAX_CHARS = 256_000
+/** The page is read as a stream and cancelled here (1.4.17): never the whole answer in memory. */
+const PAGINA_MAX_BYTES = 256 * 1024
+/** A page is one of these. Anything else (a video, an archive) is not read. */
+const TIPOS_DE_PAGINA: ReadonlySet<string> = new Set(["text/html", "application/xhtml+xml"])
+/** The longest address this process asks for. */
+const ENDERECO_MAX = 2048
+/** Requests in flight at most. A person writes one address at a time; a third at once is not a person. */
+const PEDIDOS_EM_CURSO_MAX = 2
+let pedidosEmCurso = 0
 /** The cap on what's transported; the real shrinking is on the screen side. */
 const IMAGEM_MAX_BYTES = 2_000_000
 /** This happens while someone is writing. Short. */
@@ -51,16 +60,60 @@ export interface DepsDePreVisualizacao {
   timeoutMs?: number
 }
 
+/**
+ * The body of an answer, read as a stream up to `max` bytes (1.4.17).
+ *
+ * `cortar`: at the ceiling, keep what was read (a page: Open Graph lives at
+ * the top). Without it, an answer past the ceiling is `null` (an image is
+ * whole or nothing). Either way the stream is cancelled at the ceiling, so an
+ * answer with no end costs the ceiling and not the memory of this process,
+ * which holds the vault. A declared length past the ceiling is not read at all.
+ */
+async function lerComTecto(resposta: Response, max: number, cortar: boolean): Promise<Uint8Array | null> {
+  const largar = (): void => void resposta.body?.cancel().catch(() => {})
+  if (!cortar && Number(resposta.headers.get("content-length") ?? 0) > max) {
+    largar()
+    return null
+  }
+  if (!resposta.body) return new Uint8Array(0)
+  const leitor = resposta.body.getReader()
+  const partes: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await leitor.read()
+    if (done) break
+    if (total + value.byteLength > max) {
+      await leitor.cancel().catch(() => {})
+      if (!cortar) return null
+      partes.push(value.subarray(0, max - total))
+      total = max
+      break
+    }
+    partes.push(value)
+    total += value.byteLength
+  }
+  const tudo = new Uint8Array(total)
+  let em = 0
+  for (const parte of partes) {
+    tudo.set(parte, em)
+    em += parte.byteLength
+  }
+  return tudo
+}
+
 /** An image fetched as a data URL, or `undefined`. Never breaks: a missing thumbnail doesn't spoil the title that already arrived. */
 async function buscarImagem(endereco: string, buscar: typeof fetch, sinal: AbortSignal): Promise<string | undefined> {
   try {
     const resposta = await buscar(endereco, { credentials: "omit", referrerPolicy: "no-referrer", signal: sinal })
     if (!resposta.ok) return undefined
     const tipo = (resposta.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? ""
-    if (!tipo.startsWith("image/")) return undefined
-    const cru = Buffer.from(await resposta.arrayBuffer())
-    if (cru.length === 0 || cru.length > IMAGEM_MAX_BYTES) return undefined
-    return `data:${tipo};base64,${cru.toString("base64")}`
+    if (!tipo.startsWith("image/")) {
+      void resposta.body?.cancel().catch(() => {})
+      return undefined
+    }
+    const lido = await lerComTecto(resposta, IMAGEM_MAX_BYTES, false)
+    if (!lido || lido.length === 0) return undefined
+    return `data:${tipo};base64,${Buffer.from(lido).toString("base64")}`
   } catch {
     return undefined
   }
@@ -115,6 +168,15 @@ async function preverYoutube(id: string, buscar: typeof fetch, sinal: AbortSigna
 
 /** What the page says about itself, and the image it declared. */
 export async function preVisualizarLink(url: string, deps: DepsDePreVisualizacao = {}): Promise<PreVisualizacao> {
+  /*
+    What the interface asks for is checked here (1.4.17): the address comes over
+    IPC from the renderer, which is the untrusted side. Only `http:` and
+    `https:`, up to `ENDERECO_MAX` characters, and `PEDIDOS_EM_CURSO_MAX`
+    requests at a time.
+  */
+  if (typeof url !== "string" || url.length > ENDERECO_MAX || !enderecoDaWeb(url)) throw new Error("the address is not a web address")
+  if (pedidosEmCurso >= PEDIDOS_EM_CURSO_MAX) throw new Error("too many link previews at once")
+  pedidosEmCurso += 1
   const buscar = deps.fetchImpl ?? globalThis.fetch
   const controlo = new AbortController()
   const relogio = setTimeout(() => controlo.abort(), deps.timeoutMs ?? TIMEOUT_MS)
@@ -133,8 +195,17 @@ export async function preVisualizarLink(url: string, deps: DepsDePreVisualizacao
       redirect: "follow",
       signal: controlo.signal,
     })
-    if (!resposta.ok) throw new Error(`the page answered ${resposta.status}`)
-    const html = (await resposta.text()).slice(0, PAGINA_MAX_CHARS)
+    if (!resposta.ok) {
+      void resposta.body?.cancel().catch(() => {})
+      throw new Error(`the page answered ${resposta.status}`)
+    }
+    const tipo = (resposta.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? ""
+    if (!TIPOS_DE_PAGINA.has(tipo)) {
+      void resposta.body?.cancel().catch(() => {})
+      throw new Error("the page is not a web page")
+    }
+    const bytes = (await lerComTecto(resposta, PAGINA_MAX_BYTES, true)) ?? new Uint8Array(0)
+    const html = new TextDecoder().decode(bytes).slice(0, PAGINA_MAX_CHARS)
     const lida = parsePreviewHtml(html, resposta.url || url)
 
     const image = lida.image ? await buscarImagem(lida.image, buscar, controlo.signal) : undefined
@@ -147,5 +218,15 @@ export async function preVisualizarLink(url: string, deps: DepsDePreVisualizacao
     }
   } finally {
     clearTimeout(relogio)
+    pedidosEmCurso -= 1
+  }
+}
+
+function enderecoDaWeb(url: string): boolean {
+  try {
+    const lido = new URL(url)
+    return lido.protocol === "http:" || lido.protocol === "https:"
+  } catch {
+    return false
   }
 }

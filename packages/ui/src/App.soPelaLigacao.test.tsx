@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { chavesDaLigacao, formatarLigacao } from "@enclave/protocol"
 import type { EnclaveBridge, StartupLink } from "./bridge.js"
 import { App } from "./App.js"
 import { strings } from "./strings.js"
+import userEvent from "@testing-library/user-event"
+import { abrirCriarConta, enviarCriarConta, preencherCriarConta } from "./testes/portao.js"
 import { en } from "./linguas/en.js"
 import { pt } from "./linguas/pt.js"
 
@@ -11,11 +13,12 @@ import { pt } from "./linguas/pt.js"
  * People join a community ONLY by opening its invite link (1.4.11).
  *
  *  - No screen has a field or a button where a person pastes a link or a code to join.
- *  - The link the web page opened with (`/app/l/<channel>#<id>.<secret>`) joins once online
- *    after the person continues in the browser on desktop.
- *  - The installed app gets links from the system (`orwell://`, `open-url`, `second-instance`)
- *    through `explore.onLinkOpened`, and joins at once.
- *  - A `/l/` link clicked inside the app joins too, and nothing navigates.
+ *  - The link the web page opened with (`/app/l/<channel>#<id>.<secret>`) and a link the
+ *    installed app gets from the system (`orwell://`, `open-url`, `second-instance`, through
+ *    `explore.onLinkOpened`) never join by themselves (1.4.17): once online the app asks
+ *    "Join?", and joins only on the answer. A page or an email with such a link would
+ *    otherwise show this account's address to whoever made the link.
+ *  - A `/l/` link clicked inside the app joins at once, and nothing navigates.
  */
 
 afterEach(() => {
@@ -33,7 +36,7 @@ function ligacao(origem = "https://casa.pt/app", canal = LAGAR): string {
   return formatarLigacao(origem, canal, chavesDaLigacao(segredo).linkId, segredo)
 }
 
-function bancada(opcoes: { cofre?: boolean; semExplorar?: boolean } = {}): {
+function bancada(opcoes: { cofre?: boolean; semExplorar?: boolean; listadas?: { canal: string; nome: string }[] } = {}): {
   bridge: EnclaveBridge
   linkJoin: ReturnType<typeof vi.fn>
   ligar: () => void
@@ -120,7 +123,7 @@ function bancada(opcoes: { cofre?: boolean; semExplorar?: boolean } = {}): {
       : {
           explore: {
             available: async () => false,
-            index: async () => ({ listings: [], rejected: 0 }),
+            index: async () => ({ listings: opcoes.listadas ?? [], rejected: 0 }),
             join: async () => LAGAR,
             canManage: async () => false,
             stateOf: async () => null,
@@ -193,8 +196,13 @@ describe("no screen has a place to paste a link to join", () => {
   })
 })
 
-describe("opening a link joins at once", () => {
-  it("web: the link the page opened with joins once online, and the host's copy is forgotten", async () => {
+/** The "Join?" question of a link that came from outside the app. */
+async function pergunta(): Promise<HTMLElement> {
+  return screen.findByRole("alertdialog")
+}
+
+describe("a link from outside the app asks before it joins (R1-03)", () => {
+  it("web: the link the page opened with does not join by itself; Join joins, and the host's copy is forgotten", async () => {
     const url = ligacao()
     const forget = vi.fn()
     const startupLink: StartupLink = { link: url, invalid: false, forget }
@@ -204,8 +212,76 @@ describe("opening a link joins at once", () => {
     await dentro()
     expect(linkJoin).not.toHaveBeenCalled()
     ligar()
+    const dialogo = await pergunta()
+    // No name is known for this community: the question says so, with the server.
+    expect(within(dialogo).getByText(strings.ligacaoDeConvite.entrarTituloSemNome)).toBeTruthy()
+    expect(within(dialogo).getByText(strings.ligacaoDeConvite.entrarCorpoSemNome("casa.pt"))).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(linkJoin).not.toHaveBeenCalled()
+    fireEvent.click(within(dialogo).getByRole("button", { name: strings.invite.arrivedAccept }))
     await waitFor(() => expect(linkJoin).toHaveBeenCalledExactlyOnceWith(url))
     expect(forget).toHaveBeenCalled()
+  })
+
+  it("web: Cancel joins nothing, forgets the link, and does not ask again", async () => {
+    const url = ligacao()
+    const forget = vi.fn()
+    const { bridge, linkJoin, ligar } = bancada()
+    render(<App bridge={bridge} startupLink={{ link: url, invalid: false, forget }} />)
+    fireEvent.click(await screen.findByRole("button", { name: strings.ligacaoDeConvite.continuarNoBrowser }))
+    await dentro()
+    ligar()
+    const dialogo = await pergunta()
+    fireEvent.click(within(dialogo).getByRole("button", { name: strings.confirmar.cancelar }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(linkJoin).not.toHaveBeenCalled()
+    expect(forget).toHaveBeenCalled()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+  })
+
+  it("the question names the community when this server lists it in Explore", async () => {
+    const url = ligacao()
+    const { bridge, linkJoin, ligar } = bancada({ listadas: [{ canal: LAGAR, nome: "Lagar do Vale" }] })
+    render(<App bridge={bridge} startupLink={{ link: url, invalid: false, forget: vi.fn() }} />)
+    fireEvent.click(await screen.findByRole("button", { name: strings.ligacaoDeConvite.continuarNoBrowser }))
+    await dentro()
+    ligar()
+    const dialogo = await pergunta()
+    expect(within(dialogo).getByText(strings.ligacaoDeConvite.entrarTitulo("Lagar do Vale"))).toBeTruthy()
+    expect(within(dialogo).getByText(strings.ligacaoDeConvite.entrarCorpo("casa.pt"))).toBeTruthy()
+    expect(linkJoin).not.toHaveBeenCalled()
+  })
+
+  it("an account created at the gate that showed the link joins once online, with no second question", async () => {
+    sessionStorage.clear()
+    const url = ligacao()
+    const user = userEvent.setup()
+    const { bridge, linkJoin, ligar } = bancada({ cofre: false })
+    render(<App bridge={bridge} startupLink={{ link: url, invalid: false, forget: vi.fn() }} />)
+    // The gate says what creating the account does.
+    expect(await screen.findByText(strings.ligacaoDeConvite.gateWaiting)).toBeTruthy()
+    const continuar = screen.queryByRole("button", { name: strings.ligacaoDeConvite.continuarNoBrowser })
+    if (continuar) await user.click(continuar)
+    // With a link waiting the gate may open on the form at once.
+    if (!screen.queryByRole("form", { name: strings.entrada.criarConta })) await abrirCriarConta(user)
+    await preencherCriarConta(user)
+    enviarCriarConta()
+    await dentro()
+    ligar()
+    await waitFor(() => expect(linkJoin).toHaveBeenCalledExactlyOnceWith(url))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+  })
+
+  it("a link to a community this account is already in opens it, with no question", async () => {
+    const url = ligacao("https://casa.pt/app", FEED)
+    const { bridge, linkJoin, ligar } = bancada()
+    render(<App bridge={bridge} startupLink={{ link: url, invalid: false, forget: vi.fn() }} />)
+    fireEvent.click(await screen.findByRole("button", { name: strings.ligacaoDeConvite.continuarNoBrowser }))
+    await dentro()
+    ligar()
+    await waitFor(() => expect(linkJoin).toHaveBeenCalledExactlyOnceWith(url))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
   })
 
   it("web: an unreadable link says so at once and joins nothing", async () => {
@@ -228,7 +304,7 @@ describe("opening a link joins at once", () => {
     expect(obter.getAttribute("href")).toBe(strings.ligacaoDeConvite.caminhoDasTransferencias)
   })
 
-  it("installed app: a link from the system, online, joins at once and opens the community", async () => {
+  it("installed app: a link from the system, online, asks first; Join joins and opens the community", async () => {
     const { bridge, linkJoin, ligar, abrirDoSistema, subscrito } = bancada()
     render(<App bridge={bridge} />)
     await dentro()
@@ -236,22 +312,41 @@ describe("opening a link joins at once", () => {
     await waitFor(() => expect(subscrito()).toBe(true))
     const url = ligacao()
     abrirDoSistema(url)
+    const dialogo = await pergunta()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(linkJoin).not.toHaveBeenCalled()
+    fireEvent.click(within(dialogo).getByRole("button", { name: strings.invite.arrivedAccept }))
     await waitFor(() => expect(linkJoin).toHaveBeenCalledExactlyOnceWith(url))
   })
 
-  it("installed app: a link from the system before the connection waits, and joins once online", async () => {
+  it("installed app: Cancel on a link from the system joins nothing", async () => {
+    const { bridge, linkJoin, ligar, abrirDoSistema, subscrito } = bancada()
+    render(<App bridge={bridge} />)
+    await dentro()
+    ligar()
+    await waitFor(() => expect(subscrito()).toBe(true))
+    abrirDoSistema(ligacao())
+    fireEvent.click(within(await pergunta()).getByRole("button", { name: strings.confirmar.cancelar }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(linkJoin).not.toHaveBeenCalled()
+  })
+
+  it("installed app: a link from the system before the connection waits, and asks once online", async () => {
     const { bridge, linkJoin, ligar, abrirDoSistema, subscrito } = bancada()
     render(<App bridge={bridge} />)
     await waitFor(() => expect(subscrito()).toBe(true))
     const url = ligacao()
     abrirDoSistema(url)
     await dentro()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(linkJoin).not.toHaveBeenCalled()
     ligar()
+    fireEvent.click(within(await pergunta()).getByRole("button", { name: strings.invite.arrivedAccept }))
     await waitFor(() => expect(linkJoin).toHaveBeenCalledExactlyOnceWith(url))
   })
 
-  it("a /l/ link clicked inside the app joins, and nothing navigates", async () => {
+  it("a /l/ link clicked inside the app joins at once, with no question, and nothing navigates", async () => {
     const { bridge, linkJoin, ligar } = bancada()
     render(<App bridge={bridge} />)
     await dentro()
@@ -275,6 +370,7 @@ describe("opening a link joins at once", () => {
     document.removeEventListener("click", ver)
     expect(tomado).toBe(true)
     await waitFor(() => expect(linkJoin).toHaveBeenCalledExactlyOnceWith(url))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(location.href).toBe(antes)
   })
 })
