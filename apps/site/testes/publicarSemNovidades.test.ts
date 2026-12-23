@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 /**
  * No installer ships without its version note in `docs/novidades.json`.
  *
- * The script runs for real, in a test root: four scripts copied, a
+ * The script runs for real, in a test root: five scripts copied, a
  * `package.json` and `docs/novidades.json` written here. Outside the
  * repository on purpose: this way nothing the script does after the guard
  * (reading the installer folder, talking to the VPS) can happen.
@@ -30,6 +30,7 @@ function publicar(versao: string): { codigo: number | null; erro: string } {
     "instaladores.mjs",
     "gerar-novidades.mjs",
     "pagina-de-transferencias.mjs",
+    "alvo-ssh.mjs",
   ]) {
     copyFileSync(join(SCRIPTS, nome), join(raiz, "scripts", nome))
   }

@@ -10,12 +10,16 @@
  * touches `docs/plans/gate/` (the commit that adds the gate file). Any other
  * change after the gated commit, even one line, needs a new gate run.
  *
- * The `commit` field inside the file is what counts, not the file name.
+ * The `commit` field inside the file is what counts, not the file name. And
+ * `aprovado: true` is not taken on its word (`porqueNaoVale` in
+ * `scripts/gate-lib.mjs`): the tree must have been clean, the run must have
+ * ended, and every step of the plan must be there and have passed.
  */
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { planoDoGate, porqueNaoVale } from "./gate-lib.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const PASTA = join(RAIZ, "docs/plans/gate")
@@ -33,12 +37,19 @@ try {
   recusar(`"${process.argv[2]}" is not a commit.`)
 }
 
+const NOMES = planoDoGate().map((passo) => passo.nome)
+/** The files that say approved and do not hold up, with the reason: printed when the commit is refused. */
+const recusados = []
 const aprovados = (existsSync(PASTA) ? readdirSync(PASTA) : [])
   .filter((nome) => nome.endsWith(".json"))
   .flatMap((nome) => {
     try {
       const r = JSON.parse(readFileSync(join(PASTA, nome), "utf8"))
-      return r.aprovado === true && typeof r.commit === "string" && /^[0-9a-f]{40}$/.test(r.commit) ? [r.commit] : []
+      if (r.aprovado !== true) return []
+      const porque = porqueNaoVale(r, NOMES)
+      if (porque === null) return [r.commit]
+      recusados.push(`${nome}: ${porque}`)
+      return []
     } catch {
       return []
     }
@@ -66,4 +77,5 @@ for (const c of new Set(aprovados)) {
   }
 }
 
+for (const linha of recusados) console.error(`verificar-gate: not counted, ${linha}`)
 recusar(`no approved gate result for ${alvo}. Run: npm run gate`)

@@ -36,6 +36,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 import {
   escolherInstaladores,
   manifestoDeActualizacaoWindows,
@@ -70,10 +71,7 @@ const ALVO = (() => {
 /** The installers' SHA-256 sums, as a file of the GitHub release (review I1). */
 const NOME_DAS_SOMAS = "somas-sha256.txt"
 
-/** The server (`ORWELL_SSH`, user@host), optional SSH key (`ORWELL_SSH_KEY`),
- *  and the path that Caddy serves at `/transferencias/`. */
-const VPS = process.env.ORWELL_SSH ?? ""
-const CHAVE = process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []
+/** The path Caddy serves at `/transferencias/` on the server (`ORWELL_SSH`, user@host; `ORWELL_SSH_KEY` names the key file). */
 const DESTINO = process.env.ORWELL_TRANSFERENCIAS ?? "/opt/enclave/transferencias"
 
 const raiz = JSON.parse(await readFile(join(RAIZ, "package.json"), "utf8"))
@@ -330,6 +328,11 @@ if (!ENVIAR) {
   process.exit(0)
 }
 
+// The server comes from the environment, and is asked for before anything is published.
+const SSH = alvoSshOuSai()
+const VPS = SSH.anfitriao
+const CHAVE = SSH.chave
+
 /*
  * Nothing is sent for a commit that did not pass the release gate (1.4.16, P5.1):
  * `npm run gate` writes `docs/plans/gate/<sha>.json`, and this check accepts
@@ -420,7 +423,7 @@ await correr("ssh", [...CHAVE, VPS, `mkdir -p ${DESTINO}`])
   page's.
   */
 async function subirComRetoma(f) {
-  const ssh = `ssh ${CHAVE.join(" ")} -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=15`
+  const ssh = ["ssh", ...CHAVE, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15"].join(" ")
   for (let tentativa = 1; ; tentativa++) {
     try {
       await correr("rsync", ["--partial", "--inplace", "-e", ssh, f.caminho, `${VPS}:${DESTINO}/`], { maxBuffer: 1024 * 1024 * 64 })

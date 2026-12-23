@@ -16,28 +16,39 @@
  *                       suite does not stop the others
  *   build               npm run build
  *   pwa                 scripts/verificar-pwa.mjs --sem-construir
- *   chunk-do-explorar   scripts/verificar-chunk-do-explorar.mjs (skipped while it does not exist)
- *   orcamento           skipped: it arrives in 1.4.17
+ *   chunk-do-explorar   scripts/verificar-chunk-do-explorar.mjs
+ *   orcamento           skipped: it arrives in 1.4.17 (the only step that may be skipped)
+ *
+ * Each step that starts a process has a time limit (`limiteMin` in the plan):
+ * past it the step is stopped and counts as failed.
  *
  * Turn: the gate takes the machine-wide turn (`scripts/vez.mjs`) once, for the
  * whole run. It starts itself again under `vez.mjs`; the steps inside do not
- * queue again.
+ * queue again. It waits for the turn up to `ORWELL_GATE_ESPERA_MIN` minutes
+ * (default 240), then gives up with exit code 75.
  *
  * Result: `docs/plans/gate/<full sha>.json` with
- * `{ commit, versao, inicio, fim, aprovado, arvoreLimpa, passos: [{ nome, estado, ms, log }] }`.
+ * `{ commit, versao, inicio, fim, aprovado, arvoreLimpa, arvoreLimpaNoFim, parcial,
+ *    passos: [{ nome, estado, ms, log }], tentativas: [...] }`.
  * `estado` is "passed", "failed" or "skipped". Logs go to `.saida-gate/<sha>/`.
  * `aprovado` is false when a step failed, when the tree was not clean at the
- * start (`git status --porcelain`, the gate's own result files aside), and
- * always with `--only` or `--desde`.
+ * start (`git status --porcelain`, the gate's own result files aside), when
+ * HEAD or the tree changed during the run, and always with `--only` or
+ * `--desde`.
+ *
+ * The file is never started over. `tentativas` keeps every run on the commit,
+ * oldest first, each with its own steps: a red run repeated until green stays
+ * on record, and so does a run that was killed half way (it has no `fim`).
  *
  * `scripts/verificar-gate.mjs` reads these files. Exit code: 0 when approved,
  * 1 otherwise, 2 for a bad option.
  */
 import { execFileSync, spawn } from "node:child_process"
-import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { aprovado, arvoreLimpa, executarPlano, planoDoGate } from "./gate-lib.mjs"
+import { correrComLimite } from "./gate-correr.mjs"
+import { aprovado, arvoreLimpa, executarPlano, juntarTentativa, planoDoGate } from "./gate-lib.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const args = process.argv.slice(2)
@@ -49,7 +60,7 @@ const NA_VEZ = process.env.ORWELL_GATE_NA_VEZ === "1"
 
 let plano
 try {
-  plano = planoDoGate({ existe: (relativo) => existsSync(join(RAIZ, relativo)), only: ONLY, desde: DESDE })
+  plano = planoDoGate({ only: ONLY, desde: DESDE })
 } catch (erro) {
   console.error(`gate: ${erro.message}`)
   process.exit(2)
@@ -72,7 +83,12 @@ if (DRY) {
 
 /* One turn for the whole run: start again under `vez.mjs`, which waits for the lock and for foreign suites. */
 if (!NA_VEZ) {
-  const filho = spawn(process.execPath, [join(RAIZ, "scripts/vez.mjs"), "--", process.execPath, fileURLToPath(import.meta.url), ...args], {
+  const espera = Number(process.env.ORWELL_GATE_ESPERA_MIN ?? 240)
+  if (!(espera > 0)) {
+    console.error("gate: ORWELL_GATE_ESPERA_MIN must be minutes above zero")
+    process.exit(2)
+  }
+  const filho = spawn(process.execPath, [join(RAIZ, "scripts/vez.mjs"), `--max-espera=${espera}`, "--", process.execPath, fileURLToPath(import.meta.url), ...args], {
     cwd: RAIZ,
     env: { ...process.env, ORWELL_GATE_NA_VEZ: "1" },
     stdio: "inherit",
@@ -103,17 +119,16 @@ function correrPasso(passo) {
       return Promise.resolve({ codigo: 1, ms: Date.now() - t0, log: relativo })
     }
   }
-  return new Promise((resolve) => {
-    const saida = createWriteStream(log)
-    const filho = spawn(passo.comando[0], passo.comando.slice(1), { cwd: RAIZ, stdio: ["ignore", "pipe", "pipe"] })
-    filho.stdout.pipe(saida, { end: false })
-    filho.stderr.pipe(saida, { end: false })
-    filho.on("error", (erro) => saida.write(`\n[gate] ${erro.message}\n`))
-    filho.on("close", (codigo, sinal) => {
-      saida.end(`\n[gate] exit ${codigo ?? sinal}\n`)
-      resolve({ codigo: codigo ?? 1, ms: Date.now() - t0, log: relativo })
-    })
-  })
+  return correrComLimite(passo.comando, { cwd: RAIZ, log, limiteMs: passo.limiteMin * 60_000 }).then((r) => ({ ...r, log: relativo }))
+}
+
+/** The result file as it is now, or null: its attempts are kept. */
+function resultadoAnterior() {
+  try {
+    return JSON.parse(readFileSync(RESULTADO, "utf8"))
+  } catch {
+    return null
+  }
 }
 
 async function correrOGate() {
@@ -129,9 +144,14 @@ async function correrOGate() {
     fim: null,
     aprovado: false,
     arvoreLimpa: limpa,
+    arvoreLimpaNoFim: null,
+    parcial,
     passos: [],
   }
-  const gravar = () => writeFileSync(RESULTADO, `${JSON.stringify(resultado, null, 2)}\n`)
+  const anterior = resultadoAnterior()
+  // Written from the first moment: a run killed before its first step ends is an attempt too.
+  const gravar = () => writeFileSync(RESULTADO, `${JSON.stringify(juntarTentativa(anterior, resultado), null, 2)}\n`)
+  gravar()
   if (!limpa) console.log("[gate] the tree is not clean: this run will not be approved")
 
   const passos = await executarPlano(
@@ -149,7 +169,10 @@ async function correrOGate() {
   )
   resultado.passos = passos
   resultado.fim = new Date().toISOString()
-  resultado.aprovado = aprovado({ passos, arvoreLimpa: limpa, parcial })
+  // The verdict is for the commit the run started on: HEAD and the tree are read again.
+  resultado.arvoreLimpaNoFim = git("rev-parse", "HEAD") === commit && arvoreLimpa(git("status", "--porcelain"))
+  if (limpa && !resultado.arvoreLimpaNoFim) console.log("[gate] HEAD or the tree changed during the run: not approved")
+  resultado.aprovado = aprovado({ passos, arvoreLimpa: limpa, parcial, limpaNoFim: resultado.arvoreLimpaNoFim })
   gravar()
   const falhados = passos.filter((p) => p.estado === "failed").map((p) => p.nome)
   if (falhados.length > 0) console.log(`[gate] failed: ${falhados.join(", ")}`)

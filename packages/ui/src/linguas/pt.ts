@@ -2019,7 +2019,7 @@ export const pt = {
     avisoPresencaCaducou: "Uma pessoa perdeu a ligação e saiu da chamada.",
     /** Close the notice. It stays written in the log anyway. */
     avisoFechar: "Fechar o aviso",
-    /* The Discord-style call window (visual phase, agent H). */
+    /* The Discord-style call window (visual phase). */
     vistaAria: (sala: string): string => `Chamada em ${sala}`,
     pessoasNaChamada: "Pessoas na chamada",
     controlos: "Controlo da chamada",

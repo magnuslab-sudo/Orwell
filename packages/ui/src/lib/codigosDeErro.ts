@@ -35,9 +35,9 @@
  * the same number in two entries of this table.
  *
  * Reserved blocks (phase 5, 20/10/2026). No one else uses these numbers:
- *   720-739  agent A, state across devices (instant, account channel)
- *   740-759  agent B, device revocation
- * Numbers were assigned in wave 2 (agent D), within each block. 718 is already
+ *   720-739  state across devices (instant, account channel)
+ *   740-759  device revocation
+ * Numbers were assigned in wave 2, within each block. 718 is already
  * from the server's `bad-device-cert` refusal, which revocation (B) also uses:
  * a device not on the list does not enter.
  *
@@ -458,7 +458,7 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // The `status` "device-revoked" with `emparelhamentoPorAcabar` (1.3.20): the server
   // never had this device in the manifest (N-01). Key matches the code style of "device-revoked".
   "pairing-unfinished": 719,
-  // 720-739: account state across devices (agent A, `session.ts`).
+  // 720-739: account state across devices (`session.ts`).
   "read mark channel is invalid": 720,
   "read mark time is invalid": 721,
   "preference key is invalid": 722,
@@ -469,7 +469,7 @@ export const CODIGOS_DE_ERRO: Readonly<Record<string, number>> = {
   // leaf from another account, from a revoked device or outside the manifest, and
   // the group was dropped. Key matches the state code, like "device-revoked".
   "account-channel-foreign": 726,
-  // 740-759: device revocation (agent B, `revogacao.ts` and `session.ts`).
+  // 740-759: device revocation (`revogacao.ts` and `session.ts`).
   // Keys in kebab-case because that's how the core throws them; what matters is
   // that they stay stable.
   "device-revoke-no-account-key": 740,

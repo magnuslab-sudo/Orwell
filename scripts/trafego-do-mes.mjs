@@ -16,8 +16,8 @@
  *   node scripts/trafego-do-mes.mjs --ficheiro=x.json   # reads a JSON already retrieved
  *   node scripts/trafego-do-mes.mjs --json          # one JSON line, for the monitor
  *
- * The SSH target comes from the environment: `ORWELL_SSH` (user@host, required)
- * and `ORWELL_SSH_KEY` (optional).
+ * The SSH target comes from the environment: `ORWELL_SSH` (user@host,
+ * required) and `ORWELL_SSH_KEY` (the key file, optional).
  *
  * Exit code: 0 below 70%, 1 from 70% (warning), 2 from 90% (alert), 3 if read
  * failed. That is what the `infra-alerts` monitor reads.
@@ -29,6 +29,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
 export const QUOTA_POR_OMISSAO_TB = 8
 export const AVISO = 0.7
@@ -94,12 +95,10 @@ function principal() {
     const ficheiro = arg("ficheiro")
     if (ficheiro) json = JSON.parse(readFileSync(ficheiro, "utf8"))
     else {
-      const vps = process.env.ORWELL_SSH
-      if (!vps) throw new Error("falta ORWELL_SSH (utilizador@anfitriao)")
-      const chave = process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []
+      const ssh = alvoSshOuSai()
       const saida = execFileSync(
         "ssh",
-        [...chave, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", vps, "vnstat --json m"],
+        [...ssh.chave, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", ssh.anfitriao, "vnstat --json m"],
         { encoding: "utf8", timeout: 30_000 },
       )
       json = JSON.parse(saida)

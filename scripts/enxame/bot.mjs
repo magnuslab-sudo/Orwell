@@ -21,7 +21,7 @@ const ARGS = [
   "--use-fake-ui-for-media-stream",
   "--use-fake-device-for-media-stream",
   "--autoplay-policy=no-user-gesture-required",
-  // Ten browsers running on a machine with three other agents working cannot use
+  // Ten browsers running on a machine with three other jobs running cannot use
   // GPU or sound. The goal is to exercise the application, not measure video
   // composition.
   "--disable-gpu",

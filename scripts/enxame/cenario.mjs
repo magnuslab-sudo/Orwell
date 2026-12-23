@@ -4,8 +4,8 @@
  *
  * WHY THE PORTS ARE EPHEMERAL. Fixed ports are the most expensive trap in this
  * codebase: 8448 is what `dev:server` uses, 8449 is what `gateway.test.ts`
- * uses, and 8452 is what `dev-reiniciar-servidor.sh` uses. With three agents
- * and an audit running at the same time, picking a number is picking from whom
+ * uses, and 8452 is what `dev-reiniciar-servidor.sh` uses. With three runs
+ * and an audit going at the same time, picking a number is picking from whom
  * to steal the server: and the symptom is not an error, it is an entire suite
  * measuring someone else's state. Ask the system for a port and use whatever it
  * gives back.
@@ -97,8 +97,8 @@ export async function arrancarHomeserver({ raiz, dirDados, porta }) {
       new Promise((resolver) => {
         if (processo.exitCode !== null) return resolver()
         processo.once("exit", () => resolver())
-        // Only this process, which is ours: there are other agents' servers running,
-        // and a careless `pkill node` takes down three people's work.
+        // Only this process, which is ours: other runs have their servers up,
+        // and a careless `pkill node` takes down all of them.
         processo.kill("SIGTERM")
         setTimeout(() => processo.kill("SIGKILL"), 5000).unref?.()
       }),

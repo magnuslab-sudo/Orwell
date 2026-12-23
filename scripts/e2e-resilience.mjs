@@ -5,18 +5,20 @@
 //
 //   node scripts/e2e-resilience.mjs [server] [--restart]
 //
-// --restart needs ORWELL_SSH (user@host of the server) and, if needed,
-// ORWELL_SSH_KEY. ORWELL_INFRA_DIR is the remote infra/ folder (default
-// /opt/enclave/infra).
+// --restart needs ORWELL_SSH (user@host of the server; ORWELL_SSH_KEY names the
+// key file). ORWELL_INFRA_DIR is the infra/ folder there (default /opt/enclave/infra).
 import { Session, Vault } from "@enclave/client-core"
 import { moradaDeSala, parseServerName } from "@enclave/protocol"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 import { alvo } from "./ambiente.mjs"
 
 const run = promisify(execFile)
 const SERVER = alvo(process.argv[2])
 const WITH_RESTART = process.argv.includes("--restart")
+// Asked for before the scenario starts: a missing target stops here, not after ten minutes.
+const SSH = WITH_RESTART ? alvoSshOuSai() : null
 
 class MemoryBackend {
   bytes = null
@@ -178,14 +180,12 @@ if (WITH_RESTART) {
   b.errors.length = 0
 
   console.log("… a reiniciar o servidor (docker compose up -d --build)")
-  if (!process.env.ORWELL_SSH) throw new Error("--restart needs ORWELL_SSH (user@host)")
-  const infra = process.env.ORWELL_INFRA_DIR ?? "/opt/enclave/infra"
   await run("ssh", [
-    ...(process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []),
+    ...SSH.chave,
     "-o",
     "BatchMode=yes",
-    process.env.ORWELL_SSH,
-    `cd ${infra} && docker compose up -d --build server >/dev/null 2>&1 && echo restarted`,
+    SSH.anfitriao,
+    `cd ${process.env.ORWELL_INFRA_DIR ?? "/opt/enclave/infra"} && docker compose up -d --build server >/dev/null 2>&1 && echo restarted`,
   ])
 
   // Clients reconnect on their own (backoff); we just wait.

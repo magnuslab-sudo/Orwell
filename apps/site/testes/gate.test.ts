@@ -9,10 +9,14 @@ import {
   arvoreLimpa,
   aprovado,
   executarPlano,
+  juntarTentativa,
   planoDoGate,
+  porqueNaoVale,
   // @ts-expect-error plain JavaScript script, no declarations: it is run by
   // `node scripts/gate.mjs` and it does not go into any compilation.
 } from "../../../scripts/gate-lib.mjs"
+// @ts-expect-error plain JavaScript script, no declarations.
+import { correrComLimite } from "../../../scripts/gate-correr.mjs"
 
 /**
  * `npm run gate`: the release gate, one command, one result file per commit.
@@ -51,25 +55,29 @@ const NOMES = [
 
 describe("the gate plan", () => {
   it("the plan lists the steps in order", () => {
-    const plano = planoDoGate({ existe: () => true }) as Passo[]
+    const plano = planoDoGate() as Passo[]
     expect(plano.map((p) => p.nome)).toEqual(NOMES)
     expect(SUITES).toHaveLength(10)
   })
 
-  it("skips the Explore chunk check while its script does not exist, and the budget until 1.4.17", () => {
-    const plano = planoDoGate({ existe: () => false }) as (Passo & { salto?: string })[]
-    expect(plano.find((p) => p.nome === "chunk-do-explorar")?.salto).toBeTruthy()
-    expect(plano.find((p) => p.nome === "orcamento")?.salto).toBeTruthy()
-    expect(plano.find((p) => p.nome === "typecheck")?.salto).toBeUndefined()
+  it("only the budget is skipped: a check whose script is missing runs and fails, it does not drop out", () => {
+    const plano = planoDoGate() as (Passo & { salto?: string; comando?: string[] })[]
+    expect(plano.filter((p) => p.salto).map((p) => p.nome)).toEqual(["orcamento"])
+    expect(plano.find((p) => p.nome === "chunk-do-explorar")?.comando).toEqual(["node", "scripts/verificar-chunk-do-explorar.mjs"])
+  })
+
+  it("every step that starts a process has a time limit", () => {
+    const plano = planoDoGate() as (Passo & { comando?: string[]; limiteMin?: number })[]
+    for (const passo of plano.filter((p) => p.comando)) expect(passo.limiteMin, passo.nome).toBeGreaterThan(0)
   })
 
   it("--only keeps the steps with that prefix, --desde starts at that step", () => {
-    const so = planoDoGate({ existe: () => true, only: "suite" }) as Passo[]
+    const so = planoDoGate({ only: "suite" }) as Passo[]
     expect(so.map((p) => p.nome)).toEqual(NOMES.filter((n) => n.startsWith("suite")))
-    const desde = planoDoGate({ existe: () => true, desde: "build" }) as Passo[]
+    const desde = planoDoGate({ desde: "build" }) as Passo[]
     expect(desde.map((p) => p.nome)).toEqual(["build", "pwa", "chunk-do-explorar", "orcamento"])
-    expect(() => planoDoGate({ existe: () => true, desde: "nope" })).toThrow(/no step/)
-    expect(() => planoDoGate({ existe: () => true, only: "nope" })).toThrow(/no step/)
+    expect(() => planoDoGate({ desde: "nope" })).toThrow(/no step/)
+    expect(() => planoDoGate({ only: "nope" })).toThrow(/no step/)
   })
 })
 
@@ -99,6 +107,83 @@ describe("the gate verdict", () => {
   it("a partial run is never approved", () => {
     expect(aprovado({ passos: todos("passed"), arvoreLimpa: true, parcial: true })).toBe(false)
   })
+
+  it("a skipped step other than the budget is not approved", () => {
+    const passos = todos("passed").map((p) => (p.nome === "chunk-do-explorar" ? { ...p, estado: "skipped" } : p))
+    expect(aprovado({ passos, arvoreLimpa: true, parcial: false })).toBe(false)
+  })
+
+  it("a tree that changed during the run is not approved", () => {
+    const verde = todos("passed").map((p) => (p.nome === "orcamento" ? { ...p, estado: "skipped" } : p))
+    expect(aprovado({ passos: verde, arvoreLimpa: true, parcial: false, limpaNoFim: true })).toBe(true)
+    expect(aprovado({ passos: verde, arvoreLimpa: true, parcial: false, limpaNoFim: false })).toBe(false)
+  })
+})
+
+describe("the attempts of one commit", () => {
+  const corrida = (inicio: string, aprovadoOuNao: boolean) => ({
+    commit: "a".repeat(40),
+    versao: "1.4.16",
+    inicio,
+    fim: inicio,
+    aprovado: aprovadoOuNao,
+    arvoreLimpa: true,
+    parcial: false,
+    passos: [{ nome: "tecto", estado: aprovadoOuNao ? "passed" : "failed", ms: 1, log: null }],
+  })
+
+  it("two runs on the same commit leave two attempts, and the failed one stays", () => {
+    const primeira = juntarTentativa(null, corrida("2026-12-16T10:00:00.000Z", false))
+    expect(primeira.tentativas).toHaveLength(1)
+    const segunda = juntarTentativa(primeira, corrida("2026-12-16T11:00:00.000Z", true))
+    expect(segunda.tentativas).toHaveLength(2)
+    expect(segunda.tentativas.map((t: { aprovado: boolean }) => t.aprovado)).toEqual([false, true])
+    // The top of the file is the latest run, which is what the verifier reads.
+    expect(segunda.aprovado).toBe(true)
+    expect(segunda.inicio).toBe("2026-12-16T11:00:00.000Z")
+    expect(segunda.tentativas[0].passos[0].estado).toBe("failed")
+  })
+
+  it("the same run written again (after each step) is one attempt, not many", () => {
+    const meio = { ...corrida("2026-12-16T10:00:00.000Z", false), fim: null }
+    const fim = corrida("2026-12-16T10:00:00.000Z", true)
+    expect(juntarTentativa(juntarTentativa(null, meio), fim).tentativas).toHaveLength(1)
+  })
+
+  it("a result file from before the attempts were kept counts as the first attempt", () => {
+    const { parcial: _, ...antigo } = corrida("2026-12-16T09:00:00.000Z", false)
+    const depois = juntarTentativa(antigo, corrida("2026-12-16T10:00:00.000Z", true))
+    expect(depois.tentativas.map((t: { inicio: string }) => t.inicio)).toEqual(["2026-12-16T09:00:00.000Z", "2026-12-16T10:00:00.000Z"])
+  })
+
+  it("the attempts of another commit are not carried over", () => {
+    const outro = juntarTentativa(null, { ...corrida("2026-12-16T09:00:00.000Z", false), commit: "b".repeat(40) })
+    expect(juntarTentativa(outro, corrida("2026-12-16T10:00:00.000Z", true)).tentativas).toHaveLength(1)
+  })
+})
+
+describe("a step with a time limit", () => {
+  it("a command that outlives its limit is stopped and comes back as failed", async () => {
+    const pasta = mkdtempSync(join(tmpdir(), "orwell-gate-limite-"))
+    try {
+      const r = await correrComLimite([process.execPath, "-e", "setTimeout(() => {}, 60000)"], { cwd: pasta, log: join(pasta, "a.log"), limiteMs: 300, graca: 200 })
+      expect(r.codigo).not.toBe(0)
+      expect(r.excedeu).toBe(true)
+      expect(r.ms).toBeLessThan(10_000)
+      expect(readFileSync(join(pasta, "a.log"), "utf8")).toContain("time limit")
+      const rapido = await correrComLimite([process.execPath, "-e", "console.log('ok')"], { cwd: pasta, log: join(pasta, "b.log"), limiteMs: 10_000 })
+      expect(rapido).toMatchObject({ codigo: 0, excedeu: false })
+      expect(readFileSync(join(pasta, "b.log"), "utf8")).toContain("ok")
+    } finally {
+      rmSync(pasta, { recursive: true, force: true })
+    }
+  })
+
+  it("the runner records why", async () => {
+    const plano = [{ nome: "lento", comando: ["x"], limiteMin: 1 }]
+    const passos = (await executarPlano(plano, async () => ({ codigo: 1, ms: 5, log: "lento.log", excedeu: true }))) as (Passo & { porque?: string })[]
+    expect(passos[0]).toMatchObject({ estado: "failed", porque: "time limit of 1 min" })
+  })
 })
 
 describe("the gate runner", () => {
@@ -115,7 +200,7 @@ describe("the gate runner", () => {
 
   it("a failed suite does not stop the other suites", async () => {
     const { corridos, correr } = correrCom(["suite-crypto"])
-    const passos = (await executarPlano(planoDoGate({ existe: () => true }), correr)) as Passo[]
+    const passos = (await executarPlano(planoDoGate(), correr)) as Passo[]
     expect(corridos).toEqual(NOMES.filter((n) => n !== "orcamento"))
     expect(passos.find((p) => p.nome === "suite-crypto")?.estado).toBe("failed")
     expect(passos.find((p) => p.nome === "suite-official-bots")?.estado).toBe("passed")
@@ -124,7 +209,7 @@ describe("the gate runner", () => {
 
   it("a red typecheck stops before the suites", async () => {
     const { corridos, correr } = correrCom(["typecheck"])
-    const passos = (await executarPlano(planoDoGate({ existe: () => true }), correr)) as Passo[]
+    const passos = (await executarPlano(planoDoGate(), correr)) as Passo[]
     expect(corridos).toEqual(["tecto", "limites", "limpar", "typecheck"])
     expect(passos.map((p) => p.nome)).toEqual(NOMES)
     expect(passos.filter((p) => p.estado === "skipped").map((p) => p.nome)).toEqual(NOMES.slice(4))
@@ -167,8 +252,11 @@ function verificar(sha?: string): { codigo: number | null; saida: string } {
   return { codigo: r.status, saida: r.stdout + r.stderr }
 }
 
-const resultado = (commit: string, aprovadoOuNao: boolean): string =>
-  `${JSON.stringify({ commit, versao: "1.4.16", inicio: "", fim: "", aprovado: aprovadoOuNao, arvoreLimpa: true, passos: [] }, null, 2)}\n`
+const verdes = (): { nome: string; estado: string; ms: number; log: null }[] =>
+  NOMES.map((nome) => ({ nome, estado: nome === "orcamento" ? "skipped" : "passed", ms: 1, log: null }))
+
+const resultado = (commit: string, aprovadoOuNao: boolean, mudar: Record<string, unknown> = {}): string =>
+  `${JSON.stringify({ commit, versao: "1.4.16", inicio: "2026-12-16T10:00:00.000Z", fim: "2026-12-16T10:15:00.000Z", aprovado: aprovadoOuNao, arvoreLimpa: true, passos: verdes(), ...mudar }, null, 2)}\n`
 
 describe("verificar-gate.mjs", () => {
   it("refuses a commit with no gate file", () => {
@@ -216,6 +304,48 @@ describe("verificar-gate.mjs", () => {
     // A green file for `sha`, renamed as if it were for `outro`.
     commit(`docs/plans/gate/${outro}.json`, resultado(sha, true))
     expect(verificar(outro).codigo).not.toBe(0)
+  })
+})
+
+describe("a result file that says approved is still read", () => {
+  const completo = (mudar: Record<string, unknown> = {}) => ({ commit: "a".repeat(40), aprovado: true, arvoreLimpa: true, fim: "2026-12-16T10:15:00.000Z", passos: verdes(), ...mudar })
+
+  it("a full green run on a clean tree is valid", () => {
+    expect(porqueNaoVale(completo(), NOMES)).toBeNull()
+  })
+
+  it("refuses a dirty tree, a run with no end, a missing step and a step that did not pass", () => {
+    expect(porqueNaoVale(completo({ arvoreLimpa: false }), NOMES)).toMatch(/clean/)
+    expect(porqueNaoVale(completo({ arvoreLimpaNoFim: false }), NOMES)).toMatch(/clean/)
+    expect(porqueNaoVale(completo({ fim: null }), NOMES)).toMatch(/end/)
+    expect(porqueNaoVale(completo({ passos: verdes().filter((p) => p.nome !== "suite-server") }), NOMES)).toMatch(/suite-server/)
+    expect(porqueNaoVale(completo({ passos: verdes().map((p) => (p.nome === "pwa" ? { ...p, estado: "skipped" } : p)) }), NOMES)).toMatch(/pwa/)
+    expect(porqueNaoVale(completo({ passos: verdes().map((p) => (p.nome === "build" ? { ...p, estado: "failed" } : p)) }), NOMES)).toMatch(/build/)
+    expect(porqueNaoVale(completo({ aprovado: false }), NOMES)).toMatch(/approved/)
+    expect(porqueNaoVale(completo({ commit: "abc" }), NOMES)).toMatch(/commit/)
+  })
+
+  it("verificar-gate.mjs refuses an approved file without the suite-server step, and says so", () => {
+    const { git } = repositorio()
+    const sha = git("rev-parse", "HEAD")
+    mkdirSync(join(repo, "docs/plans/gate"), { recursive: true })
+    writeFileSync(join(repo, `docs/plans/gate/${sha}.json`), resultado(sha, true, { passos: verdes().filter((p) => p.nome !== "suite-server") }))
+    const r = verificar(sha)
+    expect(r.codigo).not.toBe(0)
+    expect(r.saida).toContain("suite-server")
+    expect(r.saida).toContain("no approved gate result")
+  })
+
+  it("verificar-gate.mjs refuses an approved file from a dirty tree or with no end", () => {
+    const { git } = repositorio()
+    const sha = git("rev-parse", "HEAD")
+    mkdirSync(join(repo, "docs/plans/gate"), { recursive: true })
+    writeFileSync(join(repo, `docs/plans/gate/${sha}.json`), resultado(sha, true, { arvoreLimpa: false }))
+    expect(verificar(sha).codigo).not.toBe(0)
+    writeFileSync(join(repo, `docs/plans/gate/${sha}.json`), resultado(sha, true, { fim: null }))
+    expect(verificar(sha).codigo).not.toBe(0)
+    writeFileSync(join(repo, `docs/plans/gate/${sha}.json`), resultado(sha, true))
+    expect(verificar(sha).codigo).toBe(0)
   })
 })
 

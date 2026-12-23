@@ -4,7 +4,7 @@ Uso, a partir da raiz do repositório:
 
     python apps/client/scripts/gerar-arte-do-arranque.py <arte-original.png>
 
-A arte original é a geração do Higgsfield de 3/11/2026 (`B_tarjas_original.png`,
+A arte original é a imagem de 3/11/2026 (`B_tarjas_original.png`,
 1360×2048, sem texto). Fica fora do repositório: pesa 3,4 MB e só serve para
 voltar a gerar isto. Precisa de Pillow (com WebP) e de fontTools com brotli.
 

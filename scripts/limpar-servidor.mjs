@@ -16,8 +16,8 @@
  *
  * The database, by default, is the LOCAL development one (.dev-data/enclave.sqlite),
  * or whichever ORWELL_BASE says. The production server only with
- * ORWELL_ALVO=producao and ORWELL_SSH (user@host); ORWELL_SSH_KEY
- * chooses the key if needed. It pointed to production by default, against house rules: a script
+ * ORWELL_ALVO=producao and ORWELL_SSH (user@host); ORWELL_SSH_KEY names
+ * the key file. It pointed to production by default, against house rules: a script
  * that deletes everything cannot have production as the place where you land by accident.
  *
  * NINE tables, always. Missing channel_claims or channel_activity leaves the
@@ -56,14 +56,10 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
 const PRODUCAO = process.env.ORWELL_ALVO === "producao"
-const ANFITRIAO = process.env.ORWELL_SSH ?? ""
-const CHAVE = process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []
-if (PRODUCAO && !ANFITRIAO) {
-  console.error("Falta ORWELL_SSH (por exemplo utilizador@anfitriao) para ir ao servidor.")
-  process.exit(2)
-}
+const SSH = PRODUCAO ? alvoSshOuSai() : null
 const BASE = PRODUCAO
   ? "/var/lib/docker/volumes/enclave_server-data/_data/enclave.sqlite"
   : (process.env.ORWELL_BASE ?? fileURLToPath(new URL("../.dev-data/enclave.sqlite", import.meta.url)))
@@ -89,7 +85,7 @@ function noServidor(sql) {
   }
   return execFileSync(
     "ssh",
-    [...CHAVE, "-o", "BatchMode=yes", ANFITRIAO, `sqlite3 -bail -cmd '.timeout 5000' ${BASE} "${sql}"`],
+    [...(SSH.ipv6 ? ["-6"] : []), ...SSH.chave, "-o", "BatchMode=yes", SSH.anfitriao, `sqlite3 -bail -cmd '.timeout 5000' ${BASE} "${sql}"`],
     { encoding: "utf8" },
   ).trim()
 }

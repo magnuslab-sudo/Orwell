@@ -19,8 +19,8 @@
  *
  * **Where.** By default LOCAL, and then `ORWELL_BASE` (the `enclave.sqlite`) is
  * required and must exist: nothing is created. Production only with
- * `ORWELL_ALVO=producao` and `ORWELL_SSH` (user@host); `ORWELL_SSH_KEY` chooses
- * the key, as in `denuncias.mjs`. The table exists only after the server of 1.3.25 started
+ * `ORWELL_ALVO=producao` and `ORWELL_SSH` (user@host); `ORWELL_SSH_KEY` names
+ * the key file, as in `denuncias.mjs`. The table exists only after the server of 1.3.25 started
  * once: before that, sqlite3 says "no such table".
  *
  * **The formats are the server's** (`apps/server/src/registo.ts` and
@@ -34,14 +34,10 @@ import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
 import { parseArgs } from "node:util"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
 const PRODUCAO = process.env.ORWELL_ALVO === "producao"
-const ANFITRIAO = process.env.ORWELL_SSH ?? ""
-const CHAVE = process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []
-if (PRODUCAO && !ANFITRIAO) {
-  console.error("Falta ORWELL_SSH (por exemplo utilizador@anfitriao) para ir ao servidor.")
-  process.exit(2)
-}
+const SSH = PRODUCAO ? alvoSshOuSai() : null
 const VOLUME = "/var/lib/docker/volumes/enclave_server-data/_data"
 
 const USO = `Uso:
@@ -101,8 +97,7 @@ async function baseLocal(caminho) {
 const plicas = (texto) => `'${String(texto).replaceAll("'", "'\\''")}'`
 
 function ssh(comando, entrada) {
-  const familia = ANFITRIAO.slice(ANFITRIAO.indexOf("@") + 1).includes(":") ? ["-6"] : []
-  return execFileSync("ssh", [...familia, ...CHAVE, ...(CHAVE.length ? ["-o", "IdentitiesOnly=yes"] : []), "-o", "BatchMode=yes", ANFITRIAO, comando], {
+  return execFileSync("ssh", [...(SSH.ipv6 ? ["-6"] : []), ...SSH.chave, "-o", "BatchMode=yes", SSH.anfitriao, comando], {
     encoding: "utf8",
     input: entrada,
   })

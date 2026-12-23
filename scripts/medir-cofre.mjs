@@ -23,7 +23,7 @@
  * migrating vault version 1.
  *
  * ⚠️ PENDING 4a: an absurd number is for repeating, not for publishing. Machine
- * load comes out at the end (`loadavg`); with other agents running suites, repeat.
+ * load comes out at the end (`loadavg`); with other suites running, repeat.
  */
 import { Vault, appendHistory, migrarParaLivroDeEstado, newVaultContents } from "@enclave/client-core"
 import { loadavg } from "node:os"

@@ -8,7 +8,7 @@ import { moradaDeTeste } from "../testes/moradas.js"
 const MURAL_EU = moradaDeTeste("mural eu", "casa.pt")
 
 /**
- * The call window in the shell (visual phase, agent H).
+ * The call window in the shell (visual phase).
  *
  * A voice room call shows when THAT room is open, and there it
  * takes the main area. In another room on the same channel, whoever shows it and plays

@@ -25,7 +25,7 @@
  * (this script only), and a front that acts as Caddy. Does not take target
  * by argument.
  *
- * Ports change by environment variable, so two agents in the same worktree do
+ * Ports change by environment variable, so two runs in the same worktree do
  * not fight over them: `E2E_PORTA_DA_FRENTE` and `E2E_PORTA_DO_SERVIDOR`.
  */
 import { spawn } from "node:child_process"

@@ -29,8 +29,8 @@
  *   3. the VPS `SHA256SUMS` of that backup is byte for byte the local one, so the local
  *      copy is a copy of THAT backup, and not another one with the same name.
  *
- * **Where.** Only the VPS, through `ssh root@72.60.44.47` with the named key
- * (`ORWELL_SSH` and `ORWELL_SSH_KEY` change the host and the key, as in
+ * **Where.** Only the VPS, through ssh to `ORWELL_SSH` (user@host, required;
+ * `ORWELL_SSH_KEY` names the key file, as in
  * `denuncias.mjs`). Listing is read only. Deleting needs `--apply` AND
  * `ORWELL_ALVO=producao`: two separate decisions, never a default.
  *
@@ -42,9 +42,10 @@ import { createHash } from "node:crypto"
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
-const HOST = process.env.ORWELL_SSH ?? "root@72.60.44.47"
-const KEY = process.env.ORWELL_SSH_KEY ?? `${process.env.HOME}/.ssh/orwell_vps`
+const SSH = alvoSshOuSai()
+const HOST = SSH.anfitriao
 const DEFAULT_ROOTS = ["/root/backups", "/root/backups/orwell"]
 const REQUIRED_IN_SUMS = ["enclave.sqlite", "server.key.json"]
 const SAFE_NAME = /^pre-[A-Za-z0-9._-]+$/
@@ -53,10 +54,9 @@ const SAFE_ROOT = /^\/[A-Za-z0-9._\/-]+$/
 class Refusal extends Error {}
 
 function ssh(command) {
-  const family = HOST.slice(HOST.indexOf("@") + 1).includes(":") ? ["-6"] : ["-4"]
   return execFileSync(
     "ssh",
-    [...family, "-i", KEY, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", HOST, command],
+    [SSH.ipv6 ? "-6" : "-4", ...SSH.chave, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", HOST, command],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   )
 }

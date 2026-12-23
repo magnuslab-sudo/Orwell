@@ -18,7 +18,7 @@
  *   deleted the founding record the owner had just published; this script has no
  *   path there.
  *
- *   MODEST SCALE. The machine has other agents working. Six bots by default, and
+ *   MODEST SCALE. The machine has other work running. Six bots by default, and
  *   it refuses to start if load is already high -- a run that kills the machine
  *   produces no diagnosis and breaks the other work.
  *

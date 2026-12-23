@@ -32,19 +32,15 @@
  *
  * The database is by default the LOCAL development one (.dev-data/enclave.sqlite),
  * or whichever ORWELL_BASE says. The production server only with ORWELL_ALVO=producao
- * and ORWELL_SSH (user@host); ORWELL_SSH_KEY picks the key if needed.
+ * and ORWELL_SSH (user@host); ORWELL_SSH_KEY names the key file.
  */
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
 const PRODUCAO = process.env.ORWELL_ALVO === "producao"
-const ANFITRIAO = process.env.ORWELL_SSH ?? ""
-const CHAVE = process.env.ORWELL_SSH_KEY ? ["-i", process.env.ORWELL_SSH_KEY] : []
-if (PRODUCAO && !ANFITRIAO) {
-  console.error("Falta ORWELL_SSH (por exemplo utilizador@anfitriao) para ir ao servidor.")
-  process.exit(2)
-}
+const SSH = PRODUCAO ? alvoSshOuSai() : null
 const BASE = PRODUCAO
   ? "/var/lib/docker/volumes/enclave_server-data/_data/enclave.sqlite"
   : (process.env.ORWELL_BASE ?? fileURLToPath(new URL("../.dev-data/enclave.sqlite", import.meta.url)))
@@ -74,7 +70,7 @@ function naBase(sql) {
   }
   return execFileSync(
     "ssh",
-    [...CHAVE, "-o", "BatchMode=yes", ANFITRIAO, `sqlite3 -bail -cmd '.timeout 5000' ${BASE} "${sql}"`],
+    [...(SSH.ipv6 ? ["-6"] : []), ...SSH.chave, "-o", "BatchMode=yes", SSH.anfitriao, `sqlite3 -bail -cmd '.timeout 5000' ${BASE} "${sql}"`],
     { encoding: "utf8" },
   ).trim()
 }
@@ -95,7 +91,7 @@ const epoch = naBase(`SELECT epoch FROM channel_epochs WHERE channel = ${literal
 const handshakes = naBase(`SELECT count(*) FROM events WHERE channel = ${literal} AND kind = 'handshake';`)
 const cartao = naBase(`SELECT count(*) FROM group_infos WHERE channel = ${literal};`)
 
-console.log(`Base: ${PRODUCAO ? `${ANFITRIAO}:${BASE}` : BASE}`)
+console.log(`Base: ${PRODUCAO ? `${SSH.anfitriao}:${BASE}` : BASE}`)
 console.log(`Canal: ${canal}`)
 console.log(`  epoch guardada:      ${epoch === "" ? "nenhuma (sem epoch guardada)" : `${epoch} (só aceita commits desta epoch)`}`)
 console.log(`  handshakes guardados: ${handshakes}`)

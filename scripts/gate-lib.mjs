@@ -28,33 +28,43 @@ export function pacotesDoLaco(texto) {
   return laco ? laco[1].trim().split(/\s+/) : []
 }
 
-/** The script that checks the Explore chunk (F4 of 1.4.16). The step is skipped while it does not exist. */
+/** The script that checks the Explore chunk (F4 of 1.4.16). */
 export const GUIAO_DO_CHUNK = "scripts/verificar-chunk-do-explorar.mjs"
 
 /**
- * The steps, in order. Each one is `{ nome, comando }` (a command run from the
- * repository root), `{ nome, accao: "limpar" }` (done in the gate's own
- * process) or carries `salto`, the reason it is skipped. `bloqueia`: when the
- * step fails, every later step is skipped.
+ * The only steps a result may carry as "skipped" and still be approved. Every
+ * other step runs: a check whose script was deleted fails, it does not drop
+ * out of the gate.
+ */
+export const SALTOS_PERMITIDOS = ["orcamento"]
+
+/** Minutes a step may take before it is stopped and counted as failed (about five times the slowest green run). */
+const LIMITE_CURTO_MIN = 10
+const LIMITE_LONGO_MIN = 45
+
+/**
+ * The steps, in order. Each one is `{ nome, comando, limiteMin }` (a command
+ * run from the repository root, stopped after `limiteMin` minutes),
+ * `{ nome, accao: "limpar" }` (done in the gate's own process) or carries
+ * `salto`, the reason it is skipped. `bloqueia`: when the step fails, every
+ * later step is skipped.
  *
- * `existe(relativePath)` says whether a file exists (injected for the tests).
  * `only`: keep the steps whose name starts with it. `desde`: start at that step.
  */
-export function planoDoGate({ existe, only, desde } = {}) {
+export function planoDoGate({ only, desde } = {}) {
   const passos = [
-    { nome: "tecto", comando: ["node", "scripts/tecto-da-sessao.mjs"] },
-    { nome: "limites", comando: ["node", "scripts/verificar-limites-dos-testes.mjs"] },
+    { nome: "tecto", comando: ["node", "scripts/tecto-da-sessao.mjs"], limiteMin: LIMITE_CURTO_MIN },
+    { nome: "limites", comando: ["node", "scripts/verificar-limites-dos-testes.mjs"], limiteMin: LIMITE_CURTO_MIN },
     { nome: "limpar", accao: "limpar", bloqueia: true },
-    { nome: "typecheck", comando: ["npm", "run", "typecheck"], bloqueia: true },
+    { nome: "typecheck", comando: ["npm", "run", "typecheck"], bloqueia: true, limiteMin: LIMITE_LONGO_MIN },
     ...SUITES.map((pacote) => ({
       nome: `suite-${pacote.split("/")[1]}`,
       comando: ["npx", "vitest", "run", "--root", pacote],
+      limiteMin: LIMITE_LONGO_MIN,
     })),
-    { nome: "build", comando: ["npm", "run", "build"] },
-    { nome: "pwa", comando: ["node", "scripts/verificar-pwa.mjs", "--sem-construir"] },
-    existe(GUIAO_DO_CHUNK)
-      ? { nome: "chunk-do-explorar", comando: ["node", GUIAO_DO_CHUNK] }
-      : { nome: "chunk-do-explorar", salto: `${GUIAO_DO_CHUNK} does not exist yet` },
+    { nome: "build", comando: ["npm", "run", "build"], limiteMin: LIMITE_LONGO_MIN },
+    { nome: "pwa", comando: ["node", "scripts/verificar-pwa.mjs", "--sem-construir"], limiteMin: LIMITE_CURTO_MIN },
+    { nome: "chunk-do-explorar", comando: ["node", GUIAO_DO_CHUNK], limiteMin: LIMITE_CURTO_MIN },
     { nome: "orcamento", salto: "the budget check arrives in 1.4.17" },
   ]
   let escolhidos = passos
@@ -72,9 +82,10 @@ export function planoDoGate({ existe, only, desde } = {}) {
 
 /**
  * Runs the plan, one step after the other. `correr(passo)` runs one step and
- * resolves to `{ codigo, ms, log }`. A failed suite does not stop the others;
- * a failed blocking step (`limpar`, `typecheck`) skips everything after it.
- * Returns one record per step: `{ nome, estado, ms, log }`, plus `porque` for a skip.
+ * resolves to `{ codigo, ms, log, excedeu }`. A failed suite does not stop the
+ * others; a failed blocking step (`limpar`, `typecheck`) skips everything
+ * after it. Returns one record per step: `{ nome, estado, ms, log }`, plus
+ * `porque` for a skip and for a step stopped at its time limit.
  */
 export async function executarPlano(plano, correr, aoAcabar = () => {}) {
   const passos = []
@@ -87,10 +98,11 @@ export async function executarPlano(plano, correr, aoAcabar = () => {}) {
     } else if (passo.salto) {
       registo.porque = passo.salto
     } else {
-      const { codigo, ms, log } = await correr(passo)
-      registo.estado = codigo === 0 ? "passed" : "failed"
+      const { codigo, ms, log, excedeu } = await correr(passo)
+      registo.estado = codigo === 0 && !excedeu ? "passed" : "failed"
       registo.ms = ms
       registo.log = log
+      if (excedeu) registo.porque = `time limit of ${passo.limiteMin} min`
       if (registo.estado === "failed" && passo.bloqueia) parado = passo.nome
     }
     aoAcabar(registo, passos)
@@ -106,7 +118,57 @@ export function arvoreLimpa(porcelana) {
     .every((linha) => linha.slice(3).replace(/^"|"$/g, "").startsWith("docs/plans/gate/"))
 }
 
-/** Approved: a full run (no --only, no --desde), on a clean tree, with no failed step. */
-export function aprovado({ passos, arvoreLimpa: limpa, parcial }) {
-  return !parcial && limpa && passos.length > 0 && passos.every((p) => p.estado !== "failed")
+const passou = (passo) => passo.estado === "passed" || (passo.estado === "skipped" && SALTOS_PERMITIDOS.includes(passo.nome))
+
+/**
+ * Approved: a full run (no --only, no --desde), on a tree that was clean at
+ * the start and is the same clean commit at the end (`limpaNoFim`), where
+ * every step passed. Only the steps of `SALTOS_PERMITIDOS` may be skipped.
+ */
+export function aprovado({ passos, arvoreLimpa: limpa, parcial, limpaNoFim = true }) {
+  return !parcial && limpa && limpaNoFim && passos.length > 0 && passos.every(passou)
+}
+
+const tentativaDe = ({ inicio, fim, aprovado: ok, arvoreLimpa: limpa, arvoreLimpaNoFim, parcial, passos }) => ({
+  inicio,
+  fim,
+  aprovado: ok,
+  arvoreLimpa: limpa,
+  arvoreLimpaNoFim,
+  parcial,
+  passos,
+})
+
+/**
+ * The result file after one more run. The top of the file is the latest run;
+ * `tentativas` keeps every run on this commit, oldest first, so a red run
+ * that was repeated until green stays on record. `anterior` is the file as it
+ * was (null without one). The same run written again, as the gate does after
+ * each step, replaces its own entry. A file from before the attempts were
+ * kept counts as the first attempt.
+ */
+export function juntarTentativa(anterior, corrida) {
+  const { tentativas: _, ...topo } = corrida
+  const antigas = anterior?.commit === corrida.commit ? (anterior.tentativas ?? [tentativaDe(anterior)]) : []
+  return { ...topo, tentativas: [...antigas.filter((t) => t.inicio !== corrida.inicio), tentativaDe(corrida)] }
+}
+
+/**
+ * Why a result file does not vouch for its commit, or null when it does.
+ * `aprovado: true` is not taken on its word: the tree must have been clean,
+ * the run must have ended, and every step of the plan (`nomes`) must be there
+ * and have passed.
+ */
+export function porqueNaoVale(resultado, nomes) {
+  if (typeof resultado?.commit !== "string" || !/^[0-9a-f]{40}$/.test(resultado.commit)) return "the commit field is not a full hash"
+  if (resultado.aprovado !== true) return "the run was not approved"
+  if (resultado.arvoreLimpa !== true || resultado.arvoreLimpaNoFim === false) return "the tree was not clean"
+  if (typeof resultado.fim !== "string" || resultado.fim === "") return "the run has no end"
+  const passos = Array.isArray(resultado.passos) ? resultado.passos : []
+  for (const nome of nomes) {
+    const passo = passos.find((p) => p?.nome === nome)
+    if (!passo) return `the step ${nome} is missing`
+    if (!passou(passo)) return `the step ${nome} did not pass (${passo.estado})`
+  }
+  return null
 }

@@ -17,10 +17,9 @@
  * **Where.** By default is LOCAL, and then `ORWELL_BASE` (the `enclave.sqlite`)
  * and `ORWELL_DENUNCIAS` (the `denuncias/` folder) are required and must exist:
  * nothing is created. Production only with `ORWELL_ALVO=producao`, through
- * `ssh root@72.60.44.47` with the named key (`ORWELL_SSH` and `ORWELL_SSH_KEY`
- * change the host and the key, as in `limpar-servidor.mjs`). Over IPv4 since
- * 4/11/2026: the VPS's IPv6 does not answer from the Mac, and `-6` is only used
- * when the host is an IPv6 address.
+ * ssh to `ORWELL_SSH` (user@host, required; `ORWELL_SSH_KEY` names the key
+ * file, as in `limpar-servidor.mjs`). `-6` is only used when the host is an
+ * IPv6 address.
  *
  * **The formats are the server's** (`apps/server/src/denuncia.ts`), written here
  * by hand because the script has no dependencies and does not import TypeScript.
@@ -45,10 +44,10 @@ import { createHash, randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
 const PRODUCAO = process.env.ORWELL_ALVO === "producao"
-const ANFITRIAO = process.env.ORWELL_SSH ?? "root@72.60.44.47"
-const CHAVE = process.env.ORWELL_SSH_KEY ?? `${process.env.HOME}/.ssh/orwell_vps`
+const SSH = PRODUCAO ? alvoSshOuSai() : null
 const VOLUME = "/var/lib/docker/volumes/enclave_server-data/_data"
 
 const USO = `Uso:
@@ -204,8 +203,7 @@ function discoLocal(raiz) {
 const plicas = (texto) => `'${String(texto).replaceAll("'", "'\\''")}'`
 
 function ssh(comando, entrada) {
-  const familia = ANFITRIAO.slice(ANFITRIAO.indexOf("@") + 1).includes(":") ? ["-6"] : []
-  return execFileSync("ssh", [...familia, "-i", CHAVE, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", ANFITRIAO, comando], {
+  return execFileSync("ssh", [...(SSH.ipv6 ? ["-6"] : []), ...SSH.chave, "-o", "BatchMode=yes", SSH.anfitriao, comando], {
     encoding: "utf8",
     input: entrada,
     maxBuffer: 256 * 1024 * 1024,

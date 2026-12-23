@@ -11,8 +11,8 @@
  *   node scripts/explorar.mjs desbloquear <channel>
  *
  * **Where.** LOCAL by default: `ORWELL_BASE` (the `enclave.sqlite`) is required and must exist.
- * Production only with `ORWELL_ALVO=producao`, over ssh, as `denuncias.mjs` does (`ORWELL_SSH`
- * and `ORWELL_SSH_KEY` change the host and the key).
+ * Production only with `ORWELL_ALVO=producao`, over ssh, as `denuncias.mjs` does (`ORWELL_SSH`,
+ * user@host, is required; `ORWELL_SSH_KEY` names the key file).
  *
  * **The format is the server's** (`apps/server/src/explorar.ts`, table `explorar_anuncios`), read
  * back by `apps/server/src/guiao-explorar.test.ts` with the server's own class.
@@ -20,10 +20,10 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { parseArgs } from "node:util"
+import { alvoSshOuSai } from "./alvo-ssh.mjs"
 
 const PRODUCAO = process.env.ORWELL_ALVO === "producao"
-const ANFITRIAO = process.env.ORWELL_SSH ?? "root@72.60.44.47"
-const CHAVE = process.env.ORWELL_SSH_KEY ?? `${process.env.HOME}/.ssh/orwell_vps`
+const SSH = PRODUCAO ? alvoSshOuSai() : null
 const VOLUME = "/var/lib/docker/volumes/enclave_server-data/_data"
 
 const USO = `Uso:
@@ -56,7 +56,6 @@ async function baseLocal(caminho) {
 }
 
 function baseRemota(caminho) {
-  const familia = ANFITRIAO.slice(ANFITRIAO.indexOf("@") + 1).includes(":") ? ["-6"] : []
   const devolverAoDono = [
     `dono=$(stat -c %u:%g ${plicas(caminho)})`,
     `for f in ${plicas(`${caminho}-wal`)} ${plicas(`${caminho}-shm`)} ${plicas(`${caminho}-journal`)}; do [ -e "$f" ] && chown "$dono" "$f"; done`,
@@ -65,7 +64,7 @@ function baseRemota(caminho) {
   const correr = (sql, comJson) =>
     execFileSync(
       "ssh",
-      [...familia, "-i", CHAVE, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", ANFITRIAO,
+      [...(SSH.ipv6 ? ["-6"] : []), ...SSH.chave, "-o", "BatchMode=yes", SSH.anfitriao,
         ["set -e", `trap ${plicas(devolverAoDono)} EXIT`, `base64 -d | sqlite3 -bail ${comJson ? "-json " : ""}-cmd '.timeout 5000' ${plicas(caminho)}`].join("\n")],
       { encoding: "utf8", input: Buffer.from(sql, "utf8").toString("base64") },
     )
