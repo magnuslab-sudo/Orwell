@@ -749,8 +749,8 @@ export const pl: Traducao = {
     accessOnly: "Tylko dostęp do społeczności.",
     cryptographic: (list: string): string => `Zawsze obowiązuje: ${list}.`,
     irreversible: (list: string): string => `Trwałe: ${list}.`,
-    convention: (list: string): string => `Zasada aplikacji: ${list}.`,
-    note: "Wyrzucona osoba nie może już czytać tej społeczności. Pozostałe zasady zależą od aplikacji każdej osoby.",
+    convention: (list: string): string => `Uprawnienia roli: ${list}.`,
+    note: "Wyrzucona osoba nie może już czytać tej społeczności. Pozostałe zasady zależą od roli każdej osoby.",
     noteFinal:
       "Zakończenie społeczności jest nieodwracalne. Aplikacja każdego członka usunie wiadomości społeczności, ale zmieniona aplikacja może je zachować.",
     assignElsewhere: "Aby nadać komuś rolę, zrób to w profilu tej osoby.",
