@@ -6,6 +6,7 @@ import {
   assinarEventoPublico,
   chaveDeEstado,
   EVENTO_PUBLICO_MAX_BYTES,
+  foldAcceptedState,
   mensagemDoEventoPublico,
   PermissoesDaSalaPublica,
   verificarEventoPublico,
@@ -182,6 +183,81 @@ describe("public room: permissions fold (the same rules as MLS, fail closed)", (
     expect(permissoes.aplicar(sala(mod, 4, { pinned: [] }))).toBe(true)
     expect(permissoes.aplicar(sala(mod, 5, { category: "outra" }))).toBe(false)
     expect(permissoes.aplicar(sala(fundadora, 3))).toBe(false)
+  })
+
+  describe("fixar alone repeats the room as it is held (1.4.17.1)", () => {
+    const VOZ = { t: "channel.meta", room: "voz", name: "Voz", category: "", kind: "voice", position: 3, closed: false, removed: false }
+    const sala = (quem: Identity, updatedAt: number, extra: Record<string, unknown> = {}): CorpoPublico => corpo(quem, { ...VOZ, updatedAt, ...extra })
+
+    /** The founder's voice room "voz", and `mod` with a role that holds `fixar` and nothing else. */
+    function comSalaDeVoz(): PermissoesDaSalaPublica {
+      const permissoes = new PermissoesDaSalaPublica(fundadora.address)
+      expect(permissoes.aplicar(sala(fundadora, 1))).toBe(true)
+      expect(permissoes.aplicar(definir(fundadora, "fixa", ["fixar"], 5, 2))).toBe(true)
+      expect(permissoes.aplicar(atribuir(fundadora, mod.address, ["fixa"], 3))).toBe(true)
+      expect(permissoes.poderes(mod.address, "voz")).toContain("fixar")
+      expect(permissoes.poderes(mod.address, "voz")).not.toContain("gerirsalas")
+      return permissoes
+    }
+
+    it.each([
+      ["another name", { name: "Minha" }],
+      ["no name", { name: undefined }],
+      ["a text room", { kind: "text" }],
+      ["deleted", { removed: true }],
+      ["closed", { closed: true }],
+      ["another place", { position: 0 }],
+      ["a layout", { layout: "tickets" }],
+      ["the AFK mark", { afk: { minutos: 15 } }],
+    ])("refuses a room sent back as %s, with or without pins", (_nome, mudanca) => {
+      const permissoes = comSalaDeVoz()
+      expect(permissoes.aceita(sala(mod, 10, mudanca))).toBe(false)
+      expect(permissoes.aplicar(sala(mod, 10, { ...mudanca, pinned: [] }))).toBe(false)
+      // Nothing was folded: the same pins on the room as held still pass.
+      expect(permissoes.aplicar(sala(mod, 10, { pinned: [] }))).toBe(true)
+    })
+
+    it("takes a pin update, once and again, and the founder still changes the room", () => {
+      const permissoes = comSalaDeVoz()
+      const fixada = { id: "m-1", sender: membro.address, body: "x", sentAt: 5, pinnedAt: 6, pinnedBy: mod.address }
+      expect(permissoes.aplicar(sala(mod, 10, { pinned: [fixada] }))).toBe(true)
+      expect(permissoes.aplicar(sala(mod, 11, { pinned: [] }))).toBe(true)
+      // After its own accepted update the room held is still the founder's.
+      expect(permissoes.aplicar(sala(mod, 12, { name: "Minha", pinned: [] }))).toBe(false)
+      expect(permissoes.aplicar(sala(fundadora, 13, { name: "Sala", afk: { minutos: 15 } }))).toBe(true)
+      expect(permissoes.aplicar(sala(mod, 14, { name: "Sala", afk: { minutos: 15 }, pinned: [fixada] }))).toBe(true)
+      expect(permissoes.aplicar(sala(mod, 15, { name: "Sala", afk: { minutos: 30 }, pinned: [fixada] }))).toBe(false)
+      expect(permissoes.aplicar(sala(mod, 15, { name: "Sala", pinned: [fixada] }))).toBe(false)
+    })
+
+    it("reads an absent field as every client does: a room declared without them is the room a pin update repeats in full", () => {
+      const permissoes = new PermissoesDaSalaPublica(fundadora.address)
+      // As an older client declared it: no kind, no place, no closed, no removed.
+      expect(permissoes.aplicar(corpo(fundadora, { t: "channel.meta", room: "geral", name: "Geral", updatedAt: 1 }))).toBe(true)
+      permissoes.aplicar(definir(fundadora, "fixa", ["fixar"], 5, 2))
+      permissoes.aplicar(atribuir(fundadora, mod.address, ["fixa"], 3))
+      const inteira = { t: "channel.meta", room: "geral", name: "Geral", category: "", kind: "text", position: 0, closed: false, removed: false }
+      expect(permissoes.aplicar(corpo(mod, { ...inteira, pinned: [], updatedAt: 4 }))).toBe(true)
+      expect(permissoes.aplicar(corpo(mod, { ...inteira, position: 1, pinned: [], updatedAt: 5 }))).toBe(false)
+      expect(permissoes.aplicar(corpo(mod, { ...inteira, kind: "voice", pinned: [], updatedAt: 5 }))).toBe(false)
+    })
+
+    it("the stored state still folds whole, a row from a pins-only author too, and the next update is judged against it", () => {
+      const eventos = [
+        sala(fundadora, 1),
+        definir(fundadora, "fixa", ["fixar"], 5, 2),
+        atribuir(fundadora, mod.address, ["fixa"], 3),
+        // A row the server took before this rule: the pins-only author renamed the room.
+        sala(mod, 4, { name: "Antiga", pinned: [] }),
+      ]
+      const permissoes = new PermissoesDaSalaPublica(fundadora.address)
+      expect(foldAcceptedState(permissoes, eventos)).toEqual([])
+      // What is stored is what is held: repeating it passes, changing it does not.
+      expect(permissoes.aplicar(sala(mod, 5, { name: "Antiga", pinned: [] }))).toBe(true)
+      expect(permissoes.aplicar(sala(mod, 6, { pinned: [] }))).toBe(false)
+      expect(permissoes.aplicar(sala(mod, 6, { name: "Antiga", removed: true }))).toBe(false)
+      expect(permissoes.aplicar(sala(fundadora, 6))).toBe(true)
+    })
   })
 
   it("a profile is not a type of the public room: profiles stay end-to-end encrypted (encryption rule, 2026-12-01)", async () => {

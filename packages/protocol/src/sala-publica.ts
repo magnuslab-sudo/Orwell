@@ -4,7 +4,7 @@ import { canonicalBytes, fromBase64, toBase64 } from "./canonical.js"
 import { verificarEd25519 } from "./ed25519-nativo.js"
 import { signWithDevice, verifyDeviceChain, type Identity } from "./identity.js"
 import { base32Encode, MORADA_BYTES } from "./ids.js"
-import { Payload, Sobreposicao, type Power } from "./payload.js"
+import { Payload, SalaAfk, Sobreposicao, type Power } from "./payload.js"
 import { CorpoPublico, EventoPublico, EventoPublicoAssinado, TIPOS_DE_CORPO, VERSAO_DO_EVENTO_PUBLICO } from "./sala-publica-fio.js"
 
 export { CorpoPublico, EventoPublico, EventoPublicoAssinado, TIPOS_DE_CORPO, VERSAO_DO_EVENTO_PUBLICO }
@@ -336,6 +336,65 @@ export function podeBanirEm(estado: EstadoDePermissoes, actor: string, alvo: str
 }
 
 /**
+ * What a room IS, apart from its pins: the fields only `gerirsalas` may state
+ * (1.4.17.1). The category and the overrides are held next to these.
+ *
+ * Until 1.4.17 the fold held the category, the overrides and what a feed room
+ * needs, and nothing else. A `channel.meta` replaces the whole room, so an
+ * author with `fixar` alone could send one with another name, kind, layout or
+ * place, or with the room closed or deleted, and it was taken as a pin update.
+ * A pin update repeats the room as it is and adds the list, so each of these
+ * fields is now compared with the room held.
+ *
+ * Read from the event as it was signed, with the reading every client gives an
+ * absent field (the defaults of `channel.meta` in `payload.ts`), so an event
+ * stored by any version folds to the same room.
+ */
+interface FormaDaSala {
+  name: string
+  kind: "text" | "voice"
+  layout: string
+  position: number
+  closed: boolean
+  removed: boolean
+  /** The minutes of the AFK mark of a voice room, or `undefined`. */
+  afk: number | undefined
+}
+
+interface SalaNoEstado extends FormaDaSala {
+  category: string
+  perms: Sobreposicao[] | undefined
+  updatedAt: number
+  feed: boolean
+  aberta: boolean
+}
+
+function formaDaSala(p: Record<string, unknown>): FormaDaSala {
+  const kind = p["kind"] === "voice" ? "voice" : "text"
+  return {
+    name: typeof p["name"] === "string" ? p["name"] : "",
+    kind,
+    layout: typeof p["layout"] === "string" ? p["layout"] : "",
+    position: typeof p["position"] === "number" ? p["position"] : 0,
+    closed: p["closed"] === true,
+    removed: p["removed"] === true,
+    afk: kind === "voice" ? SalaAfk.safeParse(p["afk"]).data?.minutos : undefined,
+  }
+}
+
+function mesmaForma(a: FormaDaSala, b: FormaDaSala): boolean {
+  return (
+    a.name === b.name &&
+    a.kind === b.kind &&
+    a.layout === b.layout &&
+    a.position === b.position &&
+    a.closed === b.closed &&
+    a.removed === b.removed &&
+    a.afk === b.afk
+  )
+}
+
+/**
  * The permissions state of the public room, folded from its signed state
  * events. The same answers as the MLS path (`permissoesEm` and the rules next
  * to it), with the founder the server knows: the owner of the room's claim.
@@ -353,7 +412,7 @@ export class PermissoesDaSalaPublica {
   readonly #cargos = new Map<string, CargoNoEstado>()
   #todos: { powers: Power[]; definedAt: number } | null = null
   readonly #atribuicoes = new Map<string, { roles: string[]; assignedAt: number }>()
-  readonly #salas = new Map<string, { category: string; perms: Sobreposicao[] | undefined; updatedAt: number; feed: boolean; aberta: boolean }>()
+  readonly #salas = new Map<string, SalaNoEstado>()
   readonly #categorias = new Map<string, { perms: Sobreposicao[] | undefined; updatedAt: number }>()
   #espaco = 0
 
@@ -483,7 +542,10 @@ export class PermissoesDaSalaPublica {
         const feed = p.layout === "feed" && (p.kind === "text" || p.kind === undefined)
         const aberta = p.removed !== true && p.closed !== true
         if (!geremSalas && (antes?.feed !== feed || (feed && antes.aberta !== aberta))) return false
-        if (mudar) this.#salas.set(room, { category, perms, updatedAt: carimbo, feed, aberta })
+        // With `fixar` alone the room goes back exactly as it is held (1.4.17.1): only the pins may differ.
+        const forma = formaDaSala(p)
+        if (!geremSalas && !(antes && mesmaForma(antes, forma))) return false
+        if (mudar) this.#salas.set(room, { category, perms, updatedAt: carimbo, feed, aberta, ...forma })
         return true
       }
       case "channel.category": {

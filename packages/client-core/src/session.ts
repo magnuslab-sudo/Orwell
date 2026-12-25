@@ -12925,10 +12925,7 @@ What was left behind:
             }
             largados.push(canal)
           }
-          if (largados.length > 0) {
-            this.#largarSubscricaoDeLugares(largados)
-            this.emit("channels", { channels: this.channels })
-          }
+          if (largados.length > 0) this.emit("channels", { channels: this.channels })
         }
         break
       }
@@ -17168,7 +17165,6 @@ What was left behind:
     for (const canal of canais) this.#pedirLugar(canal)
     this.#armSeatRequests(guardados, proximos, expirados)
     if (semResposta.length > 0) {
-      this.#largarSubscricaoDeLugares(semResposta)
       for (const canal of semResposta) {
         this.emit("status", {
           detail: "no member answered the seat request in time, or the account left the channel: the request stops",
@@ -17304,7 +17300,6 @@ What was left behind:
     contents.lugaresLimpos = 1
     if (presos.length === 0) return
     this.#gravarEstado()
-    this.#largarSubscricaoDeLugares(presos)
     this.emit("status", {
       detail: `seat requests with nothing behind them dropped: ${presos.length}`,
       level: "info",
@@ -17312,17 +17307,6 @@ What was left behind:
       route: "log",
     })
     this.emit("channels", { channels: this.channels })
-  }
-
-  /** Stop hearing the presence of channels this device no longer asks a seat in (`#subscribeSeatsToAsk`). */
-  #largarSubscricaoDeLugares(channels: readonly string[]): void {
-    const semGrupo = channels.filter((canal) => !this.#guarda.temGrupo(canal))
-    if (semGrupo.length === 0) return
-    try {
-      this.#send({ t: "channel.unsubscribe", channels: semGrupo })
-    } catch {
-      // Offline: the next connection does not subscribe them.
-    }
   }
 
   /**
@@ -17349,6 +17333,17 @@ What was left behind:
    * server only tells presence between connections that share a subscribed channel,
    * and without this a new device never heard that a member of its channels came
    * online, so `#aoVerOnline` never asked for the seat at that moment.
+   *
+   * Nothing undoes this when a request stops (1.4.17.1). The subscription on the
+   * server is the ACCOUNT's, and `channel.unsubscribe` deletes it: sent by a device
+   * with no group, when its request expired or was swept as stuck, it took the
+   * channel from the siblings that held the group. They kept working until their
+   * next connection, then every send came back `no-seat` and the channel read
+   * "this channel no longer exists here". A request that stopped is simply not
+   * subscribed on the next connection; until then this connection still hears
+   * the channel, and a frame of a channel with no group is dropped
+   * (`#aplicarAoVivo`). Only the account leaving a channel unsubscribes
+   * (`#largarGrupo`).
    */
   #subscribeSeatsToAsk(): void {
     const channels = this.#seatsToAsk()

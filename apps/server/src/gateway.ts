@@ -1796,7 +1796,7 @@ export class Gateway {
           if (this.#banidoDaSalaComum(connection, channel)) continue
           sentados.push(channel)
           connection.channels.add(channel)
-          this.store.subscribe(channel, connection.address as string)
+          this.store.subscribe(channel, connection.address as string, connection.deviceKey)
           // A channel hosted elsewhere means we must federate with its home.
           const home = parseAddress(channel).server
           if (home !== this.config.serverName) this.store.addChannelPeer(channel, home)
@@ -1831,7 +1831,8 @@ export class Gateway {
         for (const channel of frame.channels) {
           connection.channels.delete(channel)
           connection.presencaDada.delete(channel)
-          this.store.unsubscribe(channel, connection.address as string)
+          // The frame speaks for this device, not for the account (1.4.17.1).
+          this.store.unsubscribeDevice(channel, connection.address as string, connection.deviceKey)
         }
         return
 
@@ -5369,7 +5370,7 @@ export class Gateway {
     if (commitDoCartao) {
       connection.lugaresTemporarios.delete(frame.channel)
       connection.channels.add(frame.channel)
-      this.store.subscribe(frame.channel, connection.address as string)
+      this.store.subscribe(frame.channel, connection.address as string, connection.deviceKey)
     }
     if (frame.kind === "application" && !guardado.repetido) this.#metricasDoDisco.guardado(Date.now(), frame.channel, ciphertext.length)
 

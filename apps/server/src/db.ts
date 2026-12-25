@@ -275,6 +275,18 @@ function criarEsquema(db: DatabaseSync): void {
       PRIMARY KEY (channel, address)
     );
 
+    -- Devices that stopped following a channel while the account stays subscribed
+    -- (1.4.17.1). The subscription is per account, and channel.unsubscribe comes
+    -- from one device: it may only speak for itself. The account's row goes when
+    -- every device of its manifest is here. A row leaves when that device
+    -- subscribes the channel again, and all of them with the subscription.
+    CREATE TABLE IF NOT EXISTS device_unsubscribes (
+      channel    TEXT NOT NULL,
+      address    TEXT NOT NULL,
+      device_key TEXT NOT NULL,
+      PRIMARY KEY (channel, address, device_key)
+    );
+
     -- Which *servers* a channel reaches. Federation routes on this, never on
     -- remote user addresses, so a peer never learns our membership list.
     CREATE TABLE IF NOT EXISTS channel_peers (

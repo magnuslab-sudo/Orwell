@@ -1437,15 +1437,70 @@ export class Store {
 
   // ------------------------------------------------------------- subscriptions
 
-  subscribe(channel: string, address: string): void {
+  /** `deviceKey`: the device that asks. It follows the channel again (see `unsubscribeDevice`). */
+  subscribe(channel: string, address: string, deviceKey?: Uint8Array | null): void {
     this.#db.prepare("INSERT OR IGNORE INTO subscriptions (channel, address) VALUES (?, ?)").run(channel, address)
     this.#db.prepare("DELETE FROM canal_saidas WHERE channel = ? AND address = ?").run(channel, address)
+    if (deviceKey) {
+      this.#db
+        .prepare("DELETE FROM device_unsubscribes WHERE channel = ? AND address = ? AND device_key = ?")
+        .run(channel, address, toBase64(deviceKey))
+    }
   }
 
+  /** The ACCOUNT leaves the channel, whatever its devices said. A device's own frame goes through `unsubscribeDevice`. */
   unsubscribe(channel: string, address: string): void {
     this.#db.prepare("DELETE FROM subscriptions WHERE channel = ? AND address = ?").run(channel, address)
+    this.#db.prepare("DELETE FROM device_unsubscribes WHERE channel = ? AND address = ?").run(channel, address)
     // The account left (or one of its devices was dropped): see `convidadosPorEntrar`.
     this.#db.prepare("INSERT OR IGNORE INTO canal_saidas (channel, address) VALUES (?, ?)").run(channel, address)
+  }
+
+  /**
+   * One device says it no longer follows a channel (1.4.17.1). Returns whether
+   * the account's subscription went with it.
+   *
+   * The subscription is the account's, and until 1.4.17 a `channel.unsubscribe`
+   * from any device deleted it. A device sends that frame for reasons that are
+   * its own: it lost the group, its seat request expired, it moved to the public
+   * room, it was dropped by a reseat whose Welcome died. A sibling that still
+   * held the group then had no seat at its next connection: its sends came back
+   * `no-seat`, and the other members read the account as gone.
+   *
+   * The server cannot read the tree, so it counts devices. The account's row
+   * goes only when every device of its manifest has said so since it last
+   * subscribed the channel. An account with one device, or with no manifest,
+   * or a connection with no device key, leaves at once, as before. A device
+   * outside the manifest (the pairing window) speaks for nobody.
+   *
+   * What this costs: an account that left on purpose stays subscribed until its
+   * other devices say so too, and for good when one of them never comes back.
+   * The same as a member removed by a commit, whose row the server never saw go.
+   */
+  unsubscribeDevice(channel: string, address: string, deviceKey: Uint8Array | null): boolean {
+    const devices = deviceKey === null ? [] : this.#liveDevicesOf(address)
+    if (deviceKey === null || devices.length <= 1 || !this.isSubscribed(channel, address)) {
+      this.unsubscribe(channel, address)
+      return true
+    }
+    const mine = toBase64(deviceKey)
+    if (!devices.includes(mine)) return false
+    this.#db.prepare("INSERT OR IGNORE INTO device_unsubscribes (channel, address, device_key) VALUES (?, ?, ?)").run(channel, address, mine)
+    const gone = new Set(
+      (this.#db.prepare("SELECT device_key FROM device_unsubscribes WHERE channel = ? AND address = ?").all(channel, address) as { device_key: string }[]).map(
+        (row) => row.device_key,
+      ),
+    )
+    if (!devices.every((device) => gone.has(device))) return false
+    this.unsubscribe(channel, address)
+    return true
+  }
+
+  /** The device keys of the account's manifest that it did not revoke, in the one spelling of a key. */
+  #liveDevicesOf(address: string): string[] {
+    const manifest = this.deviceManifestOf(address)
+    if (manifest === null) return []
+    return manifest.devices.map((device) => canonicalKey(device.deviceKey)).filter((key) => !this.isDeviceRevoked(address, key))
   }
 
   localSubscribers(channel: string): string[] {
