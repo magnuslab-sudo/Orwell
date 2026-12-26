@@ -47,7 +47,7 @@
 
     <main class="legal">
       <h1>Privacidade</h1>
-      <p class="legal-data">Em vigor desde 20 de Novembro de 2026.</p>
+      <p class="legal-data">Em vigor desde 27 de Dezembro de 2026.</p>
       <p class="legal-lingua">
         Este texto tem uma <a href="/privacy.html" hreflang="en">tradução em inglês</a>. A versão portuguesa é a que vale
         juridicamente.
@@ -94,7 +94,11 @@
           <strong>Registo de acessos.</strong> Para cada pedido a <span class="mono">orwell.pt</span>, o servidor web
           regista o dia e a hora, o pedido, a resposta e o tamanho. Não guarda o endereço IP nem o browser.
         </li>
-        <li><strong>Registo de erros.</strong> O servidor web não guarda registo de erros.</li>
+        <li>
+          <strong>Registo de erros.</strong> Quando um pedido falha, o servidor web regista o dia e a hora, o pedido e
+          o erro. Não guarda o endereço IP nem o browser. O registo de erros tem um tamanho máximo de 30 MB. Quando
+          está cheio, o servidor web apaga as linhas mais antigas.
+        </li>
         <li>
           <strong>Endereços antigos.</strong> Um pedido a <span class="mono">http://orwell.pt</span> ou a
           <span class="mono">www.orwell.pt</span> é reencaminhado para <span class="mono">https://orwell.pt</span>.
@@ -102,6 +106,21 @@
         </li>
         <li>O servidor web apaga o registo de acessos ao fim de 15 dias, no máximo.</li>
       </ul>
+
+      <h2>Cópias de segurança</h2>
+      <p>
+        Todas as noites o servidor faz uma cópia da sua base de dados. A cópia tem os mesmos dados que o servidor: os
+        dados desta página, e as mensagens, que estão cifradas e que o servidor não consegue ler.
+      </p>
+      <p>
+        O servidor guarda as cópias das últimas 7 noites. Todos os dias, um computador do responsável pelo Orwell
+        recebe também as cópias. Esse computador guarda as cópias das últimas 7 noites e as cópias de domingo das
+        últimas 4 semanas. Nenhuma cópia vai para outra empresa.
+      </p>
+      <p>
+        Quando o servidor apaga um dado, por exemplo uma mensagem ao fim de 30 dias, o dado pode ficar numa cópia até
+        essa cópia ser apagada. Por isso um dado pode existir mais 4 semanas, no máximo, depois de o servidor o apagar.
+      </p>
 
       <h2>Quando envias um registo ou comunicas um erro</h2>
       <ul>
@@ -118,19 +137,35 @@
 
       <h2>Pré-visualização de ligações</h2>
       <p>
-        Quando publicas uma ligação, o teu aparelho busca uma vez o título e a imagem da página. No browser, quando a
-        página não o deixa, quem a busca é o servidor de <span class="mono">orwell.pt</span>: fica a saber que
-        ligação foi, mas não regista nem a ligação nem quem a pediu. Na app de secretária, quem a busca é sempre o teu
-        computador. A pré-visualização segue cifrada com a mensagem. Quem a lê não contacta a página.
+        Quando escreves uma ligação na caixa de mensagem, o Orwell vai buscar o título e a imagem da página enquanto
+        escreves, antes de enviares a mensagem. Faz isto uma vez por ligação, também quando não envias a mensagem.
       </p>
+      <p>
+        No browser, quem vai buscar a página é o servidor de <span class="mono">orwell.pt</span>. O servidor fica a saber
+        que ligação foi. Não regista a ligação, e não regista quem a pediu.
+      </p>
+      <p>
+        Na app de secretária, quem vai buscar a página é o teu computador. O servidor não fica a saber nada. O site da
+        ligação vê o endereço da tua rede.
+      </p>
+      <p>O Orwell não vai buscar uma ligação que puseste num spoiler, em código ou num comando.</p>
+      <p>A pré-visualização segue cifrada com a mensagem. Quem lê a mensagem não contacta a página.</p>
 
       <h2>Avisos com a app fechada</h2>
       <p>
-        Os avisos com a app fechada (Web Push) estão desligados em <span class="mono">orwell.pt</span>. Num servidor
-        que os ligue, o servidor guarda, por aparelho, o endereço do serviço de avisos do browser (Apple, Google,
-        Mozilla ou Microsoft), as chaves para cifrar o aviso, a língua e as comunidades e conversas silenciadas. O aviso vai vazio e
-        cifrado, e passa por esse serviço.
+        Os avisos com a app fechada (Web Push) estão disponíveis em <span class="mono">orwell.pt</span>. Estão desligados
+        até os ligares no teu aparelho.
       </p>
+      <p>
+        Quando os ligas, o servidor guarda estes dados desse aparelho: o endereço do serviço de avisos do teu browser
+        (Apple, Google, Mozilla ou Microsoft), as chaves que cifram o aviso, a tua língua, e as comunidades e conversas
+        que silenciaste.
+      </p>
+      <p>
+        O aviso vai vazio e cifrado. Passa pelo serviço de avisos do teu browser. Esse serviço vê que o teu aparelho
+        recebeu um aviso de <span class="mono">orwell.pt</span>, e quando. Não vê quem escreveu, nem o quê.
+      </p>
+      <p>Quando desligas os avisos, ou quando removes o aparelho, o servidor apaga estes dados.</p>
 
       <h2>Quando denuncias</h2>
       <p>

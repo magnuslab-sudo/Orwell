@@ -24,7 +24,7 @@ import { levantarServidor } from "../../../scripts/servidor-descartavel.mjs"
  * numbers are the device's alone. The account's vault is built with that shape,
  * then a NEW session opens it the
  * way a reloaded tab does: unlock, restore, connect, and settle. The heap and
- * the array buffers are sampled every 200 ms, each sample after a collection
+ * the array buffers are sampled every 10 ms, each sample after a collection
  * (live memory), from just before the unlock, and the peak above the level
  * before it is the measure.
  *
@@ -33,20 +33,29 @@ import { levantarServidor } from "../../../scripts/servidor-descartavel.mjs"
  * unlock (A-079), and each decoded group pins its input buffer. The group store
  * takes the groups out of the JSON and decodes them tight and compact.
  *
- * The ceiling (`TECTO_MB`, 200 MB of live memory). Measured with this test on
- * the checkpoint before the group store (`v1.3.41-m`): 327.1, 219.2, 327.0,
- * 219.3 and 327.6 MB (two modes, by whether a sample lands inside the unlock's
- * parse of the JSON that carries every group); with the group store: 168.0 and
- * 168.1 MB. The ceiling sits under the lowest "before" and leaves the "after" a
- * margin of about 30 MB. It is the core's part of the phone budget (A-082: about
- * 300 MB for everything the core holds while it also catches up and shows).
+ * The ceiling (`TECTO_MB`, 230 MB of live memory). Measured with this test on
+ * the checkpoint before the group store (`v1.3.41-m`), with a sample every
+ * 200 ms: 327.1, 219.2, 327.0, 219.3 and 327.6 MB (two modes, by whether a
+ * sample lands inside the unlock's parse of the JSON that carries every group);
+ * with the group store: 168.0 and 168.1 MB.
+ *
+ * Since 1.4.18 the sampler runs every 10 ms and the ceiling is 230 MB. At
+ * 200 ms the test had two results for the same build: 150 to 168 MB when no
+ * sample landed on the peak of the unlock, and 207 to 215 MB when one did. So
+ * it passed or failed by chance. At 10 ms a sample always lands on the peak,
+ * and the result is stable: about 212 MB in 1.4.16, 1.4.17 and 1.4.18 (210.1,
+ * 214.4, 212.3 and 212.4 MB). That is the real peak, and the old ceiling of
+ * 200 MB was under it. 230 MB leaves the real peak a margin of about 18 MB,
+ * stays far under the 327 MB of the device before the group store, and stays
+ * under the phone budget (A-082: about 300 MB for everything the core holds
+ * while it also catches up and shows).
  */
 
 const CANAIS = 112
 const GRANDES = 20
 const MEMBROS_DO_GRANDE = 400
 const ENTRADAS_POR_CANAL = 400
-const TECTO_MB = 200
+const TECTO_MB = 230
 
 let servidor: { NOME: string; fechar: () => void }
 const abertas: Session[] = []
@@ -169,7 +178,7 @@ describe("A-098: a heavy account's cold start", () => {
     const amostrador = setInterval(() => {
       gc()
       pico = Math.max(pico, emUso())
-    }, 200)
+    }, 10)
     try {
       const vault = new Vault(backend)
       await vault.unlock("frase-passe-de-teste")

@@ -96,7 +96,8 @@ await build({
   bundle: true,
   outfile: join(SAIDA, "pagina.js"),
   jsx: "automatic",
-  loader: { ".css": "css", ".tsx": "tsx", ".ts": "ts", ".json": "json", ".woff2": "file", ".wasm": "file", ".mp3": "file", ".ogg": "file", ".opus": "file" },
+  // `.svg` as text: the interface imports the GitHub logo with `?raw` (1.4.17), which Vite gives as the file's text.
+  loader: { ".css": "css", ".tsx": "tsx", ".ts": "ts", ".json": "json", ".woff2": "file", ".wasm": "file", ".mp3": "file", ".ogg": "file", ".opus": "file", ".svg": "text" },
   nodePaths: [join(RAIZ, "node_modules")],
   alias: PACOTES,
   external: ["@sapphi-red/*"],

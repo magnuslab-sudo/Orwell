@@ -261,7 +261,7 @@ export function registarExplorar(
      * authority by design, the same that announces it in `hello.ok`. Since 1.4.14 also its
      * icon (`icone`), the one its members see, so the card is not a bare letter.
      */
-    salaPublica?: { readonly canal: string; membros(): number; icone?(): string | null } | undefined
+    salaPublica?: { readonly canal: string; membros(): number; icone?(): string | null; versaoDoIcone?(): number } | undefined
   },
 ): () => void {
   const agora = deps.agora ?? Date.now
@@ -276,12 +276,19 @@ export function registarExplorar(
    * The public page, kept for a minute per page number. It was built and hashed on
    * every read, 120 a minute per address, by anyone with no account. A write
    * through this server's store changes `revision` and the kept page is not used,
-   * so a publish shows at once; the member counts and what the operator's script
-   * changes from another process show within the minute.
+   * so a publish shows at once. So does a new icon of the official community
+   * (1.4.18): page 1 is kept with the version of that icon, read again each time.
+   * The member counts and what the operator's script changes from another process
+   * show within the minute.
+   *
+   * The browser keeps the page too, and asks every time (`no-cache`): it gets 304
+   * from the kept page while nothing changed. With `max-age=60` a browser showed
+   * the old page for a minute and the server was never asked.
    */
   const PAGE_KEPT_MS = 60_000
   const PAGES_KEPT_MAX = 64
-  const kept = new Map<number, { at: number; revision: number; body: unknown; etag: string }>()
+  const PAGE_CACHE = "public, no-cache"
+  const kept = new Map<number, { at: number; revision: number; official: number; body: unknown; etag: string }>()
   const off: Resposta = { ok: false, code: "explorar-off" }
   const recusa = (code: CodigoDeRecusaDoExplorar): Resposta => ({ ok: false, code })
 
@@ -430,8 +437,10 @@ export function registarExplorar(
     }
     const pagina = Math.max(1, Math.min(1_000, Number((request.query as { pagina?: string }).pagina ?? 1) || 1))
     const guardada = kept.get(pagina)
-    if (guardada && guardada.revision === anuncios.revision && agora() - guardada.at < PAGE_KEPT_MS) {
-      reply.header("cache-control", "public, max-age=60").header("etag", guardada.etag)
+    // Only page 1 carries the official community.
+    const official = pagina === 1 ? (deps.salaPublica?.versaoDoIcone?.() ?? -1) : -1
+    if (guardada && guardada.revision === anuncios.revision && guardada.official === official && agora() - guardada.at < PAGE_KEPT_MS) {
+      reply.header("cache-control", PAGE_CACHE).header("etag", guardada.etag)
       if (request.headers["if-none-match"] === guardada.etag) return reply.code(304).send()
       return guardada.body
     }
@@ -456,8 +465,8 @@ export function registarExplorar(
     const corpo = { total, paginas: Math.max(1, Math.ceil(total / EXPLORAR_POR_PAGINA)), anuncios: lista, ...(oficial ? { oficial } : {}) }
     const etag = `"${createHash("sha256").update(JSON.stringify(corpo)).digest("base64url").slice(0, 27)}"`
     if (kept.size >= PAGES_KEPT_MAX) kept.clear()
-    kept.set(pagina, { at: instante, revision: anuncios.revision, body: corpo, etag })
-    reply.header("cache-control", "public, max-age=60").header("etag", etag)
+    kept.set(pagina, { at: instante, revision: anuncios.revision, official, body: corpo, etag })
+    reply.header("cache-control", PAGE_CACHE).header("etag", etag)
     if (request.headers["if-none-match"] === etag) return reply.code(304).send()
     return corpo
   })

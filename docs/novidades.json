@@ -1,5 +1,28 @@
 [
   {
+    "versao": "1.4.18",
+    "nome": "Verbum",
+    "data": "2026-12-27",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "Explore: a new icon of the official community shows the next time Explore opens. Before, the old icon could stay for up to a minute."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Privacy page: link previews, closed-app notifications, the error log of the web server and backups are described as they work today."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A device that leaves a channel, or whose seat request runs out, no longer takes your other devices out of it. Before, they could lose their seat at the next connection and show Error 350 (this channel no longer exists here). Live on the server since 25 December."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Public rooms: a member who may pin but not manage rooms can no longer rename, move, close or delete a room through a pin update. Live on the server since 25 December."
+      }
+    ]
+  },
+  {
     "versao": "1.4.17",
     "nome": "Verbum",
     "data": "2026-12-23",

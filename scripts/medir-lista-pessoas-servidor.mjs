@@ -129,7 +129,8 @@ await build({
   bundle: true,
   outfile: join(SAIDA, "pagina.js"),
   jsx: "automatic",
-  loader: { ".css": "css", ".tsx": "tsx", ".ts": "ts", ".json": "json", ".woff2": "file" },
+  // `.svg` as text: the interface imports the GitHub logo with `?raw` (1.4.17), which Vite gives as the file's text.
+  loader: { ".css": "css", ".tsx": "tsx", ".ts": "ts", ".json": "json", ".woff2": "file", ".svg": "text" },
   external: ["@sapphi-red/*"],
   // This worktree's own packages, not the dist of whatever checkout owns node_modules.
   alias: Object.fromEntries(

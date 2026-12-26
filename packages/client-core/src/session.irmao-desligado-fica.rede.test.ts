@@ -139,7 +139,20 @@ describe("um irmão desligado não perde o lugar", () => {
     // The PC reloads: no proof of life in memory, as after any restart since the
     // tablet was seated. In Rita's feed, no record of the tablet either.
     dono!.session.disconnect()
-    const recarregado = await recarregar(dono!)
+    /*
+      On a copy of the disk (1.4.18). A reload ends the old page; here the old
+      session lives on, and a send it still had in hand wrote its vault up to
+      1.5 s after `recarregar` had read the disk. Each write of a group makes a
+      new record and deletes the one before, which the new vault still pointed
+      at: the PC then opened with that channel "unreadable", with no group. In
+      about one run in ten that channel was one of the four below, and the
+      first assertion failed. With the copy nothing the old session writes
+      reaches the disk the PC opens.
+    */
+    await dono!.session.flush()
+    await dono!.session.drenarArmazem()
+    const disco = dono!.backend.copia()
+    const recarregado = await recarregar({ ...dono!, backend: disco })
     await recarregado.vault.update((contents) => {
       const vistos = { ...contents.aparelhoVistoNoCanal }
       delete vistos[muralDaRita]
@@ -157,11 +170,13 @@ describe("um irmão desligado não perde o lugar", () => {
     })
     pc.loadIdentity()
     await pc.connect()
-    const donoRecarregado: ContaDeTeste = { ...dono!, session: pc, vault: recarregado.vault, avisos }
+    const donoRecarregado: ContaDeTeste = { ...dono!, session: pc, vault: recarregado.vault, backend: disco, avisos }
 
     const canais = [sala, muralDaEva, muralDaRita, canalDaConta]
     const antes = canais.map((canal) => folhaDe(pc, canal, dono!.address, aparelho))
     expect(antes.every((folha) => folha !== "" && folha !== "sem grupo")).toBe(true)
+    // Every group the disk had opened: a channel with no group here is the disk moved under the reload, not the repair.
+    expect(avisos).not.toContain("channels-unreadable")
     const reclamadosAntes = reclamadosDe(dono!.address, chaveDoTablet)
 
     // The phone's top-ups wait, so the PC is still seating it when it asks.

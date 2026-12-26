@@ -48,7 +48,7 @@
     <!-- Translation of `pt/privacidade.html`, which is the authoritative version. -->
     <main class="legal">
       <h1>Privacy</h1>
-      <p class="legal-data">In force since 20 November 2026.</p>
+      <p class="legal-data">In force since 27 December 2026.</p>
       <p class="legal-lingua">
         This is a translation. <a href="/pt/privacidade.html" hreflang="pt">The Portuguese version</a> is the legally
         binding one.
@@ -95,7 +95,11 @@
           <strong>Access log.</strong> For each request to <span class="mono">orwell.pt</span>, the web server logs
           the day and time, the request, the response and the size. It does not keep the IP address or the browser.
         </li>
-        <li><strong>Error log.</strong> The web server keeps no error log.</li>
+        <li>
+          <strong>Error log.</strong> When a request fails, the web server logs the day and time, the request and the
+          error. It does not keep the IP address or the browser. The error log has a maximum size of 30 MB. When it
+          is full, the web server deletes the oldest lines.
+        </li>
         <li>
           <strong>Old addresses.</strong> A request to <span class="mono">http://orwell.pt</span> or to
           <span class="mono">www.orwell.pt</span> is redirected to <span class="mono">https://orwell.pt</span>. That
@@ -103,6 +107,21 @@
         </li>
         <li>The web server deletes the access log after 15 days at most.</li>
       </ul>
+
+      <h2>Backups</h2>
+      <p>
+        Each night the server makes a copy of its database. The copy has the same data as the server: the items on
+        this page, and the messages, which are encrypted and which the server cannot read.
+      </p>
+      <p>
+        The server keeps the copies of the last 7 nights. Each day, a computer of the person responsible for Orwell
+        also gets the copies. That computer keeps the copies of the last 7 nights and the Sunday copies of the last 4
+        weeks. No copy goes to another company.
+      </p>
+      <p>
+        When the server deletes an item, for example a message after 30 days, the item can stay in a copy until that
+        copy is deleted. So an item can exist for 4 more weeks at most after the server deleted it.
+      </p>
 
       <h2>When you send a log or report a bug</h2>
       <ul>
@@ -119,18 +138,39 @@
 
       <h2>Link previews</h2>
       <p>
-        When you post a link, your device fetches the page's title and picture once. In the browser, when the page
-        does not allow it, the <span class="mono">orwell.pt</span> server fetches it: it learns which link it was,
-        but it logs neither the link nor who asked. In the desktop app, your computer always fetches it. The preview
-        travels encrypted with the message. Whoever reads it does not contact the page.
+        When you write a link in the message box, Orwell fetches the title and the picture of the page as you write,
+        before you send the message. It does this once for each link, also when you do not send the message.
+      </p>
+      <p>
+        In the browser, the <span class="mono">orwell.pt</span> server fetches the page. The server learns which link it
+        was. It does not log the link, and it does not log who asked.
+      </p>
+      <p>
+        In the desktop app, your computer fetches the page. The server learns nothing. The site of the link sees the
+        address of your network.
+      </p>
+      <p>Orwell does not fetch a link that you put in a spoiler, in code or in a command.</p>
+      <p>
+        The preview travels encrypted with the message. The person who reads the message does not contact the page.
       </p>
 
       <h2>Notifications when the app is closed</h2>
       <p>
-        Notifications when the app is closed (Web Push) are off on <span class="mono">orwell.pt</span>. On a server
-        that turns them on, the server keeps, per device, the address of the browser's push service (Apple, Google,
-        Mozilla or Microsoft), the keys to encrypt the notification, the language and the muted channels. The
-        notification is empty and encrypted, and goes through that service.
+        Notifications when the app is closed (Web Push) are available on <span class="mono">orwell.pt</span>. They are
+        off until you turn them on in your device.
+      </p>
+      <p>
+        When you turn them on, the server keeps these items for that device: the address of the push service of your
+        browser (Apple, Google, Mozilla or Microsoft), the keys that encrypt the notification, your language, and the
+        communities and conversations that you muted.
+      </p>
+      <p>
+        The notification is empty and encrypted. It goes through the push service of your browser. That service sees
+        that your device got a notification from <span class="mono">orwell.pt</span>, and when. It does not see who wrote,
+        or what.
+      </p>
+      <p>
+        When you turn the notifications off, or when you remove the device, the server deletes these items.
       </p>
 
       <h2>When you report</h2>

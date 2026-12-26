@@ -111,7 +111,7 @@ describe("Explore on the server", { timeout: 120_000 }, () => {
     expect(meu?.fundador).toBe(ana.address)
     expect(meu?.membros).toBe(2)
     expect(Object.keys(meu!).sort()).toEqual(["anuncio", "fundador", "membros", "novos7d", "prova", "publicadoEm"])
-    expect(lido.cache).toBe("public, max-age=60")
+    expect(lido.cache).toBe("public, no-cache")
     expect(lido.etag).toBeDefined()
     const deNovo = await servidor.enclave.app.inject({ method: "GET", url: `${ROTAS_DO_EXPLORAR.indice}?pagina=1`, headers: { "if-none-match": lido.etag! } })
     expect(deNovo.statusCode).toBe(304)

@@ -315,6 +315,9 @@ export interface VistaDaSalaPublica {
   estaBanido(address: string): boolean
   expirar(retentionDays: number, agoraMinuto?: number): number
   ehVoz(canal: string): boolean
+  membros(): number
+  icone(): string | null
+  versaoDoIcone(): number
 }
 
 export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements VistaDaSalaPublica {
@@ -766,6 +769,17 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
    * data URL (png, jpeg, webp, gif), never SVG, so nothing active reaches a page. Null when
    * no banner, or no icon, was ever published.
    */
+  /**
+   * Which `space.meta` the icon comes from (1.4.18): the `seq` of that state row, -1 with
+   * none. One indexed read, with nothing opened. Explore keeps its public page for a
+   * minute and asks this on every read: a new banner changes the number, and the kept
+   * page, with the old icon, is not used.
+   */
+  versaoDoIcone(): number {
+    const linha = this.#db.prepare("SELECT seq FROM public_state WHERE canal = ? AND chave = 'espaco'").get(this.canal) as { seq: number } | undefined
+    return linha?.seq ?? -1
+  }
+
   icone(): string | null {
     const linha = this.#db.prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND chave = 'espaco'").get(this.canal) as { seq: number; corpo: Uint8Array } | undefined
     if (!linha) return null

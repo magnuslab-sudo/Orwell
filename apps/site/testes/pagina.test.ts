@@ -681,3 +681,45 @@ describe("Mastodon", () => {
     expect(rodape).toContain(`<a href="${MASTODON}" target="_blank" rel="me noopener noreferrer">Mastodon</a>`)
   })
 })
+
+describe("Privacy page: what is true of the server since 1.4.18", () => {
+  /** The text of a page with no tags and single spaces: a sentence is found also when the HTML wraps it. */
+  const texto = (nome: string): string =>
+    readFileSync(new URL(`../${nome}`, import.meta.url), "utf8").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+  const en = texto("privacy.html")
+  const pt = texto("pt/privacidade.html")
+
+  it("closed-app notifications are available, not off", () => {
+    expect(en).not.toContain("are off on orwell.pt")
+    expect(pt).not.toContain("estão desligados em")
+    expect(en).toContain("are available on orwell.pt")
+    expect(pt).toContain("estão disponíveis em orwell.pt")
+    expect(en).toContain("the server deletes these items")
+    expect(pt).toContain("o servidor apaga estes dados")
+  })
+
+  it("the link preview is fetched as the person writes", () => {
+    expect(en).toContain("as you write")
+    expect(pt).toContain("enquanto escreves")
+    expect(en).not.toContain("When you post a link")
+    expect(pt).not.toContain("Quando publicas uma ligação")
+  })
+
+  it("the error log exists, with no IP address and no browser", () => {
+    expect(en).not.toContain("keeps no error log")
+    expect(pt).not.toContain("não guarda registo de erros")
+    expect(en).toContain("Error log. When a request fails, the web server logs the day and time, the request and the error. It does not keep the IP address or the browser.")
+    expect(pt).toContain("Registo de erros. Quando um pedido falha, o servidor web regista o dia e a hora, o pedido e o erro. Não guarda o endereço IP nem o browser.")
+  })
+
+  it("backups: 7 nights on the server, one more copy with the controller, no other company", () => {
+    expect(readFileSync(new URL("../privacy.html", import.meta.url), "utf8")).toContain("<h2>Backups</h2>")
+    expect(readFileSync(new URL("../pt/privacidade.html", import.meta.url), "utf8")).toContain("<h2>Cópias de segurança</h2>")
+    expect(en).toContain("The server keeps the copies of the last 7 nights.")
+    expect(pt).toContain("O servidor guarda as cópias das últimas 7 noites.")
+    expect(en).toContain("No copy goes to another company.")
+    expect(pt).toContain("Nenhuma cópia vai para outra empresa.")
+    // The proposal of 1.4.17 said these two things. Neither is true of the server.
+    for (const pagina of [en, pt]) expect(pagina).not.toMatch(/second place|segundo sítio|30 more days|mais 30 dias/)
+  })
+})
