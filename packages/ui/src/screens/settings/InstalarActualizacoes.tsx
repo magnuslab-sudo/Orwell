@@ -5,6 +5,8 @@ import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { strings, traduzirErro } from "../../strings.js"
 
 const MODOS: readonly ModoDeActualizacao[] = ["perguntar", "automaticamente"]
+/** The same default as the main process (`MODO_POR_OMISSAO`): a device with no stored choice installs by itself. */
+const POR_OMISSAO: ModoDeActualizacao = "automaticamente"
 
 /**
  * "Install updates: Ask first / Automatically", for this device.
@@ -12,9 +14,11 @@ const MODOS: readonly ModoDeActualizacao[] = ["perguntar", "automaticamente"]
  * Only where the app updates itself (the packaged Windows app): the bridge
  * says so (`actualizacao.modo().disponivel`), and anywhere else this draws
  * nothing. The choice is read by the main process at the next start, before
- * any window (`apps/client/src/main/actualizacao-windows.ts`). "Ask first" is
- * the default. Either way a version installs only once it is public on GitHub
- * for 72 hours, and the note says the app contacts GitHub for that.
+ * any window (`apps/client/src/main/actualizacao-windows.ts`). "Automatically"
+ * is the default (since 1.3.44): a device whose person never chose shows it,
+ * and "Ask first" shows only where the person chose it. Either way a version
+ * installs only once it is public on GitHub for 72 hours, and the note says
+ * the app contacts GitHub for that.
  */
 export function InstalarActualizacoes(): React.JSX.Element | null {
   const bridge = useBridge()
@@ -28,7 +32,8 @@ export function InstalarActualizacoes(): React.JSX.Element | null {
     let vivo = true
     void ler()
       .then((resposta) => {
-        if (vivo && resposta.disponivel) setModo(resposta.modo === "automaticamente" ? "automaticamente" : "perguntar")
+        // Only an explicit "perguntar" is "Ask first": anything else is the default, as the main process reads it.
+        if (vivo && resposta.disponivel) setModo(resposta.modo === "perguntar" ? "perguntar" : POR_OMISSAO)
       })
       .catch(() => {})
     return () => {

@@ -644,9 +644,11 @@ export const en: Traducao = {
     editadaAs: (hora: string): string => `edited at ${hora}`,
     messageEdit: "Edit",
     messageEditLabel: "What you meant to say",
-    messageEditSave: "Save",
-    messageEditNote:
-      "The message shows as edited. People who already read it saw the earlier version.",
+    /* The line under the edit box, like Discord: "Esc to cancel · Enter to save". The two verbs are buttons. */
+    messageEditHintEsc: "Esc to",
+    messageEditCancel: "cancel",
+    messageEditHintEnter: "Enter to",
+    messageEditSaveVerb: "save",
     messageDelete: "Delete",
     messageMore: "More actions on this message",
     messageDeleteTitle: "Delete this message?",
@@ -3301,10 +3303,10 @@ export const en: Traducao = {
         : nomes.length <= 3
           ? `${Array.from(nomes).slice(0, -1).join(", ")} and ${nomes[nomes.length - 1]} reacted with ${emoji}`
         : `${Array.from(nomes).slice(0, 3).join(", ")} and ${nomes.length - 3} more reacted with ${emoji}`,
-    rotulo: (emoji: string, n: number, minha: boolean, troca = false) =>
-      `${emoji}: ${n} ${n === 1 ? "reaction" : "reactions"}${minha ? ", including yours. Tap to remove." : troca ? ". Tap to change yours to this one." : ". Tap to add yours."}`,
+    rotulo: (emoji: string, n: number, minha: boolean) =>
+      `${emoji}: ${n} ${n === 1 ? "reaction" : "reactions"}${minha ? ", including yours. Tap to remove." : ". Tap to add yours."}`,
     falhou: "The reaction did not go out. Try again.",
-    rapida: (emoji: string, minha: boolean, troca = false) => (minha ? `Remove ${emoji}` : troca ? `Change to ${emoji}` : `Add ${emoji}`),
+    rapida: (emoji: string, minha: boolean) => (minha ? `Remove ${emoji}` : `Add ${emoji}`),
     verReaccoes: "See reactions",
     titulo: "Reactions",
     separador: (emoji: string, n: number) => `${emoji}: ${n} ${n === 1 ? "person" : "people"}`,
@@ -3533,6 +3535,7 @@ export const en: Traducao = {
     linkMadeBy: (quem: string, data: string): string => `Made by ${quem} on ${data}`,
     sectionTitle: "Explore",
     statePrivate: "Private. This community is not in Explore.",
+    stateUnknown: "The community's status could not be read. It stays as it was.",
     statePublic: (data: string): string => `Public in Explore since ${data}.`,
     stateHidden: "Orwell hid this listing.",
     stateContested: "The person who published this lost the role or left the community. Publish it again to keep it in Explore.",

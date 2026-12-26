@@ -213,9 +213,14 @@ export function Explorar({ explore, isMember, onOpen, antes, onEntrarNoOficial, 
               {visiveis.map((l) => (
                 <li key={l.canal}>
                   <button type="button" className="explorar-cartao" onClick={() => setAberta(l)}>
-                    <span className="explorar-inicial" aria-hidden="true">
-                      {inicialDe(l.nome)}
-                    </span>
+                    {/* The community's icon (1.4.18): the one this account holds as a member, else the listing's, checked by the core. Without one, the letter. */}
+                    {(iconFor?.(l.canal) ?? l.iconUrl) ? (
+                      <RoomIcon channel={l.canal} label={l.nome} size={40} icon={iconFor?.(l.canal) ?? l.iconUrl} />
+                    ) : (
+                      <span className="explorar-inicial" aria-hidden="true">
+                        {inicialDe(l.nome)}
+                      </span>
+                    )}
                     <h3>{l.nome}</h3>
                     {l.descricao !== "" && <p className="explorar-descricao">{l.descricao}</p>}
                     <p className="explorar-membros">{text.members(l.membros)}</p>

@@ -67,7 +67,7 @@ describe("as reacções rápidas da barra", () => {
     const onReagir = vi.fn()
     const fichas: FichaDeReaccao[] = [{ emoji: "👍", quem: [ANA], minha: true }]
     render(timeline({ onReagir, onPedirReaccao: noop, reaccoes: new Map([["m1", fichas]]) }))
-    await user.click(screen.getByRole("button", { name: strings.reaccoes.rapida("❤️", false, true) }))
+    await user.click(screen.getByRole("button", { name: strings.reaccoes.rapida("❤️", false) }))
     expect(onReagir).toHaveBeenLastCalledWith(M1, "❤️")
     expect(readPrefs().emojiUsos.map((uso) => uso.e)).toEqual(["❤️"])
     const minha = screen.getByRole("button", { name: strings.reaccoes.rapida("👍", true) })

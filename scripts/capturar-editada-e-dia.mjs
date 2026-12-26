@@ -41,8 +41,9 @@ try {
   const linha = page.locator(".message").filter({ hasText: "corrigda" }).first()
   await linha.click({ button: "right" })
   await page.locator(".context-menu").getByRole("menuitem", { name: "Editar" }).click()
-  await page.locator(".sheet input").first().fill("Esta vai ser corrigida")
-  await page.locator(".sheet button[type=submit]").click()
+  // The edit opens in the line since 26/12/2026: Enter saves.
+  await page.getByLabel("O que querias ter dito").fill("Esta vai ser corrigida")
+  await page.getByLabel("O que querias ter dito").press("Enter")
   await ouviu(page, "Esta vai ser corrigida")
   await espera(500)
   const dias = await page.locator(".timeline-dia").allInnerTexts()

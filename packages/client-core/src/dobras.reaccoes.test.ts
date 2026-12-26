@@ -38,40 +38,55 @@ describe("dobrarReaccoes", () => {
     ])
   })
 
-  it("uma reacção por pessoa: outro emoji troca a anterior", () => {
+  it("várias reacções por pessoa: outro emoji junta-se ao que a pessoa já tem", () => {
     const fichas = dobrarReaccoes([r(1, ANA, "m1", "👍"), r(2, BRUNO, "m1", "👍"), r(3, ANA, "m1", "🎉")], ANA)
     expect(fichas.get("m1")).toEqual([
-      { emoji: "👍", quem: [BRUNO], minha: false },
+      { emoji: "👍", quem: [ANA, BRUNO], minha: true },
       { emoji: "🎉", quem: [ANA], minha: true },
     ])
   })
 
-  it("retirar outro emoji que não o actual não tira nada; retirar o actual tira a pessoa", () => {
-    // How this client switches: the new one first, then the removal of the old one.
+  it("retirar um emoji tira só esse: os outros da mesma pessoa ficam", () => {
+    const tres = [r(1, ANA, "m1", "👍"), r(2, ANA, "m1", "🎉"), r(3, ANA, "m1", "❤️")]
+    expect(dobrarReaccoes([...tres, r(4, ANA, "m1", "🎉", true)], ANA).get("m1")).toEqual([
+      { emoji: "👍", quem: [ANA], minha: true },
+      { emoji: "❤️", quem: [ANA], minha: true },
+    ])
+    // Taking back an emoji the person does not have changes nothing.
+    expect(dobrarReaccoes([...tres, r(4, ANA, "m1", "🔥", true)], ANA).get("m1")?.map((ficha) => ficha.emoji)).toEqual(["👍", "🎉", "❤️"])
+  })
+
+  it("a troca de um cliente de 1.3.20 a 1.4.18 (a nova, depois a retirada da antiga) acaba só com a nova", () => {
     const troca = [r(1, ANA, "m1", "👍"), r(2, ANA, "m1", "🎉"), r(3, ANA, "m1", "👍", true)]
     expect(dobrarReaccoes(troca, ANA).get("m1")).toEqual([{ emoji: "🎉", quem: [ANA], minha: true }])
     expect(dobrarReaccoes([...troca, r(4, ANA, "m1", "🎉", true)], ANA).has("m1")).toBe(false)
   })
 
-  it("um cliente antigo com duas reacções conta uma só, a mais recente", () => {
-    // 1.3.7 to 1.3.19 keep one reaction per emoji: two presses with no removal.
+  it("carregar outra vez no emoji que já se tem não conta duas vezes nem muda o lugar", () => {
+    // A second press of the same emoji (two devices of one account, a send repeated after a reload).
+    const fichas = dobrarReaccoes([r(1, ANA, "m1", "👍"), r(2, BRUNO, "m1", "👍"), r(3, ANA, "m1", "🎉"), r(4, ANA, "m1", "🎉", true), r(5, ANA, "m1", "👍")], BRUNO)
+    expect(fichas.get("m1")).toEqual([{ emoji: "👍", quem: [ANA, BRUNO], minha: true }])
+  })
+
+  it("duas pressões sem retirada, como um cliente até 1.3.19 as deixou, contam as duas", () => {
     const fichas = dobrarReaccoes([r(1, BRUNO, "m1", "👍"), r(2, BRUNO, "m1", "❤️"), r(3, CARLA, "m1", "👍")], null)
     expect(fichas.get("m1")).toEqual([
-      { emoji: "👍", quem: [CARLA], minha: false },
+      { emoji: "👍", quem: [BRUNO, CARLA], minha: false },
       { emoji: "❤️", quem: [BRUNO], minha: false },
     ])
   })
 
-  it("uma rajada da mesma pessoa acaba na última pela ordem do servidor, seja qual for a ordem de chegada", () => {
+  it("uma rajada da mesma pessoa dá o mesmo conjunto, seja qual for a ordem de chegada", () => {
     const emojis = ["👍", "❤️", "😂", "🎉", "🔥", "👀", "🙏", "😮"]
     const rajada = emojis.map((emoji, i) => r(i + 1, ANA, "m1", emoji))
-    // Half of the old ones taken back (how this client switches), half not (how an old client left them).
+    // The first four taken back, the other four left on.
     const remocoes = emojis.slice(0, 4).map((emoji, i) => r(20 + i, ANA, "m1", emoji, true))
-    const esperado = [{ emoji: "😮", quem: [ANA], minha: true }]
     for (let semente = 1; semente < 30; semente++) {
       const fichas = dobrarReaccoes(baralhar([...rajada, ...remocoes, r(5, BRUNO, "m1", "🎉")], semente), ANA)
-      expect(fichas.get("m1")?.filter((ficha) => ficha.minha)).toEqual(esperado)
-      expect(fichas.get("m1")?.reduce((soma, ficha) => soma + ficha.quem.length, 0)).toBe(2)
+      expect(fichas.get("m1")?.filter((ficha) => ficha.minha).map((ficha) => ficha.emoji)).toEqual(emojis.slice(4))
+      // Ana once in each of her four chips, Bruno once in his.
+      expect(fichas.get("m1")?.reduce((soma, ficha) => soma + ficha.quem.length, 0)).toBe(5)
+      expect(fichas.get("m1")?.find((ficha) => ficha.emoji === "🎉")).toEqual({ emoji: "🎉", quem: [BRUNO], minha: false })
     }
   })
 

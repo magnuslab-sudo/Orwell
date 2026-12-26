@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite"
-import type { Payload } from "@enclave/protocol"
+import { SALA_DA_PERGUNTA, type Payload } from "@enclave/protocol"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   ate,
@@ -67,5 +67,34 @@ describe("o batimento de voz, pelo sinal efémero", () => {
     const canal = await canalComTodos(servidor, ana!, [bruno!])
     expect(await ana!.session.sinalizarVoz(canal, { t: "voice.leave", at: Date.now() } as Payload)).toBe(false)
     expect(await ana!.session.sinalizarVoz(canal, { t: "voice.move", subject: bruno!.address, room: "x", at: Date.now() } as Payload)).toBe(false)
+  }, 90_000)
+
+  it("in a direct conversation the question \"who is in the call?\" goes by the signal: the other person hears it, and the server stores nothing", async () => {
+    const [ana, bruno] = await contasDeTeste(servidor, ["Ana", "Bruno"])
+    abertas.push(ana!, bruno!)
+    const dm = await ana!.session.openDirect(bruno!.address)
+    await ate(() => bruno!.session.channels.includes(dm), "Bruno is seated in the direct conversation", 30_000)
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    const ouvidos: { from: string; payload: Payload }[] = []
+    bruno!.session.on("voice", (evento) => {
+      if (evento.channel === dm) ouvidos.push(evento)
+    })
+    const antes = eventosGuardados(dm)
+    const pergunta = { t: "voice.leave", at: Date.now(), room: SALA_DA_PERGUNTA, quemEsta: true } as Payload
+    expect(await ana!.session.sinalizarVoz(dm, pergunta)).toBe(true)
+    await ate(() => ouvidos.length > 0, "Bruno hears the question", 10_000)
+    expect(ouvidos[0]).toMatchObject({ from: ana!.address, payload: { t: "voice.leave", quemEsta: true, room: SALA_DA_PERGUNTA } })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(eventosGuardados(dm)).toBe(antes)
+    // A real goodbye is never live-only: who is offline must read it later.
+    expect(await ana!.session.sinalizarVoz(dm, { t: "voice.leave", at: Date.now() } as Payload)).toBe(false)
+  }, 120_000)
+
+  it("in a community channel the question stays on the stored path: older apps there only hear that one", async () => {
+    const [ana, bruno] = await contasDeTeste(servidor, ["Ana", "Bruno"])
+    abertas.push(ana!, bruno!)
+    const canal = await canalComTodos(servidor, ana!, [bruno!])
+    const pergunta = { t: "voice.leave", at: Date.now(), room: SALA_DA_PERGUNTA, quemEsta: true } as Payload
+    expect(await ana!.session.sinalizarVoz(canal, pergunta)).toBe(false)
   }, 90_000)
 })

@@ -284,9 +284,11 @@ let nivelDoZoom = (() => {
 })()
 
 /*
-  How this device takes a new version on Windows: ask first (the default) or
-  by itself (`actualizacao-windows.ts`). Read once, before any window, like
-  the theme; Settings writes it through `actualizacao:definir-modo`.
+  How this device takes a new version on Windows: by itself (the default
+  since 1.3.44) or ask first (`actualizacao-windows.ts`). Read once, before
+  any window, like the theme; Settings writes it through
+  `actualizacao:definir-modo`, and only then: with no file, the person never
+  chose, and the default applies.
   */
 const CAMINHO_DO_MODO = join(app.getPath("userData"), FICHEIRO_DO_MODO)
 let modoDeActualizacao: ModoDeActualizacao = (() => {
@@ -1934,10 +1936,12 @@ function registerIpc(window: BrowserWindow): void {
   tratar("explore:can-manage", (_event, channel: string) => session.explore().canManage(channel))
   tratar("explore:state", (_event, channel: string) => session.explore().stateOf(channel))
   tratar("explore:free-slots", () => session.explore().freeSlots())
-  tratar("explore:publish", async (_event, channel: string, choice: { description: string }) => {
-    await session.explore().publish(channel, { description: String(choice?.description ?? "") })
+  tratar("explore:publish", async (_event, channel: string, choice: { description: string; icon?: string }) => {
+    const icon = typeof choice?.icon === "string" ? choice.icon : undefined
+    await session.explore().publish(channel, { description: String(choice?.description ?? ""), ...(icon ? { iconDataUrl: icon } : {}) })
     return { ok: true }
   })
+  tratar("explore:sync-icon", (_event, channel: string, icon: unknown) => session.explore().syncIcon(String(channel), typeof icon === "string" ? icon : null))
   tratar("explore:withdraw", async (_event, channel: string) => {
     await session.explore().withdraw(channel)
     return { ok: true }

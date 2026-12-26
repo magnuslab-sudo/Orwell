@@ -13143,6 +13143,76 @@ textarea.ligacao-inteira {
   }
 }
 
+/* The edit box in place of the message text (26/12/2026), like Discord: the
+   same well as the input bar, the text with the same line height and breaks
+   as the line it edits, and the hint under it. Grows with the text up to half
+   the window, then scrolls. */
+.message-edicao {
+  margin: 2px 0 0;
+  min-width: 0;
+}
+
+.message-edicao-caixa {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  max-height: 50vh;
+  resize: none;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  background: var(--poco, var(--bg-raised));
+  border: 1px solid var(--line-forte, var(--line));
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.message-edicao-caixa:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.message-edicao-dica {
+  margin: var(--space-1) 0 0;
+  color: var(--text-faint);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+}
+
+.message-edicao-accao {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.message-edicao-accao:hover,
+.message-edicao-accao:focus-visible {
+  text-decoration: underline;
+}
+
+/* A phone: 16 px or iOS zooms the page on focus, and words big enough for a finger. */
+@media (pointer: coarse) {
+  .message-edicao-caixa {
+    font-size: 16px;
+  }
+
+  .message-edicao-dica {
+    font-size: var(--font-sm);
+  }
+
+  .message-edicao-accao {
+    min-height: 44px;
+    padding: 0 var(--space-2);
+  }
+}
+
 /* The day separator (12/11/2026): centred date between two lines, quiet, out of
    the copy, like the unread mark. */
 .timeline-dia {

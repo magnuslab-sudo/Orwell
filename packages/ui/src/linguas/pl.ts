@@ -633,9 +633,10 @@ export const pl: Traducao = {
     editadaAs: (hora: string): string => `edytowano o ${hora}`,
     messageEdit: "Edytuj",
     messageEditLabel: "Co chcesz powiedzieć",
-    messageEditSave: "Zapisz",
-    messageEditNote:
-      "Wiadomość jest widoczna jako edytowana. Osoby, które już ją przeczytały, widziały wcześniejszą wersję.",
+    messageEditHintEsc: "Esc, aby",
+    messageEditCancel: "anulować",
+    messageEditHintEnter: "Enter, aby",
+    messageEditSaveVerb: "zapisać",
     messageDelete: "Usuń",
     messageMore: "Więcej działań dla tej wiadomości",
     messageDeleteTitle: "Usunąć tę wiadomość?",
@@ -3270,10 +3271,10 @@ export const pl: Traducao = {
         : nomes.length <= 3
           ? `Reakcja ${emoji}: ${Array.from(nomes).slice(0, -1).join(", ")} i ${nomes[nomes.length - 1]}`
           : `Reakcja ${emoji}: ${Array.from(nomes).slice(0, 3).join(", ")} i ${nomes.length - 3} ${plural(nomes.length - 3, "inna osoba", "inne osoby", "innych osób")}`,
-    rotulo: (emoji: string, n: number, minha: boolean, troca = false) =>
-      `${emoji}: ${n} ${plural(n, "reakcja", "reakcje", "reakcji")}${minha ? ", w tym twoja. Kliknij, aby usunąć." : troca ? ". Kliknij, aby zmienić swoją na tę." : ". Kliknij, aby dodać swoją."}`,
+    rotulo: (emoji: string, n: number, minha: boolean) =>
+      `${emoji}: ${n} ${plural(n, "reakcja", "reakcje", "reakcji")}${minha ? ", w tym twoja. Kliknij, aby usunąć." : ". Kliknij, aby dodać swoją."}`,
     falhou: "Nie udało się dodać reakcji. Spróbuj ponownie.",
-    rapida: (emoji: string, minha: boolean, troca = false) => (minha ? `Usuń ${emoji}` : troca ? `Zmień na ${emoji}` : `Dodaj ${emoji}`),
+    rapida: (emoji: string, minha: boolean) => (minha ? `Usuń ${emoji}` : `Dodaj ${emoji}`),
     verReaccoes: "Zobacz reakcje",
     titulo: "Reakcje",
     separador: (emoji: string, n: number) => `${emoji}: ${n} ${plural(n, "osoba", "osoby", "osób")}`,
@@ -3502,6 +3503,7 @@ export const pl: Traducao = {
     linkMadeBy: (quem: string, data: string): string => `Utworzono ${data}, autor: ${quem}`,
     sectionTitle: "Odkrywaj",
     statePrivate: "Prywatna. Tej społeczności nie ma w Odkrywaj.",
+    stateUnknown: "Nie udało się odczytać stanu społeczności. Pozostaje bez zmian.",
     statePublic: (data: string): string => `Publiczna w Odkrywaj od ${data}.`,
     stateHidden: "Orwell ukrył ten wpis.",
     stateContested: "Osoba, która ją opublikowała, straciła rolę lub opuściła społeczność. Opublikuj ją ponownie, aby została w Odkrywaj.",

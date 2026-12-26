@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react"
+import { memo, useCallback, useSyncExternalStore, type JSX, type NamedExoticComponent } from "react"
 import {
   aoMudarLingua,
   definirLingua,
@@ -28,6 +28,28 @@ import {
  */
 export function useLingua(): Lingua {
   return useSyncExternalStore(aoMudarLingua, linguaActual, aBase)
+}
+
+/**
+ * `memo`, for a component that draws text (1.4.19).
+ *
+ * A memoized component does not redraw when its parent does, and the language
+ * is not a prop. So after a change of language in Settings the conversation,
+ * the sidebar and the member panel kept the old language next to screens in
+ * the new one, until something else changed their props. A component made
+ * here also listens for the language, and redraws with it.
+ *
+ * The inner component is called, not mounted: its hooks belong to this one,
+ * and the tree gets no extra level. Every memoized component of the interface
+ * is made here; `memoComLingua.test.ts` fails on a bare `memo`.
+ */
+export function memoComLingua<P extends object>(Componente: (props: P) => JSX.Element | null): NamedExoticComponent<P> {
+  function ComLingua(props: P): JSX.Element | null {
+    useLingua()
+    return Componente(props)
+  }
+  ComLingua.displayName = Componente.name
+  return memo(ComLingua)
 }
 
 /** Outside a browser there is no detected language: there is the base. */

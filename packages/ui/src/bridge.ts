@@ -2406,6 +2406,8 @@ export interface ExploreListing {
   nome: string
   descricao: string
   icone?: { sha: string; tipo: string }
+  /** The icon as a data URL (1.4.18), checked by the core against the hash the listing signs. Absent: none. */
+  iconUrl?: string
   /** The server's count, approximate: shown as "About N members". */
   membros: number
   novos7d: number
@@ -2442,7 +2444,14 @@ export interface ExploreBridge {
   canManage: (channel: string) => Promise<boolean>
   stateOf: (channel: string) => Promise<ExploreState | null>
   freeSlots: () => Promise<number>
-  publish: (channel: string, choice: { description: string }) => Promise<{ ok: boolean }>
+  /** `icon` (1.4.18): the community's icon as a data URL, prepared by `lib/exploreIcon.ts`. Absent: published without one. */
+  publish: (channel: string, choice: { description: string; icon?: string }) => Promise<{ ok: boolean }>
+  /**
+   * Make the listing's icon the community's icon (1.4.18): `icon` is a prepared data URL, or
+   * `null` when the community has none. Only the account that signed a visible listing sends
+   * anything. "same": already that icon. "none": not this account's listing. Absent on an older host.
+   */
+  syncIcon?: (channel: string, icon: string | null) => Promise<"updated" | "same" | "none">
   withdraw: (channel: string) => Promise<{ ok: boolean }>
   /**
    * Invite links of a community (1.4.9). The URL carries its secret in the fragment only.

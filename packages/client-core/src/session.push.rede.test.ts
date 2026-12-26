@@ -1,5 +1,6 @@
-import { CALAR_PARA_SEMPRE, toBase64 } from "@enclave/protocol"
+import { CALAR_PARA_SEMPRE, toBase64, type Payload, type UserAddress } from "@enclave/protocol"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { Call, type CallBridge } from "./call.js"
 import { ERRO_PUSH_RECUSADO_PELO_SERVIDOR, ERRO_PUSH_SEM_SERVIDOR, type DadosDoPush } from "./push.js"
 // The harness server, for real, on an ephemeral port.
 import {
@@ -201,4 +202,79 @@ describe("a sessão e o Web Push", () => {
     await rui!.session.connect()
     expect(vistas()).toEqual([])
   })
+})
+
+describe("the author of a message comes back online", () => {
+  /** The call of an app that has just opened, on this session: what `apps/web/src/bridge.ts` builds. */
+  function chamadaDe(conta: ContaDeTeste): Call {
+    const ponte: CallBridge = {
+      selfAddress: conta.address as UserAddress,
+      sendSignal: (channel: string, payload: Payload) => conta.session.send(channel, payload),
+      sendEphemeralSignal: (channel: string, payload: Payload) => conta.session.sinalizarVoz(channel, payload),
+      mediaKey: async () => null,
+      reservarContadorSframe: async () => 0,
+    }
+    return new Call(ponte)
+  }
+
+  /**
+   * What the app does when its connection comes back (`apps/web/src/bridge.ts`):
+   * a new `Call` each time, so the per-channel throttle of the question never
+   * hides a return. Then a round trip, so all it sent is at the server.
+   */
+  async function voltar(conta: ContaDeTeste): Promise<void> {
+    conta.session.disconnect()
+    await conta.session.connect()
+    chamadaDe(conta).perguntarQuemEsta(conta.session.channels)
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await conta.session.chaveDoPush()
+    await comPush.enclave.push?.carteiro.ocioso()
+  }
+
+  it("Bruno writes, goes away and comes back three times: Ana's closed phone gets the push of the message, and no other", async () => {
+    const [ana, bruno] = await contasDeTeste(comPush, ["Ana", "Bruno"])
+    abertas.push(ana!, bruno!)
+    const dm = await bruno!.session.openDirect(ana!.address)
+    await ate(() => ana!.session.channels.includes(dm), "Ana is seated in the direct conversation", 30_000)
+    /*
+      One return before the count. A test account gets its name after its first
+      connection, so its one-off profile repair round (`RONDA_DE_REPARACAO`) runs
+      at the second: a forced profile in every channel, once per device, ever.
+      It is real but it does not repeat, so it is kept out of the count.
+    */
+    await voltar(bruno!)
+
+    // Ana's phone: notices on for this conversation, then the app is closed.
+    const aparelho = servico.novoAparelho()
+    await ana!.session.subscreverPush(dados({ endpoint: aparelho.endpoint, p256dh: toBase64(aparelho.p256dh), auth: toBase64(aparelho.auth), privados: [dm] }))
+    const ligacoes = comPush.enclave.gateway.connectionCount
+    ana!.session.disconnect()
+    await ate(() => comPush.enclave.gateway.connectionCount < ligacoes, "the server drops Ana's connection")
+
+    const guardados = vi.spyOn(comPush.enclave.store, "appendEvent")
+    const noCanal = () => guardados.mock.calls.filter(([e]) => e.channel === dm && e.kind === "application").length
+    /** The 2-minute window is opened by hand: the count is of what MAY wake. */
+    const abrirJanela = () => {
+      const linha = comPush.enclave.store.pushSubscriptionsDaConta(ana!.address)[0]
+      comPush.enclave.store.marcarPush(ana!.address, linha?.deviceKey as Uint8Array, Math.floor(Date.now() / 60_000) - 2)
+    }
+
+    const antes = noCanal()
+    await bruno!.session.send(dm, { t: "message", body: "ola", sentAt: Date.now(), id: "msg-0001", attachments: [] })
+    await ate(() => noCanal() > antes, "the server stores the message")
+    await comPush.enclave.push?.carteiro.ocioso()
+    expect(servico.quantos(aparelho)).toBe(1)
+    const depoisDaMensagem = noCanal()
+
+    // The pushes Ana's phone has after each return: the whole series, so a red run says how many.
+    const depoisDeCadaVolta: number[] = []
+    for (let volta = 1; volta <= 3; volta++) {
+      abrirJanela()
+      await voltar(bruno!)
+      depoisDeCadaVolta.push(servico.quantos(aparelho))
+    }
+    expect(depoisDeCadaVolta).toEqual([1, 1, 1])
+    // And the returns left nothing in the conversation for a later catch-up to decrypt.
+    expect(noCanal()).toBe(depoisDaMensagem)
+  }, 180_000)
 })

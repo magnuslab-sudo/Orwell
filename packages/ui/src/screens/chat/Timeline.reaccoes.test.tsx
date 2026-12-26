@@ -49,7 +49,7 @@ describe("reacções na conversa", () => {
   it("desenha uma ficha por emoji com a contagem, e a minha marcada", () => {
     render(timeline({ reaccoes: new Map([["m1", fichas]]), onReagir: noop }))
     const minha = screen.getByRole("button", { name: strings.reaccoes.rotulo("👍", 2, true) })
-    const outra = screen.getByRole("button", { name: strings.reaccoes.rotulo("🎉", 1, false, true) })
+    const outra = screen.getByRole("button", { name: strings.reaccoes.rotulo("🎉", 1, false) })
     expect(minha.getAttribute("aria-pressed")).toBe("true")
     expect(outra.getAttribute("aria-pressed")).toBe("false")
     expect(minha.textContent).toContain("2")
@@ -61,8 +61,23 @@ describe("reacções na conversa", () => {
     const user = userEvent.setup()
     const onReagir = vi.fn()
     render(timeline({ reaccoes: new Map([["m1", fichas]]), onReagir }))
-    await user.click(screen.getByRole("button", { name: strings.reaccoes.rotulo("🎉", 1, false, true) }))
+    await user.click(screen.getByRole("button", { name: strings.reaccoes.rotulo("🎉", 1, false) }))
     expect(onReagir).toHaveBeenCalledWith(mensagem, "🎉")
+  })
+
+  it("várias minhas na mesma mensagem: cada ficha minha fica marcada, e a que não é minha diz juntar, não mudar", () => {
+    const varias: FichaDeReaccao[] = [
+      { emoji: "👍", quem: [ANA, BRUNO], minha: true },
+      { emoji: "🎉", quem: [BRUNO], minha: false },
+      { emoji: "❤️", quem: [ANA], minha: true },
+    ]
+    render(timeline({ reaccoes: new Map([["m1", varias]]), onReagir: noop }))
+    expect(screen.getByRole("button", { name: strings.reaccoes.rotulo("👍", 2, true) }).getAttribute("aria-pressed")).toBe("true")
+    expect(screen.getByRole("button", { name: strings.reaccoes.rotulo("❤️", 1, true) }).getAttribute("aria-pressed")).toBe("true")
+    const outra = screen.getByRole("button", { name: strings.reaccoes.rotulo("🎉", 1, false) })
+    expect(outra.getAttribute("aria-pressed")).toBe("false")
+    expect(outra.getAttribute("aria-label")).toContain("juntar")
+    expect(outra.getAttribute("aria-label")).not.toContain("mudar")
   })
 
   it("o botão Reagir, ao passar o rato, pede o selector para esta mensagem", async () => {

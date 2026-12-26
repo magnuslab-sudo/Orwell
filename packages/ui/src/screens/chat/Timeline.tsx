@@ -1,5 +1,5 @@
 import { corpoParaMostrar } from "../../lib/corpoParaMostrar.js"
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { copiarTexto } from "../../lib/copiar.js"
 import { RichText, type Etiquetas } from "../../components/RichText.js"
 import type { Profile } from "../../bridge.js"
@@ -38,6 +38,7 @@ import { blocosOcultos, estaRevelada, revelar } from "../../lib/bloqueados.js"
 import { useGreetingSnow } from "../../hooks/useGreetingSnow.js"
 import { ConversationSnow } from "../../components/ConversationSnow.js"
 import { AnunciosDeMensagens } from "../../components/AnunciosDeMensagens.js"
+import { memoComLingua } from "../../hooks/useLingua.js"
 
 /** A key pressed in a field is not a shortcut: R for "reply" only counts outside them. */
 function emCampoDeTexto(alvo: EventTarget | null): boolean {
@@ -56,7 +57,7 @@ function emCampoDeTexto(alvo: EventTarget | null): boolean {
  * from the directory map (payload references, stable per profile version) — not
  * the map itself, whose identity changes on any message.
  */
-export const MessageRow = memo(function MessageRow({
+export const MessageRow = memoComLingua(function MessageRow({
   message,
   grouped,
   fixada = false,
@@ -94,6 +95,7 @@ export const MessageRow = memo(function MessageRow({
   mencaoVista = false,
   autorNovo = false,
   corDoCargoDoAutor,
+  editor,
 }: {
   message: ChatMessage
   /** Same sender, shortly after the previous message: no name, no avatar. */
@@ -247,6 +249,12 @@ export const MessageRow = memo(function MessageRow({
    * member list, the name of the role in the profile.
    */
   corDoCargoDoAutor?: string | undefined
+  /**
+   * The edit box, when this line is being edited (26/12/2026). It takes the
+   * place of the text and of the edited mark, like Discord. Only the one line
+   * being edited gets it, so only that line leaves the memo.
+   */
+  editor?: React.ReactNode | undefined
 }): React.JSX.Element {
   const toast = useToast()
   /** The tags with this message's checked mentions: a role chip only where the core kept the role. */
@@ -255,7 +263,10 @@ export const MessageRow = memo(function MessageRow({
     [etiquetas, message.payload.mentions],
   )
   /* Reply by touch: swipe the line left. See the hook. */
-  const responderAqui = onResponder ? () => onResponder(message) : undefined
+  /* While the line is being edited, the finger selects text in the box: no swipe, no long press, no menu. */
+  const aEditar = editor !== undefined
+  const responderAqui = onResponder && !aEditar ? () => onResponder(message) : undefined
+  const menuDaLinha = aEditar ? undefined : onMessageMenu
   const deslize = useDeslizarParaResponder(responderAqui)
   /* The same menu, with the finger down. See `useToqueLongo`. */
   const aoDedo = useToqueLongo()
@@ -336,14 +347,14 @@ export const MessageRow = memo(function MessageRow({
          not) the `onMessageMenu`. No menu, right-click does the system one,
          which is what someone expects when they want to copy text. */
       onContextMenu={
-        onMessageMenu
+        menuDaLinha
           ? (event) => {
               event.preventDefault()
-              onMessageMenu({ x: event.clientX, y: event.clientY })
+              menuDaLinha({ x: event.clientX, y: event.clientY })
             }
           : undefined
       }
-      {...aoDedo(onMessageMenu)}
+      {...aoDedo(menuDaLinha)}
     >
       {/* The pinned badge, in the top right corner.
 
@@ -432,7 +443,8 @@ stays, that is why it travels. */}
         {message.payload.moderada === true && (
           <p className="message-moderada">{message.payload.porActualizar === true ? strings.chat.porActualizar : strings.chat.messageModerated}</p>
         )}
-        {(message.payload.body ?? "") !== "" && !votacao && (
+        {aEditar && editor}
+        {!aEditar && (message.payload.body ?? "") !== "" && !votacao && (
           <p>
             <RichText nameFor={nomeDeMencao} onMention={onMention} etiquetas={etiquetasDaLinha} semLigacoes={autorNovo}>
               {corpoParaMostrar(message.payload)}
@@ -446,7 +458,7 @@ stays, that is why it travels. */}
             On its own line since 12/11/2026, so it cannot be faked: a message can
             write "(edited)" in its text, but it cannot leave its paragraph nor
             change typeface. See `MarcaDeEditada`. */}
-        {message.payload.editedAt !== undefined && message.payload.moderada !== true && (
+        {!aEditar && message.payload.editedAt !== undefined && message.payload.moderada !== true && (
           <MarcaDeEditada editedAt={message.payload.editedAt} />
         )}
 
@@ -547,7 +559,8 @@ stays, that is why it travels. */}
           width and a horizontal scroll bar above the input box, which on Windows
           never hides. See `[data-tip-side="end"]`
           in `components.css`. */}
-      {((message.payload.body ?? "") !== "" || onMessageMenu || responderAqui || onPedirReaccao) && (
+      {/* No toolbar over the line being edited: it covered the end of the edit box. */}
+      {!aEditar && ((message.payload.body ?? "") !== "" || onMessageMenu || responderAqui || onPedirReaccao) && (
         <div className="msg-actions">
           {/* The three quick reactions, before "React", like Discord. Only where a
               reaction can be added: the same rule as the React button. */}
@@ -620,7 +633,7 @@ stays, that is why it travels. */}
  * person reacted with something new), only these bars redraw, never the line
  * around them, whose memo saves 399 redraws per arriving message.
  */
-export const ReaccoesRapidas = memo(function ReaccoesRapidas({
+export const ReaccoesRapidas = memoComLingua(function ReaccoesRapidas({
   message,
   reaccoes,
   onReagir,
@@ -635,8 +648,7 @@ export const ReaccoesRapidas = memo(function ReaccoesRapidas({
     <span className="msg-rapidas">
       {rapidas.map((emoji) => {
         const minha = reaccoes?.some((ficha) => ficha.emoji === emoji && ficha.minha) === true
-        // One reaction per person: with another one of mine, this one switches.
-        const rotulo = strings.reaccoes.rapida(emoji, minha, !minha && reaccoes?.some((ficha) => ficha.minha) === true)
+        const rotulo = strings.reaccoes.rapida(emoji, minha)
         return (
           <button
             key={emoji}
@@ -710,7 +722,7 @@ function FichasDeReaccao({
             type="button"
             className={`reaccao${ficha.minha ? " minha" : ""}${nova ? " nova" : ""}`}
             aria-pressed={ficha.minha}
-            aria-label={strings.reaccoes.rotulo(ficha.emoji, n, ficha.minha, !ficha.minha && reaccoes.some((outra) => outra.minha))}
+            aria-label={strings.reaccoes.rotulo(ficha.emoji, n, ficha.minha)}
             data-tip={strings.reaccoes.quem(ficha.quem.map((quem) => (nameFor ? nameFor(quem) : nomeEmFalta(quem))), ficha.emoji)}
             disabled={!onReagir}
             onClick={
@@ -976,8 +988,14 @@ function TimelineInteira({
   autoresNovos,
   fundador,
   nomeDaLista,
+  edicao,
 }: {
   channel: string
+  /**
+   * The line being edited and its edit box (26/12/2026), drawn in place of that
+   * line's text. See `EditarMensagem`. Absent: no line is being edited.
+   */
+  edicao?: { id: string; elemento: React.ReactNode } | undefined
   /**
    * The name the screen reader gives the list: the room, or the person of a
    * direct (1.4.16, P16.1). Absent: the list has no label.
@@ -2080,6 +2098,7 @@ function TimelineInteira({
             /* No identifier means no pin is possible: a friend request is not something said. The `?? ""` would fall into the empty set anyway, but saying it here saves the caller the question. */
             fixada={message.payload.id !== undefined && (fixadas?.has(message.payload.id) ?? false)}
             destacada={message.payload.id !== undefined && message.payload.id === destacada}
+            {...(edicao && message.payload.id === edicao.id ? { editor: edicao.elemento } : {})}
             {...(onResponder && podeResponder(message) ? { onResponder: responderA } : {})}
             citacaoEstado={citacao?.estado}
             citacaoAutor={original?.sender}
@@ -2225,4 +2244,4 @@ function TimelineInteira({
  * Memoized (1.3.15): a parent render with the same props does not walk the
  * whole list again. It only pays when the parent hands over stable props.
  */
-export const Timeline = memo(TimelineInteira)
+export const Timeline = memoComLingua(TimelineInteira)

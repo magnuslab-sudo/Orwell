@@ -311,8 +311,8 @@ export interface PortasDoArranque {
   agora?: () => number
   /**
    * The person's choice for this device (`lerModoGuardado`). Missing is
-   * "perguntar": a new version is never installed without asking unless the
-   * person chose so.
+   * `MODO_POR_OMISSAO`, "automaticamente": the app asks first only where the
+   * person chose "perguntar".
    */
   modo?: ModoDeActualizacao
   /**

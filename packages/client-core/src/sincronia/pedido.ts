@@ -234,7 +234,7 @@ export interface PortaDaAntiEntropia {
   /** Someone is typing in this channel (`ty`), with the room and the deadline they sent. */
   aoEscrever?(canal: string, de: string, sala: string, ate: number): void
   /** A voice presence beat (`vz`): the `voice.join`, from an account the device signature proved. */
-  aoVoz?(canal: string, de: string, payload: Extract<Payload, { t: "voice.join" | "voice.offer" | "voice.answer" | "voice.ice" }>): void
+  aoVoz?(canal: string, de: string, payload: VZ["p"]): void
   /** An admin device claims the join cascade of this channel (`ar`): account and device, the device signature proved. */
   aoArrumacao?(canal: string, de: string, aparelho: string): void
   /**
@@ -422,12 +422,44 @@ interface TY {
  */
 interface VZ {
   k: "vz"
-  /** A presence beat, or (P-12, 1.3.43) an offer, answer or ICE candidate for one peer that said `sinais`. */
-  p: Extract<Payload, { t: "voice.join" | "voice.offer" | "voice.answer" | "voice.ice" }>
+  /**
+   * A presence beat, or (P-12, 1.3.43) an offer, answer or ICE candidate for one peer that said `sinais`,
+   * or the question "who is in the call?" (a `voice.leave` with `quemEsta`). See `vozVaiPorSinal`.
+   */
+  p: Extract<Payload, { t: "voice.join" | "voice.offer" | "voice.answer" | "voice.ice" | "voice.leave" }>
 }
 
 /** The voice payloads the live-only path carries. An older client takes only `voice.join` from it. */
 export const VOZ_POR_SINAL: ReadonlySet<string> = new Set(["voice.join", "voice.offer", "voice.answer", "voice.ice"])
+
+/** The question "who is in the call?": a `voice.leave` with `quemEsta`. A real goodbye is not one. */
+function perguntaDePresenca(payload: Payload): boolean {
+  return payload.t === "voice.leave" && payload.quemEsta === true
+}
+
+/** A voice payload this app reads from the live-only path: the four above, and the question. */
+function vozLegivelPorSinal(payload: Payload): payload is VZ["p"] {
+  return VOZ_POR_SINAL.has(payload.t) || perguntaDePresenca(payload)
+}
+
+/**
+ * May this voice payload leave by the live-only path?
+ *
+ * The four of `VOZ_POR_SINAL`, in any channel. And the question "who is in
+ * the call?", in a direct conversation only. Stored, the question was an
+ * application event like a message, and the server sends a Web Push for each
+ * one in a direct conversation: every time this app came back online, the
+ * other person's closed phone showed "New private message or call" with
+ * nothing new to read. Only who is connected can answer the question, so it
+ * loses nothing by not being stored. An app before this change does not read
+ * the question from the signal: it answers with its next beat, at most
+ * `PRESENCA_REAFIRMADA_MS` later. In a community channel the question stays
+ * stored, as before: no push is sent there, and older apps keep hearing it.
+ * A real goodbye is always stored: who is offline must read it later.
+ */
+export function vozVaiPorSinal(payload: Payload, directa: boolean): payload is VZ["p"] {
+  return VOZ_POR_SINAL.has(payload.t) || (directa && perguntaDePresenca(payload))
+}
 /**
  * "I am saying the join cascade now" (one cascade, 25/11/2026). Sent by the
  * admin device whose turn came in `#arrumarParaQuemEntrou`, before the cascade,
@@ -542,7 +574,7 @@ function lerCorpo(bruto: unknown): Corpo | null {
       // The same schema the stored path decodes with: what does not parse there does not pass here.
       // The raw body is kept: the device signature covers it as it came, not as parsed.
       const lido = Payload.safeParse(c["p"])
-      return lido.success && VOZ_POR_SINAL.has(lido.data.t) ? (c as unknown as VZ) : null
+      return lido.success && vozLegivelPorSinal(lido.data) ? (c as unknown as VZ) : null
     }
     case "pp":
       return textoCurto(id) &&
@@ -756,6 +788,9 @@ interface VideoServido {
 }
 
 export class AntiEntropia {
+  /** `vozVaiPorSinal`, for the session: it holds this class already. */
+  static readonly vozVaiPorSinal = vozVaiPorSinal
+
   readonly #porta: PortaDaAntiEntropia
   readonly #vivas = new Vivacidade()
   readonly #tectos = new TectoPorMinuto()
@@ -1722,7 +1757,7 @@ export class AntiEntropia {
         return
       case "vz": {
         const lido = Payload.safeParse(corpo.p)
-        if (lido.success && VOZ_POR_SINAL.has(lido.data.t)) this.#porta.aoVoz?.(canal, frame.from, lido.data as VZ["p"])
+        if (lido.success && vozLegivelPorSinal(lido.data)) this.#porta.aoVoz?.(canal, frame.from, lido.data)
         return
       }
       case "ar":

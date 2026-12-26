@@ -1,9 +1,10 @@
 import { nomeVisivel } from "@enclave/client-core"
-import { memo, useMemo, type ComponentProps } from "react"
+import { useMemo, type ComponentProps } from "react"
 import type { EnclaveBridge } from "../../bridge.js"
 import { useTyping } from "../../hooks/useTyping.js"
 import { strings } from "../../strings.js"
 import { ComposerComRascunho } from "./ComposerComRascunho.js"
+import { memoComLingua } from "../../hooks/useLingua.js"
 
 /**
  * "Who is typing", a strip held by the composer (1.3.16.1).
@@ -20,7 +21,7 @@ import { ComposerComRascunho } from "./ComposerComRascunho.js"
  *
  * `aria-live="polite"`, not "assertive": it is a courtesy, not a banner.
  */
-export const FaixaQuemEscreve = memo(function FaixaQuemEscreve({ nomes }: { nomes: readonly string[] }): React.JSX.Element {
+export const FaixaQuemEscreve = memoComLingua(function FaixaQuemEscreve({ nomes }: { nomes: readonly string[] }): React.JSX.Element {
   return (
     <p className="chat-a-escrever" aria-live="polite">
       {nomes.length > 0 && (

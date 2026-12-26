@@ -102,6 +102,45 @@ describe("the Invites tab: invite links and Explore (T57-T60, L-T25)", () => {
     expect(explore.publish).toHaveBeenCalledWith("!c:x", { description: "Sobre café" })
   })
 
+  it("1.4.18: making public sends the community's icon with the listing", async () => {
+    const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    const explore = ponte()
+    const mudou = vi.fn()
+    await act(async () => {
+      render(<SeccaoConvites channel="!c:x" explore={explore} exploreOn description="Sobre café" icon={PNG} onListingChanged={mudou} />)
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole("switch", { name: texto().toggle }))
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: texto().confirmCheck }))
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: texto().makePublic }))
+    })
+    expect(explore.publish).toHaveBeenCalledWith("!c:x", { description: "Sobre café", icon: PNG })
+    // The app is told, so it reads its public communities again and the icon follows later changes.
+    expect(mudou).toHaveBeenCalledTimes(1)
+  })
+
+  it("1.4.18: a state that cannot be read is not shown as private, and Try again reads it", async () => {
+    const publica: ExploreState = { estado: "visivel", signer: "@eu:x", publicadoEm: Date.UTC(2026, 11, 23) }
+    const stateOf = vi.fn<(c: string) => Promise<ExploreState | null>>().mockRejectedValueOnce(new Error("too many explore requests")).mockResolvedValue(publica)
+    await abrir(ponte({ stateOf }))
+    expect(screen.getByText(texto().stateUnknown)).toBeTruthy()
+    expect(screen.queryByText(texto().statePrivate)).toBeNull()
+    // The switch does nothing while the state is not known: it cannot publish over a public community by mistake.
+    expect((screen.getByRole("switch", { name: texto().toggle }) as HTMLInputElement).disabled).toBe(true)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: texto().tryAgain }))
+    })
+    expect(screen.queryByText(texto().stateUnknown)).toBeNull()
+    expect(screen.getByText(texto().statePublic(new Date(publica.publicadoEm).toLocaleDateString(localeDaLingua())))).toBeTruthy()
+    const interruptor = screen.getByRole("switch", { name: texto().toggle }) as HTMLInputElement
+    expect(interruptor.checked).toBe(true)
+    expect(interruptor.disabled).toBe(false)
+  })
+
   it("T58b: the box is unticked again each time the sheet opens", async () => {
     await abrir(ponte())
     await act(async () => {

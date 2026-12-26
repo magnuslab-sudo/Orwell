@@ -1,7 +1,7 @@
 import { nomeDaSalaNoEcra } from "../../lib/nomesDeOrigem.js"
 import { nomeVisivel } from "@enclave/client-core"
 import { LinhaDoEstado } from "../../components/LinhaDoEstado.js"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useEstavel } from "../../hooks/useEstavel.js"
 import { copiarTexto } from "../../lib/copiar.js"
 import type { FichaDeReaccao, Participant } from "@enclave/client-core"
@@ -595,8 +595,88 @@ export function ChatScreen({
   const [menuDaMensagem, setMenuDaMensagem] = useState<{ message: ChatMessage; at: { x: number; y: number } } | null>(
     null,
   )
-  /** The message being edited, with the text already in it. */
-  const [aEditar, setAEditar] = useState<{ id: string; texto: string } | null>(null)
+  /**
+   * The message being edited in its place in the conversation, with the text
+   * already in it, and whether it has attachments (an empty text then removes
+   * only the text, like Discord, and does not ask to delete the photos).
+   */
+  const [aEditar, setAEditar] = useState<{ id: string; texto: string; comAnexos: boolean } | null>(null)
+  const editarMensagem = useCallback((message: ChatMessage): boolean => {
+    if (!message.payload.id) return false
+    setAEditar({ id: message.payload.id, texto: message.payload.body ?? "", comAnexos: (message.payload.attachments?.length ?? 0) > 0 })
+    return true
+  }, [])
+  /* The edit closes when the conversation changes: it belongs to a line of this one. */
+  const conversaActual = active ? chaveDaConversa(active, activeRoom) : null
+  useEffect(() => setAEditar(null), [conversaActual])
+  /* Closed, the focus goes back to the input bar, like Discord. Only after an edit was open. */
+  const houveEdicao = useRef(false)
+  const raiz = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (aEditar) {
+      houveEdicao.current = true
+      return
+    }
+    if (!houveEdicao.current) return
+    houveEdicao.current = false
+    raiz.current?.querySelector<HTMLTextAreaElement>(".chat-composer textarea")?.focus()
+  }, [aEditar])
+  const fecharEdicao = useCallback(() => setAEditar(null), [])
+  /**
+   * Save what the edit box holds. The same text closes and sends nothing. An
+   * empty text asks to delete the message (the same question as the menu) and,
+   * if the answer is no, the box stays open. With attachments an empty text is
+   * an edit: the photos stay, without words.
+   */
+  const guardarEdicao = (alvo: { id: string; texto: string; comAnexos: boolean }, texto: string): void => {
+    if (!active) return
+    const canal = active
+    if (texto === alvo.texto) {
+      setAEditar(null)
+      return
+    }
+    if (texto.trim() === "" && !alvo.comAnexos) {
+      if (!bridge.channels.deleteMessage) return
+      void apagarPropria(alvo.id).then((apagada) => {
+        if (apagada) setAEditar(null)
+      })
+      return
+    }
+    setAEditar(null)
+    void bridge.channels
+      .editMessage?.(canal, alvo.id, texto)
+      .catch((error: Error) => toast(traduzirErro(error), "error"))
+  }
+  /** The edit box, drawn by the `Timeline` in place of the line's text. */
+  const edicao =
+    aEditar && active
+      ? {
+          id: aEditar.id,
+          elemento: (
+            <EditarMensagem key={aEditar.id} texto={aEditar.texto} onClose={fecharEdicao} onGuardar={(texto) => guardarEdicao(aEditar, texto)} />
+          ),
+        }
+      : undefined
+  /**
+   * Delete an own message, after the question. The message menu asks it, and
+   * so does saving an empty edit, like Discord. True when it was sent.
+   */
+  const apagarPropria = async (alvo: string): Promise<boolean> => {
+    try {
+      const sim = await confirmar({
+        titulo: strings.chat.messageDeleteTitle,
+        corpo: strings.chat.messageDeleteConfirm,
+        verbo: strings.chat.messageDelete,
+        destructive: true,
+      })
+      if (!sim || !active) return false
+      await bridge.channels.deleteMessage?.(active, alvo)
+      return true
+    } catch (error) {
+      toast(traduzirErro(error as Error), "error")
+      return false
+    }
+  }
   /** Someone else's message being reported. See `DenunciarSheet`. */
   const [aDenunciar, setADenunciar] = useState<{ id: string; sender: string } | null>(null)
   /** The sheet of what is pinned in this room, opened by the header button. */
@@ -985,6 +1065,7 @@ export function ChatScreen({
    */
   return (
     <main
+      ref={raiz}
       className={`${active ? "main with-members" : "main"}${shaking ? " buzzing" : ""}${naSala ? " com-sala" : ""}`}
       {...zonaDeLargar.propriedades}
     >
@@ -1422,6 +1503,7 @@ export function ChatScreen({
             onIrParaOriginal={onIrParaOriginal}
             autoresNovos={oficial ? autoresNovos : undefined}
             fundador={fundador}
+            edicao={edicao}
           />
           </div>
           )}
@@ -1558,9 +1640,7 @@ export function ChatScreen({
               ? {
                   onEditarUltima: () => {
                     const ultima = ultimaMensagemPropria(messages, address)
-                    if (!ultima?.payload.id) return false
-                    setAEditar({ id: ultima.payload.id, texto: ultima.payload.body ?? "" })
-                    return true
+                    return ultima !== null && editarMensagem(ultima)
                   },
                 }
               : {})}
@@ -1620,7 +1700,7 @@ export function ChatScreen({
                       type="button"
                       role="menuitem"
                       className={minha ? "menu-reaccao minha" : "menu-reaccao"}
-                      aria-label={strings.reaccoes.rapida(emoji, minha, !minha && fichasDe(menuDaMensagem.message).some((ficha) => ficha.minha))}
+                      aria-label={strings.reaccoes.rapida(emoji, minha)}
                       onClick={() => {
                         const message = menuDaMensagem.message
                         setMenuDaMensagem(null)
@@ -1760,11 +1840,7 @@ export function ChatScreen({
                   {
                     label: strings.chat.messageEdit,
                     separatorBefore: true,
-                    onSelect: () =>
-                      setAEditar({
-                        id: menuDaMensagem.message.payload.id ?? "",
-                        texto: menuDaMensagem.message.payload.body ?? "",
-                      }),
+                    onSelect: () => void editarMensagem(menuDaMensagem.message),
                   },
                 ]
               : []),
@@ -1775,17 +1851,7 @@ export function ChatScreen({
                     destructive: true,
                     onSelect: () => {
                       const alvo = menuDaMensagem.message.payload.id
-                      if (!alvo) return
-                      void confirmar({
-                        titulo: strings.chat.messageDeleteTitle,
-                        corpo: strings.chat.messageDeleteConfirm,
-                        verbo: strings.chat.messageDelete,
-                        destructive: true,
-                      })
-                        .then(async (sim) => {
-                          if (sim) await bridge.channels.deleteMessage?.(active, alvo)
-                        })
-                        .catch((error: Error) => toast(traduzirErro(error), "error"))
+                      if (alvo) void apagarPropria(alvo)
                     },
                   },
                 ]
@@ -1871,25 +1937,6 @@ export function ChatScreen({
           nomeDoCanal={labelFor(active)}
           nomeDaSala={nomeDaSala}
           onClose={() => setADenunciar(null)}
-        />
-      )}
-
-      {/*
-        The edit dialog. A dialog and not the input bar: the bar holds the draft
-        of a sentence to say, and writing over it to correct something else loses
-        what was in progress.
-      */}
-      {aEditar && active && (
-        <EditarMensagem
-          texto={aEditar.texto}
-          onClose={() => setAEditar(null)}
-          onGuardar={(texto) => {
-            const alvo = aEditar.id
-            setAEditar(null)
-            void bridge.channels
-              .editMessage?.(active, alvo, texto)
-              .catch((error: Error) => toast(traduzirErro(error), "error"))
-          }}
         />
       )}
 

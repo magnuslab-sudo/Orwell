@@ -9,9 +9,10 @@
  *  - Bruno: WebKit, desktop 1440 (mouse).
  *  - Carla: WebKit, phone 390 (touch).
  *  - Dora: Chromium, phone 390 (touch).
- *  - Eva: the 1.3.17 web (one reaction per emoji), Chromium 1440, on the same
- *    server, to prove the one-reaction rule lives with older clients
- *    (`ORWELL_DIST_ANTIGA`, by default the `build-1.3.17` worktree next to this one).
+ *  - Eva: the 1.4.17 web (one reaction per person), Chromium 1440, on the same
+ *    server, to prove that several reactions per person (1.4.19) live with the
+ *    clients that draw one (`ORWELL_DIST_ANTIGA`, by default the `oldcore-1417`
+ *    worktree next to this one, built with `npm run build`).
  * The accounts and the channel are made at desktop width; the phones then go to 390.
  *
  * ALL LOCAL AND DISPOSABLE: ports 8796 and 8797 (or E2E_PORTA_DA_FRENTE and E2E_PORTA_DO_SERVIDOR). Captures in
@@ -30,8 +31,8 @@ const CAPTURAS = join(RAIZ, ".verify-data/prova-reaccoes-paridade", new Date().t
 mkdirSync(CAPTURAS, { recursive: true })
 
 const { check, resumo } = verificador()
-const DIST_ANTIGA = resolve(process.env.ORWELL_DIST_ANTIGA ?? join(RAIZ, "../build-1.3.17/apps/web/dist"))
-if (!existsSync(join(DIST_ANTIGA, "index.html"))) throw new Error(`Falta a web 1.3.17 em ${DIST_ANTIGA} (ORWELL_DIST_ANTIGA).`)
+const DIST_ANTIGA = resolve(process.env.ORWELL_DIST_ANTIGA ?? join(RAIZ, "../oldcore-1417/apps/web/dist"))
+if (!existsSync(join(DIST_ANTIGA, "index.html"))) throw new Error(`Falta a web 1.4.17 em ${DIST_ANTIGA} (ORWELL_DIST_ANTIGA).`)
 const srv = await levantarServidor({ distAntiga: DIST_ANTIGA, frente: Number(process.env.E2E_PORTA_DA_FRENTE ?? 8796), servidor: Number(process.env.E2E_PORTA_DO_SERVIDOR ?? 8797), sfu: 0, etiqueta: "reaccoes-paridade" })
 const browsers = []
 const abertos = []
@@ -88,7 +89,7 @@ async function vigiarFichas(page, texto) {
 }
 const contagens = (page) => page.evaluate(() => window.__contagens ?? [])
 
-/** Pick in the old (1.3.17) picker: the first result of the search. */
+/** Pick in the old web's picker: the first result of the search. */
 async function escolherNoAntigo(page, procura) {
   await page.locator(".emoji-grid").first().waitFor({ timeout: 10_000 })
   await page.getByLabel("Procurar emoji pelo nome").fill(procura)
@@ -156,10 +157,10 @@ try {
   const dora = await abrir(chromium, "dora", { telemovel: true })
   await criarConta(dora.page, { nome: "Dora", servidor: srv.NOME })
   await dentro(dora.page)
-  const eva = await abrir(chromium, "eva-1.3.17", { antiga: true })
+  const eva = await abrir(chromium, "eva-1.4.17", { antiga: true })
   await criarConta(eva.page, { nome: "Eva", servidor: srv.NOME })
   await dentro(eva.page)
-  const versaoDaEva = await eva.page.evaluate(() => document.body.innerText.match(/1\.3\.\d+/)?.[0] ?? "")
+  const versaoDaEva = await eva.page.evaluate(() => document.body.innerText.match(/1\.\d+\.\d+/)?.[0] ?? "")
   console.log(`   a Eva corre a web antiga (${DIST_ANTIGA})${versaoDaEva ? `, ${versaoDaEva}` : ""}`)
   const [enderecoAna, ...outros] = contasDoServidor(srv.base)
   await criarCanal(ana.page, CANAL)
@@ -203,19 +204,24 @@ try {
   await ana.page.getByLabel("Procurar emoji pelo nome").fill("polegar para cima")
   await espera(200)
   await ana.page.screenshot({ path: join(CAPTURAS, "2-ana-selector-tom-chromium-1440.png") })
-  // One reaction per person: 👍🏽 replaces Ana's 👍, with no frame showing two or none.
+  // Several per person (1.4.19): 👍🏽 goes next to Ana's 👍, and no frame shows her with none.
   for (const p of [ana, bruno]) await vigiarFichas(p.page, FRASE)
   await ana.page.locator(".emoji-grid .emoji-cell").first().click()
   check("o emoji com tom chega ao Bruno", (await ate(async () => (await fichaDe(bruno.page, FRASE, "👍🏽"))?.n === 1, 60_000)) >= 0)
   check(
-    "e troca a reacção da Ana: a 👍 sai, em todo o lado",
-    (await ate(async () => !(await fichaDe(bruno.page, FRASE, "👍")) && !(await fichaDe(eva.page, FRASE, "👍")) && (await fichaDe(eva.page, FRASE, "👍🏽"))?.n === 1, 60_000)) >= 0,
-    `Eva (1.3.17): ${JSON.stringify(await fichas(eva.page, FRASE))}`,
+    "e junta-se à 👍 da Ana: as duas ficam, e as duas são dela",
+    (await ate(async () => (await fichaDe(bruno.page, FRASE, "👍"))?.n === 1 && JSON.stringify(await minhas(ana.page, FRASE)) === JSON.stringify(["👍", "👍🏽"]), 60_000)) >= 0,
+    JSON.stringify({ ana: await fichas(ana.page, FRASE), bruno: await fichas(bruno.page, FRASE) }),
+  )
+  check(
+    "a web 1.4.17 desenha a Ana uma vez, na mais recente",
+    (await ate(async () => !(await fichaDe(eva.page, FRASE, "👍")) && (await fichaDe(eva.page, FRASE, "👍🏽"))?.n === 1, 60_000)) >= 0,
+    `Eva (1.4.17): ${JSON.stringify(await fichas(eva.page, FRASE))}`,
   )
   for (const p of [ana, bruno]) {
     const vistas = await contagens(p.page)
     const pessoas = new Set(vistas.map((c) => c.pessoas))
-    check(`a troca não pisca em ${p.nome}: sempre uma pessoa, nunca zero nem duas`, vistas.length > 0 && pessoas.size === 1 && pessoas.has(1), JSON.stringify(vistas.slice(0, 12)))
+    check(`a segunda não pisca em ${p.nome}: uma e depois duas, nunca zero`, vistas.length > 0 && [...pessoas].every((n) => n === 1 || n === 2) && vistas.at(-1).pessoas === 2, JSON.stringify(vistas.slice(0, 12)))
   }
 
   // 3. Keyboard only: the arrows across the list, Enter on the search picks the first result.
@@ -227,14 +233,10 @@ try {
   const focada = await ana.page.evaluate(() => document.activeElement?.getAttribute("data-i"))
   check("as setas descem pela lista virtual e o foco vai junto", Number(focada) >= 200, `casa ${focada}`)
   await ana.page.keyboard.press("Enter")
-  const pelaTecla = await ate(async () => {
-    const m = await minhas(ana.page, FRASE)
-    return m.length === 1 && m[0] !== "👍🏽" && (await fichas(ana.page, FRASE)).length === 1
-  }, 30_000)
-  check("Enter na casa focada reage, e troca outra vez: uma ficha só", pelaTecla >= 0, JSON.stringify(await fichas(ana.page, FRASE)))
+  const pelaTecla = await ate(async () => (await minhas(ana.page, FRASE)).length === 3 && (await fichas(ana.page, FRASE)).length === 3, 30_000)
+  check("Enter na casa focada reage: a terceira da Ana, três fichas", pelaTecla >= 0, JSON.stringify(await fichas(ana.page, FRASE)))
 
-  // The bar marks the reaction that is mine; another quick one switches; the same one takes it back.
-  // The bar holds this person's most used three by now, so the emoji are read from it.
+  // The bar marks the reactions that are mine; a quick one that is not mine adds; the same one takes it back.
   const barra = async () => {
     await linha(ana.page, FRASE).hover()
     return linha(ana.page, FRASE).locator(".msg-actions .msg-rapida").evaluateAll((bs) => bs.map((b) => b.textContent ?? ""))
@@ -242,19 +244,50 @@ try {
   // Exact text: "👍" is also inside "👍🏽".
   const exacto = (emoji) => new RegExp(`^${emoji.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "u")
   const rapida = (emoji) => linha(ana.page, FRASE).locator(".msg-actions .msg-rapida", { hasText: exacto(emoji) }).first()
-  const actual = (await minhas(ana.page, FRASE))[0]
-  const outra = (await barra()).find((e) => e !== actual && e !== "👍") ?? ""
+  // The bar holds her most used three, so the first one may be hers already: a press does the opposite of what is there.
+  const antesDaRapida = await minhas(ana.page, FRASE)
+  const outra = (await barra()).find((e) => !antesDaRapida.includes(e)) ?? (await barra())[0] ?? ""
+  const tinha = antesDaRapida.includes(outra)
+  const semOutra = antesDaRapida.filter((e) => e !== outra)
+  const depoisDeUma = JSON.stringify([...(tinha ? semOutra : [...antesDaRapida, outra])].sort())
+  const minhasOrdenadas = async () => JSON.stringify((await minhas(ana.page, FRASE)).sort())
   await rapida(outra).click()
-  check(`a rápida ${outra} troca a minha`, (await ate(async () => JSON.stringify(await minhas(ana.page, FRASE)) === JSON.stringify([outra]) && (await fichas(ana.page, FRASE)).length === 1, 30_000)) >= 0)
+  check(`a rápida ${outra} ${tinha ? "retira só essa das minhas" : "junta-se às minhas"}`, (await ate(async () => (await minhasOrdenadas()) === depoisDeUma, 30_000)) >= 0, JSON.stringify(await fichas(ana.page, FRASE)))
   await barra()
   const marcada = await rapida(outra).getAttribute("aria-pressed")
-  check("e a barra marca qual é", marcada === "true", marcada ?? "")
-  await ana.page.screenshot({ path: join(CAPTURAS, "3-ana-barra-marca-a-minha-chromium-1440.png") })
+  check("e a barra marca as que são minhas", marcada === String(!tinha), marcada ?? "")
+  for (const emoji of semOutra) {
+    if ((await rapida(emoji).count()) === 0) continue
+    const dela = await rapida(emoji).getAttribute("aria-pressed")
+    check(`a ${emoji}, que continua minha, continua marcada na barra`, dela === "true", dela ?? "")
+  }
+  await ana.page.screenshot({ path: join(CAPTURAS, "3-ana-barra-marca-as-minhas-chromium-1440.png") })
   await rapida(outra).click()
-  check("a mesma outra vez retira-a", (await ate(async () => (await fichas(bruno.page, FRASE)).length === 0, 60_000)) >= 0)
+  check(
+    "a mesma outra vez desfaz só essa, aqui e no Bruno",
+    (await ate(async () => (await minhasOrdenadas()) === JSON.stringify([...antesDaRapida].sort()) && Boolean(await fichaDe(bruno.page, FRASE, outra)) === tinha, 60_000)) >= 0,
+    JSON.stringify({ ana: await fichas(ana.page, FRASE), bruno: await fichas(bruno.page, FRASE) }),
+  )
+  // Ana takes back all but the 👍, chip by chip: each tap takes off that emoji only.
+  for (const emoji of (await minhas(ana.page, FRASE)).filter((e) => e !== "👍")) {
+    await linha(ana.page, FRASE).locator(".reaccao").filter({ has: ana.page.locator(".reaccao-emoji", { hasText: exacto(emoji) }) }).first().click()
+    await ate(async () => !(await minhas(ana.page, FRASE)).includes(emoji), 30_000)
+  }
+  check(
+    "retiradas uma a uma, fica só a 👍 da Ana nos clientes novos",
+    (await ate(async () => {
+      const b = await fichas(bruno.page, FRASE)
+      return b.length === 1 && b[0].emoji === "👍" && b[0].n === 1
+    }, 60_000)) >= 0,
+    JSON.stringify(await fichas(bruno.page, FRASE)),
+  )
+  // The old web drew her under her newest press, and that one was taken back: it draws her with none, never with more.
+  check(
+    "a web 1.4.17 não conta a Ana a mais: nenhuma ficha além das que os clientes novos têm",
+    (await ate(async () => (await fichas(eva.page, FRASE)).every((f) => f.emoji === "👍" && f.n <= 1), 30_000)) >= 0,
+    JSON.stringify(await fichas(eva.page, FRASE)),
+  )
   check("o 👍 está na barra (usado antes)", (await barra()).includes("👍"))
-  await rapida("👍").click()
-  await ate(async () => (await fichaDe(bruno.page, FRASE, "👍"))?.n === 1, 60_000)
 
   // 4. Bruno joins by the chip, sees the names on hover, and the list by right click.
   await linha(bruno.page, FRASE).locator(".reaccao", { hasText: "👍" }).first().click()
@@ -311,40 +344,59 @@ try {
   check("com movimento reduzido, a ficha nova entra na mesma, mais devagar", calma && calma.ms >= 600, JSON.stringify(animacoes))
   await ana.page.emulateMedia({ reducedMotion: "no-preference" })
 
-  // 8. Living with 1.3.17. Eva reacts twice in the old web, which keeps both;
-  // the new clients count only her later one.
+  // 8. Living with 1.4.17. Eva reacts twice in the old web, which switches:
+  // every client, old and new, ends with her later one only.
   await linha(eva.page, FRASE).hover()
   await linha(eva.page, FRASE).getByRole("button", { name: "Reagir", exact: true }).click()
   await escolherNoAntigo(eva.page, "olhos")
   await ate(async () => (await minhas(eva.page, FRASE)).length === 1, 30_000)
   const E_ANTIGA_1 = (await minhas(eva.page, FRASE))[0] ?? ""
-  // Both new clients have her first one before she adds the second.
+  // Both new clients have her first one before she picks the second.
   for (const p of [ana, bruno]) await ate(async () => (await fichaDe(p.page, FRASE, E_ANTIGA_1))?.n === 1, 60_000)
   await linha(eva.page, FRASE).hover()
   await linha(eva.page, FRASE).getByRole("button", { name: "Reagir", exact: true }).click()
   await escolherNoAntigo(eva.page, "festa")
   check(
-    "a web 1.3.17 deixa a Eva com duas reacções",
-    (await ate(async () => (await minhas(eva.page, FRASE)).length === 2, 30_000)) >= 0,
+    "a web 1.4.17 troca a reacção da Eva: fica com uma",
+    (await ate(async () => (await minhas(eva.page, FRASE)).length === 1 && (await minhas(eva.page, FRASE))[0] !== E_ANTIGA_1, 30_000)) >= 0,
     JSON.stringify(await fichas(eva.page, FRASE)),
   )
-  const doisDaEva = await minhas(eva.page, FRASE)
-  const E_ANTIGA_2 = doisDaEva.find((e) => e !== E_ANTIGA_1) ?? ""
-  await eva.page.screenshot({ path: join(CAPTURAS, "8-eva-1317-duas-reaccoes-chromium-1440.png") })
+  const E_ANTIGA_2 = (await minhas(eva.page, FRASE))[0] ?? ""
+  await eva.page.screenshot({ path: join(CAPTURAS, "8-eva-1417-troca-chromium-1440.png") })
   for (const p of [ana, bruno]) {
-    const so = await ate(async () => (await fichaDe(p.page, FRASE, E_ANTIGA_2))?.n === 1, 60_000)
-    check(`${p.nome} conta só a mais recente da Eva (${E_ANTIGA_2}), não a ${E_ANTIGA_1}`, so >= 0 && !(await fichaDe(p.page, FRASE, E_ANTIGA_1)), JSON.stringify(await fichas(p.page, FRASE)))
+    const so = await ate(async () => (await fichaDe(p.page, FRASE, E_ANTIGA_2))?.n === 1 && !(await fichaDe(p.page, FRASE, E_ANTIGA_1)), 60_000)
+    check(`${p.nome} vê a troca da Eva como uma só (${E_ANTIGA_2}), sem a ${E_ANTIGA_1}`, so >= 0, JSON.stringify(await fichas(p.page, FRASE)))
   }
-  await ana.page.screenshot({ path: join(CAPTURAS, "8-ana-uma-da-eva-chromium-1440.png") })
-  // And the other way: Ana switches her 👍 to another in the new web; the old web ends with one for her.
-  const paraOutra = (await barra()).find((e) => e !== "👍" && e !== E_ANTIGA_2) ?? ""
+  // And the other way: Ana adds a second one in the new web. The new clients
+  // count her in both chips; the old web draws her once, under the newer one.
+  const antesDaAna = await fichaDe(bruno.page, FRASE, "👍")
+  const paraOutra = (await barra()).find((e) => e !== "👍" && e !== E_ANTIGA_2 && e !== "❤️") ?? ""
   await rapida(paraOutra).click()
   check(
-    `a troca da Ana (👍 para ${paraOutra}) chega à web 1.3.17 como uma só`,
-    (await ate(async () => (await fichaDe(eva.page, FRASE, paraOutra))?.n === 1 && (await fichaDe(eva.page, FRASE, "👍"))?.n === 1, 60_000)) >= 0,
+    `a segunda da Ana (${paraOutra}) conta nas duas fichas nos clientes novos`,
+    (await ate(async () => (await fichaDe(bruno.page, FRASE, paraOutra))?.n === 1 && (await fichaDe(bruno.page, FRASE, "👍"))?.n === antesDaAna?.n, 60_000)) >= 0,
+    JSON.stringify(await fichas(bruno.page, FRASE)),
+  )
+  check(
+    "e a web 1.4.17 desenha a Ana uma vez, na mais recente: a 👍 perde um",
+    (await ate(async () => (await fichaDe(eva.page, FRASE, paraOutra))?.n === 1 && (await fichaDe(eva.page, FRASE, "👍"))?.n === (antesDaAna?.n ?? 0) - 1, 60_000)) >= 0,
     JSON.stringify(await fichas(eva.page, FRASE)),
   )
-  await eva.page.screenshot({ path: join(CAPTURAS, "8-eva-1317-troca-da-ana-chromium-1440.png") })
+  await eva.page.screenshot({ path: join(CAPTURAS, "8-eva-1417-duas-da-ana-chromium-1440.png") })
+  // Ana takes the newer one back: the new clients count her in the 👍 as before; the old web draws
+  // her with no reaction until she presses again (it can show fewer chips for her, never more).
+  await rapida(paraOutra).click()
+  check(
+    `a Ana retira a ${paraOutra}: os clientes novos voltam à 👍 de antes`,
+    (await ate(async () => !(await fichaDe(bruno.page, FRASE, paraOutra)) && (await fichaDe(bruno.page, FRASE, "👍"))?.n === antesDaAna?.n, 60_000)) >= 0,
+    JSON.stringify(await fichas(bruno.page, FRASE)),
+  )
+  check(
+    "e a web 1.4.17 deixa de a contar nessa mensagem, sem a contar a mais em lado nenhum",
+    (await ate(async () => !(await fichaDe(eva.page, FRASE, paraOutra)) && ((await fichaDe(eva.page, FRASE, "👍"))?.n ?? 0) === (antesDaAna?.n ?? 0) - 1, 60_000)) >= 0,
+    JSON.stringify(await fichas(eva.page, FRASE)),
+  )
+  await ana.page.screenshot({ path: join(CAPTURAS, "8-ana-depois-da-web-antiga-chromium-1440.png") })
 
   // 9. Settings: Ana pins 🌻 in the first slot; the hover bar follows.
   await ana.page.getByRole("button", { name: "Configurações", exact: true }).first().click()

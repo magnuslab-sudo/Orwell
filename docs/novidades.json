@@ -1,8 +1,55 @@
 [
   {
+    "versao": "1.4.19",
+    "nome": "Verbum",
+    "data": "2026-12-26",
+    "itens": [
+      {
+        "tipo": "nova",
+        "texto": "Reactions: you can put several different emoji on one message. The same emoji again takes that one back. Apps from 1.3.20 to 1.4.18 draw one reaction per person (the newest press) and never count a person twice. Model change: the reaction fold in the core."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Explore: a community's icon shows on its card. Making a community public sends its icon (a still PNG, JPEG or WebP of 128 px at most, made on the device). The reader checks the bytes against the SHA-256 that the listing signs. For a community that is already public, the app of the account that signed the listing adds the icon at its next start, and when the icon changes."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Explore: a public community stays public. Before, the hourly server housekeeping could hide a listing, and delete it 7 days later, when one device of the signer left the channel while the account stayed in it. Model change: the server's Explore listings (explorar.ts)."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Official community: its icon stays when the banner is saved again without a new image. Before, the Explore card lost the icon."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Invites tab: when the Explore state cannot be read (offline, or the hourly limit of requests), the tab says so and offers Try again. Before, it showed Private."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Web Push: when the other person's app comes back online in a direct conversation, your closed phone no longer shows New private message or call with nothing new. The call presence question now goes live-only there. Client only, no protocol or server change."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Language change: the reaction chips, the sidebar, the member panel and the emoji picker redraw in the new language at once."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Windows: the Updates setting shows Automatically on a device that never chose, as the app already behaves."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "First sync of a new device: after Sign in with another device, the layout opens when the first history is in, not empty and then piece by piece. The 5 s cap stays."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Message edit happens in place, in the message itself, and keeps its paragraphs. Enter saves, Shift+Enter adds a new line, Esc cancels."
+      }
+    ]
+  },
+  {
     "versao": "1.4.18",
     "nome": "Verbum",
-    "data": "2026-12-27",
+    "data": "2026-12-26",
     "itens": [
       {
         "tipo": "fix",

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Power } from "@enclave/protocol"
 import type { Profile } from "../../bridge.js"
 import { Andante } from "../../components/Andante.js"
@@ -18,6 +18,7 @@ import { CrownIcon, PersonAddIcon, SetaParaTrasIcon } from "../../icons.js"
 import { agruparMembros, type CargoDoMembro } from "../../lib/agruparMembros.js"
 import { tintaDoPapel } from "../../lib/roleColours.js"
 import { strings } from "../../strings.js"
+import { memoComLingua } from "../../hooks/useLingua.js"
 
 /** A channel role, as the interface needs to know it. */
 export interface ChannelRole {
@@ -680,4 +681,4 @@ function ListaEmJanela({
  * Memoized (1.3.15): a parent render with the same props does not walk the
  * whole list again. It only pays when the parent hands over stable props.
  */
-export const MemberPanel = memo(MemberPanelInteira)
+export const MemberPanel = memoComLingua(MemberPanelInteira)

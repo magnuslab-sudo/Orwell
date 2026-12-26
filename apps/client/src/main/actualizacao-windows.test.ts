@@ -695,6 +695,22 @@ describe("perguntar antes de instalar (1.3.20)", () => {
     expect(lerModoGuardado(escreverModo("automaticamente"))).toBe("automaticamente")
   })
 
+  it("do ficheiro ao arranque: quem nunca escolheu instala sozinho, e quem escolheu perguntar continua a ser perguntado", async () => {
+    // No file in `userData`: the person never touched the setting.
+    const nunca = pergunta("mais-tarde")
+    const semFicheiro = portas(servidor(assinado()).buscar, { modo: lerModoGuardado(null), perguntar: nunca.perguntar })
+    expect(await arranqueComActualizacao(semFicheiro)).toMatchObject({ accao: "sair", codigo: "a-instalar" })
+    expect(nunca.perguntadas).toEqual([])
+    expect(semFicheiro.conteudoInstalado).toEqual([INSTALADOR])
+
+    // The file Settings wrote when the person chose "Ask first", before or after the default changed.
+    const escolheu = pergunta("mais-tarde")
+    const comFicheiro = portas(servidor(assinado()).buscar, { modo: lerModoGuardado(escreverModo("perguntar")), perguntar: escolheu.perguntar })
+    expect(await arranqueComActualizacao(comFicheiro)).toMatchObject({ accao: "entrar", codigo: "adiada" })
+    expect(escolheu.perguntadas).toEqual(["1.0.7"])
+    expect(comFicheiro.instalados).toEqual([])
+  })
+
   it("a primeira abertura depois de uma actualização diz a versão; nada na primeira instalação, na mesma versão, num recuo ou com lixo", () => {
     expect(versaoActualizada(escreverUltimaVersao("1.3.43"), "1.3.44")).toBe("1.3.44")
     expect(versaoActualizada(escreverUltimaVersao("1.2.9"), "1.3.0")).toBe("1.3.0")

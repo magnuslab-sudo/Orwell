@@ -1059,9 +1059,10 @@ export const pt = {
     editadaAs: (hora: string): string => `editada às ${hora}`,
     messageEdit: "Editar",
     messageEditLabel: "O que querias ter dito",
-    messageEditSave: "Guardar",
-    /* Said before saving, not discovered afterwards. */
-    messageEditNote: "A mensagem fica marcada como editada. Quem já a leu viu a versão anterior.",
+    messageEditHintEsc: "Esc para",
+    messageEditCancel: "cancelar",
+    messageEditHintEnter: "Enter para",
+    messageEditSaveVerb: "guardar",
     messageDelete: "Apagar",
     /* The «⋯» that appears when hovering a message. Opens the menu the right
        click opens: without it, pinning, editing and deleting were only found
@@ -5264,12 +5265,12 @@ export const pt = {
           ? `${Array.from(nomes).slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]} reagiram com ${emoji}`
           : `${Array.from(nomes).slice(0, 3).join(", ")} e mais ${nomes.length - 3} reagiram com ${emoji}`,
     /** Label of a chip for the screen reader. */
-    /** `troca`: I already reacted with another emoji, and a tap switches mine to this one. */
-    rotulo: (emoji: string, n: number, minha: boolean, troca = false) =>
-      `${emoji}: ${n} ${n === 1 ? "reacção" : "reacções"}${minha ? ", incluindo a tua. Toca para retirar." : troca ? ". Toca para mudar a tua para esta." : ". Toca para juntar a tua."}`,
+    /** A tap adds mine next to the ones I already have, or takes this one back (several per person, 1.4.19). */
+    rotulo: (emoji: string, n: number, minha: boolean) =>
+      `${emoji}: ${n} ${n === 1 ? "reacção" : "reacções"}${minha ? ", incluindo a tua. Toca para retirar." : ". Toca para juntar a tua."}`,
     falhou: "A reacção não saiu. Tenta outra vez.",
     /** A quick reaction (hover bar and long-press menu): the verb says what a press does. */
-    rapida: (emoji: string, minha: boolean, troca = false) => (minha ? `Retirar ${emoji}` : troca ? `Mudar para ${emoji}` : `Juntar ${emoji}`),
+    rapida: (emoji: string, minha: boolean) => (minha ? `Retirar ${emoji}` : `Juntar ${emoji}`),
     /** The message menu entry and the title of the list of who reacted. */
     verReaccoes: "Ver reacções",
     titulo: "Reacções",
@@ -5538,6 +5539,7 @@ export const pt = {
     linkMadeBy: (quem: string, data: string): string => `Criada por ${quem} a ${data}`,
     sectionTitle: "Explorar",
     statePrivate: "Privada. Esta comunidade não está no Explorar.",
+    stateUnknown: "Não foi possível ler o estado da comunidade. Ela continua como estava.",
     statePublic: (data: string): string => `Pública no Explorar desde ${data}.`,
     stateHidden: "A Orwell escondeu este anúncio.",
     stateContested: "Quem publicou isto perdeu o cargo ou saiu da comunidade. Publica de novo para o manter no Explorar.",

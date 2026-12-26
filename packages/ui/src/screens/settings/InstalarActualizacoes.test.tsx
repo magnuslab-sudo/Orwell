@@ -36,6 +36,29 @@ describe("Instalar actualizações (Windows)", () => {
     expect(definirModo).toHaveBeenCalledWith("automaticamente")
   })
 
+  it("quem nunca escolheu vê Automaticamente, também quando a resposta não traz um modo conhecido", async () => {
+    montar({ modo: async () => ({ disponivel: true, modo: "automaticamente" }), definirModo: vi.fn() })
+    await waitFor(() => expect(chip("automaticamente").getAttribute("aria-pressed")).toBe("true"))
+    expect(chip("perguntar").getAttribute("aria-pressed")).toBe("false")
+    cleanup()
+    // A main process that answers no mode, or one this screen does not know: the default, not "Ask first".
+    for (const modo of [undefined, "sempre"]) {
+      montar({ modo: async () => ({ disponivel: true, modo: modo as unknown as ModoDeActualizacao }), definirModo: vi.fn() })
+      await waitFor(() => expect(chip("automaticamente").getAttribute("aria-pressed")).toBe("true"))
+      expect(chip("perguntar").getAttribute("aria-pressed")).toBe("false")
+      cleanup()
+    }
+  })
+
+  it("quem escolheu Perguntar antes continua a ver Perguntar antes", async () => {
+    const definirModo = vi.fn()
+    montar({ modo: async () => ({ disponivel: true, modo: "perguntar" }), definirModo })
+    await waitFor(() => expect(chip("perguntar").getAttribute("aria-pressed")).toBe("true"))
+    expect(chip("automaticamente").getAttribute("aria-pressed")).toBe("false")
+    // Showing the choice writes nothing.
+    expect(definirModo).not.toHaveBeenCalled()
+  })
+
   it("diz que a app contacta o GitHub", async () => {
     montar({ modo: async () => ({ disponivel: true, modo: "perguntar" }), definirModo: vi.fn() })
     await waitFor(() => expect(screen.getByText(strings.settings.actualizacoesNota)).toBeTruthy())

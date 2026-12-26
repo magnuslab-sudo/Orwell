@@ -1922,9 +1922,10 @@ function exploreDaSessao(session: Session, origem: () => string): ExploreBridge 
     stateOf: (channel) => session.explore().stateOf(channel),
     freeSlots: () => session.explore().freeSlots(),
     publish: async (channel, choice) => {
-      await session.explore().publish(channel, choice)
+      await session.explore().publish(channel, { description: choice.description, ...(choice.icon ? { iconDataUrl: choice.icon } : {}) })
       return { ok: true }
     },
+    syncIcon: (channel, icon) => session.explore().syncIcon(channel, icon),
     withdraw: async (channel) => {
       await session.explore().withdraw(channel)
       return { ok: true }

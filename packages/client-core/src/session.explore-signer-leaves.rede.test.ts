@@ -106,9 +106,10 @@ describe("Explore: the signer leaves the community", { timeout: 300_000 }, () =>
     const retirar = await servidor.enclave.app.inject({ method: "POST", url: ROTAS_DO_EXPLORAR.retirar, payload: assinarPedido(b, ROTAS_DO_EXPLORAR.retirar, { canal }) })
     expect(retirar.json()).toMatchObject({ ok: false, code: "explorar-sem-poder" })
     expect(linha(canal)).toBeDefined()
-    // The server's own housekeeping hides it too, even with no member app to contest.
+    // The server's own housekeeping does not hide it (1.4.18): a missing subscription row alone is not
+    // a person who left. Only the members' apps, which read the signer's own `member.left`, contest it.
     servidor.enclave.store.explorar.mudarEstado(canal, "visivel", null)
     servidor.enclave.store.explorar.arrumar(Date.now(), () => false, () => 1, (c, a) => servidor.enclave.store.isSubscribed(c, a))
-    expect(linha(canal)?.estado).toBe("contestado")
+    expect(linha(canal)?.estado).toBe("visivel")
   })
 })

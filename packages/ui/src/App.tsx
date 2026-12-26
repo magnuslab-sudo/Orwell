@@ -200,7 +200,7 @@ import { LigacaoContext, type LigacaoDaFaixa } from "./components/ConnectionBann
 import { ToastProvider, useDispensarToast, useToast } from "./components/Toast.js"
 import { ConfirmarProvider, useConfirmar } from "./hooks/useConfirmar.js"
 import { Splash } from "./screens/gate/Splash.js"
-import { useOpenRoomCaughtUp, usePostLoginHold } from "./hooks/usePostLoginHold.js"
+import { useFirstSyncSettled, useOpenRoomCaughtUp, usePostLoginHold } from "./hooks/usePostLoginHold.js"
 import { GateError } from "./screens/gate/GateError.js"
 import { Setup } from "./screens/gate/Setup.js"
 import { Emparelhar } from "./screens/gate/Emparelhar.js"
@@ -280,6 +280,7 @@ import {
   type AppNotification,
 } from "./lib/notifications.js"
 import { jaAvisadoDoExplorar, marcarAvisadoDoExplorar } from "./lib/avisoDoExplorar.js"
+import { iconDataUrlOfBytes, iconSource, iconAlreadySynced, iconForExplore, markIconSynced } from "./lib/exploreIcon.js"
 import { mencionaMe } from "./lib/mentions.js"
 import { deQuemBloqueei, semBloqueados } from "./lib/bloqueados.js"
 import { recordDiagnostic } from "./lib/diagnostics.js"
@@ -595,8 +596,8 @@ export function soDasVotacoes(todas: readonly ChatMessage[]): ChatMessage[] {
  * read from the vault keeps its own mark (`apos`, the highest `seq` seen when it
  * left). One still in flight gets the same mark here: the highest `seq` of this
  * channel before it in memory, which is arrival order. It was "last of all", and
- * with one reaction per person that made this device's old press win over a
- * switch another device of the account made later.
+ * that made this device's old press win over a removal of the same emoji that
+ * another device of the account made later.
  */
 export function reaccoesParaDobrar(messages: readonly ChatMessage[], channel: string): ChatMessage[] {
   const reaccoes: ChatMessage[] = []
@@ -1409,6 +1410,8 @@ function Shell({
   emparelhamentoDeArranque?: StartupPairing
 }): React.JSX.Element {
   const bridge = useBridge()
+  /** The language, as a dependency: a memoized value that holds text is made again when it changes (1.4.19). */
+  const lingua = useLingua()
   const [stage, setStage] = useState<Stage>("loading")
   /** How many times the gate entered: each entry holds the opening a little. See `usePostLoginHold`. */
   const [entrada, setEntrada] = useState(0)
@@ -1416,6 +1419,8 @@ function Shell({
   const entradaRef = useRef(0)
   /** The entry whose connection already ended (resolved or failed): the opening holds no longer for it. */
   const [ligacaoAcabouNaEntrada, setLigacaoAcabouNaEntrada] = useState(0)
+  /** The entry of a freshly paired device ("Entrar com outro aparelho"): its conversations come after it. See `useFirstSyncSettled`. */
+  const [emparelhadaNaEntrada, setEmparelhadaNaEntrada] = useState(0)
   /** The entry whose vault messages are already seeded, for the phase of the crash signal. */
   const [semeadaNaEntrada, setSemeadaNaEntrada] = useState(0)
   /**
@@ -3008,6 +3013,8 @@ function Shell({
    * the listing in the properties, so they get neither.
    */
   const [publicasNoExplorar, setPublicasNoExplorar] = useState<ReadonlySet<string>>(() => new Set())
+  /** Goes up when this device makes a community public or takes it out of Explore (1.4.18): read them again. */
+  const [listingChanges, setListingChanges] = useState(0)
   const avisadasNoExplorar = useRef(new Set<string>())
   const geridaPorMim = (canal: string): boolean =>
     address !== null && (bridge.channels.founder?.(canal) === address || (bridge.channels.admins?.(canal)?.includes(address) ?? false))
@@ -3041,7 +3048,7 @@ function Shell({
     return () => {
       vivo = false
     }
-  }, [connection, exploreOn, chaveDosCanais, address, bridge.explore, pushNotification, naExplorar])
+  }, [connection, exploreOn, chaveDosCanais, address, bridge.explore, pushNotification, naExplorar, listingChanges])
 
   /**
    * Whether the official community is in Explore (1.4.13), for the empty screen of a
@@ -5245,8 +5252,11 @@ function Shell({
   }, [])
 
   const enter = useCallback(
-    /** `ligacaoPorAcabar`: the gate entered before `connect()` ended (the unlock). Every other gate waits for it. */
-    (addr: string, ligacaoFalhou?: Error, ligacaoPorAcabar = false) => {
+    /**
+     * `ligacaoPorAcabar`: the gate entered before `connect()` ended (the unlock). Every other gate waits for it.
+     * `emparelhada`: a freshly paired device, whose conversations arrive after the entry (1.4.19).
+     */
+    (addr: string, ligacaoFalhou?: Error, ligacaoPorAcabar = false, emparelhada = false) => {
       /*
         The connection that just failed was a revocation: do not enter. The gate
         builds again, stopped and with the message. See `aparelhoRevogadoRef`.
@@ -5276,6 +5286,7 @@ function Shell({
       entradaRef.current += 1
       setEntrada(entradaRef.current)
       if (!ligacaoPorAcabar) setLigacaoAcabouNaEntrada(entradaRef.current)
+      if (emparelhada && !ligacaoFalhou) setEmparelhadaNaEntrada(entradaRef.current)
       marcarArranque("app")
       /*
         The first connection failed: the app opens with what the vault has, and the
@@ -8167,7 +8178,7 @@ function Shell({
       linhas.push({ canal, nome, deLink: false, nota: strings.sidebar.aEntrarNoCanal, aEntrar: true })
     }
     return linhas
-  }, [entradaAEspera, nomeDaEntradaAEspera, entradaComOutroNome, channels, convites, conhecidosOuFeitos, spaceMeta, aEntrar, nameFor]))
+  }, [entradaAEspera, nomeDaEntradaAEspera, entradaComOutroNome, channels, convites, conhecidosOuFeitos, spaceMeta, aEntrar, nameFor, lingua]))
 
   /*
     "Ainda não guardaste o ficheiro da conta." (21/11/2026): the banner stays at
@@ -8897,6 +8908,43 @@ function Shell({
   )
 
   /**
+   * The listing's icon follows the community's icon (1.4.18). The app never sent an icon to
+   * Explore, so every card drew a letter. For each public community this account manages,
+   * once per icon and per device: prepare the icon it holds and hand it to the core, which
+   * publishes the listing again only when this account signed it and the icon is another.
+   * It runs when the listings are read (each connection) and when an icon changes, so a
+   * listing published before this version gets its icon at the signer's next start.
+   *
+   * Not before the community's banner is read, and not while the bytes of its icon are still
+   * arriving: "no icon yet" is not "no icon", and would take the icon off the listing.
+   */
+  const iconsSentToExplore = useRef(new Set<string>())
+  useEffect(() => {
+    const syncIcon = bridge.explore?.syncIcon
+    if (connection !== "online" || !exploreOn || !syncIcon || address === null) return
+    for (const channel of publicasNoExplorar) {
+      const meta = spaceMeta.get(channel)
+      if (!geridaPorMimRef.current(channel) || !meta || (!meta.icon && meta.iconRef)) continue
+      const source = iconSource(meta)
+      const key = `${channel}\n${source}`
+      if (iconsSentToExplore.current.has(key) || iconAlreadySynced(address, channel, source)) continue
+      iconsSentToExplore.current.add(key)
+      // From the store, the icon's own bytes (1.4.19): `meta.icon` is then a `blob:` URL of its thumbnail.
+      const held = meta.iconRef && bridge.media ? bridge.media.bytes(meta.iconRef).then((bytes) => (bytes ? iconDataUrlOfBytes(bytes) : null)) : Promise.resolve(null)
+      void held
+        .catch(() => null)
+        .then((own) => iconForExplore(own ?? meta.icon))
+        // An icon this device cannot prepare leaves the listing as it is.
+        .then((ready) => (meta.icon && !ready ? "none" : syncIcon(channel, ready)))
+        .then(
+          () => markIconSynced(address, channel, source),
+          // Offline, or refused: tried again at the next connection or change.
+          () => void iconsSentToExplore.current.delete(key),
+        )
+    }
+  }, [connection, exploreOn, address, bridge.explore, bridge.media, publicasNoExplorar, spaceMeta])
+
+  /**
    * The ticket room of the open channel, if it exists there.
    *
    * Only serves for presentation, and it is the difference between pointing at a door
@@ -9072,7 +9120,7 @@ function Shell({
         setActiveRooms((actual) => ({ ...actual, [active]: room }))
       },
     }
-  }, [active, activeRoom, roomGroups, papeis, bridge, nomeDaSalaDoCanal, autoridade])
+  }, [active, activeRoom, roomGroups, papeis, bridge, nomeDaSalaDoCanal, autoridade, lingua])
 
   /**
    * Create a role and return the identifier assigned to it.
@@ -9168,7 +9216,7 @@ function Shell({
       },
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `papeisVersao` is the trigger for re-reading
-  }, [pessoa, canalDoPerfil, labelFor, bridge, papeisVersao, pushToast])
+  }, [pessoa, canalDoPerfil, labelFor, bridge, papeisVersao, pushToast, lingua])
 
   /**
    * Who is in the channel of properties, for the "Members" tab of the role editor
@@ -9724,7 +9772,7 @@ function Shell({
       return { ...comum, titulo: strings.people.requestSent(nome), estado: strings.people.requestSentWait, respondivel: false }
     }
     return null
-  }, [address, active, community, friendships, nameFor, amizade])
+  }, [address, active, community, friendships, nameFor, amizade, lingua])
 
   /**
    * And the writing bar of this conversation, locked until there is friendship.
@@ -9759,7 +9807,7 @@ function Shell({
         */
         return { texto: strings.people.escritaSemAmizade, pedirA: peer }
     }
-  }, [address, active, community, friendships, lugaresDeFeed, amizade])
+  }, [address, active, community, friendships, lugaresDeFeed, amizade, lingua])
   const escritaTrancada = trancaDaEscrita?.texto ?? null
   /**
    * A private conversation open to write because the person shares a community with
@@ -10118,7 +10166,15 @@ function Shell({
   */
   const salaAbertaEmDia = useOpenRoomCaughtUp(bridge, entrada, active)
   // The start-up selection waiting for the official community holds the opening too (1.4.14): it ends within 3 s.
-  const aSegurarAbertura = usePostLoginHold(entrada, (salaAbertaEmDia || ligacaoAcabouNaEntrada === entrada) && !(arranqueAEspera && canal === null))
+  /*
+    A freshly paired device (1.4.19): its connection has ended, and nothing is
+    here yet. The opening holds, under the same cap, until the first history
+    stopped arriving. See `useFirstSyncSettled`.
+  */
+  const entradaEmparelhada = emparelhadaNaEntrada !== 0 && emparelhadaNaEntrada === entrada
+  const primeiraSincroniaAssente = useFirstSyncSettled(bridge, entrada)
+  const prontaParaAbrir = entradaEmparelhada ? primeiraSincroniaAssente : salaAbertaEmDia || ligacaoAcabouNaEntrada === entrada
+  const aSegurarAbertura = usePostLoginHold(entrada, prontaParaAbrir && !(arranqueAEspera && canal === null))
 
   /*
     The automatic crash signal (`lib/crashSignal.ts`): the phase of this page for
@@ -10248,7 +10304,7 @@ function Shell({
                 imported account. Without this, the one-time notice opened on
                 every freshly paired phone, over the app.
               */
-              void marcarFicheiroTratado(addr).finally(() => enter(addr))
+              void marcarFicheiroTratado(addr).finally(() => enter(addr, undefined, false, true))
             }}
             onBack={() => {
               emparelhamentoDeArranque?.forget()
@@ -12453,7 +12509,7 @@ function Shell({
             {...(bridge.explore
               ? {
                   seccaoConvites: (
-                    <SeccaoConvites channel={propriedades} explore={bridge.explore} exploreOn={exploreOn} description={spaceMeta.get(propriedades)?.topic} devices={bridge.pairing} nomeDe={nameFor} />
+                    <SeccaoConvites channel={propriedades} explore={bridge.explore} exploreOn={exploreOn} description={spaceMeta.get(propriedades)?.topic} icon={spaceMeta.get(propriedades)?.icon} onListingChanged={() => setListingChanges((n) => n + 1)} devices={bridge.pairing} nomeDe={nameFor} />
                   ),
                 }
               : {})}

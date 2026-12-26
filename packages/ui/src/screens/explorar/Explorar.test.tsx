@@ -52,6 +52,22 @@ describe("Explore screen (T48-T51)", () => {
     expect(screen.getByText("Cerca de 300 membros")).toBeTruthy()
   })
 
+  it("1.4.18: a card draws the community's icon; without one, the letter; the icon this account holds wins", async () => {
+    const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    const MEU = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgOiH3HwADwAHwzye1qAAAAABJRU5ErkJggg=="
+    const comIcone = { ...listing("!a:x", "Café", "grãos", 10), icone: { sha: "s", tipo: "image/png" }, iconUrl: PNG }
+    const minha = { ...listing("!m:x", "Minha", "", 3), iconUrl: PNG }
+    await act(async () => {
+      render(<Explorar explore={ponte([comIcone, listing("!b:x", "Xadrez", "", 5), minha])} isMember={(c) => c === "!m:x"} onOpen={vi.fn()} iconFor={(c) => (c === "!m:x" ? MEU : undefined)} />)
+    })
+    const cartao = (nome: string): HTMLElement => screen.getByRole("heading", { level: 3, name: nome }).closest(".explorar-cartao") as HTMLElement
+    expect(cartao("Café").querySelector("img")?.getAttribute("src")).toBe(PNG)
+    expect(cartao("Café").querySelector(".explorar-inicial")).toBeNull()
+    expect(cartao("Xadrez").querySelector("img")).toBeNull()
+    expect(cartao("Xadrez").querySelector(".explorar-inicial")?.textContent).toBe(inicialDe("Xadrez"))
+    expect(cartao("Minha").querySelector("img")?.getAttribute("src")).toBe(MEU)
+  })
+
   it("T48: an error shows the code and 'Try again', which reloads", async () => {
     const index = vi.fn().mockRejectedValueOnce(new Error("explore is not available on this server")).mockResolvedValue({ listings: LISTA, rejected: 0 })
     await abrir(ponte([], { index }))

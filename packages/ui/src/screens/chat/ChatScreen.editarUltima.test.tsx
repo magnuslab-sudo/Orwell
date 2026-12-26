@@ -4,25 +4,24 @@ import { strings } from "../../strings.js"
 import { abrirConversa, caixaDaConversa as caixa, LAGAR } from "../../testes/conversaDeTeste.js"
 
 /**
- * Arrow up in the empty box opens the edit dialog of the last own message
- * (P4.1, 1.4.16). The same dialog as the message menu; closing it gives the
- * focus back to the box.
+ * Arrow up in the empty box opens the edit of the last own message
+ * (P4.1, 1.4.16), in its line since 26/12/2026. The same box as the message
+ * menu; closing it gives the focus back to the input bar.
  */
 
 afterEach(cleanup)
 beforeEach(() => localStorage.clear())
 
 describe("ChatScreen: arrow up edits the last own message", { timeout: 60_000 }, () => {
-  it("opens the edit dialog with the text of the last own message", async () => {
+  it("opens the edit with the text of the last own message", async () => {
     const editar = vi.fn(async () => ({ ok: true }))
     await abrirConversa({ editMessage: editar })
     caixa().focus()
     fireEvent.keyDown(caixa(), { key: "ArrowUp" })
-    const dialogo = await screen.findByRole("dialog")
-    const campo = dialogo.querySelector("input") as HTMLInputElement
+    const campo = (await screen.findByLabelText(strings.chat.messageEditLabel)) as HTMLTextAreaElement
     expect(campo.value).toBe("a minha última")
     fireEvent.change(campo, { target: { value: "a minha última, corrigida" } })
-    fireEvent.click(screen.getByRole("button", { name: strings.chat.messageEditSave }))
+    fireEvent.click(screen.getByRole("button", { name: strings.chat.messageEditSaveVerb }))
     expect(editar).toHaveBeenCalledWith(LAGAR, "m2", "a minha última, corrigida")
   })
 
@@ -30,9 +29,9 @@ describe("ChatScreen: arrow up edits the last own message", { timeout: 60_000 },
     await abrirConversa({ editMessage: vi.fn(async () => ({ ok: true })) })
     caixa().focus()
     fireEvent.keyDown(caixa(), { key: "ArrowUp" })
-    const dialogo = await screen.findByRole("dialog")
-    fireEvent.click(dialogo.querySelector(".sheet-actions button") as HTMLButtonElement)
-    expect(screen.queryByRole("dialog")).toBeNull()
+    await screen.findByLabelText(strings.chat.messageEditLabel)
+    fireEvent.click(screen.getByRole("button", { name: strings.chat.messageEditCancel }))
+    expect(screen.queryByLabelText(strings.chat.messageEditLabel)).toBeNull()
     await vi.waitFor(() => expect(document.activeElement).toBe(caixa()))
   })
 
@@ -40,6 +39,6 @@ describe("ChatScreen: arrow up edits the last own message", { timeout: 60_000 },
     await abrirConversa()
     caixa().focus()
     expect(fireEvent.keyDown(caixa(), { key: "ArrowUp" })).toBe(true)
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByLabelText(strings.chat.messageEditLabel)).toBeNull()
   })
 })

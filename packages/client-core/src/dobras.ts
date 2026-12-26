@@ -648,7 +648,7 @@ export function dobrarVotos(entradas: readonly EntradaDeDobra[]): Map<string, Ma
 /** One reaction chip under a message: the emoji, who pressed it, and whether I did. */
 export interface FichaDeReaccao {
   emoji: string
-  /** Who has this emoji on the message now, by MLS-authenticated sender, in the order they first pressed it. */
+  /** Who has this emoji on the message now, by MLS-authenticated sender, in the order they put it on. */
   quem: string[]
   minha: boolean
 }
@@ -656,52 +656,55 @@ export interface FichaDeReaccao {
 /**
  * Chat reactions (`reaction`) of each message: target → chips.
  *
- * One reaction per person per message. The payload has no `id` and no
- * timestamp, so the rule is server order alone, which every client computes the
- * same way:
- * - a press makes that emoji the person's reaction on the message, replacing
- *   whatever they had;
- * - a removal takes the person off only if it removes the emoji they have now. A
- *   removal of an older emoji changes nothing: this client switches by sending
- *   the new emoji first and the removal of the old one after, so clients up to
- *   1.3.19, which keep one reaction per emoji, also end with one;
- * - an older client that left two presses shows, here, only the later one.
+ * A person may have several different emoji on the same message (1.4.19), and
+ * each emoji once. The payload has no `id` and no timestamp, so the rule is
+ * server order alone, which every client computes the same way:
+ * - a press puts that emoji on the message for that person, next to the ones
+ *   they already have. Pressing an emoji they have changes nothing;
+ * - a removal takes off that emoji only. The person's other emoji stay.
+ *
+ * With clients that keep one reaction per person (1.3.20 to 1.4.18):
+ * - they switch by sending the new emoji and then the removal of the old one,
+ *   and that reads here as what it is: one emoji on, one emoji off;
+ * - they draw, of a person with several emoji, only the newest press, and
+ *   nothing for that person once the newest one is taken back, until the
+ *   person presses again. They never count a person twice. This client sends
+ *   nothing more to change that: a press of its own to "put back" what stays
+ *   was tried, and a press this device cannot order against its own later
+ *   removal is how a reaction comes back by itself.
  *
  * The same act twice (vault and network) changes nothing, because this is a
  * table of who has what, never a counter. Chips keep the order in which each
- * emoji first appeared on the message; people, the order of their press; a chip
- * with nobody left goes away.
+ * emoji first appeared on the message; people, the order in which each put
+ * that emoji on; a chip with nobody left goes away.
  *
  * A reaction on a deleted message is left here on purpose: the line is gone
  * from the conversation fold, so nothing draws it.
  */
 export function dobrarReaccoes(entradas: readonly EntradaDeDobra[], me: string | null): Map<string, FichaDeReaccao[]> {
-  /** target → the emoji in order of first appearance, and each person's current reaction with its press order. */
-  const porAlvo = new Map<string, { emojis: Set<string>; pessoas: Map<string, { emoji: string; ordem: number }> }>()
-  let ordem = 0
+  /** target → emoji, in order of first appearance → who has it now, in the order they put it on. */
+  const porAlvo = new Map<string, Map<string, Set<string>>>()
   for (const entrada of porOrdemDoServidor(entradas)) {
     if (entrada.payload.t !== "reaction") continue
     const alvo = texto(campo(entrada, "target"))
     const emoji = texto(campo(entrada, "emoji"))
     if (!alvo || !emoji) continue
-    const doAlvo = porAlvo.get(alvo) ?? { emojis: new Set<string>(), pessoas: new Map<string, { emoji: string; ordem: number }>() }
-    porAlvo.set(alvo, doAlvo)
-    const actual = doAlvo.pessoas.get(entrada.sender)
+    let doAlvo = porAlvo.get(alvo)
+    if (!doAlvo) porAlvo.set(alvo, (doAlvo = new Map()))
     if (campo(entrada, "remove") === true) {
-      if (actual?.emoji === emoji) doAlvo.pessoas.delete(entrada.sender)
+      doAlvo.get(emoji)?.delete(entrada.sender)
       continue
     }
-    doAlvo.emojis.add(emoji)
-    // Pressing the emoji one already has keeps the place; a new one goes to the end.
-    if (actual?.emoji !== emoji) doAlvo.pessoas.set(entrada.sender, { emoji, ordem: ordem++ })
+    let quem = doAlvo.get(emoji)
+    if (!quem) doAlvo.set(emoji, (quem = new Set()))
+    // A `Set` keeps the first place: pressing the emoji one already has moves nobody.
+    quem.add(entrada.sender)
   }
   const fichas = new Map<string, FichaDeReaccao[]>()
-  for (const [alvo, { emojis, pessoas }] of porAlvo) {
-    const porOrdem = [...pessoas].sort(([, a], [, b]) => a.ordem - b.ordem)
+  for (const [alvo, doAlvo] of porAlvo) {
     const lista: FichaDeReaccao[] = []
-    for (const emoji of emojis) {
-      const quem = porOrdem.filter(([, reaccao]) => reaccao.emoji === emoji).map(([pessoa]) => pessoa)
-      if (quem.length > 0) lista.push({ emoji, quem, minha: me !== null && quem.includes(me) })
+    for (const [emoji, quem] of doAlvo) {
+      if (quem.size > 0) lista.push({ emoji, quem: [...quem], minha: me !== null && quem.has(me) })
     }
     if (lista.length > 0) fichas.set(alvo, lista)
   }

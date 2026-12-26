@@ -3,6 +3,7 @@ import { Modal } from "./Modal.js"
 import { EMOJI_CATEGORY_TABS } from "./emoji-categorias.js"
 import type { Emoji } from "./emoji.js"
 import { useEmojiRecents } from "../lib/emojiFrequentes.js"
+import { useLingua } from "../hooks/useLingua.js"
 import { readPrefs, writePrefs } from "../hooks/usePrefs.js"
 import { strings } from "../strings.js"
 
@@ -158,6 +159,8 @@ export function EmojiPicker({
 }): React.JSX.Element {
   const { recents, remember } = useEmojiRecents()
   const [catalog, setCatalog] = useState<Catalog | undefined>(loaded)
+  /** The section titles are text: the list is made again when the language changes. */
+  const lingua = useLingua()
   const [query, setQuery] = useState("")
   const [tom, setTom] = useState(() => readPrefs().tomDePele)
   const [escolherTom, setEscolherTom] = useState(false)
@@ -216,7 +219,7 @@ export function EmojiPicker({
       emojis: categoria.emojis.map(comTom),
     }))
     return frequentes.length > 0 ? [{ id: RECENTS_ID, rotulo: strings.emoji.recents, emojis: frequentes }, ...categorias] : categorias
-  }, [catalog, query, searching, recents, tom])
+  }, [catalog, query, searching, recents, tom, lingua])
 
   const disposicao = useMemo(() => dispor(seccoes, !searching), [seccoes, searching])
   const { linhas, linhaDe, cabecalhoDe, todos } = disposicao

@@ -310,7 +310,7 @@ import {
 import { APELIDO_MAX, apelidoDaMensagem, apelidosDoCanal, esquecerApelidos, registarApelido, type RegistoDeApelido } from "./apelidos.js"
 import { contarGrafemas, NOME_MAX } from "./nomeDeApresentacao.js"
 import { cortarBio } from "./biografia.js"
-import { chaveDoEvento, dobrarReaccoes, porOrdemDoServidor, venceCarimbo } from "./dobras.js"
+import { chaveDoEvento, porOrdemDoServidor, venceCarimbo } from "./dobras.js"
 import { comoNoEcra, lerVoto, semMarcaDoFio, semPollNoEcra, votacaoGuardada } from "./votos.js"
 import {
   anexosParaFixar,
@@ -5264,7 +5264,7 @@ What was left behind:
     if (this.#salaPublica.cobre(channel) && payload.t.startsWith("voice.")) return this.#enviarVozPublica(channel, payload)
     // The public common room (1.4.0): signed and sent through `salaPublica.ts`. A person's message the room already has does not go again (P-01, 1.4.7 D9).
     if (this.#salaPublica.cobre(channel) && opcoes.daPessoa === true && payload.t === "message" && mensagemConfirmada(this.vault.contents, channel, this.identity.address, payload.id)) return
-    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.enviar(this.#comMencoesConferidas(channel, this.identity.address, payload))
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.enviar(this.#comMencoesConferidas(channel, this.identity.address, await this.#paraOFio(payload))) // inflated (1.4.18): a banner saved with its icon by `{ ref }` went out with no bytes, and the official icon left Explore
     if (this.#reterNoSurdo(channel, payload)) return
     await this.#sendPayload(channel, this.#comMencoesConferidas(channel, this.identity.address, payload), opcoes.daPessoa === true, opcoes.withSend)
   }
@@ -13106,7 +13106,7 @@ What was left behind:
    * and the call stores the beat as before. See `PRESENCA_GUARDADA_MS` in `call.ts`.
    */
   async sinalizarVoz(channel: string, payload: Payload): Promise<boolean> {
-    if (payload.t !== "voice.join" && payload.t !== "voice.offer" && payload.t !== "voice.answer" && payload.t !== "voice.ice") return false
+    if (!AntiEntropia.vozVaiPorSinal(payload, this.#eDirecta(channel))) return false
     // A call in a text room (1.4.0): not by the signal. The stored path then refuses with the error.
     if (this.roomRefusal(channel, payload) !== null) return false
     // The public room: the beat goes to the call's voice group, and the presence to the room.
@@ -17666,31 +17666,10 @@ What was left behind:
     await this.send(channel, { t: "edit", id: opcoes?.id ?? crypto.randomUUID(), target, editedAt: opcoes?.at ?? Date.now(), body }, { daPessoa: true })
   }
 
-  /**
-   * React to a message, or take the reaction back (`remove`).
-   *
-   * The `reaction` payload exists since the first protocol and every client
-   * parses it; nothing new travels. One event per act, never a counter: the
-   * chips come from `dobrarReaccoes`. The emoji is checked here because the
-   * schema caps it at 32 UTF-16 units, and a send the schema refuses would only
-   * fail later, in silence.
-   *
-   * One reaction per person per message: pressing another emoji switches. The new
-   * one goes first and the removal of the old one after, two frames of the same
-   * shape as ever. In that order no client ever draws this person with no
-   * reaction in between, and clients up to 1.3.19, which keep one reaction per
-   * emoji, also end with only the new one. The old one is read from this vault's
-   * fold, before the send.
-   */
+  /** React to a message, or take one reaction back (`remove`): one frame per act, of one emoji (several per person since 1.4.19, see `dobrarReaccoes`). The schema caps the emoji at 32 UTF-16 units; a send it refuses would fail later, in silence. */
   async reactToMessage(channel: string, target: string, emoji: string, remove = false): Promise<void> {
     if (emoji === "" || emoji.length > 32) throw new Error("the reaction emoji is not valid", { cause: { channel } })
-    const anterior = remove
-      ? undefined
-      : dobrarReaccoes(entradasDoCanal(this.vault.contents, channel), this.identity.address)
-          .get(target)
-          ?.find((ficha) => ficha.minha && ficha.emoji !== emoji)?.emoji
     await this.send(channel, { t: "reaction", target, emoji, remove })
-    if (anterior !== undefined) await this.send(channel, { t: "reaction", target, emoji: anterior, remove: true })
   }
 
   /**
@@ -22328,8 +22307,7 @@ What was left behind:
   /**
    * Every chat reaction this vault holds for a channel, in server order (B6, 1.3.25).
    *
-   * The interface folds reaction chips with `dobrarReaccoes`, the fold this session
-   * uses for a switch (`reactToMessage`). Over memory alone it only saw the newest
+   * The interface folds reaction chips with `dobrarReaccoes`. Over memory alone it only saw the newest
    * 200 entries of the channel, and a line drawn with older reactions came with fewer
    * chips than it has. Reactions are few and small (no media, no text): the whole
    * set is read, not a page. Without the entries inherited from pairing, like `history`.

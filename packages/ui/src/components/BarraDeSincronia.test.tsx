@@ -4,6 +4,10 @@ import { BridgeContext } from "../App.js"
 import type { EnclaveBridge, SincroniaDoCanal } from "../bridge.js"
 import { useSincronia } from "../hooks/useSincronia.js"
 import { strings } from "../strings.js"
+import { en } from "../linguas/en.js"
+import { pl } from "../linguas/pl.js"
+import { pt } from "../linguas/pt.js"
+import { TIPOS_DO_INSTANTANEO } from "@enclave/client-core"
 import { BarraDeSincronia } from "./BarraDeSincronia.js"
 
 /** The "Receiving channel…" bar (S5, §2.5): shows while the channel arrives, and disappears on its own. */
@@ -35,6 +39,20 @@ describe("BarraDeSincronia", () => {
     const progresso = barra.querySelector("progress")!
     expect(progresso.getAttribute("max")).toBe("70")
     expect(progresso.getAttribute("value")).toBe("52")
+  })
+
+  it("cada tipo do instantâneo tem nome nas três línguas, e um tipo sem nome nunca se desenha pela chave", () => {
+    for (const catalogo of [pt, en, pl]) {
+      const nomes = (catalogo as typeof pt).sincronia.tipos as Record<string, string>
+      for (const tipo of TIPOS_DO_INSTANTANEO) expect(nomes[tipo], tipo).toBeTruthy()
+    }
+    const comEstranho: SincroniaDoCanal = { ...aReceber, progresso: [...aReceber.progresso, { tipo: "reaccao", recebidos: 1, esperados: 3 }] }
+    render(<BarraDeSincronia estado={comEstranho} />)
+    const barra = screen.getByRole("status")
+    expect(barra.textContent).toContain(strings.sincronia.parte("Publicações", 12, 30))
+    expect(barra.textContent).not.toContain("reaccao")
+    // It still counts in the bar.
+    expect(barra.querySelector("progress")!.getAttribute("max")).toBe("73")
   })
 
   it("não aparece fora do instantâneo", () => {

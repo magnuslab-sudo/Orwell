@@ -4,6 +4,7 @@ import {
   CAPACIDADE_EXPLORAR,
   CARGO_ADMIN,
   EXPLORAR_DESCRICAO_MAX,
+  EXPLORAR_ICONE_MAX_BYTES,
   EXPLORAR_POR_CONTA,
   ROTAS_DO_EXPLORAR,
   ROTAS_DA_DENUNCIA,
@@ -14,6 +15,7 @@ import {
   verificarAnuncio,
   verificarProvaDeCargo,
   type AnuncioAssinado,
+  type CorpoDoAnuncio,
   type EloDeCargo,
   type Identity,
   type RotaAssinadaDoExplorar,
@@ -78,11 +80,67 @@ export interface OficialNoExplorar {
 const ICONE_DO_OFICIAL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/
 const ICONE_DO_OFICIAL_MAX = 128 * 1024
 
+/** The image types a listing's icon may have: the three the server reads from the first bytes. */
+export type ListingIconType = "image/png" | "image/jpeg" | "image/webp"
+
+/** An icon ready for a listing: its bytes, the type read from them, and the SHA-256 the listing signs. */
+export interface ListingIcon {
+  bytes: Uint8Array
+  tipo: ListingIconType
+  sha: string
+}
+
+/** The image type by its first bytes, as the server reads it (`tipoPelosBytes` there). */
+function typeFromBytes(bytes: Uint8Array): ListingIconType | undefined {
+  const b = (i: number): number => bytes[i] ?? -1
+  if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return "image/png"
+  if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return "image/jpeg"
+  if (b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 && b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) return "image/webp"
+  return undefined
+}
+
+const ICON_DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
+
+/**
+ * A data URL as a listing icon (1.4.18), or nothing when the server would refuse it: only a
+ * PNG, JPEG or WebP by its bytes, at most `EXPLORAR_ICONE_MAX_BYTES`. Never SVG, never a GIF.
+ */
+export function iconFromDataUrl(dataUrl: string): ListingIcon | undefined {
+  // The length first: a large string is not matched nor decoded.
+  if (dataUrl.length > EXPLORAR_ICONE_MAX_BYTES * 2) return undefined
+  const base64 = ICON_DATA_URL.exec(dataUrl)?.[1]
+  if (!base64) return undefined
+  let bytes: Uint8Array
+  try {
+    bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+  } catch {
+    return undefined
+  }
+  const tipo = typeFromBytes(bytes)
+  if (!tipo || bytes.length === 0 || bytes.length > EXPLORAR_ICONE_MAX_BYTES) return undefined
+  return { bytes, tipo, sha: toBase64(sha256(bytes)) }
+}
+
+function dataUrlOf(tipo: string, bytes: Uint8Array): string {
+  let binary = ""
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return `data:${tipo};base64,${btoa(binary)}`
+}
+
+/** How many listing icons are read from the server at the same time, and how many are kept in memory. */
+const ICONS_AT_A_TIME = 8
+const ICONS_KEPT_MAX = 400
+
 export interface ListingRead {
   canal: string
   nome: string
   descricao: string
   icone?: { sha: string; tipo: string }
+  /**
+   * The icon as a data URL (1.4.18), read from the server and checked on this device against
+   * the SHA-256 the listing signs. Absent: no icon, or bytes that did not match.
+   */
+  iconUrl?: string
   membros: number
   novos7d: number
   publicadoEm: number
@@ -117,6 +175,8 @@ const FRASES: Record<string, string> = {
 
 export class Explore {
   readonly #p: PortaDoExplorar
+  /** The last icon sync asked per community, for `syncIcon` to wait on. */
+  readonly #iconSyncs = new Map<string, Promise<void>>()
 
   constructor(porta: PortaDoExplorar) {
     this.#p = porta
@@ -184,7 +244,47 @@ export class Explore {
         else rejected++
       }
     }
+    await this.#readIcons(listings)
     return oficial ? { listings, rejected, oficial } : { listings, rejected }
+  }
+
+  /** Verified icons by their SHA-256: the bytes of a hash never change, so one read serves the session. */
+  readonly #icons = new Map<string, string>()
+
+  /** Fills `iconUrl` of the listings that name an icon, a few at a time. A listing whose icon fails keeps none. */
+  async #readIcons(listings: ListingRead[]): Promise<void> {
+    const withIcon = listings.filter((l) => l.icone !== undefined)
+    for (let i = 0; i < withIcon.length; i += ICONS_AT_A_TIME) {
+      await Promise.all(
+        withIcon.slice(i, i + ICONS_AT_A_TIME).map(async (listing) => {
+          const url = await this.#verifiedIcon(listing.icone!)
+          if (url) listing.iconUrl = url
+        }),
+      )
+    }
+  }
+
+  /**
+   * One icon from the server, as a data URL. The listing signs the SHA-256 and the type: bytes
+   * with another hash, another type or over the cap are dropped, so the server cannot put a
+   * different image on a community's card.
+   */
+  async #verifiedIcon(icone: { sha: string; tipo: string }): Promise<string | undefined> {
+    const kept = this.#icons.get(icone.sha)
+    if (kept) return kept
+    try {
+      const resposta = await this.#p.buscar(`${this.#origem()}${ROTAS_DO_EXPLORAR.icone}/${icone.sha}`, { credentials: "omit", referrerPolicy: "no-referrer" })
+      if (!resposta.ok) return undefined
+      const bytes = new Uint8Array(await resposta.arrayBuffer())
+      if (bytes.length === 0 || bytes.length > EXPLORAR_ICONE_MAX_BYTES) return undefined
+      if (typeFromBytes(bytes) !== icone.tipo || toBase64(sha256(bytes)) !== icone.sha) return undefined
+      const url = dataUrlOf(icone.tipo, bytes)
+      if (this.#icons.size >= ICONS_KEPT_MAX) this.#icons.clear()
+      this.#icons.set(icone.sha, url)
+      return url
+    } catch {
+      return undefined
+    }
   }
 
   #oficial(bruto: unknown): OficialNoExplorar | undefined {
@@ -292,8 +392,20 @@ export class Explore {
     }
   }
 
-  /** Publish or edit. An icon without bytes is one the server already keeps (a re-sign). */
-  async publish(canal: string, escolha: { description: string; icon?: { bytes?: Uint8Array; tipo: "image/png" | "image/jpeg" | "image/webp"; sha: string } }): Promise<void> {
+  /**
+   * Publish or edit. An icon without bytes is one the server already keeps (a re-sign).
+   * `iconDataUrl` (1.4.18): the community's icon as the interface holds it. One the server
+   * cannot take (`iconFromDataUrl`) is left out: the community is published without an icon.
+   * `link`: the listing's own invite link, kept as it is (`syncIcon`). Absent: a new link.
+   */
+  async publish(
+    canal: string,
+    request: { description: string; icon?: { bytes?: Uint8Array; tipo: ListingIconType; sha: string }; iconDataUrl?: string },
+    link?: CorpoDoAnuncio["convite"],
+  ): Promise<void> {
+    const fromDataUrl = request.icon === undefined && request.iconDataUrl !== undefined ? iconFromDataUrl(request.iconDataUrl) : undefined
+    const icon = request.icon ?? fromDataUrl
+    const escolha = { description: request.description, ...(icon ? { icon } : {}) }
     this.#exigir()
     if (!this.canManage(canal)) throw new Error("you may not change this community in explore")
     if (escolha.description.length > EXPLORAR_DESCRICAO_MAX) throw new Error("the explore description is not valid")
@@ -301,11 +413,7 @@ export class Explore {
     if (!prova) throw new Error("the proof of the role is missing")
     const nome = (this.#p.nomeDoEspaco(canal) ?? "").slice(0, 100)
     if (!nome) throw new Error("this community cannot be listed")
-    const ligacoes = this.#p.ligacoes()
-    // A link for the listing, valid for the longest a link lives.
-    const url = await ligacoes.create(canal, { origin: this.#origem(), validadeMs: 30 * 86_400_000, publica: true })
-    const guardada = ligacoes.storedFromUrl(url)
-    if (!guardada) throw new Error("the server refused the explore listing")
+    const convite = link ?? (await this.#newLink(canal))
     const eu = this.#p.identity()
     const anuncio = assinarAnuncio(eu, {
       v: 1,
@@ -313,11 +421,20 @@ export class Explore {
       nome,
       descricao: escolha.description,
       ...(escolha.icon ? { icone: { sha: escolha.icon.sha, tipo: escolha.icon.tipo } } : {}),
-      convite: { segredo: guardada.segredo, token: guardada.convite },
+      convite,
       autor: eu.address,
       em: Date.now(),
     })
     await this.#pedir(ROTAS_DO_EXPLORAR.publicar, { anuncio, prova, ...(escolha.icon?.bytes ? { icone: toBase64(escolha.icon.bytes) } : {}) })
+  }
+
+  /** A link for the listing, valid for the longest a link lives. */
+  async #newLink(canal: string): Promise<CorpoDoAnuncio["convite"]> {
+    const ligacoes = this.#p.ligacoes()
+    const url = await ligacoes.create(canal, { origin: this.#origem(), validadeMs: 30 * 86_400_000, publica: true })
+    const guardada = ligacoes.storedFromUrl(url)
+    if (!guardada) throw new Error("the server refused the explore listing")
+    return { segredo: guardada.segredo, token: guardada.convite }
   }
 
   /**
@@ -334,8 +451,54 @@ export class Explore {
     const icone = lido.corpo.icone
     await this.publish(canal, {
       description: lido.corpo.descricao,
-      ...(icone ? { icon: { sha: icone.sha, tipo: icone.tipo as "image/png" | "image/jpeg" | "image/webp" } } : {}),
+      ...(icone ? { icon: { sha: icone.sha, tipo: icone.tipo as ListingIconType } } : {}),
     })
+  }
+
+  /**
+   * Make the listing's icon the community's icon (1.4.18). The interface calls this for a
+   * public community when it starts and when the icon changes, with the icon it holds (`null`:
+   * the community has none). Only the signer's app sends it, and only for a visible listing:
+   * another administrator does not take the listing over for an icon. The description and the
+   * first publication stay, and so does the listing's invite link while it has days left: a
+   * community holds at most 20 links, and an icon must not spend one each time it changes.
+   * "same": nothing was sent. "none": not this account's listing, or an icon the server cannot
+   * take (the listing keeps the one it has).
+   *
+   * One at a time per community (1.4.19): a call waits for the one before it, so it reads the
+   * listing that one left. Two calls for the same icon at once publish once, and the second
+   * answers "same".
+   */
+  syncIcon(canal: string, iconDataUrl: string | null): Promise<"updated" | "same" | "none"> {
+    const antes = this.#iconSyncs.get(canal) ?? Promise.resolve()
+    const este = antes.then(
+      () => this.#syncIcon(canal, iconDataUrl),
+      () => this.#syncIcon(canal, iconDataUrl),
+    )
+    const fim = este.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.#iconSyncs.set(canal, fim)
+    void fim.then(() => {
+      if (this.#iconSyncs.get(canal) === fim) this.#iconSyncs.delete(canal)
+    })
+    return este
+  }
+
+  async #syncIcon(canal: string, iconDataUrl: string | null): Promise<"updated" | "same" | "none"> {
+    if (!this.available() || !this.canManage(canal)) return "none"
+    const next = iconDataUrl === null ? undefined : iconFromDataUrl(iconDataUrl)
+    if (iconDataUrl !== null && !next) return "none"
+    const estado = await this.stateOf(canal)
+    if (!estado?.anuncio || estado.estado !== "visivel" || estado.signer !== this.#p.identity().address) return "none"
+    const lido = await verificarAnuncio(estado.anuncio)
+    if (!lido.ok || lido.corpo.canal !== canal || lido.corpo.autor !== estado.signer) return "none"
+    if (lido.corpo.icone?.sha === next?.sha) return "same"
+    const convite = lido.corpo.convite
+    const keep = convite.token.expira - Date.now() > RENOVAR_SIGNATARIO_MS
+    await this.publish(canal, { description: lido.corpo.descricao, ...(next ? { icon: next } : {}) }, keep ? convite : undefined)
+    return "updated"
   }
 
   /**

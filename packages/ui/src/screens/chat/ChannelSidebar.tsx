@@ -3,7 +3,7 @@ import { CadeadoDaSala } from "../salasPrivadas/AcessoDaSala.js"
 import { BlockedButton } from "../../components/BlockedButton.js"
 import { FaixaDoFicheiro } from "../../components/FaixaDoFicheiro.js"
 import { nomeVisivel } from "@enclave/client-core"
-import { memo, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Activity, ChannelRoom, ConnectionState, Profile } from "../../bridge.js"
 import type { View } from "../../types.js"
 import { Button } from "../../components/Button.js"
@@ -27,6 +27,7 @@ import { temArvore as temArvoreDeSalas } from "./arvoreDeSalas.js"
 import { largaDepois } from "./reordenarCategorias.js"
 import { CartaoDaConta, type ChamadaNoPainel } from "../profile/CartaoDaConta.js"
 import { isDirect } from "../../lib/format.js"
+import { memoComLingua } from "../../hooks/useLingua.js"
 
 /**
  * Keys for what is collapsed.
@@ -1536,4 +1537,4 @@ function ChannelSidebarInteira({
  * `App` builds them with `useEstavel` (handlers) and `useCallback` (what is
  * read while rendering): see `App.escrita.test.tsx`.
  */
-export const ChannelSidebar = memo(ChannelSidebarInteira)
+export const ChannelSidebar = memoComLingua(ChannelSidebarInteira)

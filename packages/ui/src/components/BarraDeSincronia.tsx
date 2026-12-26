@@ -10,10 +10,19 @@ export function BarraDeSincronia({ estado }: { estado: SincroniaDoCanal | undefi
   if (!estado?.aReceber) return null
   const esperados = estado.progresso.reduce((soma, parte) => soma + parte.esperados, 0)
   const recebidos = estado.progresso.reduce((soma, parte) => soma + parte.recebidos, 0)
-  const nomes = strings.sincronia.tipos as Record<string, string>
+  /*
+    A type without a name in the catalogue is counted in the bar and not named:
+    its key is an internal word ("reaccao", "edicao"), and it used to be drawn
+    as it was, in any language (1.4.19). Today the core reports only the types
+    of the snapshot, and each has a name (`BarraDeSincronia.test.tsx`).
+  */
+  const nomes: Partial<Record<string, string>> = strings.sincronia.tipos
   const partes = estado.progresso
     .filter((parte) => parte.recebidos < parte.esperados)
-    .map((parte) => strings.sincronia.parte(nomes[parte.tipo] ?? parte.tipo, parte.recebidos, parte.esperados))
+    .flatMap((parte) => {
+      const nome = nomes[parte.tipo]
+      return nome === undefined ? [] : [strings.sincronia.parte(nome, parte.recebidos, parte.esperados)]
+    })
   return (
     <div className="barra-sincronia" role="status" aria-live="polite">
       <span className="barra-sincronia-texto">{strings.sincronia.aReceber}</span>

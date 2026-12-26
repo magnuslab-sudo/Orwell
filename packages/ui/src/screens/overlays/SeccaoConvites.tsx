@@ -3,6 +3,7 @@ import type { AparelhoDaConta, EnclaveBridge, ExploreBridge, ExploreState, Invit
 import { useConfirmar } from "../../hooks/useConfirmar.js"
 import { strings, traduzirErro, translateError } from "../../strings.js"
 import { copiarTexto } from "../../lib/copiar.js"
+import { iconForExplore } from "../../lib/exploreIcon.js"
 import { localeDaLingua } from "../../lib/format.js"
 import { nomeDoAparelho } from "../../lib/nomeDoAparelho.js"
 
@@ -38,6 +39,8 @@ export function SeccaoConvites({
   explore,
   exploreOn,
   description,
+  icon,
+  onListingChanged,
   devices,
   nomeDe,
 }: {
@@ -47,6 +50,10 @@ export function SeccaoConvites({
   exploreOn: boolean
   /** The community's own description, to prefill the listing's. */
   description?: string | undefined
+  /** The community's icon as the interface holds it (1.4.18): it goes to Explore with the listing. */
+  icon?: string | undefined
+  /** The community was made public or taken out of Explore here (1.4.18): the app reads its public communities again. */
+  onListingChanged?: (() => void) | undefined
   /** The devices of this account and their removal (`bridge.pairing`), to name and revoke the old one of Error 393. */
   devices?: Pick<NonNullable<EnclaveBridge["pairing"]>, "devices" | "revoke"> | undefined
   /** The display name of an address, for who made each link. Absent: the address. */
@@ -61,6 +68,12 @@ export function SeccaoConvites({
   const [copiado, setCopiado] = useState<string | null>(null)
   const [dias, setDias] = useState<number>(DIAS_POR_OMISSAO)
   const [estado, setEstado] = useState<ExploreState | null | undefined>(undefined)
+  /**
+   * The state could not be read (offline, or the server's hourly cap of state requests). It
+   * is not "private" (1.4.18): a public community read as private here, with the switch off,
+   * and the person thought it had left Explore on its own.
+   */
+  const [stateUnread, setStateUnread] = useState(false)
   const [livres, setLivres] = useState<number | null>(null)
   const [confirmar, setConfirmar] = useState(false)
   /** The box under the points: "I understand, and this community has no sexual content." (1.4.13). */
@@ -109,7 +122,12 @@ export function SeccaoConvites({
     if (!sim) return
     setLinks((await explore.links(channel).catch(() => [])).filter((l) => !l.revogada && l.expira > Date.now()))
     if (exploreOn) {
-      setEstado(await explore.stateOf(channel).catch(() => null))
+      try {
+        setEstado(await explore.stateOf(channel))
+        setStateUnread(false)
+      } catch {
+        setStateUnread(true)
+      }
       setLivres(await explore.freeSlots().catch(() => null))
     }
   }, [channel, explore, exploreOn])
@@ -258,22 +276,24 @@ export function SeccaoConvites({
         <section className="convites-bloco" aria-labelledby={`${base}-explorar`}>
           <h3 id={`${base}-explorar`}>{text.sectionTitle}</h3>
           <p className="convites-estado" data-publico={publico ? "" : undefined}>
-            {estado === undefined
-              ? null
-              : estado === null
-                ? text.statePrivate
-                : estado.estado === "escondido"
-                  ? text.stateHidden
-                  : estado.estado === "contestado"
-                    ? text.stateContested
-                    : text.statePublic(data(estado.publicadoEm))}
+            {stateUnread
+              ? text.stateUnknown
+              : estado === undefined
+                ? null
+                : estado === null
+                  ? text.statePrivate
+                  : estado.estado === "escondido"
+                    ? text.stateHidden
+                    : estado.estado === "contestado"
+                      ? text.stateContested
+                      : text.statePublic(data(estado.publicadoEm))}
           </p>
           <label className="checkbox convites-mostrar">
             <input
               type="checkbox"
               role="switch"
               checked={publico}
-              disabled={ocupado || noLimite}
+              disabled={ocupado || noLimite || stateUnread}
               aria-describedby={`${base}-limite`}
               onChange={() => {
                 if (publico) setTirar(true)
@@ -285,6 +305,11 @@ export function SeccaoConvites({
             />
             {text.toggle}
           </label>
+          {stateUnread && (
+            <button type="button" className="btn ghost" disabled={ocupado} onClick={() => void carregar()}>
+              {text.tryAgain}
+            </button>
+          )}
           {usadas !== null && (
             <p id={`${base}-limite`} className="hint">
               {noLimite ? translateError("too many public communities") : text.slots(usadas)}
@@ -315,7 +340,9 @@ export function SeccaoConvites({
                 disabled={ocupado || !entendido}
                 onClick={() =>
                   void agir(async () => {
-                    await explore.publish(channel, { description: descricao })
+                    const ready = await iconForExplore(icon)
+                    await explore.publish(channel, { description: descricao, ...(ready ? { icon: ready } : {}) })
+                    onListingChanged?.()
                     setConfirmar(false)
                   })
                 }
@@ -338,6 +365,7 @@ export function SeccaoConvites({
                 onClick={() =>
                   void agir(async () => {
                     await explore.withdraw(channel)
+                    onListingChanged?.()
                     setTirar(false)
                   })
                 }

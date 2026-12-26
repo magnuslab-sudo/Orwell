@@ -186,18 +186,34 @@ export class AnunciosDoExplorar {
   }
 
   /**
-   * Housekeeping: contested for more than 7 days goes; listings of suspended accounts are contested,
-   * and (1.4.11) listings whose signer is no longer subscribed to the community (`sentado`): the
-   * signer left, and the server sees that in its own table.
+   * Housekeeping: contested for more than 7 days goes; listings of suspended accounts are contested.
+   *
+   * A public community stays public (1.4.18). From 1.4.11 this also contested every listing whose
+   * signer had no subscription row (`sentado`). That row is per account and one device can delete
+   * it (`channel.unsubscribe`) while the account is still in the community: the listing was then
+   * hidden, and deleted 7 days later, with nobody having chosen that. The server no longer hides
+   * a listing from its own table alone. A signer who really left is reported by the members'
+   * apps, which read the signer's own `member.left` (the `saida` contest, checked against the
+   * same table). And a listing hidden for that reason is visible again when its signer is seated
+   * again: the exit was not one, or the signer came back.
    */
   arrumar(agora: number, suspensa: (address: string) => boolean, membrosDe: (canal: string) => number, sentado?: (canal: string, address: string) => boolean): void {
     const limite = agora - EXPLORAR_CONTESTADO_DIAS * DIA_MS
-    for (const { channel } of this.#db.prepare("SELECT channel FROM explorar_anuncios WHERE estado = 'contestado' AND estado_desde < ?").all(limite) as { channel: string }[]) {
-      this.apagar(channel)
-    }
-    for (const linha of this.#db.prepare("SELECT channel, signer, estado FROM explorar_anuncios").all() as { channel: string; signer: string; estado: string }[]) {
-      if (linha.estado === "visivel" && suspensa(linha.signer)) this.mudarEstado(linha.channel, "contestado", null, agora)
-      else if (linha.estado === "visivel" && sentado && !sentado(linha.channel, linha.signer)) this.mudarEstado(linha.channel, "contestado", MOTIVO_SAIDA, agora)
+    const voltou = (linha: { channel: string; signer: string; estado: string; motivo: string | null }): boolean =>
+      linha.estado === "contestado" && linha.motivo === MOTIVO_SAIDA && sentado !== undefined && sentado(linha.channel, linha.signer) && !suspensa(linha.signer)
+    const linhas = this.#db.prepare("SELECT channel, signer, estado, estado_desde, motivo FROM explorar_anuncios").all() as {
+      channel: string
+      signer: string
+      estado: string
+      estado_desde: number
+      motivo: string | null
+    }[]
+    for (const linha of linhas) {
+      if (voltou(linha)) this.mudarEstado(linha.channel, "visivel", null, agora)
+      else if (linha.estado === "contestado" && linha.estado_desde < limite) {
+        this.apagar(linha.channel)
+        continue
+      } else if (linha.estado === "visivel" && suspensa(linha.signer)) this.mudarEstado(linha.channel, "contestado", null, agora)
       this.registarContagem(linha.channel, membrosDe(linha.channel), agora)
     }
   }

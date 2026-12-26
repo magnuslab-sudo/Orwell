@@ -307,6 +307,50 @@ describe("quem chega pergunta", () => {
   })
 })
 
+describe("the question goes by the live-only signal where the host has one", () => {
+  /*
+    A stored question is a stored application event. In a direct conversation
+    the server sends a Web Push for each one, so every return of this app showed
+    "New private message or call" on the other person's closed phone, with
+    nothing new to read. Only who is connected can answer the question, so it
+    does not need to be stored.
+  */
+  function ponteComSinal(vai: boolean): ReturnType<typeof ponte> & { sinais: { channel: string; payload: Payload }[] } {
+    const sinais: { channel: string; payload: Payload }[] = []
+    return Object.assign(ponte(ALICE), {
+      sinais,
+      async sendEphemeralSignal(channel: string, payload: Payload): Promise<boolean> {
+        sinais.push({ channel, payload })
+        return vai
+      },
+    })
+  }
+
+  it("the signal took it: nothing is stored", async () => {
+    const bridge = ponteComSinal(true)
+    const call = new Call(bridge)
+
+    call.perguntarQuemEsta([CANAL, OUTRO])
+    await vi.waitFor(() => expect(bridge.sinais).toHaveLength(2))
+    await Promise.resolve()
+
+    expect(bridge.sinais.map((saiu) => saiu.channel)).toEqual([CANAL, OUTRO])
+    for (const saiu of bridge.sinais) expect(ehPerguntaDePresenca(saiu.payload)).toBe(true)
+    expect(bridge.sent).toHaveLength(0)
+  })
+
+  it("the signal did not take it (a community channel, an old server, offline): the question is stored, as before", async () => {
+    const bridge = ponteComSinal(false)
+    const call = new Call(bridge)
+
+    call.perguntarQuemEsta([CANAL])
+    await vi.waitFor(() => expect(bridge.sent).toHaveLength(1))
+
+    expect(ehPerguntaDePresenca(bridge.sent[0]!.payload)).toBe(true)
+    expect(bridge.sinais[0]?.payload).toEqual(bridge.sent[0]?.payload)
+  })
+})
+
 describe("quem está responde", () => {
   it("quem está em chamada no canal reanuncia-se, e o anúncio diz a sala", async () => {
     vi.useFakeTimers()

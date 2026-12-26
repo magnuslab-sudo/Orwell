@@ -99,3 +99,48 @@ export function useOpenRoomCaughtUp(bridge: EnclaveBridge, entry: number, openRo
 
   return entry !== 0 && caughtUpFor === entry
 }
+
+/**
+ * Has the first history of a freshly paired device stopped arriving, in entry number `entry`? (1.4.19)
+ *
+ * A device that enters with "Entrar com outro aparelho" has the account and
+ * no conversation yet: the first device sends them after the entry. The
+ * layout used to open at once and empty, and then the list, the conversation,
+ * the counters and the history bar came in one after the other. The opening
+ * now holds for that entry until this says there is nothing more to wait for.
+ * Read from `bridge.on.historico`:
+ *  - the transfer ran and stopped running (it ended);
+ *  - it cannot run, with its reason (no other device online, no connection);
+ *  - the first history is no longer owed (`inicial` false: it came, or the
+ *    account had none).
+ * An event from before the plan arrives (not running, no reason, first history
+ * still owed) is not an end: the wait goes on. The cap of `usePostLoginHold`
+ * covers a first device that never answers and a history longer than the cap,
+ * which then goes on under its bar, as before.
+ *
+ * Only a number in state, set once per entry, for the reason of
+ * `useOpenRoomCaughtUp`: a transfer sends an event per page.
+ */
+export function useFirstSyncSettled(bridge: EnclaveBridge, entry: number): boolean {
+  const [settledFor, setSettledFor] = useState(0)
+  const entryRef = useRef(entry)
+  entryRef.current = entry
+  const seen = useRef({ entry: 0, ran: false })
+
+  useEffect(
+    () =>
+      bridge.on.historico?.((estado) => {
+        const current = entryRef.current
+        if (current === 0) return
+        if (seen.current.entry !== current) seen.current = { entry: current, ran: false }
+        if (estado.aTrazer) {
+          seen.current.ran = true
+          return
+        }
+        if (seen.current.ran || estado.razao !== undefined || !estado.inicial) setSettledFor(current)
+      }),
+    [bridge],
+  )
+
+  return entry !== 0 && settledFor === entry
+}

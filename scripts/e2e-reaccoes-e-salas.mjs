@@ -3,8 +3,8 @@
  *
  *   npm run build && node --dns-result-order=ipv4first scripts/e2e-reaccoes-e-salas.mjs
  *
- * Two accounts, three browsers, two devices of the same account:
- *  - Ana on Chromium at 1280 px (mouse).
+ * Two accounts, three browsers, two devices of the same account, two tabs:
+ *  - Ana on Chromium at 1280 px (mouse), and a second tab of the same browser.
  *  - Bruno on Firefox at 1280 px.
  *  - Ana's phone: WebKit at 390 px, touch, paired by link.
  *
@@ -13,8 +13,12 @@
  *     chip reaches Bruno and Ana's phone, marked as mine on the phone.
  *  2. Bruno taps the chip: two. The names show on hover.
  *  3. On the phone, a long press opens the menu, "Reagir", a tap on an emoji:
- *     one reaction per person, so it replaces Ana's first one everywhere.
- *  4. Ana takes it back on the computer: it leaves Bruno and the phone.
+ *     several per person (1.4.19), so Ana now has two on the message, everywhere.
+ *  4. Ana takes the second one back on the computer: it leaves Bruno and the
+ *     phone, and her first one stays.
+ *  4b. Ana's second tab takes over ("Usar este separador"): the same chips. It
+ *     adds a third emoji and takes the first one back; the counts follow on
+ *     Bruno and on the phone.
  *  5. A reload keeps the chips (vault), on Bruno and on the phone.
  *  6. In a direct conversation too.
  *  7. # in the box lists the rooms; the sent chip opens the room on Bruno.
@@ -158,7 +162,7 @@ try {
   const tel = await emparelhar(ana.page, webkit, "telemovel", {
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
-    isMobile: true,
+    // No `isMobile`: with it WebKit does not report a coarse pointer, and the long press never starts (as `e2e-reaccoes-paridade.mjs`).
     hasTouch: true,
   })
   check("o telemóvel da Ana (WebKit) entra na conta", true)
@@ -190,31 +194,93 @@ try {
   await bruno.page.screenshot({ path: join(CAPTURAS, "2-bruno-firefox-1280.png") })
 
   // 3. On the phone: long press, "Reagir", tap.
-  await toqueLongo(linha(tel.page, PERGUNTA).locator("p").first())
-  const entrada = tel.page.locator(".context-menu").getByRole("menuitem", { name: "Reagir" })
-  check("no telemóvel, o toque longo abre o menu com Reagir", await entrada.waitFor({ timeout: 10_000 }).then(() => true, () => false))
+  // The phone was paired a moment ago: while "A receber a comunidade…" comes and goes above the
+  // conversation, the line moves under the finger. Wait for it to leave, and press again if the menu did not open.
+  await ate(async () => (await tel.page.locator(".barra-sincronia").count()) === 0, 60_000)
+  const entrada = tel.page.locator(".context-menu").getByRole("menuitem", { name: "Reagir", exact: true })
+  let abriu = false
+  for (let vez = 0; vez < 3 && !abriu; vez++) {
+    await toqueLongo(linha(tel.page, PERGUNTA).locator("p").first())
+    abriu = await entrada.waitFor({ timeout: 5_000 }).then(() => true, () => false)
+  }
+  check("no telemóvel, o toque longo abre o menu com Reagir", abriu)
   await tel.page.screenshot({ path: join(CAPTURAS, "3-telemovel-menu-390.png") })
   await entrada.tap()
   const E2 = await escolherEmoji(tel.page, "festa", { toque: true })
   console.log("   emoji escolhido no telemóvel:", E2)
   check("a reacção do telemóvel chega ao Bruno", (await ate(async () => (await fichaDe(bruno.page, PERGUNTA, E2))?.n === 1, 60_000)) >= 0)
   check("e ao computador da Ana, como minha", (await ate(async () => (await fichaDe(ana.page, PERGUNTA, E2))?.minha === true, 60_000)) >= 0)
+  const duasDaAna = async (page, souAna) => {
+    const [um, dois] = [await fichaDe(page, PERGUNTA, E1), await fichaDe(page, PERGUNTA, E2)]
+    return um?.n === 2 && dois?.n === 1 && um.minha === true && dois.minha === souAna
+  }
   check(
-    "uma reacção por pessoa: a do telemóvel troca a primeira da Ana",
-    (await ate(async () => (await fichaDe(bruno.page, PERGUNTA, E1))?.n === 1 && (await fichaDe(ana.page, PERGUNTA, E1))?.minha === false, 60_000)) >= 0,
+    "várias por pessoa: a do telemóvel junta-se à primeira da Ana, que fica",
+    (await ate(async () => (await duasDaAna(bruno.page, false)) && (await duasDaAna(ana.page, true)) && (await duasDaAna(tel.page, true)), 60_000)) >= 0,
+    JSON.stringify({ bruno: await fichas(bruno.page, PERGUNTA), ana: await fichas(ana.page, PERGUNTA), tel: await fichas(tel.page, PERGUNTA) }),
   )
   await tel.page.screenshot({ path: join(CAPTURAS, "3-telemovel-fichas-390.png") })
+  await ana.page.screenshot({ path: join(CAPTURAS, "3-ana-duas-minhas-1280.png") })
   const rola = await tel.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)
   check("a 390 px, as fichas não trazem rolagem horizontal", !rola)
 
-  // 4. Ana takes hers (now the phone's) back on the computer: it leaves everywhere.
+  // 4. Ana takes the phone's one back on the computer: it leaves everywhere, and her first one stays.
   await linha(ana.page, PERGUNTA).locator(".reaccao", { hasText: E2 }).first().click()
   check(
-    "retirar no computador propaga ao Bruno e ao telemóvel",
-    (await ate(async () => !(await fichaDe(bruno.page, PERGUNTA, E2)) && !(await fichaDe(tel.page, PERGUNTA, E2)) && (await fichaDe(tel.page, PERGUNTA, E1))?.minha === false, 60_000)) >= 0,
+    "retirar uma no computador propaga ao Bruno e ao telemóvel, e a outra da Ana fica",
+    (await ate(async () => {
+      const noTel = await fichaDe(tel.page, PERGUNTA, E1)
+      const noBruno = await fichaDe(bruno.page, PERGUNTA, E1)
+      return !(await fichaDe(bruno.page, PERGUNTA, E2)) && !(await fichaDe(tel.page, PERGUNTA, E2)) && noTel?.minha === true && noTel.n === 2 && noBruno?.n === 2
+    }, 60_000)) >= 0,
+    JSON.stringify({ bruno: await fichas(bruno.page, PERGUNTA), tel: await fichas(tel.page, PERGUNTA) }),
   )
 
+  // 4b. Two tabs of the same browser: the second takes over, sees the same chips, and reacts.
+  const aba = await ana.ctx.newPage()
+  aba.on("pageerror", (erro) => registo.push(`ana-aba-2 PAGEERROR ${erro.message}`))
+  await aba.goto(srv.APP, { waitUntil: "domcontentloaded" })
+  abertos.push({ nome: "ana-aba-2", page: aba })
+  await aba.getByRole("button", { name: "Usar este separador" }).click({ timeout: 30_000 })
+  const campoDaAba = aba.locator('.gate-card input[type="password"]')
+  await campoDaAba.waitFor({ timeout: 30_000 })
+  await campoDaAba.fill(FRASE)
+  await aba.keyboard.press("Enter")
+  await dentro(aba)
+  await abrirCanal(aba, CANAL)
+  check(
+    "o segundo separador da Ana vê as mesmas fichas, a dela marcada",
+    (await ate(async () => {
+      const f = await fichas(aba, PERGUNTA)
+      return f.length === 1 && f[0].emoji === E1 && f[0].n === 2 && f[0].minha === true
+    }, 60_000)) >= 0,
+    JSON.stringify(await fichas(aba, PERGUNTA)),
+  )
+  await linha(aba, PERGUNTA).hover()
+  const E4 = (await linha(aba, PERGUNTA).locator(".msg-actions .msg-rapida").evaluateAll((bs) => bs.map((b) => b.textContent ?? ""))).find((e) => e !== E1 && e !== E2) ?? ""
+  await linha(aba, PERGUNTA).locator(".msg-actions .msg-rapida", { hasText: E4 }).first().click()
+  check(
+    `a ${E4} do segundo separador chega ao Bruno e ao telemóvel, ao lado da primeira`,
+    (await ate(async () => (await fichaDe(bruno.page, PERGUNTA, E4))?.n === 1 && (await fichaDe(tel.page, PERGUNTA, E4))?.minha === true && (await fichaDe(tel.page, PERGUNTA, E1))?.minha === true, 60_000)) >= 0,
+    JSON.stringify({ bruno: await fichas(bruno.page, PERGUNTA), tel: await fichas(tel.page, PERGUNTA) }),
+  )
+  await linha(aba, PERGUNTA).locator(".reaccao", { hasText: E1 }).first().click()
+  const depoisDaAba = async (page, souAna) => {
+    const f = await fichas(page, PERGUNTA)
+    const [um, quatro] = [f.find((x) => x.emoji === E1), f.find((x) => x.emoji === E4)]
+    return f.length === 2 && um?.n === 1 && um.minha === !souAna && quatro?.n === 1 && quatro.minha === souAna
+  }
+  check(
+    "retirar a primeira no segundo separador: fica uma de cada, com as contagens certas em todo o lado",
+    (await ate(async () => (await depoisDaAba(bruno.page, false)) && (await depoisDaAba(tel.page, true)) && (await depoisDaAba(aba, true)), 60_000)) >= 0,
+    JSON.stringify({ bruno: await fichas(bruno.page, PERGUNTA), tel: await fichas(tel.page, PERGUNTA), aba: await fichas(aba, PERGUNTA) }),
+  )
+  await aba.screenshot({ path: join(CAPTURAS, "4b-ana-segundo-separador-1280.png") })
+  ana.page = aba
+
   // 5. Reload: the vault keeps the chips.
+  // The phone reloads at the width of a computer: what is proved is the vault of the second device, not the phone layout.
+  await tel.page.setViewportSize({ width: 1280, height: 860 })
   for (const p of [bruno, tel]) {
     await p.page.reload({ waitUntil: "domcontentloaded" })
     // The vault asks for the password again (the session was not saved).
@@ -227,12 +293,20 @@ try {
     }
     await dentro(p.page)
     await abrirCanal(p.page, CANAL)
-    const depois = await ate(async () => {
-      const f = await fichas(p.page, PERGUNTA)
-      return f.length === 1 && f.find((x) => x.emoji === E1)?.n === 1
-    }, 60_000)
+    const depois = await ate(() => depoisDaAba(p.page, p === tel), 60_000)
     check(`depois de recarregar, ${p.nome} vê as mesmas fichas`, depois >= 0, JSON.stringify(await fichas(p.page, PERGUNTA)))
   }
+  // And everybody still draws the same, after the other devices came back and for 90 s more:
+  // nothing sent again on a timer puts back a reaction that was taken off.
+  const VIGIA_S = Number(process.env.E2E_VIGIA_S ?? 90)
+  let mudou = null
+  for (let i = 0; i < VIGIA_S * 2 && mudou === null; i++) {
+    if (!(await depoisDaAba(aba, true)) || !(await depoisDaAba(bruno.page, false))) {
+      mudou = JSON.stringify({ aos: i / 2, aba: await fichas(aba, PERGUNTA), bruno: await fichas(bruno.page, PERGUNTA), tel: await fichas(tel.page, PERGUNTA) })
+    }
+    await espera(500)
+  }
+  check(`o separador que reagiu e o Bruno continuam com as mesmas fichas, ${VIGIA_S} s depois de os outros aparelhos voltarem`, mudou === null, mudou ?? "")
 
   // 6. In a direct conversation.
   await abrirDirecta(ana.page, "Bruno")

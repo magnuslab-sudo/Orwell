@@ -2751,22 +2751,25 @@ export class Call extends Emitter<CallEvents> {
       const ultima = this.#perguntasFeitas.get(channel)
       if (ultima !== undefined && agora - ultima < Call.PERGUNTA_MINIMO_MS) continue
       this.#perguntasFeitas.set(channel, agora)
-      void this.bridge
-        .sendSignal(channel, {
-          t: "voice.leave",
-          at: Date.now(),
-          room: SALA_DA_PERGUNTA,
-          quemEsta: true,
+      const pergunta: Payload = { t: "voice.leave", at: Date.now(), room: SALA_DA_PERGUNTA, quemEsta: true }
+      /*
+        By the live-only path where the host takes it (a direct conversation,
+        see `vozVaiPorSinal`): stored, each return of this app sent a Web Push
+        to the other person's closed phone, for a question only a connected
+        device can answer. Stored as before everywhere else.
+      */
+      void (async () => {
+        if (this.bridge.sendEphemeralSignal && (await this.bridge.sendEphemeralSignal(channel, pergunta).catch(() => false))) return
+        await this.bridge.sendSignal(channel, pergunta)
+      })().catch((erro: unknown) => {
+        // Said and not swallowed, like all signaling in this file. It is not a user
+        // error: no feature fails because of it, we just wait for the heartbeat
+        // again.
+        this.emit("diagnostic", {
+          code: "call-pergunta-falhou",
+          detail: `${channel} · ${String((erro as Error)?.message ?? erro)}`,
         })
-        .catch((erro: unknown) => {
-          // Said and not swallowed, like all signaling in this file. It is not a user
-          // error: no feature fails because of it, we just wait for the heartbeat
-          // again.
-          this.emit("diagnostic", {
-            code: "call-pergunta-falhou",
-            detail: `${channel} · ${String((erro as Error)?.message ?? erro)}`,
-          })
-        })
+      })
     }
   }
 
