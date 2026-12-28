@@ -348,8 +348,8 @@ describe("key packages em bundle para um par", () => {
     expect(corpo.keyPackages?.map((p) => p.deviceKey).sort()).toEqual([toBase64(A), toBase64(B)].sort())
     expect(corpo.manifest?.version).toBe(1)
     expect(corpo.keyPackage).toBe(corpo.keyPackages?.[0]?.keyPackage)
-    expect(enclave.store.availableKeyPackages(conta.address, A)).toBe(5 + 1)
-    expect(enclave.store.availableKeyPackages(conta.address, B)).toBe(5 + 0)
+    expect(enclave.store.availableKeyPackages(conta.address, A)).toBe(1)
+    expect(enclave.store.availableKeyPackages(conta.address, B)).toBe(0)
   })
 
   it("um claim em bundle repetido (mesmo nonce) é recusado, e não gasta mais nada", async () => {
@@ -386,6 +386,6 @@ describe("key packages em bundle para um par", () => {
     )
     const { corpo } = await pedirCompleto(claim)
     expect(corpo.keyPackages?.map((p) => p.deviceKey)).toEqual([toBase64(B)])
-    expect(enclave.store.availableKeyPackages(conta.address, A)).toBe(5 + 2)
+    expect(enclave.store.availableKeyPackages(conta.address, A)).toBe(2)
   })
 })

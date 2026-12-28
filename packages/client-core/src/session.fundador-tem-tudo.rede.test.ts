@@ -91,6 +91,7 @@ const DA_COMUNIDADE: Record<string, Gate> = {
   mayManageRole: (s, l) => s.mayManageRole(l.canal, "comum"),
   mayManageBans: (s, l) => s.mayManageBans(l.canal),
   mayBan: (s, l, outro) => s.mayBan(l.canal, outro),
+  mayExpel: (s, l, outro) => s.mayExpel(l.canal) && s.mayExpel(l.canal, outro),
 }
 const SO_NA_SALA_PUBLICA = ["mayBanFromCommonRoom"]
 

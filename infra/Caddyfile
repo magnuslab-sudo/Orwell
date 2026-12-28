@@ -12,19 +12,25 @@
 # the production path. We don't repeat them here: behind nginx they'd be duplicated.
 # In standalone mode they're missing, and anyone using it has to copy them
 # from there.
-# The caller's real IP (NET-01, 1.2.1). In production the path is host
-# nginx > docker-proxy > this container, and the request arrives from the
-# compose network gateway (measured 4/11/2026: 172.18.0.1, enclave_default
-# network 172.18.0.0/16). Without trusting that hop, Caddy would replace
-# X-Forwarded-For with its own IP, the server would see everyone with the same IP,
-# and the per-IP caps (telemetry, reports) would apply to the whole server. We trust ONLY
-# that address, and the front nginx overwrites X-Forwarded-For with
-# $remote_addr (doesn't accumulate), so a forged value from the caller won't
-# get through. Port 8080 is bound only to 127.0.0.1 on the host (ENCLAVE_HTTP_BIND):
-# nobody reaches here without going through nginx. If the compose network
-# changes subnets, this number changes with it. In standalone mode there's no
-# proxy in front and none of this applies (incoming connections arrive with
-# their own IP).
+# The caller's real IP (NET-01, 1.2.1; a setting since 1.4.20). Behind another
+# proxy the path is host nginx > docker-proxy > this container, and every request
+# arrives from the gateway of the compose network. ENCLAVE_FRONT_PROXY says which
+# address that is, and Caddy believes X-Forwarded-For from that address ONLY.
+#
+#   - Not set: Caddy believes nobody, and uses the address that connected. This is
+#     right in standalone mode. (The value in its place, 255.255.255.255, is an
+#     address no connection can come from.)
+#   - Behind a proxy and NOT set: everyone arrives with the gateway's address and
+#     shares one set of limits (new accounts, connections before the login). So it
+#     MUST be set there. `docs/DEPLOY-WEB.md` and `.env.example` say how to read it.
+#   - Set to more than the proxy: a stranger could choose the address they are
+#     counted under. One address, /32.
+#
+# Until 1.4.19 this was a fixed 172.18.0.1, the gateway measured on one server.
+# On a standalone install that same address could be the docker gateway handing over
+# strangers' connections, and their X-Forwarded-For was believed. The front nginx
+# overwrites X-Forwarded-For with $remote_addr (it does not add to it), and port 8080
+# is bound to 127.0.0.1 on the host: nobody reaches here without going through it.
 #
 # The log keeps nothing of who asked (1.4.16.1). Caddy writes no access log here,
 # but when a request fails it logs the request with it: the caller's address
@@ -35,7 +41,7 @@
 # `scripts/prove-caddy-privacy.sh` proves it against a real Caddy.
 {
 	servers {
-		trusted_proxies static 172.18.0.1/32
+		trusted_proxies static {$ENCLAVE_FRONT_PROXY:255.255.255.255/32}
 	}
 	log {
 		format filter {
@@ -125,7 +131,11 @@
 			not file
 		}
 		rewrite @semFicheiro /app/index.html
-		file_server
+		# The image has a `.zst` and a `.gz` next to each text file
+		# (scripts/precompress.mjs). Where there is none, `encode` above still works.
+		file_server {
+			precompressed zstd gzip
+		}
 	}
 
 	# The installers, served from their own volume: publishing a new file
@@ -249,6 +259,8 @@
 		@paginas not path /assets/*
 		header @paginas Cache-Control "no-cache"
 
-		file_server
+		file_server {
+			precompressed zstd gzip
+		}
 	}
 }

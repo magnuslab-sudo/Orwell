@@ -57,7 +57,7 @@ describe("public room: voice rooms are small MLS groups", () => {
     contas = await contasDeTeste(s, ["ana", "bruno", "carla"])
     const [ana, bruno, carla] = contas as [ContaDeTeste, ContaDeTeste, ContaDeTeste]
     await ate(() => contas.every((conta) => conta.session.salaPublica.juntos), "all in the public room")
-    await ate(() => ana.session.suportaSfu, "the server routes media")
+    await ate(() => ana.session.serverCapabilities.includes("sfu"), "the server routes media")
     const room = await salaDeVoz(ana, s.sala)
     await ate(() => bruno.session.roomsOf(s.sala).some((sala) => sala.room === room), "Bruno sees the voice room")
     const grupo = moradaDaVozPublica(s.sala, room)
@@ -119,7 +119,7 @@ describe("public room: voice rooms are small MLS groups", () => {
     const telemovel = await emparelharAparelho(ana)
     contas.push(telemovel)
     await ate(() => telemovel.session.salaPublica.juntos, "the phone in the public room", 30_000)
-    await ate(() => ana.session.suportaSfu && telemovel.session.suportaSfu, "the server routes media")
+    await ate(() => ana.session.serverCapabilities.includes("sfu") && telemovel.session.serverCapabilities.includes("sfu"), "the server routes media")
     const room = await salaDeVoz(ana, s.sala)
     await ate(() => telemovel.session.roomsOf(s.sala).some((sala) => sala.room === room), "the phone sees the voice room")
     const avisos: SfuAviso[] = []
@@ -174,10 +174,11 @@ describe("public room: voice rooms are small MLS groups", () => {
 
     // Bruno's client obeys a move as the call engine does: leave the room, join the other.
     const ordens: { from: string; room: string }[] = []
+    let obeyed: Promise<unknown> = Promise.resolve()
     bruno.session.on("voice", (evento) => {
       if (evento.channel !== s.sala || evento.payload.t !== "voice.move" || evento.payload.subject !== bruno.address) return
       ordens.push({ from: evento.from, room: evento.payload.room })
-      void bruno.session.send(s.sala, sair(a)).then(() => bruno.session.send(s.sala, juntar(evento.payload.room as string)))
+      obeyed = bruno.session.send(s.sala, sair(a)).then(() => bruno.session.send(s.sala, juntar(evento.payload.room as string)))
     })
     await bruno.session.send(s.sala, juntar(a))
     expect(temGrupo(bruno.vault.contents, moradaDaVozPublica(s.sala, a))).toBe(true)
@@ -195,6 +196,8 @@ describe("public room: voice rooms are small MLS groups", () => {
       "Bruno is in B's group and out of A's",
       30_000,
     )
+    // He is in the group before his `voice.join` has gone out: ending here cut the line under it.
+    await obeyed
   }, 120_000)
 })
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useState } from "react"
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { EnclaveBridge } from "../../bridge.js"
 import type { ChatMessage, SocialDraft } from "../../types.js"
 import { BridgeContext } from "../../App.js"
@@ -100,6 +100,38 @@ describe("The conversation: threads and reactions", () => {
     expect(react).toHaveBeenCalledWith(mural, "c1", "👍", false)
   })
 
+  it("each reaction and the total show once: the button has mine and the total, the summary only the others (1.4.20)", () => {
+    const icones = (onde: HTMLElement): (string | null)[] => [...onde.querySelectorAll(".reaccao-icone")].map((cada) => cada.textContent)
+    const vistos = (onde: HTMLElement): string[] => [...onde.querySelectorAll(".cartao-contagem, .reaccao-total")].map((cada) => cada.textContent ?? "")
+    const artigo = (): HTMLElement => screen.getByRole("article", { name: /Chuva/ })
+
+    // Mine alone: the button says it all, and the label still has the total.
+    const { unmount } = render(<Harness messages={[POST, r("p1", "@me:s", "❤️")]} />)
+    expect(icones(artigo())).toEqual([])
+    expect(vistos(artigo())).toEqual(["1"])
+    expect(within(artigo()).getByRole("img", { name: strings.feed.reaccoesTotal(1) })).toBeTruthy()
+    unmount()
+
+    // Mine and others, on the post and on a comment.
+    render(
+      <Harness
+        messages={[POST, c("c1", "@rui:s", "Onde?", 30), ...["p1", "c1"].flatMap((alvo) => [r(alvo, "@me:s", "❤️"), r(alvo, "@ana:s", "❤️"), r(alvo, "@eva:s", "👍")])]}
+      />,
+    )
+    const comentario = within(conversa()).getAllByRole("listitem")[0] as HTMLElement
+    for (const onde of [artigo(), comentario]) {
+      expect(icones(onde)).toEqual(["👍"])
+      expect(vistos(onde)).toEqual(["3"])
+    }
+  })
+
+  it("without a reaction of mine, the thumb on the button stands for the likes", () => {
+    render(<Harness messages={[POST, r("p1", "@ana:s", "👍"), r("p1", "@eva:s", "😆")]} />)
+    const artigo = screen.getByRole("article", { name: /Chuva/ })
+    expect([...artigo.querySelectorAll(".reaccao-icone")].map((cada) => cada.textContent)).toEqual(["😆"])
+    expect(artigo.querySelector(".cartao-contagem")?.textContent).toBe("2")
+  })
+
   it("switching from Like to Love takes the Like back first, so older clients drop the thumb", async () => {
     render(<Harness messages={[POST, r("p1", "@me:s", "👍")]} />)
     const artigo = screen.getByRole("article", { name: /Chuva/ })
@@ -120,5 +152,37 @@ describe("The conversation: threads and reactions", () => {
     expect(screen.queryByRole("button", { name: strings.social.dislike })).toBeNull()
     fireEvent.click(screen.getByRole("radio", { name: strings.feed.lista }))
     expect(screen.queryByRole("button", { name: strings.social.dislike })).toBeNull()
+  })
+})
+
+describe("A comment that did not go out gives the text back (L-10)", () => {
+  const box = (): HTMLTextAreaElement => within(conversa()).getByRole("textbox") as HTMLTextAreaElement
+  const send = (text: string): void => {
+    fireEvent.change(box(), { target: { value: text } })
+    fireEvent.submit(box().closest("form")!)
+  }
+
+  it("the text is back in the box, with who it answered", async () => {
+    comment.mockRejectedValueOnce(new Error("no connection"))
+    render(<Harness messages={[POST, c("c1", "@rui:s", "Onde?", 30)]} />)
+    fireEvent.click(within(conversa()).getByRole("button", { name: strings.feed.responder }))
+    send("No Porto, ontem")
+    expect(box().value).toBe("")
+    await waitFor(() => expect(box().value).toBe("No Porto, ontem"))
+    // The second try is still a reply to the same comment.
+    fireEvent.submit(box().closest("form")!)
+    expect(comment).toHaveBeenLastCalledWith(mural, "p1", "No Porto, ontem", { parent: "c1" })
+    await act(async () => {})
+    expect(box().value).toBe("")
+  })
+
+  it("what the person is writing by then stays", async () => {
+    let refuse!: (error: Error) => void
+    comment.mockReturnValueOnce(new Promise((_resolve, reject) => (refuse = reject)))
+    render(<Harness messages={[POST]} />)
+    send("primeiro")
+    fireEvent.change(box(), { target: { value: "segundo" } })
+    await act(async () => refuse(new Error("no connection")))
+    expect(box().value).toBe("segundo")
   })
 })

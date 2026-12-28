@@ -355,6 +355,8 @@ describe("P2: a join or a reseat sends the whole profile only where this version
     for (const room of rooms) {
       const group = groups.get(room) as GroupSession
       const without = await removeMembers(group, memberLeaves(group, bento.identity.address as UserAddress))
+      // The removal comes before the Welcome, as from a real server: a Welcome that nothing explains waits (G-2).
+      for (const commit of without.commits) live.answer({ t: "channel.event", channel: room, seq: FakeSocket.seq++, kind: "handshake", ciphertext: toBase64(commit), receivedAtMinute: 0 })
       await seat(room, without.session)
     }
     await until(() => rooms.every((room) => signals.includes(room)), "the seat is said alive in every room", 120_000)

@@ -79,7 +79,7 @@ import { telaInicialDoSetup } from "./lib/telaInicialDoSetup.js"
 import { usePartilhaDeEcra } from "./hooks/usePartilhaDeEcra.js"
 import type { CargoDoMembro } from "./lib/agruparMembros.js"
 import { prefsDeMediaParaONucleo } from "./lib/mediaPrefs.js"
-import { presencasVivas, quemEstaNaSala, semAPessoa } from "./lib/presenca.js"
+import { presencasVivas, quemEstaNaSala, quemSeAnunciou, semAPessoa } from "./lib/presenca.js"
 import { chaveDaSala, ehChaveDaSalaAfk, semSalaAfk, voiceRoomOf, salaUnicaDaChamadaDe } from "./lib/salaDaChamada.js"
 import { applyPrefs, estaEmPausa, marcarEsperasFeitas, readEsperasFeitas, readPrefs, usePrefs, writePrefs } from "./hooks/usePrefs.js"
 import { usePushFechada } from "./hooks/usePushFechada.js"
@@ -142,6 +142,10 @@ import {
   valorDaOrdem,
 } from "./lib/ordemDasComunidades.js"
 import { cacheDeMedia } from "./lib/cacheDeMedia.js"
+import { esquecerCartoesDaSessao } from "./screens/chat/LinkAttach.js"
+import { type ProfileArrival, withArrivals } from "./lib/directoryArrivals.js"
+import { AttachmentDrafts } from "./lib/attachmentDrafts.js"
+import { RoomPostDrafts } from "./lib/roomPostDrafts.js"
 import { closeDirect, directasQueContam, listDirects } from "./lib/directs.js"
 import {
   arquivar,
@@ -205,7 +209,7 @@ import { GateError } from "./screens/gate/GateError.js"
 import { Setup } from "./screens/gate/Setup.js"
 import { Emparelhar } from "./screens/gate/Emparelhar.js"
 import { AparelhoRemovido, Unlock } from "./screens/gate/Unlock.js"
-import { entrarNumaContaNova } from "./screens/gate/outraEntrada.js"
+import { deleteAccountOfThisPage, entrarNumaContaNova } from "./screens/gate/outraEntrada.js"
 import type { TelaDoSetup } from "./screens/gate/Setup.js"
 import { pagina } from "./screens/gate/MudarDeConta.js"
 import { ContaSuspensa } from "./screens/gate/ContaSuspensa.js"
@@ -280,7 +284,7 @@ import {
   type AppNotification,
 } from "./lib/notifications.js"
 import { jaAvisadoDoExplorar, marcarAvisadoDoExplorar } from "./lib/avisoDoExplorar.js"
-import { iconDataUrlOfBytes, iconSource, iconAlreadySynced, iconForExplore, markIconSynced } from "./lib/exploreIcon.js"
+import { iconSource, iconAlreadySynced, listingIcon, markIconSynced } from "./lib/exploreIcon.js"
 import { mencionaMe } from "./lib/mentions.js"
 import { deQuemBloqueei, semBloqueados } from "./lib/bloqueados.js"
 import { recordDiagnostic } from "./lib/diagnostics.js"
@@ -320,6 +324,8 @@ import { ConvidarSheet, type ModoDeConvite } from "./screens/overlays/ConvidarSh
 import { ConviteParaOrwell } from "./screens/overlays/ConviteParaOrwell.js"
 import { Prompt } from "./screens/overlays/Prompt.js"
 import { ExpelModal } from "./screens/chat/ExpelModal.js"
+import { newRoleId } from "./lib/newRoleId.js"
+import { resignListing, signerLeaves } from "./lib/exploreSigner.js"
 import { BanModal } from "./screens/chat/BanModal.js"
 import { SeccaoBanimentos } from "./screens/overlays/SeccaoBanimentos.js"
 import { DenunciarSheet } from "./screens/chat/DenunciarSheet.js"
@@ -389,6 +395,12 @@ export const INTERVALO_DA_MUDANCA_DE_REDE_MS = 30_000
  * gives it (wifi, cellular), else `effectiveType`. Never `rtt` or `downlink`,
  * which change on every estimate and fire `change` with the same network.
  */
+/** What this page holds decrypted outside React: the images, and the titles of the links written (C-8). */
+function esquecerMemoriaDaConta(): void {
+  cacheDeMedia.esvaziar()
+  esquecerCartoesDaSessao()
+}
+
 export function tipoDaRede(rede: { type?: unknown; effectiveType?: unknown } | undefined): string | null {
   if (!rede) return null
   if (typeof rede.type === "string") return `type:${rede.type}`
@@ -1288,16 +1300,18 @@ function AppSemProteccao({
       ...bridge,
       vault: {
         ...bridge.vault,
-        destroy: async () => {
+        destroy: async (scope) => {
           // Read before: after the destroy another account may be the active one.
           const accountId = await activeAccountId(bridge)
           // The address too: the keys this browser keeps by address go with the account (1.4.17).
           const enderecoDaConta = await bridge.identity.load().then((identidade) => identidade?.address ?? null, () => null)
-          const feito = await bridge.vault.destroy()
+          // Accounts with a vault here, this one included. Not known: as if there were more.
+          const comCofre = bridge.contas ? await bridge.contas.listar().then(({ contas }) => contas.filter((conta) => conta.temCofre).length, () => Infinity) : 1
+          const feito = await bridge.vault.destroy(scope)
           // The account left this device: its stored display name goes too. See `lib/accountNames.ts`.
           forgetAccountName(accountId)
           // The reads and browser archive belonged to the account that ended. See `migrar`.
-          esquecerEstadoDoBrowser(enderecoDaConta)
+          esquecerEstadoDoBrowser(enderecoDaConta, { ultima: comCofre <= 1 })
           resolverConvite()
           resolverAmigo()
           resolverLigacao()
@@ -1473,9 +1487,9 @@ function Shell({
     "ready" screen and on each new account, everything is revoked (Task 10).
   */
   useEffect(() => {
-    if (stage !== "ready") cacheDeMedia.esvaziar()
+    if (stage !== "ready") esquecerMemoriaDaConta()
   }, [stage])
-  useEffect(() => () => cacheDeMedia.esvaziar(), [address])
+  useEffect(() => () => esquecerMemoriaDaConta(), [address])
   const [channels, setChannels] = useState<string[]>([])
   /**
    * The channel open at the conversation destination. Never a direct message.
@@ -2076,6 +2090,12 @@ function Shell({
   /** The social composer's unpublished post. Held here, like the chat drafts,
    * so leaving the Social tab and coming back finds it intact. */
   const [socialDraft, setSocialDraft] = useState<SocialDraft>({ caption: "", images: [], links: [] })
+  /** The posts being written in the feed rooms, one per room (L-2). */
+  const [roomPostDrafts] = useState(() => new RoomPostDrafts())
+  /** The ticket replies written and not sent, by ticket (L-9). */
+  const [ticketReplies] = useState(() => new Map<string, string>())
+  /** The photos and files added and not sent, per room (C-7). */
+  const [attachmentDrafts] = useState(() => new AttachmentDrafts())
   /** Bumped by "Nova publicação": the Social screen focuses its composer on
    * the change, so the button lands you ready to type, not just on the tab. */
   const [composeSignal, setComposeSignal] = useState(0)
@@ -3770,9 +3790,9 @@ function Shell({
    * each heartbeat that arrives from another room.
    */
   useEffect(() => {
-    const partiu = vozOuvida.current.vePresentes(naSalaDaChamada, readPrefs().soundOff)
+    const partiu = vozOuvida.current.vePresentes(quemSeAnunciou(naSalaDaChamada, participants), readPrefs().soundOff)
     if (partiu) playSound(partiu)
-  }, [naSalaDaChamada])
+  }, [naSalaDaChamada, participants])
 
   /**
    * Toast noise control, in refs because the session handlers below are
@@ -4000,6 +4020,8 @@ function Shell({
   )
   const loteAgendado = useRef(false)
   /** The batch waiting for its frame, if any: run now when the page hides. */
+  /** The profiles that arrived in this task. See `lib/directoryArrivals.ts`. */
+  const perfisPorJuntar = useRef<ProfileArrival[]>([])
   const juntarPendente = useRef<(() => void) | null>(null)
   /** When the frame now outstanding was asked for (`performance.now()`), or null when none is. */
   const quadroPedidoEm = useRef<number | null>(null)
@@ -4047,17 +4069,15 @@ function Shell({
           little later for the new one.
         */
         const { avatarDataUrl: inline, ...semRetrato } = profileFromPayload(message.payload)
-        setDirectorySeed((antes) => {
-          const conhecido = antes.get(message.sender)
-          if (conhecido && (conhecido.updatedAt ?? 0) > (semRetrato.updatedAt ?? 0)) return antes
-          const incoming =
-            inline !== undefined && conhecido?.avatarRef !== undefined
-              ? { ...semRetrato, avatarRef: conhecido.avatarRef, ...(conhecido.avatarMini !== undefined ? { avatarMini: conhecido.avatarMini } : {}) }
-              : semRetrato
-          const depois = new Map(antes)
-          depois.set(message.sender, incoming)
-          return depois
-        })
+        // The profiles of one task enter together, like the messages below (R1-45).
+        perfisPorJuntar.current.push({ sender: message.sender, profile: semRetrato, inlinePortrait: inline !== undefined })
+        if (perfisPorJuntar.current.length === 1) {
+          queueMicrotask(() => {
+            const chegados = perfisPorJuntar.current
+            perfisPorJuntar.current = []
+            setDirectorySeed((antes) => withArrivals(antes, chegados))
+          })
+        }
         if (inline !== undefined && releituraDoDirectorio.current === null) {
           releituraDoDirectorio.current = setTimeout(() => {
             releituraDoDirectorio.current = null
@@ -4730,7 +4750,9 @@ function Shell({
           joined: event.joined,
           who: event.from,
           isMe: event.from === notifyRef.current.me,
-          connected: soundRef.current.participants.some((quem) => quem.address === event.from),
+          // Not those the server has in the call and nobody heard announce: their first word is their entry.
+          connected: soundRef.current.participants.some((quem) => quem.address === event.from && !quem.semAnuncio),
+          ...(event.joinId ? { joinId: event.joinId } : {}),
           // Read from disk and not from the React snapshot: `escolherAudio` saves before
           // changing state, so this is always on time.
           deafened: readPrefs().soundOff,
@@ -4881,9 +4903,10 @@ function Shell({
    * error screen, with "Try again", which asks the disk again what is there.
    */
   const criarContaNovaDoBeta = useCallback(() => {
-    void bridge.vault
-      .destroy()
-      .then(() => setStage("setup"))
+    void deleteAccountOfThisPage(bridge)
+      .then((next) => {
+        if (next === "aqui") setStage("setup")
+      })
       .catch((error: Error) => {
         setBootError(traduzirErro(error))
         setStage("error")
@@ -5008,6 +5031,24 @@ function Shell({
     }
     const parar = ouvir((evento) => {
       for (const channel of evento.canais) {
+        // The archive may have grown at its old end (Q-4): "load older" walks it again, and what shows is not repeated.
+        if (cursorDoArquivo.current.has(channel)) {
+          cursorDoArquivo.current.delete(channel)
+          setInicioDoAparelho((actual) => {
+            if (!actual.has(channel)) return actual
+            const resto = new Set(actual)
+            resto.delete(channel)
+            return resto
+          })
+        }
+        void bridge.channels
+          .temConversaArquivada?.(channel)
+          .then((tem) => {
+            if (!tem) return
+            antigasNoAparelho.current.add(channel)
+            setOlderAvailable((actual) => (actual.get(channel) ? actual : new Map(actual).set(channel, true)))
+          })
+          .catch(() => {})
         if (!marcados.has(channel)) marcados.set(channel, setTimeout(() => reler(channel), JUNTAR_PAGINAS_MS))
       }
       if (evento.canais.length > 0) refrescarCanais.current()
@@ -6584,20 +6625,17 @@ function Shell({
    */
   const antesDeTirarAdministrador = useRef<(canal: string, who: string) => Promise<boolean>>(async () => true)
   antesDeTirarAdministrador.current = async (canal, who) => {
-    const explore = bridge.explore
-    if (!exploreOn || !explore?.beforeRoleChange) return true
-    const estado = await explore.stateOf(canal).catch(() => null)
-    if (!estado || estado.signer !== who || estado.estado === "escondido") return true
-    const livres = await explore.freeSlots().catch(() => 0)
+    const leaves = await signerLeaves(bridge, exploreOn, canal, who)
+    if (leaves === null) return true
     const nome = nameFor(who)
     const sim = await confirmar({
       titulo: strings.explore.signerDemoteTitle(nome),
-      corpo: livres > 0 ? strings.explore.signerDemoteResign(nome) : strings.explore.signerDemoteLimit(nome),
+      corpo: leaves === "resign" ? strings.explore.signerDemoteResign(nome) : strings.explore.signerDemoteLimit(nome),
       verbo: strings.userMenu.dropAdmin,
     })
     if (!sim) return false
     // The roles after the change hold no admin role: that is all the core reads from them.
-    if (livres > 0 && (await explore.beforeRoleChange(canal, who, [])) === "resigned") pushToast(strings.explore.resigned)
+    if (await resignListing(bridge, leaves, canal, who)) pushToast(strings.explore.resigned)
     return true
   }
 
@@ -8911,9 +8949,12 @@ function Shell({
    * The listing's icon follows the community's icon (1.4.18). The app never sent an icon to
    * Explore, so every card drew a letter. For each public community this account manages,
    * once per icon and per device: prepare the icon it holds and hand it to the core, which
-   * publishes the listing again only when this account signed it and the icon is another.
+   * publishes the listing again only when the icon is another and this account signed it, or
+   * when the listing has no icon and this account manages the community.
    * It runs when the listings are read (each connection) and when an icon changes, so a
-   * listing published before this version gets its icon at the signer's next start.
+   * listing published before 1.4.19 gets its icon at the next start of its signer or of any
+   * other administrator (1.4.20). Only "updated" and "same" are remembered: "none" sent nothing,
+   * and the next start asks again (another administrator may have left, the slot may be free).
    *
    * Not before the community's banner is read, and not while the bytes of its icon are still
    * arriving: "no icon yet" is not "no icon", and would take the icon off the listing.
@@ -8929,15 +8970,13 @@ function Shell({
       const key = `${channel}\n${source}`
       if (iconsSentToExplore.current.has(key) || iconAlreadySynced(address, channel, source)) continue
       iconsSentToExplore.current.add(key)
-      // From the store, the icon's own bytes (1.4.19): `meta.icon` is then a `blob:` URL of its thumbnail.
-      const held = meta.iconRef && bridge.media ? bridge.media.bytes(meta.iconRef).then((bytes) => (bytes ? iconDataUrlOfBytes(bytes) : null)) : Promise.resolve(null)
-      void held
-        .catch(() => null)
-        .then((own) => iconForExplore(own ?? meta.icon))
+      void listingIcon(meta, bridge.media?.bytes)
         // An icon this device cannot prepare leaves the listing as it is.
         .then((ready) => (meta.icon && !ready ? "none" : syncIcon(channel, ready)))
         .then(
-          () => markIconSynced(address, channel, source),
+          (result) => {
+            if (result !== "none") markIconSynced(address, channel, source)
+          },
           // Offline, or refused: tried again at the next connection or change.
           () => void iconsSentToExplore.current.delete(key),
         )
@@ -9130,21 +9169,12 @@ function Shell({
    * would diverge at the first change, and what it decides is the identifier, which
    * never changes again and ties the role to whoever holds it.
    *
-   * The identifier comes from the name and the suffix enters only when the chosen name
-   * collides with a role that already exists. Renaming a role later does not unname
+   * The identifier comes from the name, with a random suffix: see `newRoleId`. Renaming a role later does not unname
    * anyone, because it is the identifier that sticks.
    */
   const criarPapel = useCallback(
     (channel: string, nome: string, poderes: Power[], cor: string | undefined): Promise<string> => {
-      const base = nome
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "")
-      const usados = new Set(papeisDe(channel).map((papel) => papel.role))
-      let id = base || "papel"
-      for (let n = 2; usados.has(id); n += 1) id = `${base}-${n}`
+      const id = newRoleId(nome)
       return bridge.channels
         // The color key only goes when a color is chosen: absence must stay absence,
         // not become a default color.
@@ -9154,7 +9184,7 @@ function Shell({
           return id
         })
     },
-    [bridge, papeisDe],
+    [bridge],
   )
 
   /**
@@ -9206,9 +9236,10 @@ function Shell({
         // saving the old list would undo it without anyone asking.
         const actuais = bridge.channels.rolesFor?.(canal, quem) ?? []
         const proximos = ter ? [...actuais, papel] : actuais.filter((id) => id !== papel)
-        void bridge.channels
-          .setRoles(canal, quem, proximos)
-          .then(() => {
+        void (papel === "admin" && !ter ? antesDeTirarAdministrador.current(canal, quem) : Promise.resolve(true))
+          .then(async (seguir) => {
+            if (!seguir) return
+            await bridge.channels.setRoles(canal, quem, proximos)
             setPapeisVersao((n) => n + 1)
             pushToast(strings.userMenu.adminChanged)
           })
@@ -9273,9 +9304,10 @@ function Shell({
       const canal = propriedades
       const actuais = bridge.channels.rolesFor?.(canal, quem) ?? []
       const proximos = ter ? [...new Set([...actuais, papel])] : actuais.filter((id) => id !== papel)
-      void bridge.channels
-        .setRoles(canal, quem, proximos)
-        .then(() => {
+      void (papel === "admin" && !ter ? antesDeTirarAdministrador.current(canal, quem) : Promise.resolve(true))
+        .then(async (seguir) => {
+          if (!seguir) return
+          await bridge.channels.setRoles(canal, quem, proximos)
           setPapeisVersao((n) => n + 1)
           pushToast(strings.userMenu.adminChanged)
         })
@@ -9479,7 +9511,7 @@ function Shell({
       // `mayExpel` and not `mayManageRoles`: they are separate responsibilities
       // on purpose, and whoever arranges rooms does not expel anyone. Absent is "cannot",
       // which is the safe reading for the only gesture without a way back.
-      podeExpulsar: canal !== null && (bridge.channels.mayExpel?.(canal) ?? false),
+      podeExpulsar: canal !== null && (bridge.channels.mayExpel?.(canal, who) ?? false),
       // The ban (1.4.0): the Orwell channel and communities, `banir` over this person, from the core.
       podeBanir: canal !== null && (bridge.channels.mayBan?.(canal, who) ?? false),
       // Phase 3: the nickname in this channel. I mute mine always; others' only if moderating.
@@ -10439,6 +10471,9 @@ function Shell({
   const ecraDaSalaDeFeed =
     active === null || salaAberta?.layout !== "feed" ? null : (
       <SalaDeFeed
+        /* One screen per room (L-2): nothing of one room, open photo or menu, stays over the next. */
+        key={`${active}\u0000${activeRoom}`}
+        drafts={roomPostDrafts}
         channel={active}
         room={activeRoom}
         nome={salaAberta.name}
@@ -10462,6 +10497,7 @@ function Shell({
   const ecraDosTickets =
     active === null || salaAberta?.layout !== "tickets" ? null : (
       <TicketsScreen
+        replies={ticketReplies}
         tickets={tickets}
         linhas={linhasDoTicket}
         /* No account yet, nobody listens to anything: the empty string is not equal to
@@ -10553,6 +10589,7 @@ function Shell({
   const ecraDaConversa = (
     <ChatScreen
       active={active}
+      attachmentDrafts={attachmentDrafts}
       /* The phone (option B): the back arrow in the header, and the members as a
          pushed screen with its own history entry. Absent on a computer. */
       {...(telemovel
@@ -12074,7 +12111,7 @@ function Shell({
 
         {/* The ban from the Orwell channel (1.4.0), with the name written, as for expel. */}
         {aBanir && (
-          <BanModal who={aBanir.who} channel={aBanir.channel} name={nameFor(aBanir.who)} onClose={() => setABanir(null)} />
+          <BanModal who={aBanir.who} channel={aBanir.channel} name={nameFor(aBanir.who)} exploreOn={exploreOn} onClose={() => setABanir(null)} />
         )}
 
         {/* Report a person, from their menu or from the profile's "⋯". */}
@@ -12509,7 +12546,7 @@ function Shell({
             {...(bridge.explore
               ? {
                   seccaoConvites: (
-                    <SeccaoConvites channel={propriedades} explore={bridge.explore} exploreOn={exploreOn} description={spaceMeta.get(propriedades)?.topic} icon={spaceMeta.get(propriedades)?.icon} onListingChanged={() => setListingChanges((n) => n + 1)} devices={bridge.pairing} nomeDe={nameFor} />
+                    <SeccaoConvites channel={propriedades} explore={bridge.explore} exploreOn={exploreOn} description={spaceMeta.get(propriedades)?.topic} listingIcon={() => listingIcon(spaceMeta.get(propriedades), bridge.media?.bytes)} onListingChanged={() => setListingChanges((n) => n + 1)} devices={bridge.pairing} nomeDe={nameFor} />
                   ),
                 }
               : {})}
@@ -12544,6 +12581,8 @@ function Shell({
                   nomeDe={nameFor}
                   perfilDe={perfilDaPessoa}
                   online={online}
+                  exploreOn={exploreOn}
+                  antesDeTirarAdministrador={(quem) => antesDeTirarAdministrador.current(propriedades, quem)}
                   onMudou={() => setPapeisVersao((n) => n + 1)}
                   verPerfil={(quem) => {
                     const canal = propriedades

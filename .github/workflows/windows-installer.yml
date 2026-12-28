@@ -46,6 +46,10 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: The patches are in
+        # `patch-package` ends with 0 when it applied nothing.
+        run: node patches/verificar.mjs
+
       - name: Build the packages and the app
         # docs/PUBLICAR-A-APP.md, steps 0 and 1.
         run: |

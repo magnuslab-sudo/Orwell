@@ -99,6 +99,22 @@ export function iconDataUrlOfBytes(bytes: Uint8Array): string | null {
 }
 
 /**
+ * The icon of a community ready for its listing. The one way in, for "Make public" and for the
+ * sync that follows the icon (C-5, 1.4.20): each read the icon its own way, the bytes were not
+ * the same, and a community made public was published twice in a row.
+ *
+ * From the store when the icon is there: `meta.icon` is then a `blob:` URL of its thumbnail.
+ */
+export async function listingIcon(
+  meta: { icon?: string | undefined; iconRef?: string | undefined } | undefined,
+  bytes?: ((ref: string) => Promise<Uint8Array | null | undefined>) | undefined,
+  deps: ExploreIconDeps = {},
+): Promise<string | null> {
+  const own = meta?.iconRef && bytes ? await bytes(meta.iconRef).catch(() => null) : null
+  return iconForExplore((own ? iconDataUrlOfBytes(own) : null) ?? meta?.icon, deps)
+}
+
+/**
  * What names the icon a community holds now, to know when it changed: the reference of its
  * blob, or a short mark of an inline image. Empty: no icon.
  */
@@ -107,7 +123,12 @@ export function iconSource(meta: { icon?: string | undefined; iconRef?: string |
   return meta.icon ? `${meta.icon.length}:${meta.icon.slice(-32)}` : ""
 }
 
-const KEY = "orwell.explore.iconSynced"
+/**
+ * `.v2` (1.4.20): 1.4.19 also remembered "none", an answer that sent nothing. Its marks are
+ * dropped, so each device asks once more and fills the listings that still have no icon.
+ */
+const KEY = "orwell.explore.iconSynced.v2"
+const KEY_OF_1_4_19 = "orwell.explore.iconSynced"
 const MAX_ENTRIES = 200
 
 function stored(account: string): Record<string, string> {
@@ -131,6 +152,7 @@ export function markIconSynced(account: string, channel: string, source: string)
   map[channel] = source
   const entries = Object.entries(map).slice(-MAX_ENTRIES)
   try {
+    localStorage.removeItem(`${KEY_OF_1_4_19}:${account}`)
     localStorage.setItem(`${KEY}:${account}`, JSON.stringify(Object.fromEntries(entries)))
   } catch {
     // No storage: nothing to keep.

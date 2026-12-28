@@ -24,6 +24,8 @@ export interface PropostaDeFixadas {
   lista: PinnedMessage[]
   at: number
   seq: number
+  /** What the stamp counts as, when it is past the bound (`sessao/actStamps.ts`). */
+  ef?: number
   /** The original `channel.meta` with its authorship, when there is one. */
   original?: { por: string; payload: StoredPayload }
 }
@@ -35,16 +37,16 @@ export interface PropostaDeFixadas {
  * younger than the list it carries (a pin always republishes the room). Absent
  * when the room says nothing about pins: any proposal wins.
  */
-export function carimboDasFixadas(guardada: StoredPeerProfile | undefined): { at: number; seq?: number } | undefined {
+export function carimboDasFixadas(guardada: StoredPeerProfile | undefined): { at: number; seq?: number; ef?: number } | undefined {
   if (!guardada) return undefined
-  if (guardada.fixadas) return { at: guardada.fixadas.at, ...(guardada.fixadas.seq !== undefined ? { seq: guardada.fixadas.seq } : {}) }
+  if (guardada.fixadas) return { at: guardada.fixadas.at, ...(guardada.fixadas.seq !== undefined ? { seq: guardada.fixadas.seq } : {}), ...(guardada.fixadas.ef !== undefined ? { ef: guardada.fixadas.ef } : {}) }
   const pinned = (guardada.payload as { pinned?: unknown }).pinned
-  return Array.isArray(pinned) ? { at: guardada.at, ...(guardada.seq !== undefined ? { seq: guardada.seq } : {}) } : undefined
+  return Array.isArray(pinned) ? { at: guardada.at, ...(guardada.seq !== undefined ? { seq: guardada.seq } : {}), ...(guardada.ef !== undefined ? { ef: guardada.ef } : {}) } : undefined
 }
 
 /** Whether this proposal replaces the stored list. */
-export function fixadasVencem(guardada: StoredPeerProfile | undefined, proposta: PropostaDeFixadas): boolean {
-  return venceCarimbo(carimboDasFixadas(guardada), { at: proposta.at, seq: proposta.seq })
+export function fixadasVencem(guardada: StoredPeerProfile | undefined, proposta: PropostaDeFixadas, agora?: number): boolean {
+  return venceCarimbo(carimboDasFixadas(guardada), { at: proposta.at, seq: proposta.seq, ef: proposta.ef }, agora)
 }
 
 /** What the receiver needs to know to trust a signed list. From the session. */

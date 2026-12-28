@@ -70,8 +70,13 @@ function ItemDaConversa({
             </p>
           </div>
           <div className="conversa-accoes">
-            <ResumoDeReaccoes reaccoes={entrada.reaccoes} />
-            <BotaoDeReaccao compacto minha={minha} total={0} onEscolher={(emoji) => accoes.reagir(post, emoji, entrada.id)} />
+            <BotaoDeReaccao
+              compacto
+              minha={minha}
+              total={entrada.reaccoes.reduce((n, ficha) => n + ficha.quem.length, 0)}
+              onEscolher={(emoji) => accoes.reagir(post, emoji, entrada.id)}
+            />
+            <ResumoDeReaccoes reaccoes={entrada.reaccoes} aoLadoDoBotao={{ minha }} />
             {onResponder && (
               <button type="button" className="conversa-responder" onClick={onResponder}>
                 {strings.feed.responder}
@@ -108,6 +113,8 @@ export function ConversaDaPublicacao({
   const [texto, setTexto] = useState("")
   /** The comment being answered, if any. */
   const [resposta, setResposta] = useState<PostComment | null>(null)
+  const vivos = useRef({ texto, resposta })
+  vivos.current = { texto, resposta }
   const caixa = useRef<HTMLTextAreaElement | null>(null)
   const formatar = useAtalhosDeFormatacao(texto, setTexto)
   const autor = fonte.nameFor(post.sender)
@@ -129,9 +136,16 @@ export function ConversaDaPublicacao({
   const enviar = (): void => {
     const corpo = texto.trim()
     if (!corpo) return
-    accoes.comment(post, corpo, resposta?.id)
+    const alvo = resposta
     setTexto("")
     setResposta(null)
+    void accoes.comment(post, corpo, alvo?.id).then((saiu) => {
+      // Not sent: the text goes back to the box, with who it answered, unless
+      // the person is already writing something else (L-10, 1.4.20).
+      if (saiu || vivos.current.texto.trim() !== "" || vivos.current.resposta) return
+      setTexto(corpo)
+      setResposta(alvo)
+    })
   }
   return (
     <aside className="conversa-pub" aria-label={strings.feed.conversaSobre(autor)}>

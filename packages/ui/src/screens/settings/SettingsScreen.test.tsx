@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { BridgeContext } from "../../App.js"
 import type { EnclaveBridge } from "../../bridge.js"
 import { ToastProvider } from "../../components/Toast.js"
+import { ConfirmarProvider } from "../../hooks/useConfirmar.js"
 import { readPrefs } from "../../hooks/usePrefs.js"
 import { VERSAO_DA_APP } from "../../lib/versao.js"
 import { strings } from "../../strings.js"
@@ -50,6 +51,7 @@ function renderSettings(
   render(
     <BridgeContext.Provider value={audio.bridge ?? bridge}>
       <ToastProvider>
+       <ConfirmarProvider>
         <SettingsScreen
           address="@me:casa.pt"
           connection="online"
@@ -61,6 +63,7 @@ function renderSettings(
           onToggleSound={audio.onToggleSound ?? ((): void => {})}
           seccao={audio.seccao ?? "conta"}
         />
+       </ConfirmarProvider>
       </ToastProvider>
     </BridgeContext.Provider>,
   )
@@ -285,7 +288,8 @@ describe("Configurações: exportar com as imagens", () => {
     await vi.waitFor(() => expect(exportar).toHaveBeenCalledTimes(1))
     expect(exportar).toHaveBeenLastCalledWith(undefined)
 
-    // The sheet closes once the file is out; open it again for the second file.
+    // The sheet closes once the person says the file is there; open it again for the second file.
+    fireEvent.click(await screen.findByRole("button", { name: strings.entrada.haveFile }))
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(strings.contaESeguranca.guardarFicheiro) }))
     fireEvent.click(await screen.findByRole("checkbox", { name: strings.settings.exportImagens }))
     await vi.waitFor(() => expect((screen.getByRole("checkbox", { name: strings.settings.exportImagens }) as HTMLInputElement).checked).toBe(true))
@@ -295,6 +299,21 @@ describe("Configurações: exportar com as imagens", () => {
       expect(exportar).toHaveBeenCalledTimes(2)
     })
     expect(exportar).toHaveBeenLastCalledWith(undefined, { incluirImagens: true })
+  })
+
+  it("the desktop writes the plain file too: a cancelled dialog keeps the sheet and says nothing (L-5)", async () => {
+    const { ponte, exportar } = ponteDeExportar({ gravado: false })
+    ;(ponte.vault as { savesFile?: boolean }).savesFile = true
+    renderSettings({ seccao: "aparelhos", bridge: ponte })
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(strings.contaESeguranca.guardarFicheiro) }))
+    fireEvent.click(await screen.findByRole("button", { name: strings.entrada.guardarFicheiro }))
+    await vi.waitFor(() => expect(exportar).toHaveBeenCalledExactlyOnceWith(undefined, { save: true }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByText(strings.entrada.guardado)).toBeNull()
+    expect(screen.getByRole("dialog")).toBeTruthy()
+    exportar.mockResolvedValue({ gravado: true })
+    fireEvent.click(screen.getByRole("button", { name: strings.entrada.guardarFicheiro }))
+    expect(await screen.findByText(strings.entrada.guardado)).toBeTruthy()
   })
 })
 

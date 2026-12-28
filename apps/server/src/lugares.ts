@@ -105,6 +105,18 @@ export interface ContagemDosLugares {
   contagens: Record<AcontecimentoDosLugares, ContagemDeUmAcontecimento>
   /** Now, not a count of events: connected devices whose own pool has been at 0 for over 2 min (24/11/2026). */
   aparelhosLigadosSemChaves: number
+  /**
+   * Now: registered devices with no free key package, by their last login (R1-67). `active` is the
+   * number to look at: a device in use that gets no seats. The other two will not come back by
+   * themselves: `idle` has had no login for 90 days, `neverSeen` none since the server keeps the day.
+   */
+  devicesWithoutKeys: DevicesWithoutKeys
+}
+
+export interface DevicesWithoutKeys {
+  active: number
+  idle: number
+  neverSeen: number
 }
 
 const MINUTOS_GUARDADOS = 24 * 60
@@ -134,6 +146,7 @@ export class ContadoresDosLugares {
   #linhasNoMinuto = { minuto: -1, escritas: 0, caladas: 0 }
   /** Set by the gateway: how many connected devices are at 0 keys for a while (`aparelhosLigadosSemChaves`). */
   medirAparelhosSemChaves: (() => number) | null = null
+  measureDevicesWithoutKeys: (() => DevicesWithoutKeys) | null = null
 
   /** How long a seat request waits for its Welcome to count as answered. Like `Gateway.PENDENTE_MS`. */
   static JANELA_DO_PEDIDO_MS = 10 * 60_000
@@ -218,7 +231,8 @@ export class ContadoresDosLugares {
     }
     agoraLinhas.escritas += 1
     // `reseat-failed` is the name the client logs for the same failure, so the two can be read side by side.
-    const nome = tipo === "reseat" ? "reseat-failed" : "invite-no-keys"
+    // Some devices served: the seat goes on with those, so it is not the client's failure (B-11).
+    const nome = tipo !== "reseat" ? "invite-no-keys" : servidos > 0 ? "reseat-partial" : "reseat-failed"
     this.#escrever(`enclave: ${nome}: no key package (devices asked ${pedidos}, served ${servidos})`)
   }
 
@@ -283,7 +297,7 @@ export class ContadoresDosLugares {
       }
     }
     const aparelhosLigadosSemChaves = this.medirAparelhosSemChaves?.() ?? 0
-    return { v: 1, minuto: agora, desde: this.#desde, contagens, aparelhosLigadosSemChaves }
+    return { v: 1, minuto: agora, desde: this.#desde, contagens, aparelhosLigadosSemChaves, devicesWithoutKeys: this.measureDevicesWithoutKeys?.() ?? { active: 0, idle: 0, neverSeen: 0 } }
   }
 }
 

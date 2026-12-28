@@ -2,14 +2,16 @@
 import type { spawn, SpawnOptions } from "node:child_process"
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Writable } from "node:stream"
 import { afterEach, describe, expect, it } from "vitest"
 // @ts-expect-error plain JavaScript script, no declarations: it is run by
 // `node scripts/publicar-instaladores.mjs` and isn't part of any build.
 import { manifestoDeActualizacaoWindows, mensagemDaActualizacaoWindows } from "../../../../scripts/instaladores.mjs"
 import {
+  argumentosDoPowershell,
   ARGUMENTOS_DO_INSTALADOR,
   ARGUMENTOS_DO_INSTALADOR_PARA_TODOS,
   arranqueComActualizacao,
@@ -42,6 +44,8 @@ import {
   type PortasDoArranque,
   type RespostaDoUac,
   type Vista,
+  descargaFica,
+  FOLGA_DE_DISCO,
 } from "./actualizacao-windows.js"
 import { CHAVE_PUBLICA_DE_ACTUALIZACOES } from "./chave-de-actualizacoes.js"
 import { codigoDoEstado, textoDoArranque } from "./ecra-de-arranque.js"
@@ -501,8 +505,9 @@ describe("o pedido do UAC", () => {
     const guiao = Buffer.from(argumentos.at(-1) as string, "base64").toString("utf16le")
     const elevado = guiaoElevado({ caminho: CAMINHO, sha512: SOMA }, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS)
     expect(guiao).toBe(guiaoDeElevacao(elevado))
-    // What is elevated is the system PowerShell, by the path the app gave: never a file in a folder the user writes.
-    expect(guiao).toContain("$p.FileName = $env:ORWELL_POWERSHELL")
+    // What is elevated is the system's own cmd.exe, and it runs the system PowerShell by the path the app gave: never a file in a folder the user writes.
+    expect(guiao).toContain("$p.FileName = [System.Environment]::SystemDirectory + '\\cmd.exe'")
+    expect(guiao).toContain("+ $env:ORWELL_POWERSHELL +")
     expect(guiao).toContain("$p.Verb = 'runas'")
     expect(guiao).toContain("$p.UseShellExecute = $true")
     expect(guiao).not.toContain(CAMINHO)
@@ -512,8 +517,28 @@ describe("o pedido do UAC", () => {
     expect(guiao).toContain("exit $q.ExitCode")
     expect(guiao).toContain(`$e.NativeErrorCode -eq 1223) { exit ${SAIDA_DO_UAC_RECUSADO} }`)
     // The elevated part travels whole inside the request.
-    const pedido = /-EncodedCommand ([A-Za-z0-9+/=]+)'/.exec(guiao)?.[1] as string
+    const pedido = /-EncodedCommand ([A-Za-z0-9+/=]+)"'/.exec(guiao)?.[1] as string
     expect(Buffer.from(pedido, "base64").toString("utf16le")).toBe(elevado)
+  })
+
+  it("no .NET program starts elevated with a profiler, a runtime or a module folder that the user chose (D-7)", () => {
+    const longo = `C:\\${"u".repeat(226)}\\Orwell-1.4.20-windows-x64.exe`
+    expect(longo.length).toBeGreaterThanOrEqual(255)
+    const elevado = guiaoElevado({ caminho: longo, sha512: SOMA }, ARGUMENTOS_DO_INSTALADOR_PARA_TODOS)
+    const guiao = guiaoDeElevacao(elevado)
+    const linha = guiao.split("\n").find((l) => l.startsWith("$p.Arguments = ")) as string
+    // `/d`: no AutoRun from the registry of the user. The cleaning comes before the PowerShell.
+    expect(linha).toContain("'/d /s /c \"set \"COR_ENABLE_PROFILING=\"&set \"COR_PROFILER=\"&")
+    for (const nome of ["COR_PROFILER_PATH", "COR_PROFILER_PATH_64", "COMPLUS_Version", "COMPLUS_InstallRoot", "APPDOMAIN_MANAGER_ASM", "APPDOMAIN_MANAGER_TYPE", "DEVPATH", "PSModulePath"]) {
+      expect(linha.indexOf(`set "${nome}="&`), nome).toBeGreaterThan(0)
+      expect(linha.indexOf(`set "${nome}="&`)).toBeLessThan(linha.indexOf("-EncodedCommand"))
+    }
+    // The shell reads no variable, starts no second shell, and its line fits in the limit of cmd.exe (8191), and the request in the one of Windows (32767).
+    expect(linha).not.toMatch(/[%|^!<>]|for \/f/)
+    expect(linha.length).toBeLessThan(8000)
+    expect(argumentosDoPowershell(guiao).join(" ").length).toBeLessThan(32_000)
+    // PowerShell looks for its own commands in the Documents of the user first: only the system's folder counts, from the first line.
+    expect(elevado.split("\n")[0]).toBe("$env:PSModulePath = $PSHOME + '\\Modules'")
   })
 
   it("the elevated part copies the installer to a folder only administrators write, checks the signed sum there, and runs that copy (R1-29)", () => {
@@ -524,7 +549,7 @@ describe("o pedido do UAC", () => {
     expect(Buffer.from(emBase64, "base64").toString("utf16le")).toBe(CAMINHO)
     // Program Files by the system's own answer, not by an environment variable.
     expect(elevado).toContain("[System.Environment]::GetFolderPath('ProgramFiles')")
-    expect(elevado).not.toContain("$env:")
+    expect(elevado.replace("$env:PSModulePath = ", "")).not.toContain("$env:")
     const linhas = elevado.split("\n")
     const posicao = (parte: string): number => linhas.findIndex((linha) => linha.includes(parte))
     // Copy, then the sum of the COPY, then the refusal, then the start of the COPY: in this order.
@@ -1042,3 +1067,129 @@ describe("a signed manifest older than one this device saw (R1-47)", () => {
   })
 })
 
+
+describe("a disk that fails or is full never holds the start (D-3)", () => {
+  /** A disk that takes `aceites` writes and then answers with `erro`, or never answers again. */
+  const disco = (aceites: number, erro: Error | null) => (caminho: string): Writable => {
+    const real = createWriteStream(caminho, { flags: "wx" })
+    real.on("error", () => {})
+    let n = 0
+    return new Writable({
+      highWaterMark: 1,
+      write(_pedaco, _codificacao, pronto) {
+        n++
+        if (n <= aceites) return pronto()
+        if (erro) setImmediate(() => pronto(erro))
+      },
+      destroy(e, pronto) {
+        // Closed only when the real file is: the folder is deleted next, and an open still on its way failed under it.
+        real.once("close", () => pronto(e))
+        real.destroy()
+      },
+    })
+  }
+  const cheio = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" })
+
+  it("a write that fails half way: the installed version starts, with a code, and nothing stays on the disk", async () => {
+    const { buscar } = servidor(assinado())
+    const p = portas(buscar, { abrirEscrita: disco(2, cheio) })
+    expect(await arranqueComActualizacao(p)).toMatchObject({ accao: "entrar", codigo: "descarga-falhou" })
+    expect(p.instalados).toEqual([])
+    expect(existsSync(p.pasta)).toBe(false)
+  })
+
+  it("a failure on the first write, and on the last one, end the same way", async () => {
+    for (const [aceites, pedaco] of [
+      [0, 16_384],
+      [0, INSTALADOR.length],
+    ] as const) {
+      const { buscar } = servidor(assinado(), { pedaco })
+      const p = portas(buscar, { abrirEscrita: disco(aceites, cheio) })
+      expect(await arranqueComActualizacao(p)).toMatchObject({ accao: "entrar", codigo: "descarga-falhou" })
+    }
+  })
+
+  it("a disk that stops answering: the start goes on at the deadline", async () => {
+    const { buscar } = servidor(assinado())
+    const p = portas(buscar, { abrirEscrita: disco(1, null), prazos: { semDadosMs: 300 } })
+    expect(await arranqueComActualizacao(p)).toMatchObject({ accao: "entrar", codigo: "descarga-parada" })
+  })
+
+  it("the next start, with room again, installs", async () => {
+    const { buscar } = servidor(assinado())
+    const p = portas(buscar, { abrirEscrita: disco(2, cheio) })
+    await arranqueComActualizacao(p)
+    delete p.abrirEscrita
+    expect(await arranqueComActualizacao(p)).toMatchObject({ accao: "sair", codigo: "a-instalar" })
+    expect(p.conteudoInstalado).toEqual([INSTALADOR])
+  })
+
+  it("without room for the installer and what it unpacks: no question, no download, and a code of its own", async () => {
+    const { buscar, pedidos } = servidor(assinado())
+    let perguntas = 0
+    const p = portas(buscar, {
+      modo: "perguntar",
+      perguntar: async () => {
+        perguntas++
+        return "instalar"
+      },
+      espacoLivre: async () => INSTALADOR.length * FOLGA_DE_DISCO - 1,
+    })
+    expect(await arranqueComActualizacao(p)).toEqual({ accao: "entrar", codigo: "sem-espaco", versao: "1.0.7" })
+    expect(perguntas).toBe(0)
+    expect(pedidos.some((u) => u.endsWith(".exe"))).toBe(false)
+    expect(lerDiagnosticoDoArranque({ quando: 1, codigo: "sem-espaco", versao: "1.0.7" })).toEqual({ quando: 1, codigo: "sem-espaco", versao: "1.0.7" })
+  })
+
+  it("with room, or when the room cannot be read, the update goes on", async () => {
+    for (const espacoLivre of [
+      async () => INSTALADOR.length * FOLGA_DE_DISCO,
+      async () => {
+        throw new Error("statfs")
+      },
+    ]) {
+      const { buscar } = servidor(assinado())
+      expect(await arranqueComActualizacao(portas(buscar, { espacoLivre }))).toMatchObject({ codigo: "a-instalar" })
+    }
+  })
+})
+
+describe("a refused UAC does not download the installer again (D-8)", () => {
+  const recusar = { semAdministrador: () => false, instalarComAdministrador: async (): Promise<RespostaDoUac> => "recusado" }
+
+  it("the second start asks again with the file already there", async () => {
+    const { buscar, pedidos } = servidor(assinado())
+    const p = portas(buscar, recusar)
+    expect(await arranqueComActualizacao(p)).toMatchObject({ codigo: "uac-recusado" })
+    const aceites: Buffer[] = []
+    p.instalarComAdministrador = async (caminho) => {
+      aceites.push(readFileSync(caminho))
+      return "aceite"
+    }
+    expect(await arranqueComActualizacao(p)).toMatchObject({ accao: "sair", codigo: "a-instalar" })
+    expect(pedidos.filter((u) => u.endsWith(".exe"))).toHaveLength(1)
+    expect(aceites).toEqual([INSTALADOR])
+  })
+
+  it("a kept file that changed, with the same size or another, is downloaded again and never runs", async () => {
+    for (const estragado of [Buffer.alloc(INSTALADOR.length, 7), Buffer.from("MZ")]) {
+      const { buscar, pedidos } = servidor(assinado())
+      const p = portas(buscar, recusar)
+      await arranqueComActualizacao(p)
+      writeFileSync(join(p.pasta, NOME), estragado)
+      const aceites: Buffer[] = []
+      p.instalarComAdministrador = async (caminho) => {
+        aceites.push(readFileSync(caminho))
+        return "aceite"
+      }
+      expect(await arranqueComActualizacao(p)).toMatchObject({ codigo: "a-instalar" })
+      expect(pedidos.filter((u) => u.endsWith(".exe"))).toHaveLength(2)
+      expect(aceites).toEqual([INSTALADOR])
+    }
+  })
+
+  it("the folder stays only while the same installer may still be asked for", () => {
+    for (const codigo of ["uac-recusado", "instalador-falhou", "sem-rede", "adiada", "transparencia-inacessivel"] as const) expect(descargaFica(codigo)).toBe(true)
+    for (const codigo of ["em-dia", "sem-espaco", "soma-errada", "em-espera", "sem-manifesto", "descarga-falhou"] as const) expect(descargaFica(codigo)).toBe(false)
+  })
+})

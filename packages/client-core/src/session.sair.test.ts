@@ -246,6 +246,20 @@ describe("sair de um canal pede a saída a quem fica", () => {
     expect(conta.vault.contents.groups[SALA]).toBeUndefined()
   })
 
+  it("leaving speaks for the whole account; dropping the channel from this device does not (B-8)", async () => {
+    const other = moradaDeTeste("forja")
+    const conta = await contaLigada()
+    await conta.session.createSpaceChannel(SALA)
+    await conta.session.createSpaceChannel(other)
+    await settle()
+    await conta.session.forgetChannel(other)
+    await conta.session.leaveChannel(SALA)
+    expect(conta.socket.sent.filter((frame) => frame.t === "channel.unsubscribe")).toEqual([
+      { t: "channel.unsubscribe", channels: [other] },
+      { t: "channel.unsubscribe", channels: [SALA], account: true },
+    ])
+  })
+
   it("sem ligação não larga nada: a saída que não sai deixava a folha na árvore para sempre", async () => {
     // The case that makes the order matter. Dropping the group before the request
     // arrives left the person without the channel AND with the sheet still in it, and

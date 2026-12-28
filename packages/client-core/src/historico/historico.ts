@@ -12,19 +12,25 @@ import {
   type ParDoHistorico,
 } from "@enclave/crypto"
 import { canonicoTolerante, fromBase64, toBase64, verify } from "@enclave/protocol"
+import { ENTRADAS_POR_PAGINA, PAGINAS_POR_CANAL } from "../armazem/conversaArquivada.js"
 import { soInlineOuEvicted } from "../armazem/referencias.js"
 import { ClienteDeBlobs, type PortaDosBlobs } from "../transporte/blobs.js"
 import { chaveDoEvento } from "../dobras.js"
 import {
   base64ParaBytes,
+  dropMarkersFor,
   entradasDoCanal,
   fundirEntradasDoIrmao,
+  HISTORY_MAX_PER_CHANNEL,
+  isUnreadableMarker,
   juntarMediaDoIrmao,
   type EstadoDoHistorico,
   type ItemDeMediaDoIrmao,
+  type OlderInPlan,
   type PageFailureReason,
   type PedidoCalado,
   type RazaoDoHistorico,
+  type RetryLater,
   type StoredChatMessage,
   type StoredPayload,
   type VaultContents,
@@ -44,7 +50,9 @@ import {
   pedidoDe,
   registosSemRefs,
   resumoDoHistorico,
+  retratoDe,
   TECTOS_DO_HISTORICO,
+  type CanalNoInventario,
   type ContextoDoIrmao,
   type InflarParaOIrmao,
   type Inventario,
@@ -52,6 +60,7 @@ import {
   type MediaNoIrmao,
   type PaginaDoHistorico,
 } from "./conteudo.js"
+import { joinAmendments, lineKey, olderOffer, olderPageOf, readOlderPage, type OlderPage } from "./olderPages.js"
 
 /**
  * The history between devices of the same account (1.0 "Arca").
@@ -148,6 +157,9 @@ export const TECTOS_DO_FIO_DO_HISTORICO = {
    */
   primeiraReposicaoMs: 15_000,
   intervaloDaReposicaoMs: 2 * 60_000,
+  /** What a transfer ended without is asked again after this (Q-3), four times longer each time, up to a day. */
+  retryLostMs: 5 * 60_000,
+  retryLostMaxMs: 24 * 60 * 60_000,
   /** The clock step. */
   passoMs: 2_000,
   /** The responder forgets a silent session during this time. */
@@ -250,6 +262,8 @@ export interface PortaDoHistorico {
   /** A change to the vault, in the session's write batch. */
   gravar(mudar: (contents: VaultContents) => void): void
   temGrupo(canal: string): boolean
+  /** The version of this app, when the host says it. */
+  appVersion?(): string | undefined
   /**
    * Whether this channel's history may go to the sibling device `aparelho` (1.4.0): false for a
    * private room's child group when that sibling's leaf does not declare the capability
@@ -286,6 +300,12 @@ export interface PortaDoArmazemDoHistorico {
   absorver(contents: VaultContents, payload: StoredPayload): StoredPayload
   /** The bytes of a video a sibling sent (already checked against the `sha`), inside `gravar`. */
   guardarVideo(contents: VaultContents, sha: string, bytes: Uint8Array, at: number): void
+  /** The conversation past the vault cap (Q-4). Absent: this device neither gives it nor asks for it. */
+  archive?: {
+    readPage(channel: string, index: number): Promise<StoredChatMessage[]>
+    /** One page on disk, in front of the others once run inside `gravar`; `null` when it could not be written. */
+    sealOlder(entries: readonly StoredChatMessage[]): Promise<((contents: VaultContents, channel: string) => void) | null>
+  }
 }
 
 /** The outcome of `trazerUm`. */
@@ -333,6 +353,8 @@ export interface EventoDoHistorico {
    * the end; during the transfer and at its end (then with `razao` "ilegiveis").
    */
   notReceived?: number
+  /** At the end: the sibling is too old to say whether it holds older messages, and it may (Q-4). */
+  olderUnknown?: true
   /**
    * Once per real failure of a page, for the diagnostic log: the reason and the
    * attempt; on the last one, `notReceived` says how many entries left with it.
@@ -391,6 +413,8 @@ interface Cabecalho {
    * store. Only then may the responder answer with `b`. An older responder ignores it.
    */
   hb?: 1
+  /** On `hi` (1.4.20, Q-4): the requester takes the conversation past the vault cap. An older responder ignores it. */
+  ol?: 1
   /**
    * On `hr` (1.3.43, A-058): the sealed response is in the blob store at this
    * address, `z` bytes, and this signal has no body. The responder sends it
@@ -406,6 +430,7 @@ type Pedido =
   | { t: "pagina"; c: string; desde: number | null }
   | { t: "media?"; canais?: string[] }
   | { t: "media"; itens: ItemDeMediaDoIrmao[] }
+  | { t: "older"; c: string; cursor: string | null }
 
 interface PedidoEmCurso {
   id: string
@@ -623,6 +648,7 @@ export class HistoricoEntreAparelhos {
   #ficheirosPerdidosNoFim = 0
   /** The same for entries this device gave up on (22/11/2026): `notReceived`. */
   #notReceivedAtEnd = 0
+  #olderUnknownAtEnd = false
   /** Between `aoLigar` and `aoDesligar`. Without a connection, a running plan says so (`sem-ligacao`). */
   #ligado = false
   /**
@@ -809,7 +835,8 @@ export class HistoricoEntreAparelhos {
         const antes = media.porTrazer.length
         media.porTrazer = media.porTrazer.filter((x) => !largar.has(chaveDoItem(x)))
         media.total = Math.max(media.feitas, media.total - (antes - media.porTrazer.length))
-        if (Object.keys(plano.canais).length === 0 && media.porTrazer.length === 0) delete contents.historico!.plano
+        const older = Object.values(plano.older ?? {}).some((item) => !item.fim)
+        if (Object.keys(plano.canais).length === 0 && media.porTrazer.length === 0 && !older) delete contents.historico!.plano
       })
     }
     for (const chave of chaves) this.#resolver(chave, desfecho)
@@ -1102,6 +1129,7 @@ export class HistoricoEntreAparelhos {
     let calado: PedidoCalado | undefined
     if (corpo.t === "pagina") calado = { t: "pagina", c: corpo.c, desde: corpo.desde }
     else if (corpo.t === "media?") calado = { t: "media?" }
+    else if (corpo.t === "older") calado = { t: "older", c: corpo.c }
     else if (corpo.itens[0]) calado = { t: "media", chave: chaveDoItem(corpo.itens[0]) }
     if (!calado) return
     const suspeita = calado
@@ -1142,12 +1170,22 @@ export class HistoricoEntreAparelhos {
     const corpo = pedido?.corpo
     if (corpo?.t === "pagina") return this.#falhou({ t: "pagina", c: corpo.c, desde: corpo.desde }, reason)
     if (corpo?.t === "media?") return this.#falhou({ t: "media?" }, reason)
+    if (corpo?.t === "older") return this.#falhou({ t: "older", c: corpo.c }, reason)
     const primeiro = corpo?.itens[0]
     if (primeiro) this.#falhou({ t: "media", chave: chaveDoItem(primeiro) }, reason)
   }
 
   #falhou(pedido: PedidoCalado, reason: PageFailureReason): void {
     if (pedido.t === "pagina") return this.#pageFailed(pedido.c, pedido.desde, reason)
+    if (pedido.t === "older") {
+      let attempt = 0
+      this.#porta.gravar((c) => {
+        const older = c.historico?.plano?.older?.[pedido.c]
+        if (older && !older.fim) attempt = older.failures = (older.failures ?? 0) + 1
+      })
+      if (attempt > 0) this.#dizer([], false, { reason, attempt })
+      return
+    }
     if (pedido.t === "media?") {
       // The media list fails like any request (23/11/2026): at `tentativasPorItem` the plan goes on without files.
       this.#porta.gravar((c) => {
@@ -1198,7 +1236,9 @@ export class HistoricoEntreAparelhos {
       const rapido = agora - inicial.desde < t.inicialRapidoMs
       return desdeOUltimo >= (rapido ? t.esperaDoInventarioMs : t.intervaloLentoMs)
     }
-    if (this.#reposicaoNestaLigacao) return false
+    // One top-up per connection, and one more when something lost is due (Q-3): a computer stays connected for days.
+    const due = [estado?.retryFiles?.at, ...Object.values(estado?.retry ?? {}).map((retry) => retry.at)].some((at) => at !== undefined && at <= agora && at > this.#ultimaReposicao)
+    if (this.#reposicaoNestaLigacao && !due) return false
     if (agora - this.#ligadoEm < t.primeiraReposicaoMs) return false
     if (this.#porta.recuperacaoAcabou?.() === false) return false
     if (this.#ultimaReposicao > 0 && agora - this.#ultimaReposicao < t.intervaloDaReposicaoMs) return false
@@ -1241,6 +1281,7 @@ export class HistoricoEntreAparelhos {
         x: toBase64(sessao.par.publica),
         ...(inicial ? { ini: 1 as const } : {}),
         ...(this.#leBlobs() ? { hb: 1 as const } : {}),
+        ...(this.#porta.armazem.archive ? { ol: 1 as const } : {}),
       },
       new Uint8Array(0),
     )
@@ -1310,6 +1351,8 @@ export class HistoricoEntreAparelhos {
       await this.#pedir(pedinte, { t: "pagina", c: seguinte[0], desde: seguinte[1].cursor })
       return
     }
+    const older = Object.entries(plano.older ?? {}).find(([, item]) => !item.fim)
+    if (older) return this.#askOlder(pedinte, older[0], older[1])
     if (!plano.media && (plano.mediaListFailures ?? 0) >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem) {
       // The sibling never sent its media list: the plan ends with the text it has.
       this.#porta.gravar((c) => {
@@ -1336,6 +1379,7 @@ export class HistoricoEntreAparelhos {
           m.porTrazer = m.porTrazer.filter((x) => chaveDoItem(x) !== chave)
           m.feitas = Math.min(m.total, m.feitas + 1)
           m.perdidas = (m.perdidas ?? 0) + 1
+          m.lost = [...(m.lost ?? []).filter((x) => chaveDoItem(x) !== chave), primeiro]
           if (m.tentativas) delete m.tentativas[chave]
           this.#forgetWait(m, chave)
         })
@@ -1358,6 +1402,91 @@ export class HistoricoEntreAparelhos {
       return
     }
     this.#acabar()
+  }
+
+  /** The next page of what the sibling holds past the vault cap (Q-4), or the end of the channel after its failures. */
+  async #askOlder(pedinte: SessaoDeQuemPede, c: string, item: OlderInPlan): Promise<void> {
+    if (!this.#porta.armazem.archive || (item.failures ?? 0) >= TECTOS_DO_FIO_DO_HISTORICO.tentativasPorItem) {
+      const missing = Math.max(0, item.total - item.feitas)
+      this.#porta.gravar((x) => {
+        const older = x.historico?.plano?.older?.[c]
+        if (!older) return
+        older.notReceived = missing
+        older.fim = true
+      })
+      this.#knownLines.delete(c)
+      this.#dizer(item.feitas > 0 ? [c] : [])
+      return this.#proximoPedido(pedinte)
+    }
+    await this.#pedir(pedinte, { t: "older", c, cursor: item.cursor })
+  }
+
+  /** The lines this device already holds in a channel whose older ones are coming. Memory only: read again after a reload. */
+  readonly #knownLines = new Map<string, Set<string>>()
+
+  async #linesHere(c: string): Promise<Set<string>> {
+    let known = this.#knownLines.get(c)
+    if (!known) {
+      known = new Set()
+      const archive = this.#porta.armazem.archive
+      for (let i = 0; archive && i < (this.#porta.conteudo()?.arquivoDaConversa?.[c]?.length ?? 0); i++) {
+        // A page that does not open: at worst a line is in the archive twice, and shows once.
+        for (const entry of await archive.readPage(c, i).catch(() => [])) known.add(lineKey(entry))
+      }
+      this.#knownLines.set(c, known)
+    }
+    // The vault moves while the pages come: read each time.
+    const contents = this.#porta.conteudo()
+    for (const entry of [...(contents?.history[c] ?? []), ...(contents?.porArquivar?.[c] ?? [])]) known.add(lineKey(entry))
+    return known
+  }
+
+  /**
+   * A page of older conversation: to the archive, on disk before the vault says so,
+   * and the cursor in the same vault write. A crash in between asks the page again.
+   */
+  async #onOlderPage(c: string, cursor: string | null, raw: unknown): Promise<void> {
+    const page = readOlderPage(raw, c)
+    const item = this.#porta.conteudo()?.historico?.plano?.older?.[c]
+    const archive = this.#porta.armazem.archive
+    if (!item || item.fim || item.cursor !== cursor) return
+    if (!page || !archive || (page.next !== null && page.next === cursor)) return this.#falhou({ t: "older", c }, "unreadable")
+    const known = await this.#linesHere(c)
+    const fresh = page.e.filter((entry) => {
+      const key = lineKey(entry)
+      if (known.has(key) || this.#porta.bloqueado(c, entry.sender)) return false
+      known.add(key)
+      return true
+    })
+    const placed: ((contents: VaultContents, channel: string) => void)[] = []
+    // Newest first, so each one goes in front of the last.
+    for (let end = fresh.length; end > 0; end -= ENTRADAS_POR_PAGINA) {
+      const place = await archive.sealOlder(fresh.slice(Math.max(0, end - ENTRADAS_POR_PAGINA), end))
+      if (!place) {
+        for (const entry of fresh) known.delete(lineKey(entry))
+        return this.#falhou({ t: "older", c }, "merge-failed")
+      }
+      placed.push(place)
+    }
+    this.#porta.gravar((contents) => {
+      const older = contents.historico?.plano?.older?.[c]
+      if (!older || older.fim || older.cursor !== cursor) return
+      const room = Math.max(0, PAGINAS_POR_CANAL - (contents.arquivoDaConversa?.[c]?.length ?? 0))
+      for (const place of placed.slice(0, room)) place(contents, c)
+      if (page.m) joinAmendments(contents, c, page.m)
+      delete older.failures
+      older.feitas = Math.min(older.total, older.feitas + page.e.length)
+      older.cursor = page.next
+      if (page.next !== null && placed.length < room) return
+      older.fim = true
+      older.notReceived = Math.min(older.total, (older.notReceived ?? 0) + (page.p ?? 0))
+      older.feitas = older.total - older.notReceived
+    })
+    const over = this.#porta.conteudo()?.historico?.plano?.older?.[c]?.fim === true
+    if (over) this.#knownLines.delete(c)
+    this.#progrediu()
+    // Once per channel: the interface starts its walk of the archive again.
+    this.#dizer(over ? [c] : [])
   }
 
   /**
@@ -1514,10 +1643,10 @@ export class HistoricoEntreAparelhos {
     }
     this.estatisticas.respostas += 1
     try {
-      this.#aoResposta(pedido.corpo, resposta)
+      await this.#aoResposta(pedido.corpo, resposta)
     } catch (error) {
       // A page this device cannot merge is a failure of that page, not a silent retry forever.
-      if (pedido.corpo.t !== "pagina") throw error
+      if (pedido.corpo.t !== "pagina" && pedido.corpo.t !== "older") throw error
       this.#falhouOPedido(pedido, "merge-failed")
     }
     await this.#proximoPedido(pedinte)
@@ -1559,9 +1688,9 @@ export class HistoricoEntreAparelhos {
     }
     this.estatisticas.respostas += 1
     try {
-      this.#aoResposta(pedido.corpo, resposta)
+      await this.#aoResposta(pedido.corpo, resposta)
     } catch (error) {
-      if (pedido.corpo.t !== "pagina") throw error
+      if (pedido.corpo.t !== "pagina" && pedido.corpo.t !== "older") throw error
       this.#falhouOPedido(pedido, "merge-failed")
     }
     await this.#proximoPedido(pedinte)
@@ -1622,6 +1751,12 @@ export class HistoricoEntreAparelhos {
     this.#porta.gravar((contents) => {
       const h = (contents.historico ??= {})
       const inicial = h.inicial !== undefined
+      // This version may read what an earlier one could not (A-8): those channels are asked once more, once per version.
+      const version = this.#porta.appVersion?.()
+      if (version !== undefined && h.markersAskedBy !== version) {
+        h.markersAskedBy = version
+        for (const c of Object.keys(h.trazidos ?? {})) if (contents.history[c]?.some(isUnreadableMarker)) delete h.trazidos![c]
+      }
       const canais = inventario.canais.filter(
         (canal) =>
           typeof canal?.c === "string" &&
@@ -1631,6 +1766,8 @@ export class HistoricoEntreAparelhos {
           canal.c.length <= 255,
       )
       if (h.plano) {
+        // Another device answers now, and it tells: what is older comes in the next top-up.
+        if (inventario.ol === 1) delete h.plano.olderUnknown
         // Resume: only channels the state already had. A channel the user deleted elsewhere dropped from the state and does not come back here.
         for (const canal of canais) {
           const noPlano = h.plano.canais[canal.c]
@@ -1651,18 +1788,27 @@ export class HistoricoEntreAparelhos {
         }
       } else {
         const plano: NonNullable<EstadoDoHistorico["plano"]> = { comecou: agora, canais: {} }
+        if (inicial && this.#porta.armazem.archive && inventario.ol !== 1 && canais.some((canal) => canal.n >= HISTORY_MAX_PER_CHANNEL)) plano.olderUnknown = true
+        const older = this.#olderToBring(contents, canais, inicial)
+        if (older) plano.older = older
+        // Files a transfer ended without, whose wait is over (Q-3).
+        const files = inicial || !h.retryFiles || h.retryFiles.at > agora ? [] : h.retryFiles.items
         for (const canal of canais) {
           // Between already-paired siblings, only channels this device is in (or was removed from with history): a channel the user deleted here does not come back through sync.
           if (!inicial && !this.#porta.temGrupo(canal.c) && contents.canaisArquivados?.[canal.c] === undefined) continue
           if (canal.h === resumoDoHistorico(contents, canal.c)) {
             ;(h.trazidos ??= {})[canal.c] = canal.h
+            delete h.retry?.[canal.c]
             continue
           }
           if (!inicial && h.trazidos?.[canal.c] === canal.h) continue
+          const retry = h.retry?.[canal.c]
+          if (!inicial && retry?.resumo === canal.h && retry.at > agora) continue
           plano.canais[canal.c] = { total: canal.n, feitas: 0, cursor: null, resumo: canal.h, ...(typeof canal.q === "object" && canal.q !== null ? { conversa: canal.q } : {}) }
         }
         // No channels and not the initial device: nothing to fetch. The initial device still fetches media.
-        if (inicial || Object.keys(plano.canais).length > 0) {
+        if (files.length > 0 && Object.keys(plano.canais).length === 0) plano.media = { total: files.length, feitas: 0, porTrazer: [...files] }
+        if (inicial || Object.keys(plano.canais).length > 0 || older || plano.media) {
           h.plano = plano
           mudouOPlano = true
         }
@@ -1690,7 +1836,27 @@ export class HistoricoEntreAparelhos {
     return mudouOPlano
   }
 
-  #aoResposta(corpo: Pedido, resposta: unknown): void {
+  /** The channels whose older conversation the sibling has and this device lacks (Q-4). Inside `gravar`. */
+  #olderToBring(contents: VaultContents, channels: readonly CanalNoInventario[], first: boolean): Record<string, OlderInPlan> | undefined {
+    if (!this.#porta.armazem.archive) return undefined
+    const older: Record<string, OlderInPlan> = {}
+    for (const { c, o } of channels) {
+      if (typeof o !== "object" || o === null || !Number.isSafeInteger(o.n) || o.n <= 0 || typeof o.f !== "string" || o.f.length > 128) continue
+      if (!first && !this.#porta.temGrupo(c) && contents.canaisArquivados?.[c] === undefined) continue
+      const pages = contents.arquivoDaConversa?.[c] ?? []
+      if (pages.length >= PAGINAS_POR_CANAL) continue
+      const lacking = contents.historico?.retry?.[`older|${c}`]
+      if (lacking && !first && lacking.at > this.#porta.agora() && lacking.resumo === o.f) continue
+      if (contents.historico?.olderTaken?.[c] === o.f) continue
+      // Two devices that lived side by side hold about the same: a page of difference is only where each one cut.
+      if (!first && !lacking && o.n <= (olderOffer(contents, c)?.n ?? 0) + ENTRADAS_POR_PAGINA) continue
+      older[c] = { total: Math.min(o.n, PAGINAS_POR_CANAL * ENTRADAS_POR_PAGINA), feitas: 0, cursor: null, offer: o.f }
+    }
+    return Object.keys(older).length > 0 ? older : undefined
+  }
+
+  #aoResposta(corpo: Pedido, resposta: unknown): void | Promise<void> {
+    if (corpo.t === "older") return this.#onOlderPage(corpo.c, corpo.cursor, resposta)
     if (corpo.t === "pagina") return this.#aoPagina(corpo.c, corpo.desde, resposta as PaginaDoHistorico)
     if (corpo.t === "media?") return this.#aoListaDeMedia(resposta as { itens?: MediaNoIrmao[] })
     return this.#aoMedia(corpo.itens, resposta as { itens?: MediaInteira[]; resto?: number })
@@ -1769,6 +1935,13 @@ export class HistoricoEntreAparelhos {
         if (vistos.has(chaveDoItem(item))) porTrazer.splice(porTrazer.findIndex((x) => chaveDoItem(x) === chaveDoItem(item)), 1)
         porTrazer.unshift(item)
       }
+      // And the ones an earlier transfer ended without, whose wait is over (Q-3).
+      const lost = contents.historico?.retryFiles
+      for (const item of lost && lost.at <= this.#porta.agora() ? lost.items : []) {
+        if (vistos.has(chaveDoItem(item)) || !this.#stillLacks(contents, item)) continue
+        vistos.add(chaveDoItem(item))
+        porTrazer.push(item)
+      }
       plano.media = { total: porTrazer.length, feitas: 0, porTrazer }
     })
     this.#progrediu()
@@ -1837,6 +2010,7 @@ export class HistoricoEntreAparelhos {
    * would be orphaned. Runs inside `gravar`.
    */
   #absorverNovas(contents: VaultContents, canal: string, entradas: StoredChatMessage[]): StoredChatMessage[] {
+    dropMarkersFor(contents, canal, entradas)
     const aqui = [...(contents.history[canal] ?? []), ...(contents.estadoDoCanal?.[canal] ?? [])]
     // An act inherited from pairing gives way to the full event: it counts as new.
     const seqs = new Set(aqui.filter((e) => e.seq >= 0 && !e.herdado).map((e) => e.seq))
@@ -1886,12 +2060,46 @@ export class HistoricoEntreAparelhos {
     this.#porta.gravar((contents) => {
       const h = contents.historico
       if (!h?.plano) return
+      this.#olderUnknownAtEnd = h.plano.olderUnknown === true
       for (const canal of Object.values(h.plano.canais)) {
         this.#perdidasNoFim += (canal.perdidas ?? 0) - (canal.notReceived ?? 0)
         this.#notReceivedAtEnd += canal.notReceived ?? 0
       }
       this.#ficheirosPerdidosNoFim = h.plano.media?.perdidas ?? 0
-      for (const [c, canal] of Object.entries(h.plano.canais)) (h.trazidos ??= {})[c] = canal.resumo
+      const later = (key: string): RetryLater => {
+        const n = (key === "" ? (h.retryFiles?.n ?? 0) : (h.retry?.[key]?.n ?? 0)) + 1
+        const t = TECTOS_DO_FIO_DO_HISTORICO
+        return { n, at: agora + Math.min(t.retryLostMaxMs, t.retryLostMs * 4 ** Math.min(n - 1, 10)) }
+      }
+      for (const [c, canal] of Object.entries(h.plano.canais)) {
+        // Marked as brought only what came whole (Q-3): with the mark, a quiet channel was never asked again.
+        if ((canal.perdidas ?? 0) > 0) {
+          h.retry = { ...h.retry, [c]: { ...later(c), resumo: canal.resumo } }
+          delete h.trazidos?.[c]
+        } else {
+          ;(h.trazidos ??= {})[c] = canal.resumo
+          delete h.retry?.[c]
+        }
+      }
+      for (const [c, older] of Object.entries(h.plano.older ?? {})) {
+        const missing = older.notReceived ?? 0
+        this.#notReceivedAtEnd += missing
+        const key = `older|${c}`
+        if (missing > 0) h.retry = { ...h.retry, [key]: { ...later(key), resumo: older.offer } }
+        else {
+          delete h.retry?.[key]
+          h.olderTaken = { ...h.olderTaken, [c]: older.offer }
+        }
+      }
+      if (h.plano.media) {
+        const still = new Map([...(h.retryFiles?.items ?? []), ...(h.plano.media.lost ?? [])].map((item) => [chaveDoItem(item), item]))
+        const items = [...still.values()].filter((item) => this.#stillLacks(contents, item))
+        // Asked again in this plan and still not here: later still.
+        const asked = h.retryFiles !== undefined && h.retryFiles.at <= h.plano.comecou
+        const again = asked || h.plano.media.lost?.length ? { ...later(""), items } : h.retryFiles && { ...h.retryFiles, items }
+        if (again && items.length > 0) h.retryFiles = again
+        else delete h.retryFiles
+      }
       delete h.plano
       delete h.inicial
       delete h.semProgressoMs
@@ -1905,6 +2113,13 @@ export class HistoricoEntreAparelhos {
     this.#perdidasNoFim = 0
     this.#ficheirosPerdidosNoFim = 0
     this.#notReceivedAtEnd = 0
+    this.#olderUnknownAtEnd = false
+  }
+
+  /** Whether a lost file is still not here: it may have come another way. */
+  #stillLacks(contents: VaultContents, item: ItemDeMediaDoIrmao): boolean {
+    if ("a" in item) return retratoDe(contents.directory[item.a]?.payload ?? { t: "profile" }, contents, (sha) => this.#porta.armazem.presente(sha)) === 0
+    return faltaAqui(contents, { ...item, b: 1 }, (sha) => this.#porta.armazem.presente(sha))
   }
 
   // -------------------------------------------------------- responder
@@ -1953,10 +2168,11 @@ export class HistoricoEntreAparelhos {
       return
     }
     const agora = this.#porta.agora()
-    const inventario = inventarioDe(contents, this.#contexto(cabecalho.ap))
+    const older = cabecalho.ol === 1 && this.#porta.armazem.archive !== undefined
+    const inventario = inventarioDe(contents, this.#contexto(cabecalho.ap), { older })
     // A freshly paired device: count what goes, for "Keep this device on" here.
     // The same device opening another session (it resumes from its cursor) keeps the counts.
-    const total = inventario.canais.reduce((soma, canal) => soma + canal.n, 0)
+    const total = inventario.canais.reduce((soma, canal) => soma + canal.n + (canal.o?.n ?? 0), 0)
     const envio: EnvioDoHistorico | undefined =
       cabecalho.ini !== 1
         ? undefined
@@ -1968,7 +2184,7 @@ export class HistoricoEntreAparelhos {
     const x = toBase64(par.publica)
     // An inventory too large for the wire goes again without the conversation bitsets (`q`): the count is then not exact, but the history comes.
     if (!(await this.#responder(cabecalho.s, "hn", cabecalho.ap, "inv", inventario, x))) {
-      await this.#responder(cabecalho.s, "hn", cabecalho.ap, "inv", inventarioDe(contents, this.#contexto(cabecalho.ap), { semConversa: true }), x)
+      await this.#responder(cabecalho.s, "hn", cabecalho.ap, "inv", inventarioDe(contents, this.#contexto(cabecalho.ap), { semConversa: true, older }), x)
     }
   }
 
@@ -2031,6 +2247,16 @@ export class HistoricoEntreAparelhos {
           the rest of the channel ends as not received. Before, this said "the channel
           ended", and everything after the cursor was hidden with no sign.
         */
+        return recusar("page-failed")
+      }
+    } else if (pedido.t === "older" && typeof pedido.c === "string" && (pedido.cursor === null || typeof pedido.cursor === "string")) {
+      const archive = this.#porta.armazem.archive
+      if (!archive || pedido.c === this.#porta.canalDaConta()) return recusar("bad-request")
+      if (this.#porta.podeIrParaOIrmao?.(pedido.c, cabecalho.ap) === false) return recusar("bad-request")
+      try {
+        resposta = await olderPageOf(contents, pedido.c, pedido.cursor, this.#porta.armazem.inflar, archive.readPage)
+        if (resposta === null) return recusar("page-failed")
+      } catch {
         return recusar("page-failed")
       }
     } else if (pedido.t === "media?") {
@@ -2097,6 +2323,9 @@ export class HistoricoEntreAparelhos {
       const pagina = resposta as PaginaDoHistorico
       const m = envio.mensagens
       m.feitas = Math.min(m.total, m.feitas + pagina.e.length + (pagina.p ?? 0))
+    } else if (tipo === "older") {
+      const page = resposta as OlderPage
+      envio.mensagens.feitas = Math.min(envio.mensagens.total, envio.mensagens.feitas + page.e.length + (page.p ?? 0))
     } else if (tipo === "media?") {
       envio.fotografias = { feitas: 0, total: (resposta as { itens: unknown[] }).itens.length }
     } else if (envio.fotografias) {
@@ -2421,7 +2650,7 @@ export class HistoricoEntreAparelhos {
     const inicial = h?.inicial !== undefined
     if (!plano) {
       if (h?.inicial && h.semIrmaoDesde !== undefined) return { aTrazer: false, feitas: 0, total: 0, media: null, canais, inicial, razao: "sem-irmao" }
-      if (this.#perdidasNoFim > 0 || this.#ficheirosPerdidosNoFim > 0 || this.#notReceivedAtEnd > 0) {
+      if (this.#perdidasNoFim > 0 || this.#ficheirosPerdidosNoFim > 0 || this.#notReceivedAtEnd > 0 || this.#olderUnknownAtEnd) {
         return {
           aTrazer: false,
           feitas: 0,
@@ -2432,6 +2661,7 @@ export class HistoricoEntreAparelhos {
           ...(this.#perdidasNoFim > 0 ? { perdidas: this.#perdidasNoFim } : {}),
           ...(this.#ficheirosPerdidosNoFim > 0 ? { ficheirosPerdidos: this.#ficheirosPerdidosNoFim } : {}),
           ...(this.#notReceivedAtEnd > 0 ? { notReceived: this.#notReceivedAtEnd } : {}),
+          ...(this.#olderUnknownAtEnd ? { olderUnknown: true as const } : {}),
           razao: "ilegiveis",
         }
       }
@@ -2445,6 +2675,11 @@ export class HistoricoEntreAparelhos {
       // The total counts only what can be got: what the sibling could not send leaves it.
       total += canal.total - (canal.perdidas ?? 0)
       skipped += canal.notReceived ?? 0
+    }
+    for (const older of Object.values(plano.older ?? {})) {
+      feitas += older.feitas
+      total += older.total - (older.notReceived ?? 0)
+      skipped += older.notReceived ?? 0
     }
     if (!this.#ligado) {
       // No connection here: the bar stops moving and says so, at once, and moves again with the connection.
@@ -2487,6 +2722,7 @@ export class HistoricoEntreAparelhos {
       if (aqui === null) return null
       faltam += aqui
     }
+    for (const older of Object.values(plano.older ?? {})) if (!older.fim) faltam += older.total - older.feitas
     return faltam
   }
 

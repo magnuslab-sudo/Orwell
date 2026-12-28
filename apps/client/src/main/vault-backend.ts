@@ -1,5 +1,5 @@
 import type { LoteDeGrupos, MemoriaDaSessao, RegistosDaCaixa, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
-import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
+import { CONTA_PRINCIPAL, VAULT_HOLDS_ACCOUNT, idDeContaValido } from "@enclave/client-core/contas"
 import { safeStorage } from "electron"
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -214,10 +214,12 @@ export class DesktopVaultBackend implements VaultBackend {
     return join(pasta, "grupos", `${encodeURIComponent(nome)}.grupo`)
   }
 
-  async write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
+  async write(bytes: Uint8Array, lote?: LoteDeGrupos, onlyIfEmpty = false): Promise<void> {
     // The folder is read once, at the call: a write belongs to the account it was asked for.
     const pasta = this.#pasta
     const caminho = join(pasta, "vault.enc")
+    // No `await` between this and the rename: nothing gets in between.
+    if (onlyIfEmpty && existsSync(caminho)) throw new Error(VAULT_HOLDS_ACCOUNT)
     mkdirSync(pasta, { recursive: true })
     /*
       The group records the vault will name, before it (each new name is written

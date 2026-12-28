@@ -36,7 +36,7 @@ export type RecusaDoPedido =
 /**
  * The maximum number of nonces in memory. The route caps bound the map per
  * account; this bounds it in total (many accounts, or a badly set cap). When it
- * is full, even after clearing expired ones, a new nonce is refused as a replay.
+ * is full, even after clearing expired ones, the account that holds most loses its oldest one.
  */
 export const NONCES_MAX = 200_000
 
@@ -49,11 +49,18 @@ export const NONCES_MAX = 200_000
  * the clock rejects the repeat by itself. Losing this on restart opens, in the worst
  * case, one repeat within that window, and the routes that use it have their own caps.
  *
+ * Kept per account: a nonce is signed with its address, so the same one from two accounts is two
+ * requests. When the total is full, room is made in the account that holds most, never in the
+ * one that asks: about 1 300 accounts at their route caps used to make every signed route answer
+ * "replayed" to everybody (R1-58). Only the account that filled it loses protection against a
+ * repeat of its own old request, and its route caps still hold.
+ *
  * Two operations: `livre` only checks, `consumir` records. Between them runs
  * the route's cap, so a request rejected by the cap does not leave a nonce.
  */
 export class NoncesVistos {
-  readonly #vistos = new Map<string, number>()
+  readonly #vistos = new Map<string, Map<string, number>>()
+  #total = 0
   #ultimaLimpeza = 0
 
   constructor(
@@ -62,25 +69,49 @@ export class NoncesVistos {
   ) {}
 
   get tamanho(): number {
-    return this.#vistos.size
+    return this.#total
   }
 
   /** True if the nonce has not been seen and there is room for it. Does not record it. */
-  livre(nonce: string, agora = Date.now()): boolean {
+  livre(nonce: string, agora = Date.now(), quem = ""): boolean {
     if (agora - this.#ultimaLimpeza >= this.janelaMs) this.limpar(agora)
-    const visto = this.#vistos.get(nonce)
+    const visto = this.#vistos.get(quem)?.get(nonce)
     if (visto !== undefined && agora - visto <= 2 * this.janelaMs) return false
-    if (visto === undefined && this.#vistos.size >= this.maximo) {
+    if (visto === undefined && this.#total >= this.maximo) {
       this.limpar(agora)
-      if (this.#vistos.size >= this.maximo) return false
+      if (this.#total >= this.maximo) return this.#heaviest() > (this.#vistos.get(quem)?.size ?? 0)
     }
     return true
   }
 
+  #heaviest(): number {
+    let most = 0
+    for (const deles of this.#vistos.values()) most = Math.max(most, deles.size)
+    return most
+  }
+
+  /** Drops the oldest nonce of the account that holds most. */
+  #makeRoom(): void {
+    const most = this.#heaviest()
+    for (const [quem, deles] of this.#vistos) {
+      if (deles.size !== most) continue
+      const oldest = deles.keys().next().value
+      if (oldest !== undefined) deles.delete(oldest)
+      if (deles.size === 0) this.#vistos.delete(quem)
+      this.#total -= 1
+      return
+    }
+  }
+
   /** Records the nonce. False, without recording, if it was already seen or there is no room. */
-  consumir(nonce: string, agora = Date.now()): boolean {
-    if (!this.livre(nonce, agora)) return false
-    this.#vistos.set(nonce, agora)
+  consumir(nonce: string, agora = Date.now(), quem = ""): boolean {
+    if (!this.livre(nonce, agora, quem)) return false
+    if (this.#total >= this.maximo && !this.#vistos.get(quem)?.has(nonce)) this.#makeRoom()
+    const deles = this.#vistos.get(quem) ?? new Map<string, number>()
+    // Deleted first: the map stays in the order of use, oldest first.
+    if (!deles.delete(nonce)) this.#total += 1
+    deles.set(nonce, agora)
+    this.#vistos.set(quem, deles)
     return true
   }
 
@@ -91,7 +122,10 @@ export class NoncesVistos {
 
   limpar(agora = Date.now()): void {
     this.#ultimaLimpeza = agora
-    for (const [nonce, visto] of this.#vistos) if (agora - visto > 2 * this.janelaMs) this.#vistos.delete(nonce)
+    for (const [quem, deles] of this.#vistos) {
+      for (const [nonce, visto] of deles) if (agora - visto > 2 * this.janelaMs && deles.delete(nonce)) this.#total -= 1
+      if (deles.size === 0) this.#vistos.delete(quem)
+    }
   }
 }
 
@@ -180,9 +214,9 @@ export function verificarPedidoAssinado(
   // Replay (or a full map, reported the same way), then the cap, and only then
   // the nonce is recorded. All synchronous: between checking and recording no
   // other request runs, and `consumir` checks again anyway.
-  if (!deps.nonces.livre(pedido.nonce, agora)) return recusa("replayed")
+  if (!deps.nonces.livre(pedido.nonce, agora, pedido.endereco)) return recusa("replayed")
   const coube = deps.tecto?.(pedido.endereco) ?? true
-  if (coube && !deps.nonces.consumir(pedido.nonce, agora)) return recusa("replayed")
+  if (coube && !deps.nonces.consumir(pedido.nonce, agora, pedido.endereco)) return recusa("replayed")
 
   return { ok: true, endereco: pedido.endereco, aparelho: pedido.aparelho, corpo: pedido.corpo, coube }
 }

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { HistoricoDosIrmaos } from "../bridge.js"
 import { clearDiagnostics, diagnosticsSnapshot } from "../lib/diagnostics.js"
 import { strings } from "../strings.js"
-import { BarraDoHistorico, logPageFailure } from "./BarraDoHistorico.js"
+import { avisoDoHistorico, BarraDoHistorico, logPageFailure } from "./BarraDoHistorico.js"
 
 /**
  * The history notice (12/11/2026): "402 of 420" stood still for hours. When the
@@ -102,6 +102,10 @@ describe("BarraDoHistorico", () => {
     render(<BarraDoHistorico estado={{ ...base, aTrazer: false, feitas: 0, total: 0, notReceived: 66, razao: "ilegiveis" }} />)
     expect(screen.getByRole("status").textContent).toContain(strings.sincronia.historyNotReceived(66))
     expect(strings.sincronia.historyNotReceived(1)).toMatch(/^(1 message did not come|1 mensagem não chegou)\./)
+  })
+
+  it("says the other device may have older messages when it cannot tell", () => {
+    expect(avisoDoHistorico({ ...base, aTrazer: false, feitas: 0, total: 0, olderUnknown: true, razao: "ilegiveis" })).toBe(strings.sincronia.historyOlderUnknown)
   })
 
   it("each real failure of a page writes the reason to the diagnostic log", () => {

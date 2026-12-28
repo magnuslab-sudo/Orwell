@@ -20,6 +20,7 @@ import {
   CAPACIDADE_FIM_DO_RESYNC,
   CAPACIDADE_ECO_MAGRO,
   CAPACIDADE_HISTORICO_RECUSADO,
+  CAPABILITY_MEDIA_BY_SERVER,
   CAPACIDADE_SFU,
   PROTOCOL_VERSION,
   signDeviceManifest,
@@ -905,6 +906,27 @@ describe("a capacidade sfu sai do estado do motor de media", () => {
     // And the rest stays where it was: this is not a list that gets rewritten.
     expect(hello.capabilities).toEqual(expect.arrayContaining(["mls", "presence", "voice-sframe"]))
     client.close()
+  })
+
+  it("a server configured with a media engine says calls go through it, also while the engine is down", async () => {
+    const config = (enclave.gateway as unknown as { config: { sfuPort: number } }).config
+    const antes = config.sfuPort
+    const capacidades = async (): Promise<string[]> => {
+      const client = await TestClient.connect(gatewayUrl)
+      client.send({ t: "hello", version: PROTOCOL_VERSION })
+      const hello = await client.nextOf("hello.ok")
+      client.close()
+      return hello.capabilities
+    }
+    expect(await capacidades()).not.toContain(CAPABILITY_MEDIA_BY_SERVER)
+    try {
+      config.sfuPort = 44300
+      const lista = await capacidades()
+      expect(lista).toContain(CAPABILITY_MEDIA_BY_SERVER)
+      expect(lista).not.toContain(CAPACIDADE_SFU)
+    } finally {
+      config.sfuPort = antes
+    }
   })
 
   it("com motor declarado, anuncia-a — e deixa de a anunciar quando ele cai", async () => {

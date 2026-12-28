@@ -79,6 +79,9 @@ const TOLERADAS: Readonly<Record<string, string>> = {
   "packages/client-core/src/vault.ts::ERRO_COFRE_POR_SELAR": "constante de `palavraPasseDaConta.ts`, com código 141",
   "packages/client-core/src/vault.ts::ERRO_APARELHO_ATRASADO": "constant from `palavraPasseDaConta.ts`, with code 142",
   "apps/client/src/main/system-auth.ts::ERRO_SISTEMA_NAO_CONFIRMOU": "constant from `palavraPasseDaConta.ts`, with code 143",
+  // The frame counters of the call's cipher (1.4.20): both are caught in `media-sframe.ts`, which goes quiet and tries again.
+  "packages/client-core/src/media-sframe.ts::the counter reserve did not reach the disk in time": "caught there, goes to the diagnostic log",
+  "packages/client-core/src/media-sframe.ts::the reserved block repeats counters": "caught there, goes to the diagnostic log",
   // The handover's only door out refusing a frame: an internal invariant, never reached by a sound build.
   "packages/client-core/src/passagem.ts::the handover connection never sends this frame": "invariante interna da passagem; nenhum caminho a dispara",
   // The Aurora sheets read back for the tests (`styles/aurora.folhas.ts`): only the tests call it.
@@ -130,7 +133,7 @@ const TOLERADAS: Readonly<Record<string, string>> = {
     "só rejeita a promessa de um acto do livro quando a sessão já acabou (`#vida` mudou, troca de conta): o ecrã dessa conta já não existe para o mostrar",
   "packages/client-core/src/session.ts::account-channel-untrusted":
     'interno: lançado e apanhado dentro do núcleo pela guarda do canal da conta; ao ecrã chega o status "account-channel-foreign" (726)',
-  "packages/client-core/src/session.ts::not an account":
+  "packages/client-core/src/sessao/blocks.ts::not an account":
     'apanhado logo a seguir em `block` e trocado por "that is not an account address" (605)',
   // Group store and the unlock in a Worker (1.3.41).
   "packages/client-core/src/vault.ts::ERRO_DA_CHAVE_DO_COFRE":
@@ -230,6 +233,9 @@ const TOLERADAS: Readonly<Record<string, string>> = {
   // Compression at upload (8/12/2026): the muxer only writes files under `VIDEO_MAX_BYTES`, far below 4 GiB.
   "packages/ui/src/lib/compressao/mp4Writer.ts::mp4 output above 4 GiB":
     "programming guard: the muxer only gets outputs under `VIDEO_MAX_BYTES`; caught by `processVideo` if it ever fired",
+  "packages/client-core/src/vault.ts::VAULT_HOLDS_ACCOUNT": "the constant of client-core, 'this vault already holds an account', which has Error 113",
+  "apps/web/src/vault-backend.ts::VAULT_HOLDS_ACCOUNT": "the constant of client-core, 'this vault already holds an account', which has Error 113",
+  "apps/client/src/main/vault-backend.ts::VAULT_HOLDS_ACCOUNT": "the constant of client-core, 'this vault already holds an account', which has Error 113",
 }
 
 

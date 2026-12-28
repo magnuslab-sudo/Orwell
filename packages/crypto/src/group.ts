@@ -43,6 +43,7 @@ import {
   type PrivateKeyPackage,
   type Proposal,
   type PublicMessage,
+  type Welcome,
 } from "ts-mls"
 import type { FramedContent } from "ts-mls"
 import { unprotectPrivateMessage } from "ts-mls/messageProtection.js"
@@ -55,6 +56,9 @@ import {
   leavesOf,
   openApplicationMessage,
 } from "./sender.js"
+import { decryptGroupInfo, decryptGroupSecrets } from "ts-mls/welcome.js"
+import { makeKeyPackageRef } from "ts-mls/keyPackage.js"
+import { isLooseProposal, unblocked } from "./looseProposals.js"
 import { DEFAULT_CIPHERSUITE, ENCLAVE_LEAF_EXTENSIONS, enclaveCapabilities, enclaveClientConfig, loadSuite } from "./suite.js"
 
 /**
@@ -334,6 +338,16 @@ export interface EntradaPorWelcome {
   session: GroupSession
   /** The extensions of the `GroupInfo` in the Welcome. See `retratoDasExtensoes`. */
   extensoes: Extension[]
+  /**
+   * Who invited: the leaf that signed the `GroupInfo`, whose signature and credential the
+   * join verified (1.4.20, G-2). The core asks it before a Welcome replaces a group it holds.
+   */
+  signer: WelcomeSigner
+}
+
+export interface WelcomeSigner {
+  address: UserAddress
+  deviceKey: Uint8Array
 }
 
 /**
@@ -368,7 +382,36 @@ export async function joinChannelComExtensoes(
     undefined,
     enclaveClientConfig(),
   )
-  return { session: { channel, state, suite }, extensoes }
+  // The invited group must be THIS channel, as in `joinChannelExternally`: the server says which
+  // channel a Welcome is for, and could hand us the invitation to one as the invitation to another.
+  const { groupId } = state.groupContext
+  if (!namesChannel(groupId, channel)) throw new Error(`the welcome is for ${new TextDecoder().decode(groupId)}, not ${channel}`)
+  const signer = await signerOfWelcome(message.welcome, state, keyPackage, privatePackage, suite)
+  return { session: { channel, state, suite }, extensoes, signer }
+}
+
+/**
+ * The leaf that signed a Welcome's `GroupInfo`.
+ *
+ * ts-mls checks that signature and then throws the leaf index away, as it does with the
+ * sender of a message (see `sender.ts`). So the `GroupInfo` is opened once more, after the
+ * join accepted it: nothing here decides whether the Welcome is valid.
+ */
+async function signerOfWelcome(
+  welcome: Welcome,
+  state: ClientState,
+  keyPackage: KeyPackage,
+  privatePackage: PrivateKeyPackage,
+  suite: CiphersuiteImpl,
+): Promise<WelcomeSigner> {
+  const initKey = await suite.hpke.importPrivateKey(privatePackage.initPrivateKey)
+  const secrets = await decryptGroupSecrets(initKey, await makeKeyPackageRef(keyPackage, suite.hash), welcome, suite.hpke)
+  // No PSK: `emptyPskIndex` above refuses a Welcome that names one, and the secret of none is zeroes (RFC 9420 §8.4).
+  const info = secrets && (await decryptGroupInfo(welcome, secrets.joinerSecret, new Uint8Array(suite.kdf.size), suite))
+  const address = info && addressAtLeaf(state.ratchetTree, info.signer)
+  const deviceKey = info && deviceKeyAtLeaf(state.ratchetTree, info.signer)
+  if (!address || !deviceKey) throw new Error("the welcome does not say who signed it")
+  return { address, deviceKey }
 }
 
 /** The snapshot bytes in the extensions of a Welcome, or `null` if there are none (Welcome from a 1.0.x client). */
@@ -492,8 +535,8 @@ export async function joinChannelExternally(
   const [message] = decoded
   if (message.wireformat !== "mls_group_info") throw new Error(`expected group info, got ${message.wireformat}`)
 
-  const groupId = new TextDecoder().decode(message.groupInfo.groupContext.groupId)
-  if (groupId !== channel) throw new Error(`group info is for ${groupId}, not ${channel}`)
+  const { groupId } = message.groupInfo.groupContext
+  if (!namesChannel(groupId, channel)) throw new Error(`group info is for ${new TextDecoder().decode(groupId)}, not ${channel}`)
 
   const entrar = (resync: boolean) =>
     joinGroupExternal(message.groupInfo, keyPackage, privatePackage, resync, suite, undefined, enclaveClientConfig(), authenticatedData)
@@ -617,6 +660,14 @@ export type IncomingResult =
        * person said (1.4.17). See `PayloadDesconhecido`. Absent otherwise.
        */
       desconhecido?: PayloadDesconhecido
+      /**
+       * A proposal sent on its own (1.4.20, G-1). It says nothing about whether this
+       * device hears the channel, so it must not be counted as deafness: anybody could
+       * otherwise make a healthy device ask for a new seat.
+       */
+      looseProposal?: true
+      /** When this commit removed our leaf: the account whose commit it is, verified as any member commit. */
+      removedBy?: UserAddress
     }
 
 /**
@@ -666,6 +717,43 @@ function lerDesconhecido(bytes: Uint8Array): Pick<PayloadDesconhecido, "t" | "id
   return { t, id, sentAt, ...(typeof room === "string" && room.length <= 64 ? { room } : {}) }
 }
 
+/**
+ * Whether a group id is this channel's, byte for byte like the server compares it. Never
+ * through `TextDecoder`: it drops a leading byte order mark, so another id read the same.
+ */
+function namesChannel(groupId: Uint8Array, channel: string): boolean {
+  const expected = new TextEncoder().encode(channel)
+  return groupId.length === expected.length && expected.every((byte, i) => byte === groupId[i])
+}
+
+/**
+ * The epoch a stored frame says `channel` reached: a commit opens its own plus one, an
+ * application message was written in its own. `undefined` for anything else.
+ *
+ * Read from the clear header, exactly like the server reads it (`cabecalho-mls.ts`). The
+ * server stores ONE commit per epoch, only for the epoch the channel is at, and no message
+ * from ahead of it, but it can say that only of frames whose header names this group and is
+ * of the kind it was sent as. Any other header proves nothing. See `welcomeGuard.ts` in the core.
+ */
+export function epochReached(bytes: Uint8Array, kind: "application" | "handshake", channel: string): bigint | undefined {
+  let decoded
+  try {
+    decoded = decodeMlsMessage(bytes, 0)
+  } catch {
+    return undefined
+  }
+  const message = decoded?.[0]
+  const header =
+    message?.wireformat === "mls_private_message"
+      ? message.privateMessage
+      : message?.wireformat === "mls_public_message"
+        ? message.publicMessage.content
+        : undefined
+  if (!header || !namesChannel(header.groupId, channel)) return undefined
+  if (kind === "handshake") return header.contentType === "commit" ? header.epoch + 1n : undefined
+  return message?.wireformat === "mls_private_message" && header.contentType === "application" ? header.epoch : undefined
+}
+
 /** The epoch declared in the frame header, without opening anything. */
 function epochDeclarada(message: MLSMessage): bigint | undefined {
   if (message.wireformat === "mls_private_message") return message.privateMessage.epoch
@@ -706,6 +794,10 @@ export async function receive(session: GroupSession, ciphertext: Uint8Array): Pr
     return { kind: "ignored", session, reason: `unroutable wireformat ${message.wireformat}` }
   }
   const epochDoFrame = epochDeclarada(message)
+  // Before anything opens it: the state, and the sender's ratchet, stay as they were. See `looseProposals.ts`.
+  if (isLooseProposal(message)) {
+    return { kind: "ignored", session, reason: "rejected: loose proposal", epochDoFrame, looseProposal: true }
+  }
 
   // Application messages take the sender-preserving path; handshake traffic goes
   // through ts-mls's own state machine, which already reports the committer.
@@ -776,13 +868,20 @@ export async function receive(session: GroupSession, ciphertext: Uint8Array): Pr
   try {
     result = await processMessage(message, session.state, makePskIndex(session.state, {}), acceptAll, session.suite)
   } catch (error) {
-    if (await tiraANossaFolha(session, message)) {
-      return { kind: "ignored", session: marcadaComoRemovida(session), reason: "removed from the group", epochDoFrame }
+    const remocao = await tiraANossaFolha(session, message)
+    if (remocao) {
+      return {
+        kind: "ignored",
+        session: marcadaComoRemovida(session),
+        reason: "removed from the group",
+        epochDoFrame,
+        ...(remocao.by ? { removedBy: remocao.by } : {}),
+      }
     }
     return { kind: "ignored", session, reason: `rejected: ${(error as Error).message}`, epochDoFrame }
   }
 
-  const next: GroupSession = { ...session, state: result.newState }
+  const next: GroupSession = { ...session, state: unblocked(result.newState) }
   if (result.kind === "newState") {
     const entradaExterna = externo && message.wireformat === "mls_public_message" ? quemEntrou(next, message.publicMessage, ligacao) : undefined
     return { kind: "epoch", session: next, epoch: result.newState.groupContext.epoch, ...(entradaExterna ? { entradaExterna } : {}) }
@@ -805,12 +904,12 @@ export async function receive(session: GroupSession, ciphertext: Uint8Array): Pr
  * (`unprotectPrivateMessage` and `unprotectPublicMessage` verify both). Only then
  * do we read the removal list, by value, looking for our leaf.
  */
-async function tiraANossaFolha(session: GroupSession, mensagem: MLSMessage): Promise<boolean> {
+async function tiraANossaFolha(session: GroupSession, mensagem: MLSMessage): Promise<{ by: UserAddress | undefined } | null> {
   const state = session.state
   let conteudo: FramedContent
   try {
     if (mensagem.wireformat === "mls_private_message") {
-      if (mensagem.privateMessage.epoch !== state.groupContext.epoch) return false
+      if (mensagem.privateMessage.epoch !== state.groupContext.epoch) return null
       const aberto = await unprotectPrivateMessage(
         state.keySchedule.senderDataSecret,
         mensagem.privateMessage,
@@ -822,7 +921,7 @@ async function tiraANossaFolha(session: GroupSession, mensagem: MLSMessage): Pro
       )
       conteudo = aberto.content.content
     } else if (mensagem.wireformat === "mls_public_message") {
-      if (mensagem.publicMessage.content.epoch !== state.groupContext.epoch) return false
+      if (mensagem.publicMessage.content.epoch !== state.groupContext.epoch) return null
       const aberto = await unprotectPublicMessage(
         state.keySchedule.membershipKey,
         state.groupContext,
@@ -832,16 +931,18 @@ async function tiraANossaFolha(session: GroupSession, mensagem: MLSMessage): Pro
       )
       conteudo = aberto.content
     } else {
-      return false
+      return null
     }
   } catch {
-    return false
+    return null
   }
-  if (conteudo.contentType !== "commit" || conteudo.sender.senderType !== "member") return false
+  if (conteudo.contentType !== "commit" || conteudo.sender.senderType !== "member") return null
   const nossa = state.privatePath.leafIndex
-  return conteudo.commit.proposals.some(
+  const by = addressAtLeaf(state.ratchetTree, conteudo.sender.leafIndex)
+  const removes = conteudo.commit.proposals.some(
     (proposta) => proposta.proposalOrRefType === "proposal" && proposta.proposal.proposalType === "remove" && proposta.proposal.remove.removed === nossa,
   )
+  return removes ? { by } : null
 }
 
 /**
@@ -1051,7 +1152,7 @@ export async function importSession(channel: string, blob: Uint8Array): Promise<
   // The config is behaviour, not state, so it is reapplied from code rather than
   // restored. That way a change to padding or key retention takes effect on the
   // next launch instead of being frozen into old vaults.
-  return { channel, state: { ...groupState, clientConfig: enclaveClientConfig() }, suite }
+  return { channel, state: { ...unblocked(groupState), clientConfig: enclaveClientConfig() }, suite }
 }
 
 /**

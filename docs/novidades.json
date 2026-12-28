@@ -1,5 +1,88 @@
 [
   {
+    "versao": "1.4.20",
+    "nome": "Verbum",
+    "data": "2026-12-27",
+    "itens": [
+      {
+        "tipo": "fix",
+        "texto": "Security: only people with permission can change or delete a community, its rooms and its name on your device. Each app now checks this itself, live and in recovered history. Model change: the receiver checks authority in the core."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Security: an invitation to a community you are already in no longer replaces your place there without a reason the app can see. Until then it waits. Model change: the Welcome guard in the core."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Security: the server refuses group proposals sent alone, and messages from an epoch the channel has not reached. Before, one such frame could stop a channel. Model change: the server's event store."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Security: the media engine is updated to mediasoup 3.34.1. If it stops, or cannot start with the server, it tries again by itself and calls come back."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Calls through the server never open a direct connection to another member, also when the media engine is down. A browser with no way to encrypt media still connects directly."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Calls: leaving, stopping a share and a timeout take effect at once. The call shows everybody who is listening. A direct call rings closed devices once."
+      },
+      {
+        "tipo": "fix",
+        "texto": "People who join later now receive bans, timeouts and slow mode. A role can expel only people below it. A removed member can no longer read a community's stored settings."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Invite links made on a device stop working when you remove that device."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Official community: changing a room keeps its restrictions and its slow mode."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Deletes, edits and reactions made without a connection go out in every room, also in the official community, and never undo a newer change. A message held by the rate limit goes out after a dropped connection."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Messages you missed come back also when someone joined after them, and from another member when one has reached its daily limit. Making a category private keeps its old messages, edits and reactions."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "A new device receives your older messages too, not only the newest 400 of each room. Old files over 48 KB stay on the first device. Messages and files that did not come are asked for again."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Accounts: an account on this device is never replaced by a new one. Erasing the account from this device keeps your other devices as they are; erasing it from all devices is a separate button, and the server then removes the account after 30 days. A sign-in before that cancels it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Web: a tab that was closed for longer than a minute asks for your password in every browser. A tab that crashed asks after 12 hours."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The box where you edit a message stays open, with your text, in a busy room. An edit or a comment that is refused gives you the text back. Each feed room and each ticket keeps its own draft, and photos and files wait in their room."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Deleting a role asks first, and says how many people have it. A sheet with something written asks before it closes. The app says that your account file is saved only when it is."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Windows: the update checks the free disk space first, and a full disk no longer leaves it waiting. The window that asks for permission now says Windows Command Processor. Uninstalling also removes the update folder."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Bots: new rules or a new emoji in the welcome bot are posted again. If you changed them before 1.4.20 and the old message stayed, save them once more. Deleting the account also takes your bots out of their communities."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Self-hosting: production needs ENCLAVE_FRONT_PROXY, the address of the proxy in front of Caddy. Without it, everybody shares one address and one limit. The nginx example has a separate limit for each kind of traffic, so more people can share one network."
+      }
+    ]
+  },
+  {
     "versao": "1.4.19",
     "nome": "Verbum",
     "data": "2026-12-26",
@@ -1896,7 +1979,7 @@
     "versao": "1.3.20",
     "nome": "Carmelo",
     "data": "2026-11-18",
-    "nota": "Light theme and flat redesign by edtimer · gate name limit found by viniciussilva2504",
+    "nota": "Light theme and flat redesign by edtimer",
     "itens": [
       {
         "tipo": "nova",

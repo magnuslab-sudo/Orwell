@@ -10,7 +10,9 @@
  *   node scripts/nightly.mjs --sem-portao           (no memory gate, for CI runners)
  *
  * Steps, in order (each one's output in its own log):
- *   build               only when a dist is missing: `npm run build`
+ *   build               `npm run build`, then a record of the commit it is
+ *                       from (`build-record.mjs`). Skipped only when the
+ *                       build on disk is recorded as this commit's.
  *   webkit-preflight    webkit-preflight.mjs: one bare page in WebKit within
  *                       60 s; when it fails, the WebKit steps fail at once
  *   long-history-iphone e2e-long-history-mobile.mjs --only=iphone14 (WebKit)
@@ -54,8 +56,9 @@
  * commit, start and end, and per step its status ("passed", "failed",
  * "skipped", "memory", "browser"), duration, exit code and log path. Logs go to
  * `.verify-data/nightly/<YYYY-MM-DD>-<short sha>/`. The release checklist
- * (`docs/DEPLOY-WEB.md`, section 0) reads the latest result for the commit
- * it ships, and refuses with any step not "passed".
+ * (`docs/DEPLOY-WEB.md`, section 0) checks it with
+ * `scripts/verificar-nightly.mjs`, which refuses any step not "passed", a
+ * partial run and a tree with changes. A full run does not start on such a tree.
  *
  * ALL LOCAL AND DISPOSABLE: every script brings up its own server on
  * 127.0.0.1. Ports here are moved off the scripts' defaults (89xx), so a
@@ -65,6 +68,8 @@ import { spawn, execFileSync } from "node:child_process"
 import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { changedPaths, whyStale } from "./build-record.mjs"
+import { NIGHTLY_STEPS, nightlyApproved } from "./nightly-lib.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const args = process.argv.slice(2)
@@ -78,7 +83,8 @@ const LIMITE_DE_MEMORIA = Number(process.env.NIGHTLY_MEMORIA_MAX ?? 70)
 const git = (...a) => execFileSync("git", a, { cwd: RAIZ, encoding: "utf8" }).trim()
 const commit = git("rev-parse", "HEAD")
 const curto = commit.slice(0, 8)
-const sujo = git("status", "--porcelain", "--untracked-files=no") !== ""
+const treeHasChanges = () => git("rev-parse", "HEAD") !== commit || changedPaths(git("status", "--porcelain")).length > 0
+const sujo = treeHasChanges()
 const dia = new Date().toISOString().slice(0, 10)
 const LOGS = join(RAIZ, ".verify-data/nightly", `${dia}-${curto}`)
 const RESULTADO = join(RAIZ, "docs/plans/nightly", `${dia}-${curto}.json`)
@@ -110,9 +116,9 @@ const portas = (base) => ({ E2E_PORTA_DA_FRENTE: String(base), E2E_PORTA_DO_SERV
 const PASSOS = [
   {
     nome: "build",
-    comando: ["npm", "run", "build"],
-    // Only when something it makes is missing: the gate runs a built commit.
-    quando: () => (["apps/web/dist/index.html", "apps/server/dist/main.js", "packages/client-core/dist/index.js"].every((f) => existsSync(join(RAIZ, f))) ? "dist present" : null),
+    comando: ["sh", "-c", "npm run build && node scripts/build-record.mjs write"],
+    // A dist on disk may be another commit's: only a build recorded as this commit's is taken.
+    quando: () => (whyStale(RAIZ) === null ? "the build on disk is this commit's" : null),
     limiteMin: 20,
   },
   { nome: "webkit-preflight", comando: ["node", "scripts/webkit-preflight.mjs"], limiteMin: 3 },
@@ -135,6 +141,8 @@ const PASSOS = [
   },
 ]
 
+if (PASSOS.map((p) => p.nome).join() !== NIGHTLY_STEPS.join()) throw new Error("the plan and NIGHTLY_STEPS (nightly-lib.mjs) differ")
+
 const escolhidos = PASSOS.filter((p) => !ONLY || p.nome.startsWith(ONLY))
 if (escolhidos.length === 0) {
   console.error(`no step matches --only=${ONLY}. Steps: ${PASSOS.map((p) => p.nome).join(", ")}`)
@@ -145,6 +153,11 @@ if (DRY) {
   console.log(`commit ${commit}${sujo ? " (with uncommitted changes)" : ""}\nlogs ${LOGS}\nresult ${RESULTADO}\nmemory gate ${SEM_PORTAO ? "off" : `< ${LIMITE_DE_MEMORIA} %`}`)
   for (const p of escolhidos) console.log(`  ${p.nome.padEnd(22)} ${p.comando.join(" ")}${p.env ? `   [${Object.entries(p.env).map(([k, v]) => `${k}=${v}`).join(" ")}]` : ""}`)
   process.exit(0)
+}
+
+if (sujo && !ONLY) {
+  console.error("[nightly] the tree has changes: a full run would say nothing about a commit. Commit them, or use --only.")
+  process.exit(2)
 }
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -238,7 +251,7 @@ const gravar = () => writeFileSync(RESULTADO, `${JSON.stringify(resultado, null,
 
 for (const passo of escolhidos) {
   const log = join(LOGS, `${passo.nome}.log`)
-  const registo = { nome: passo.nome, comando: passo.comando.join(" "), estado: "skipped", inicio: new Date().toISOString(), duracaoS: 0, codigo: null, log: log.slice(RAIZ.length) }
+  const registo = { nome: passo.nome, comando: passo.comando.join(" ").replaceAll(RAIZ, ""), estado: "skipped", inicio: new Date().toISOString(), duracaoS: 0, codigo: null, log: log.slice(RAIZ.length) }
   resultado.passos.push(registo)
   const preflight = resultado.passos.find((p) => p.nome === "webkit-preflight")
   if (COM_WEBKIT.has(passo.nome) && preflight && preflight.estado !== "passed") {
@@ -280,7 +293,9 @@ for (const passo of escolhidos) {
 }
 
 resultado.fim = new Date().toISOString()
-resultado.aprovado = !ONLY && resultado.passos.every((p) => p.estado === "passed" || (p.nome === "build" && p.estado === "skipped"))
+resultado.sujoNoFim = treeHasChanges()
+if (resultado.sujoNoFim && !sujo) console.log("[nightly] HEAD or the tree changed during the run: not approved")
+resultado.aprovado = nightlyApproved(resultado)
 gravar()
 console.log(`[nightly] ${resultado.aprovado ? "PASSED" : ONLY ? "partial run (never a release pass)" : "FAILED"}: ${RESULTADO}`)
 const falhou = resultado.passos.some((p) => p.estado === "failed" || p.estado === "memory" || p.estado === "browser")

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes } from "./ficheiro-de-conta.js"
+import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes, umaParte } from "./ficheiro-de-conta.js"
 
 /**
  * The account file with the images on the desktop (Task 11b): it can be
@@ -92,4 +92,12 @@ describe("account file dialog options", () => {
       { name: "*", extensions: ["*"] },
     ])
   })
+})
+
+it("the plain account file is written by the same path, whole, over an older one (L-5)", async () => {
+  const caminho = join(pasta(), "conta.enclave")
+  writeFileSync(caminho, "an older and longer file")
+  await gravarPorPartes(caminho, umaParte(new TextEncoder().encode("orwv2\n{}")))
+  expect(readFileSync(caminho, "utf8")).toBe("orwv2\n{}")
+  expect(existsSync(`${caminho}.parcial`)).toBe(false)
 })

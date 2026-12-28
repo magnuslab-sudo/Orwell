@@ -413,6 +413,7 @@ export class Federation {
     this.store.expireNonces(CLOCK_SKEW_SECONDS * 4)
     this.store.expireEvents(this.config.retentionDays)
     this.store.expireInvites()
+    this.store.ligacoes.sweep()
     this.store.expireChannelClaims()
     this.store.sweepPush()
   }

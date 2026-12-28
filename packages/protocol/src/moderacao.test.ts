@@ -1,4 +1,5 @@
 import { ed25519 } from "@noble/curves/ed25519.js"
+import { nicknameSentence, successionSentence } from "./permissoes.js"
 import { describe, expect, it } from "vitest"
 import type { z } from "zod"
 import { assinarAutoria, formaAssinada, verificarAutoria } from "./autoria.js"
@@ -93,8 +94,8 @@ describe("the timeout", () => {
     expect(silencioRecusa({ t: "edit" })).toBe(true)
     expect(silencioRecusa({ t: "reaction" })).toBe(true)
     expect(silencioRecusa({ t: "redact" })).toBe(false)
-    expect(silencioRecusa({ t: "message", apelido: { nome: "x" } })).toBe(false)
-    expect(silencioRecusa({ t: "message", sucessora: "@x:t" })).toBe(false)
+    expect(silencioRecusa({ t: "message", body: nicknameSentence("x", null), apelido: { subject: "@y:t", nick: "x", at: 1 } })).toBe(false)
+    expect(silencioRecusa({ t: "message", body: successionSentence("@x:t"), sucessora: { para: "@x:t", at: 1 } })).toBe(false)
     expect(silencioRecusa({ t: "profile" })).toBe(false)
   })
 

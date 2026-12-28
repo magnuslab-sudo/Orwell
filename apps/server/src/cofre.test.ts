@@ -673,6 +673,7 @@ describe("TECTOS_DO_COFRE e ENCLAVE_COFRE_* no arranque", () => {
       // Budgets (1.4.7, G2): see cofre-bounds.test.ts.
       accountBudgetBytes: 256 * 1024 * 1024,
       globalBudgetBytes: 4 * 1024 * 1024 * 1024,
+      newAccountBudgetBytes: 32 * 1024 * 1024,
     })
     const config = com({})
     expect(config.cofre).toEqual(TECTOS_DO_COFRE)

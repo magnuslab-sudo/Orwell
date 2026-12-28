@@ -9,6 +9,7 @@ import { absorverPayload, absorverVideo, bytesDoMedia, inflarPayload, recolher, 
 import {
   bytesParaBase64,
   entradasDoCanal,
+  appendHistory,
   fundirEntradasDoIrmao,
   guardarVideo,
   HISTORY_MAX_PER_CHANNEL,
@@ -116,6 +117,38 @@ function anexosEm(valor: unknown): Record<string, unknown>[] {
   visitar(valor)
   return achados
 }
+
+describe("the marker of a message this version could not read (A-8)", () => {
+  const marker = (seq: number, sender: string, id: string) => {
+    const m = mensagem(seq, sender, "")
+    return { ...m, payload: { ...m.payload, id, moderada: true, porActualizar: true } }
+  }
+  const real = (seq: number, sender: string, id: string) => {
+    const m = mensagem(seq, sender, "now it reads")
+    return { ...m, payload: { ...m.payload, id } }
+  }
+  it("gives way to the real message from another device, in its place, and only to that one", () => {
+    const c = newVaultContents()
+    c.history["!c"] = [mensagem(4, "@b:x", "four"), marker(5, "@a:x", "u"), mensagem(6, "@b:x", "six")]
+    fundirEntradasDoIrmao(c, "!c", [real(5, "@evil:x", "u")])
+    expect(c.history["!c"]![1]!.payload["porActualizar"]).toBe(true)
+    expect(fundirEntradasDoIrmao(c, "!c", [real(5, "@a:x", "u")])).toBe(1)
+    expect(c.history["!c"]!.map((e) => [e.seq, e.payload["body"]])).toEqual([[4, "four"], [5, "now it reads"], [6, "six"]])
+    // And a marker never takes the place of the message.
+    expect(fundirEntradasDoIrmao(c, "!c", [marker(5, "@a:x", "u")])).toBe(0)
+    expect(c.history["!c"]![1]!.payload["body"]).toBe("now it reads")
+  })
+  it("gives way to a report too, and does not count as the message in the summary", () => {
+    const c = newVaultContents()
+    c.history["!c"] = [marker(5, "@a:x", "u")]
+    const d = newVaultContents()
+    d.history["!c"] = [real(5, "@a:x", "u")]
+    expect(resumoDoHistorico(c, "!c")).not.toBe(resumoDoHistorico(d, "!c"))
+    appendHistory(c, "!c", { ...real(5, "@a:x", "u"), relatada: true })
+    expect(c.history["!c"]!.map((e) => e.payload["body"])).toEqual(["now it reads"])
+    expect(resumoDoHistorico(c, "!c")).toBe(resumoDoHistorico(d, "!c"))
+  })
+})
 
 describe("fundirEntradasDoIrmao", () => {
   it("põe cada entrada no sítio pela ordem do servidor, sem duplicar por seq nem por chave", () => {

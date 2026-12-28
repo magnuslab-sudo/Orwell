@@ -816,7 +816,7 @@ describe("o portão de aplicação", () => {
 
       With the anchor blocked by the hole, `#aplicarAoVivo` doesn't call
       `#rememberSeq`, and it's `#rememberSeq` that writes the vault and with
-      it drains `#pendingHistory`. In a real application the batch write
+      it drains `PendingWrites.history`. In a real application the batch write
       arrives a second and a half later; here we request it, so the assertion
       is about the vault and not about a list to drain.
     */
@@ -1188,6 +1188,67 @@ describe("páginas de recuperação que chegam tarde", () => {
     expect(pedidos).toBe(1 + Session.ESPERAS_ESGOTADAS_POR_LIGACAO)
   }, 30_000)
 
+  it("a live frame after the last retry does not move the anchor over what was never read (I-1)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 100
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 50
+    Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = 150
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 5, 0)
+    const aoVivo = canal.mensagens[4]!
+    const limits: number[] = []
+    let answers = false
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      limits.push(Number(frame.limit))
+      return answers ? [responder(CANAL, canal.mensagens, frame)] : undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => limits.length === 1 + Session.ESPERAS_ESGOTADAS_POR_LIGACAO, 5_000)
+    await dormir(400)
+    // Each try asked for less than the one before.
+    expect(limits).toEqual([200, 50, 12, 3])
+
+    answers = true
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: aoVivo.seq, kind: "application", ciphertext: aoVivo.ciphertext, receivedAtMinute: 0 })
+    // The live frame is the sign that the link works again: the same connection reads the rest.
+    await ateQue(() => corposEm(vault, CANAL).length === 5, 5_000)
+    expect(corposEm(vault, CANAL)).toHaveLength(5)
+    await ateQue(() => vault.contents.lastSeq[CANAL] === 5, 5_000)
+    expect(vault.contents.lastSeq[CANAL]).toBe(5)
+  }, 30_000)
+
+  it("and if the link never works again, the next connection asks from before the hole (I-1)", async () => {
+    Session.ESPERA_DA_PAGINA_MS = 100
+    Session.PAUSA_ENTRE_PASSAGENS_MS = 50
+    Session.ESPERA_DA_PAGINA_EM_TRANSITO_MS = 150
+    const { vault, socket } = await bentoLigado()
+    const canal = await canalDeOutrem(CANAL, 5, 0)
+    const aoVivo = canal.mensagens[4]!
+    let requests = 0
+    let answers = false
+    FakeSocket.reply = (frame) => {
+      const base = respostaBase(frame)
+      if (base) return base
+      if (!ePedidoDeRecuperacao(frame, CANAL)) return undefined
+      requests += 1
+      return answers ? [responder(CANAL, canal.mensagens, frame)] : undefined
+    }
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: 0, kind: "welcome", ciphertext: canal.welcome, receivedAtMinute: 0 })
+    await ateQue(() => requests === 1 + Session.ESPERAS_ESGOTADAS_POR_LIGACAO, 5_000)
+    await dormir(400)
+    socket.empurrar({ t: "channel.event", channel: CANAL, seq: aoVivo.seq, kind: "application", ciphertext: aoVivo.ciphertext, receivedAtMinute: 0 })
+    await dormir(400)
+    expect(vault.contents.lastSeq[CANAL] ?? -1).toBeLessThan(1)
+
+    answers = true
+    const old = FakeSocket.last
+    old?.close()
+    await ateQue(() => corposEm(vault, CANAL).length === 5, 8_000)
+    expect(corposEm(vault, CANAL)).toHaveLength(5)
+  }, 30_000)
+
   it("a live frame after a page timeout does not move the anchor over the unread range (A-011)", async () => {
     Session.ESPERA_DA_PAGINA_MS = 300
     Session.PAUSA_ENTRE_PASSAGENS_MS = 100
@@ -1522,6 +1583,9 @@ describe("páginas de recuperação que chegam tarde", () => {
     let grupo = await createChannel(dono, CANAL)
     const pacote = keyPackagesPublicados(socket)[1]
     if (!pacote) throw new Error("falta o key package 1 do Bento")
+    // The channel moved on without Bento (1.4.20, G-2): without a commit he could not apply, this Welcome would wait.
+    const outro = (await generateKeyPackages(generateIdentity(CASA), 1))[0]!
+    grupo = (await addMembers(grupo, [outro.publicPackage])).session
     const convite = await addMembers(grupo, [decodeKeyPackage(pacote)])
     grupo = convite.session
     const aoVivo = await encryptPayload(grupo, texto("depois da troca de ligação"))
@@ -1542,7 +1606,10 @@ describe("páginas de recuperação que chegam tarde", () => {
             t: "channel.backfill.page",
             channel: CANAL,
             more: false,
-            events: [{ seq: 5, kind: "welcome", ciphertext: toBase64(convite.welcome), receivedAtMinute: 0 }],
+            events: [
+              { seq: 4, kind: "handshake", ciphertext: toBase64(convite.commit), receivedAtMinute: 0 },
+              { seq: 5, kind: "welcome", ciphertext: toBase64(convite.welcome), receivedAtMinute: 0 },
+            ],
             ...(frame.ref !== undefined ? { ref: frame.ref } : {}),
           },
         ]

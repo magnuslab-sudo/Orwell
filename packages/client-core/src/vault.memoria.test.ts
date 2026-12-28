@@ -178,11 +178,14 @@ describe("memorizar a sessão (F1)", () => {
     const { disco, vault } = await cofreAberto()
     const exportado = await vault.exportVault()
 
+    // A new account only goes to a device with none (M-1): what is left there is the memory of another vault.
     await vault.memorizar()
+    disco.bytes = null
     await vault.create("outra frase qualquer")
     expect(disco.memoria!.guardada).toBeNull()
 
     await vault.memorizar()
+    disco.bytes = null
     await vault.importVault(exportado, FRASE)
     expect(disco.memoria!.guardada).toBeNull()
 

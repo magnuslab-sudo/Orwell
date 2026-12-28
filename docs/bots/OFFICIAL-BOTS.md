@@ -64,7 +64,8 @@ folder, no dependency on the Orwell server's database or file system. A test
 
 **Catch-up after a stop.** State survives a restart. RSS and GitHub read from
 their saved state, so items that came out while the bot was off are posted on
-the next start (at most `maxItemsPerRead`, the rest counted in one line). The
+the next start (RSS at most `maxItemsPerRead` per
+read, GitHub at most 5; the rest counted in one line). The
 welcome bot compares the members with the ones it saved, so a member who
 joined while it was off is greeted on the next start. A reaction to the rules
 made while it was off arrives with the channel's history and is handled then;
@@ -104,7 +105,9 @@ it.
 the bot's own account. The channel stays (a bot moves to another channel by
 remove and add). The room is where the bot posts in its channel: a text room
 needs no join of its own, so a new room is a new target, and the bot stays a
-member of the channel.
+member of the channel. New rules, or another accept emoji, on the welcome bot
+go out as a new message in the room; from then on only a reaction to that one
+gives the role. The old message stays: delete it if it confuses.
 
 **In a browser, only bots that read nothing outside Orwell.** The page's
 Content-Security-Policy lets it connect only to its own server
@@ -123,7 +126,21 @@ outlet refuses to post there (`OFFICIAL_BOT_PUBLIC_COMMUNITY_REFUSED`, Error 872
 **Status** per bot, in words on the screen: Starting, Waiting for a member to
 let it in, Running, Stopped (another tab runs it), Off, Error (with the error
 code). **Remove bot** stops
-it, leaves the channel, and deletes its vault and record from the device.
+it, leaves the channel, and deletes its vault and record from the device. With
+no connection, the bot goes from the list at once and leaves the channel when
+the connection returns, also after a restart: until then its record says
+`removing`, and its vault stays, because only its own account can ask to leave.
+An install that fails after the bot got its seat ends the same way.
+
+**Deleting the account.** On the desktop and on the web, every bot of this
+device leaves its channel first, and its vault goes (`removeAll`). If a bot
+cannot leave, the account stays and the person reads Error 115. A bot that
+already failed once does not hold the account a second time: its vault goes,
+and a moderator removes the member.
+
+**The account file does not carry the bots.** They run on this device, and
+their vaults stay here. A device that imports the file starts with no bots, also
+from a file of an older version that still names them.
 
 ### Advanced: run the bots yourself
 
@@ -190,7 +207,7 @@ second. On this device: in the bot's record in the person's vault, written at
 most once per second and on stop. It
 holds seen item ids (last 500 per source), HTTP validators (ETag,
 Last-Modified), the last state of each check, the members already greeted and
-the rules message id. No message text, no secret. Losing it is safe: the first
+the id and a digest of the rules message. No message text, no secret. Losing it is safe: the first
 read of each source marks what is there as seen and posts nothing.
 
 ## Rate limits

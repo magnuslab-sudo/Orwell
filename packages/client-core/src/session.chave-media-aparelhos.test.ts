@@ -14,7 +14,8 @@ import {
   type GroupSession,
 } from "@enclave/crypto"
 import { generateIdentity, identityFromPrivateKey, parseServerName } from "@enclave/protocol"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { pisoDoRelogio, RESERVA_SFRAME } from "./reserva-sframe.js"
 import { Session } from "./session.js"
 import { Vault, type VaultBackend } from "./vault.js"
 
@@ -109,8 +110,10 @@ describe("dois aparelhos da mesma conta na mesma chamada", () => {
     for (const sessao of [sessaoPortatil, sessaoTelemovel]) {
       const chave = await sessao.mediaKey(CANAL, alice)
       if (!chave) throw new Error("sem chave de media")
-      // Each device reserves in ITS vault, and both start at the same place.
+      // Each device reserves in ITS vault, and both start at the same place: the same second.
+      const relogio = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1))
       const inicio = await sessao.reservarContadorSframe(CANAL, chave.keyId)
+      relogio.mockRestore()
       expect(inicio).toBe(0)
       const emissor = new SframeSender(await importSframeKey(chave.material, chave.keyId, chave.senderId), inicio)
       for (let i = 0; i < 20; i++) {
@@ -122,6 +125,36 @@ describe("dois aparelhos da mesma conta na mesma chamada", () => {
       }
     }
     expect(pares.size).toBe(frames)
+  }, 60_000)
+
+  /**
+   * D-2: the reserve was changed in memory and `flush` wrote nothing, because
+   * nothing else was waiting to be saved. The next start read the old number.
+   */
+  it("a reserva está no disco quando é entregue, e uma gravação falhada não a entrega", async () => {
+    const disco = new MemoryBackend()
+    const vault = new Vault(disco)
+    await vault.create("frase-passe")
+    const session = new Session(vault)
+    await session.createIdentity("enclave.test:8448")
+    await session.flush()
+
+    const antes = Date.now()
+    const primeiro = await session.reservarContadorSframe(CANAL, 5)
+    expect(primeiro).toBeGreaterThanOrEqual(pisoDoRelogio(antes))
+    // A live sender goes on from the end of its block, with no gap.
+    const seguinte = await session.reservarContadorSframe(CANAL, 5, primeiro + RESERVA_SFRAME.bloco)
+    expect(seguinte).toBe(primeiro + RESERVA_SFRAME.bloco)
+
+    // The app dies here: only what is in the file counts.
+    const outro = new Vault(disco)
+    await outro.unlock("frase-passe")
+    expect(outro.contents.sframeReservas?.[`${CANAL}|5`]).toBe(seguinte + RESERVA_SFRAME.bloco)
+
+    disco.write = async () => {
+      throw new Error("another tab holds the vault")
+    }
+    await expect(session.reservarContadorSframe(CANAL, 5)).rejects.toThrow()
   }, 60_000)
 
   it("cada aparelho usa a sua folha como senderId", async () => {

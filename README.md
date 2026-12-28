@@ -1,4 +1,4 @@
-# Orwell 1.4.11 "Verbum"
+# Orwell 1.4.20 "Verbum"
 
 Orwell gives your group a place of its own. Rally your gaming crew for a raid, or organise with your neighbours to deliver a petition to the town hall. Small teams, open-source projects, friends and clubs can use the same rooms, calls and tools.
 
@@ -78,6 +78,8 @@ docker compose up -d --build
 ```
 
 Choose the domain before creating accounts. Each account address includes the server name.
+
+Behind your own nginx or another proxy, also set `ENCLAVE_FRONT_PROXY` in `.env`, as the example file explains. Without it, everyone who uses your server shares one set of limits.
 
 | Variable | What it controls |
 |---|---|

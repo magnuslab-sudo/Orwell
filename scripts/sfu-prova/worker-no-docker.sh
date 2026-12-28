@@ -19,7 +19,7 @@ set -euo pipefail
 
 PLATAFORMA="${PLATAFORMA:-linux/amd64}"
 IMAGEM="${IMAGEM:-node:24-bookworm-slim}"
-VERSAO="${VERSAO:-3.24.2}"
+VERSAO="${VERSAO:-3.34.1}"
 
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

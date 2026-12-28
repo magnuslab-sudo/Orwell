@@ -278,3 +278,42 @@ describe("the author of a message comes back online", () => {
     expect(noCanal()).toBe(depoisDaMensagem)
   }, 180_000)
 })
+
+describe("a direct call and the closed devices (1.4.20, D-4)", () => {
+  /** The `quiet` of each stored application frame that goes out, in order. */
+  function quietos(): boolean[] {
+    const vistos: boolean[] = []
+    const original = WebSocket.prototype.send
+    vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, dados) {
+      if (typeof dados === "string" && dados.includes('"t":"channel.send"')) {
+        const trama = JSON.parse(dados) as { kind: string; quiet?: boolean }
+        if (trama.kind === "application") vistos.push(trama.quiet === true)
+      }
+      return original.call(this, dados)
+    })
+    return vistos
+  }
+  const entra = (joinId: string): Payload => ({ t: "voice.join", at: Date.now(), joinId, video: false, sframe: true, alone: true }) as Payload
+
+  it("the ring wakes, the beats, the answer and the goodbye do not, and all of them are stored", async () => {
+    const [ana, bruno] = await contasDeTeste(comPush, ["Ana", "Bruno"])
+    abertas.push(ana!, bruno!)
+    const dm = await ana!.session.openDirect(bruno!.address)
+    await ate(() => bruno!.session.channels.includes(dm), "Bruno is seated in the direct conversation", 30_000)
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    let ouvidas = 0
+    bruno!.session.on("voice", ({ channel }) => {
+      if (channel === dm) ouvidas++
+    })
+    const vistos = quietos()
+    await ana!.session.send(dm, entra("ana-1"))
+    await ana!.session.send(dm, entra("ana-1"))
+    await ate(() => ouvidas === 2, "Bruno hears the ring and the beat, stored", 10_000)
+    await bruno!.session.send(dm, entra("bruno-1"))
+    await ana!.session.send(dm, { t: "voice.leave", at: Date.now() } as Payload)
+    await ate(() => ouvidas === 3, "Bruno hears the goodbye, stored", 10_000)
+    expect(vistos).toEqual([false, true, true, true])
+    await ana!.session.send(dm, { t: "message", id: crypto.randomUUID(), body: "ola", sentAt: Date.now(), attachments: [] } as unknown as Payload)
+    expect(vistos.at(-1)).toBe(false)
+  }, 90_000)
+})

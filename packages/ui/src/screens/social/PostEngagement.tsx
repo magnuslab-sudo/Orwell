@@ -75,7 +75,8 @@ export function PostEngagement({
    * from the screen; old down votes still count in the summary.
    */
   onReagir: (emoji: string) => void
-  onComment: (body: string) => void
+  /** `false`: it did not go out, and the text goes back to the box (L-10). */
+  onComment: (body: string) => Promise<boolean>
   onDeleteComment: (id: string) => void
 }): React.JSX.Element {
   const [comment, setComment] = useState("")
@@ -98,7 +99,7 @@ export function PostEngagement({
     <div className="post-engagement">
       <div className="post-votes">
         <BotaoDeReaccao minha={minha} total={reaccoes.reduce((n, f) => n + f.quem.length, 0)} onEscolher={onReagir} />
-        <ResumoDeReaccoes reaccoes={reaccoes} />
+        <ResumoDeReaccoes reaccoes={reaccoes} aoLadoDoBotao={{ minha }} />
         <button
           type="button"
           className={open ? "vote wide on" : "vote wide"}
@@ -155,8 +156,11 @@ export function PostEngagement({
               event.preventDefault()
               const body = comment.trim()
               if (!body) return
-              onComment(body)
               setComment("")
+              void onComment(body).then((sent) => {
+                // Back in the box, unless something else is there by now.
+                if (!sent) setComment((now) => (now.trim() === "" ? body : now))
+              })
             }}
           >
             <input

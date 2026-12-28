@@ -4,12 +4,14 @@ import { marcarFicheiroTratado } from "../../lib/ficheiroDaConta.js"
 import { useEffect, useId, useRef, useState } from "react"
 import { copiarTexto } from "../../lib/copiar.js"
 import { useBridge } from "../../App.js"
+import { useDeliverAccountFile } from "../../hooks/useDeliverAccountFile.js"
 import { ComunicarErro, useComunicarErro } from "../../components/ComunicarErro.js"
 import type { ConnectionState, FicheiroDeContaExportado } from "../../bridge.js"
 import { Button } from "../../components/Button.js"
 import { ApagarConta } from "../../components/ConfirmarDestruicao.js"
 import { ConnectionBanner } from "../../components/ConnectionBanner.js"
 import { Interruptor } from "../../components/Interruptor.js"
+import { useDeletionReach, type DeletionState } from "../../hooks/useDeletionReach.js"
 import { useSeasonalTouches } from "../../hooks/useSeasonalTouches.js"
 import { epocaDeInverno } from "../../lib/seasonal.js"
 import { ReaccoesRapidas } from "./ReaccoesRapidas.js"
@@ -300,7 +302,8 @@ export function SettingsScreen({
       .finally(() => setAEnviar(false))
   }
 
-  const [confirmingDestroy, setConfirmingDestroy] = useState(false)
+  const [confirmingDestroy, setConfirmingDestroy] = useState<"device" | "everywhere" | null>(null)
+  const deletion = useDeletionReach(seccao === "aparelhos")
   /** The "How it works" page, opened on top of settings. */
   const [comoFunciona, setComoFunciona] = useState(false)
   /** The keyboard shortcuts list (1.4.16). Not on a phone: there are no shortcuts there. */
@@ -319,6 +322,7 @@ export function SettingsScreen({
   const [incluirImagens, setIncluirImagens] = useState(false)
   /** The account-file sheet, from Account and security or after a password change. */
   const [folhaDoFicheiro, setFolhaDoFicheiro] = useState(false)
+  const deliver = useDeliverAccountFile()
   const [bytesDasImagens, setBytesDasImagens] = useState<number | null>(null)
   useEffect(() => {
     if (seccao !== "aparelhos" || !bridge.media) return
@@ -352,24 +356,9 @@ export function SettingsScreen({
     }
   }, [bridge])
 
-  const download = (exportado: FicheiroDeContaExportado): void => {
-    // The desktop already wrote it where the person chose; cancelling says nothing.
-    if ("gravado" in exportado) {
-      if (exportado.gravado) {
-        if (address) void marcarFicheiroTratado(address)
-        toast(strings.entrada.guardado)
-        setFolhaDoFicheiro(false)
-      }
-      return
-    }
-    const blob = "ficheiro" in exportado ? exportado.ficheiro : new Blob([exportado.data], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = strings.ficheiroDaConta.nomeDoFicheiro
-    anchor.click()
-    URL.revokeObjectURL(url)
-    // The account file went out: the banner inside the app goes.
+  /** The file is on its way out. A cancelled dialog, or a "no", says nothing: the reminder and the sheet stay (L-5). */
+  const entregar = async (exportado: FicheiroDeContaExportado): Promise<void> => {
+    if (!(await deliver(exportado))) return
     if (address) void marcarFicheiroTratado(address)
     toast(strings.entrada.guardado)
     setFolhaDoFicheiro(false)
@@ -392,11 +381,12 @@ export function SettingsScreen({
   const exportAccount = (passphrase?: string): void => {
     if (aExportar.current) return
     aExportar.current = true
-    // Without the checkbox, the usual call: the plain file, with only the vault.
-    void (incluirImagens ? bridge.vault.export(passphrase, { incluirImagens: true }) : bridge.vault.export(passphrase))
+    // Without the checkbox, the plain file, with only the vault. The desktop writes either one itself.
+    const opcoes = { ...(incluirImagens ? { incluirImagens: true } : {}), ...(bridge.vault.savesFile ? { save: true } : {}) }
+    void (Object.keys(opcoes).length > 0 ? bridge.vault.export(passphrase, opcoes) : bridge.vault.export(passphrase))
       .then((exportado) => {
         setExportPassphrase(null)
-        download(exportado)
+        return entregar(exportado)
       })
       .catch((error: Error) => {
         // The desktop keychain cannot travel: ask for a passphrase to re-seal.
@@ -1048,10 +1038,24 @@ export function SettingsScreen({
               <h2 id="zona-de-perigo-titulo" className="zona-de-perigo-titulo">
                 {strings.settings.zonaDePerigo}
               </h2>
-              <p className="field-note">{strings.settings.destroyBody}</p>
-              <Button variant="danger" onClick={() => setConfirmingDestroy(true)}>
+              <p className="field-note">
+                {
+                  {
+                    last: strings.settings.destroyBody,
+                    "one-of-many": strings.settings.destroyOneBody,
+                    unknown: strings.settings.destroyUnknownBody,
+                  }[deletion.reach]
+                }
+              </p>
+              <Button variant="danger" onClick={() => setConfirmingDestroy("device")}>
                 {strings.settings.destroyAction}
               </Button>
+              {/* Its own choice, never a side effect of the one above (M-3). */}
+              {deletion.reach === "one-of-many" && deletion.mayChangeList && (
+                <Button variant="ghost" onClick={() => setConfirmingDestroy("everywhere")}>
+                  {strings.settings.destroyEverywhereAction}
+                </Button>
+              )}
             </section>
           </>
         )}
@@ -1136,7 +1140,9 @@ export function SettingsScreen({
         )}
       </div>
 
-      {confirmingDestroy && <DestroyModal onClose={() => setConfirmingDestroy(false)} />}
+      {confirmingDestroy !== null && (
+        <DestroyModal scope={confirmingDestroy} deletion={deletion} onClose={() => setConfirmingDestroy(null)} />
+      )}
       {comoFunciona && <FolhaComoFunciona onClose={() => setComoFunciona(false)} />}
       {folhaDeAtalhos && (
         <FolhaDeAtalhos
@@ -1192,14 +1198,31 @@ function useMenuNaGaveta(): boolean {
   return naGaveta
 }
 
-function DestroyModal({ onClose }: { onClose: () => void }): React.JSX.Element {
+function DestroyModal({
+  scope,
+  deletion,
+  onClose,
+}: {
+  scope: "device" | "everywhere"
+  deletion: DeletionState
+  onClose: () => void
+}): React.JSX.Element {
   const bridge = useBridge()
+  const [hasBots, setHasBots] = useState(false)
+  useEffect(() => {
+    let open = true
+    void bridge.localBots?.list().then((bots) => open && setHasBots(bots.length > 0)).catch(() => {})
+    return () => void (open = false)
+  }, [bridge])
   return (
     <ApagarConta
+      hasBots={hasBots}
       porta="configuracoes"
+      devices={scope === "everywhere" ? "everywhere" : deletion.reach}
+      staysListed={!deletion.mayChangeList}
       onClose={onClose}
       fazer={async () => {
-        await bridge.vault.destroy()
+        await bridge.vault.destroy(scope)
         // Back to Setup, with a full reload: nothing decrypted survives.
         reloadPage("delete-account")
       }}

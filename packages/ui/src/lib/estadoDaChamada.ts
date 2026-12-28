@@ -75,11 +75,15 @@ export function estadoDaPessoa({
   connected,
   caminho,
   esperaMs,
+  semAnuncio = false,
 }: {
   connected: boolean
   caminho: CaminhoDeMedia
   esperaMs: number
+  /** The server has them in the call and they never announced themselves. See `Participant.semAnuncio`. */
+  semAnuncio?: boolean | undefined
 }): EstadoDaPessoa {
+  if (semAnuncio) return { texto: strings.call.semAnuncio, tom: "parado" }
   if (connected) return { texto: strings.call.connected, tom: "activo" }
 
   if (esperaMs >= PACIENCIA_MS) {

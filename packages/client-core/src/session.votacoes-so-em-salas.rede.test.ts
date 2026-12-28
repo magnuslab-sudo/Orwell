@@ -182,9 +182,11 @@ describe("votações só em salas de votações, entre clientes reais", () => {
     // Carla (no power) forges: the text room becomes a polls room, and the polls room loses its layout.
     await carla.session.send(canal, meta("geral", "Geral forjada", "polls", Date.now() + 60_000) as never)
     await carla.session.send(canal, meta("votos", "Votações forjadas", undefined, Date.now() + 60_000) as never)
+    await carla.session.send(canal, { t: "message", id: "carla-depois-01", sentAt: Date.now(), body: "depois", attachments: [], links: [], mentions: [], room: "geral" } as never)
     for (const conta of [ana, bruno]) {
-      await ate(() => conta.session.roomsOf(canal).some((sala) => sala.name === "Votações forjadas"), `${conta.nome} recebe as declarações forjadas`, 30_000)
-      // The rest of the declaration is a plain statement, as before; the layout is not.
+      await ate(() => noEcra(conta, canal, "carla-depois-01") !== undefined, `${conta.nome} ouve a Carla depois das declarações forjadas`, 30_000)
+      // Nothing of the declaration counts (1.4.20): a room is changed only by who may arrange it.
+      expect(conta.session.roomsOf(canal).some((sala) => sala.name.includes("forjad"))).toBe(false)
       expect(disposicao(conta, "geral")).toBeUndefined()
       expect(disposicao(conta, "votos")).toBe("polls")
     }

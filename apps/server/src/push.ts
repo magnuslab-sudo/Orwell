@@ -108,6 +108,22 @@ export function endpointPermitido(raw: string, servicos: readonly string[]): URL
   return listado ? url : null
 }
 
+/**
+ * The name of a push service in counts and log lines: the entry of the list that lets it in. The
+ * client chooses the endpoint, so `anything.notify.windows.com` was free text in the log and one
+ * more key in each map (R1-59). With no list, the host as it is.
+ */
+export function pushServiceOf(endpoint: string, services: readonly string[] | undefined): string {
+  let host: string
+  try {
+    host = new URL(endpoint).hostname.toLowerCase()
+  } catch {
+    return "?"
+  }
+  if (!services) return host
+  return services.find((service) => (service.startsWith("*.") ? host.endsWith(service.slice(1)) : host === service)) ?? "?"
+}
+
 /** Apple's push service: `web.push.apple.com`, or any other `*.push.apple.com`. */
 function isApplePushHost(hostname: string): boolean {
   const host = hostname.toLowerCase()
@@ -161,6 +177,8 @@ export class CarteiroDoPush {
   /** The VAPID token lives 12 h; a new one is signed after 1 h. */
   static VALIDADE_DO_JWT_S = 12 * 3600
   static RENOVAR_JWT_S = 3600
+  /** Tokens kept, one per origin. The services have a few dozen; the oldest goes and is signed again. */
+  static JWTS_MAX = 256
 
   readonly metricas = { enviados: 0, expirados: 0, falhados: 0, repetidos: 0, descartados: 0 }
 
@@ -185,6 +203,8 @@ export class CarteiroDoPush {
       /** The `sub` claim: `mailto:` or `https:`. */
       contacto: string
       transporte?: TransporteDoPush | undefined
+      /** The push services allowed, to name them in the counts. See `pushServiceOf`. */
+      servicos?: readonly string[]
       /** The push service said the subscription is gone (404, 410). */
       aoExpirar: (endpoint: string) => void
       /** Wait before the single repeat after a 429 or 5xx. */
@@ -219,6 +239,10 @@ export class CarteiroDoPush {
   /** The last refusal per host, with the service's short reason. */
   motivos(): Record<string, string> {
     return { ...this.#motivos }
+  }
+
+  get tokensKept(): number {
+    return this.#jwts.size
   }
 
   /** Pushes not yet answered: queued, in flight, or waiting to repeat. */
@@ -304,12 +328,7 @@ export class CarteiroDoPush {
   }
 
   #registar(endpoint: string, estado: number, motivo: string): void {
-    let anfitriao: string
-    try {
-      anfitriao = new URL(endpoint).hostname.toLowerCase()
-    } catch {
-      anfitriao = "?"
-    }
+    const anfitriao = pushServiceOf(endpoint, this.opcoes.servicos)
     const codigo = estado === 0 ? "rede" : String(estado)
     contar(this.#resultados, anfitriao, codigo)
     contar(this.#minuto, anfitriao, codigo)
@@ -346,7 +365,12 @@ export class CarteiroDoPush {
       exp: agoraS + CarteiroDoPush.VALIDADE_DO_JWT_S,
       sub: this.opcoes.contacto,
     })
+    this.#jwts.delete(aud)
     this.#jwts.set(aud, { cabecalho, criadoS: agoraS })
+    for (const oldest of this.#jwts.keys()) {
+      if (this.#jwts.size <= CarteiroDoPush.JWTS_MAX) break
+      this.#jwts.delete(oldest)
+    }
     return cabecalho
   }
 }

@@ -1,3 +1,4 @@
+import { moderationFacts, moderationKind } from "./sessao/moderationRelay.js"
 import {
   ANEXO_DO_PERFIL,
   assinarAutoria,
@@ -41,6 +42,8 @@ export interface FonteDoRetrato {
   gerePapeis: boolean
   arruma: boolean
   fixa: boolean
+  /** Whether this account may do this moderation act here, as this device knows the roles (H-3, 1.4.20). */
+  mayModerate: (address: string, payload: StoredPayload) => boolean
   /** The roles of a person, by the session rule (`rolesFor`). */
   cargosDe: (address: string) => string[]
 }
@@ -254,8 +257,10 @@ export function montarRetrato(fonte: FonteDoRetrato, geradoEm: number, tecto?: n
   }
 
   // The categories, the rooms and the sign.
+  /** What someone without authority said stays theirs: signed by us, it would become true for whoever joins. */
+  const mayResign = (record: { prov?: true }): boolean => fonte.arruma && record.prov !== true
   for (const guardado of Object.values(conteudo.channelCategories?.[canal] ?? {})) {
-    juntar(guardado.por ?? "", guardado.seq, guardado.payload, fonte.arruma)
+    juntar(guardado.por ?? "", guardado.seq, guardado.payload, mayResign(guardado))
   }
   const apagadas = apagadasDe(conteudo, canal)
   const semApagadas = (lista: unknown): unknown =>
@@ -281,18 +286,35 @@ export function montarRetrato(fonte: FonteDoRetrato, geradoEm: number, tecto?: n
     if (assinado) essenciais.push({ item: { s: guardado.seq !== undefined && guardado.seq >= 0 ? guardado.seq : -1, a: autor, p: assinado } })
     else {
       const comoFica = fonte.fixa && pinned !== undefined ? { ...semFixadas, pinned: semApagadas(pinned) } : semFixadas
-      const nosso = fonte.arruma ? assinadoPorNos(canal, eu, comoFica) : null
+      const nosso = mayResign(guardado) ? assinadoPorNos(canal, eu, comoFica) : null
       if (nosso) essenciais.push({ item: { s: -1, a: eu.address, p: nosso } })
       else faltam += 1
     }
-    const levaFixadas = inteiro !== null || (!assinado && fonte.arruma && fonte.fixa)
+    const levaFixadas = inteiro !== null || (!assinado && mayResign(guardado) && fonte.fixa)
     if (!levaFixadas && pinned !== undefined) {
       const declaracao = originalDasFixadas(canal, guardado)
       if (declaracao && !nomeiaApagada(declaracao.p)) essenciais.push({ item: declaracao })
     }
   }
   const letreiro = conteudo.spaceMeta[canal]
-  if (letreiro) juntar(letreiro.por ?? "", letreiro.seq, letreiro.payload, fonte.arruma)
+  if (letreiro) juntar(letreiro.por ?? "", letreiro.seq, letreiro.payload, mayResign(letreiro))
+
+  /*
+    The bans, the timeouts and slow mode (H-3, 1.4.20), after what says who may do
+    them. As their author signed them, if the author still may; signed by us if we
+    may; otherwise out. They never make the portrait incomplete: nobody else would
+    say them in the cascade either.
+  */
+  const moderacao: CandidatoDoRetrato[] = []
+  for (const facto of moderationFacts(conteudo, canal, fonte.cargosDe, geradoEm)) {
+    const original = facto.signed && fonte.mayModerate(facto.author, facto.payload) ? verificado(canal, facto.author, facto.payload) : null
+    const item = original
+      ? { s: facto.seq, a: facto.author, p: original }
+      : fonte.mayModerate(eu.address, facto.payload)
+        ? { s: -1, a: eu.address, p: assinadoPorNos(canal, eu, facto.payload) }
+        : null
+    if (item?.p) moderacao.push({ item: { ...item, p: item.p } })
+  }
 
   // The profiles: ours, signed now, and those of members with authorship from this channel.
   const perfis: CandidatoDoRetrato[] = []
@@ -310,8 +332,8 @@ export function montarRetrato(fonte: FonteDoRetrato, geradoEm: number, tecto?: n
     if (refeito) perfis.push(comoCandidato(membro, refeito))
   }
 
-  const partido = partirRetrato(canal, [...essenciais, ...perfis], geradoEm, tecto)
-  const cortadosEssenciais = partido.cortados.filter((item) => item.p["t"] !== "profile").length
+  const partido = partirRetrato(canal, [...essenciais, ...moderacao, ...perfis], geradoEm, tecto)
+  const cortadosEssenciais = partido.cortados.filter((item) => item.p["t"] !== "profile" && moderationKind(item.p) === null).length
   return { ...partido, completo: faltam === 0 && cortadosEssenciais === 0 }
 }
 

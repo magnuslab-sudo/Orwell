@@ -94,7 +94,13 @@ export interface AnfitriaoDasSalas {
   /** Store one copied item in the child's history (D6). `porQuem`: the copier, when unsigned. */
   gravarCopiado(filho: string, seq: number, autor: string, payload: Payload, porQuem?: string, origem?: string): void
   /** The room's own lines this device holds (not D6 copies), oldest first, to send again to a newcomer. */
-  historiaPropria(filho: string): ItemRelatado[]
+  historiaPropria(filho: string): ItemRelatado[] | Promise<ItemRelatado[]>
+  /** Send and wait for the server's receipt. Absent: `enviar`. */
+  sendConfirmed?(canal: string, payload: Payload): Promise<void>
+  /** An item as it goes on the wire: media by value, or a marker, never a reference of this device. Absent: as it is. */
+  toWire?(item: ItemRelatado): Promise<ItemRelatado>
+  /** The `sender|id` of the lines of this child that left the vault for the archive. Absent: none. */
+  archivedIds?(filho: string): Promise<ReadonlySet<string>>
   /** Record a payload that was held while the parent state was unknown, now accepted. */
   gravarRetido(filho: string, seq: number, autor: string, payload: Payload): void
   /** Make the parent channel hold this room (opening a private room). */
@@ -102,7 +108,7 @@ export interface AnfitriaoDasSalas {
   /** The child's rooms, as its own records say. */
   salasDoFilho(filho: string): SalaDoFilho[]
   /** The child's history as items to copy (messages, edits, deletions, reactions), oldest first. */
-  historiaDoFilho(filho: string): ItemRelatado[]
+  historiaDoFilho(filho: string): ItemRelatado[] | Promise<ItemRelatado[]>
   /** Send opened-room items into the parent, in frames (`typing` with `relatos` and `abertura`). */
   enviarAbertura(pai: string, filho: string, itens: ItemRelatado[], q: string): Promise<void>
   /** Store one item of an opened room's history in the parent. `porQuem`: the opener, when unsigned. */
@@ -113,8 +119,10 @@ export interface AnfitriaoDasSalas {
   retirar(filho: string): Promise<void>
   /** Whether the child's history already holds this author's entry with this id. */
   jaTemCopia(filho: string, autor: string, id: string): boolean
+  /** Whether this very copied reaction is already in the child's history. Absent: no. */
+  hasCopiedReaction?(filho: string, item: ItemRelatado): boolean
   /** The copied entries this device holds for a child, oldest first, as items to send again. */
-  copiasGuardadas(filho: string): ItemRelatado[]
+  copiasGuardadas(filho: string): ItemRelatado[] | Promise<ItemRelatado[]>
   aviso(code: AvisoDasSalas, detail: string, channel?: string): void
   /** Timers, injectable for tests. */
   agendar(fn: () => void, ms: number): () => void
@@ -434,12 +442,13 @@ export class SalasPrivadas {
     if (!this.#h.tenhoGrupo(pai) || !membro || !mandaNosCargos(this.#h.estadoProprio(pai), eu)) {
       throw new Error("you may not manage this private room", { cause: { channel: filho } })
     }
+    // Read whole before anything changes: leaving the group drops its archive (I-2), and a page that does not open stops here.
+    const itens = await this.#h.historiaDoFilho(filho)
     // 1. The rooms, first: the copied lines need their room to be read in.
     for (const sala of this.#h.salasDoFilho(filho)) {
       await this.#h.criarSalaNoPai(pai, { ...sala, ...(g.meta.category !== undefined ? { category: g.meta.category } : {}) })
     }
     // 2. The history, signed by its authors over the child's address.
-    const itens = this.#h.historiaDoFilho(filho)
     this.#h.aviso("private-room-opened", `${filho}: aberta na comunidade ${pai}, ${itens.length} linhas`, pai)
     if (itens.length > 0) {
       await this.#h.enviarAbertura(pai, filho, itens, `abertura-${filho.slice(1, 17)}`)
@@ -920,10 +929,11 @@ export class SalasPrivadas {
    * accepted only when this device manages the room, as at conversion.
    */
   async reenviarCopias(filho: string): Promise<number> {
-    const itens = this.#h.copiasGuardadas(filho)
+    const itens = await this.#h.copiasGuardadas(filho)
     if (itens.length === 0) return 0
-    const rooms = [...new Set(itens.map((item) => (typeof item.p["room"] === "string" ? (item.p["room"] as string) : "")))].filter((room) => room !== "")
-    if (rooms.length === 0) return 0
+    // The empty one is for the edits and reactions, which name a message and no room.
+    const rooms = [...new Set(itens.map((item) => (typeof item.p["room"] === "string" ? (item.p["room"] as string) : "")))]
+    if (rooms.every((room) => room === "")) return 0
     return this.copiar(filho, rooms, itens, `reenvio-${Date.now().toString(36)}`)
   }
 
@@ -934,7 +944,7 @@ export class SalasPrivadas {
    * its author over the child's address. Receivers skip what they hold.
    */
   async reenviarHistoria(filho: string): Promise<number> {
-    const itens = this.#h.historiaPropria(filho)
+    const itens = await this.#toWire(await this.#h.historiaPropria(filho))
     if (itens.length === 0) return 0
     const rooms = [...new Set(itens.map((item) => (typeof item.p["room"] === "string" ? (item.p["room"] as string) : "")))]
     const g = this.#guardado(filho)
@@ -962,17 +972,42 @@ export class SalasPrivadas {
    * Send the old messages of the converted rooms into the child. `itens` are the
    * parent history entries of those rooms, oldest first, with the payload as
    * stored (its `autoria` included when the author's client signed it).
+   *
+   * Each batch waits for the server's receipt: whoever converts removes the old
+   * rooms only after the copy is out (I-2).
    */
   async copiar(filho: string, rooms: readonly string[], itens: readonly ItemRelatado[], q: string): Promise<number> {
     const g = this.#guardado(filho)
     if (!g) throw new Error("not a private room", { cause: { channel: filho } })
     let enviados = 0
-    for (const lote of partirCopia(itens)) {
-      const copia: FilhoCopia = { t: "filho.copia", parent: g.meta.parent, q, rooms: [...rooms], itens: lote, sentAt: Date.now() }
-      await this.#h.enviar(filho, copia)
+    for (const lote of partirCopia(await this.#toWire(itens))) {
+      // Only the rooms of this batch: the list has a cap, and a category may have more.
+      const inBatch = new Set(lote.map((item) => (typeof item.p["room"] === "string" ? (item.p["room"] as string) : "")))
+      const used = rooms.filter((room) => inBatch.has(room))
+      const copia: FilhoCopia = { t: "filho.copia", parent: g.meta.parent, q, rooms: used.slice(0, 64), itens: lote, sentAt: Date.now() }
+      await (this.#h.sendConfirmed ?? this.#h.enviar)(filho, copia)
       enviados += lote.length
     }
     return enviados
+  }
+
+  async #toWire(itens: readonly ItemRelatado[]): Promise<ItemRelatado[]> {
+    if (!this.#h.toWire) return [...itens]
+    const out: ItemRelatado[] = []
+    for (const item of itens) out.push(await this.#h.toWire(item))
+    return out
+  }
+
+  /**
+   * The child of a conversion that stopped half way, to go on with: the same
+   * category, with the rooms that are missing. `null`: there is none.
+   */
+  async resumeConversion(pai: string, category: string, salas: readonly SalaDoFilho[]): Promise<string | null> {
+    const filho = this.#filhoDaCategoria(pai, category)
+    if (filho === null || this.#porNascer(filho) || this.#guardado(filho)?.autor !== this.#h.eu() || !this.#h.tenhoGrupo(filho)) return null
+    const held = new Set(this.#h.salasDoFilho(filho).map((sala) => sala.room))
+    for (const sala of salas) if (!held.has(sala.room)) await this.#h.criarSala(filho, { ...sala, category })
+    return filho
   }
 
   /**
@@ -992,6 +1027,7 @@ export class SalasPrivadas {
     const salas = new Set(copia.rooms)
     let gravados = 0
     let recusados = 0
+    const archived = (await this.#h.archivedIds?.(filho)) ?? new Set<string>()
     for (const item of copia.itens) {
       const verificada = verificarAutoria(origem, item.a, item.p)
       let assinatura: "valida" | "invalida" | "sem-autoria" = "sem-autoria"
@@ -1008,7 +1044,9 @@ export class SalasPrivadas {
         continue
       }
       const id = typeof item.p["id"] === "string" ? (item.p["id"] as string) : undefined
-      if (id !== undefined && this.#h.jaTemCopia(filho, item.a, id)) continue
+      if (id !== undefined && (this.#h.jaTemCopia(filho, item.a, id) || archived.has(`${item.a}|${id}`))) continue
+      // A reaction has no id: the same one again would undo what the person did since.
+      if (id === undefined && this.#h.hasCopiedReaction?.(filho, item)) continue
       this.#h.gravarCopiado(filho, seq, item.a, item.p as unknown as Payload, veredicto.assinado ? undefined : veredicto.porQuem, origem)
       gravados += 1
     }

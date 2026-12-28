@@ -14,7 +14,7 @@ import { comSeq } from "./pecasPequenas.js"
 /** A founder or role record waiting for the next write. */
 export type AutoridadePendente =
   | { channel: string; kind: "founder"; address: string; seq: number; payload: StoredChatMessage["payload"] }
-  | { channel: string; kind: "roles"; address: string; roles: string[]; at: number; seq: number; por: string; autoria?: unknown }
+  | { channel: string; kind: "roles"; address: string; roles: string[]; at: number; seq: number; por: string; autoria?: unknown; ef?: number }
 
 /** A profile authorship waiting for the next write. See `autoriasDosPerfis` in vault. */
 export interface AutoriaDoPerfilPendente {
@@ -33,6 +33,8 @@ export interface CargoPendente {
   seq: number
   por: string
   payload: StoredChatMessage["payload"]
+  /** What the stamp counts as, when it is past the bound (`actStamps.ts`). */
+  ef?: number
 }
 
 /** What the session knows of a channel's claimant on the server (A-018). */
@@ -66,8 +68,8 @@ export function gravarAutoriasDosPerfis(contents: VaultContents, pendentes: read
 }
 
 /** The role definitions. */
-export function gravarCargos(contents: VaultContents, pendentes: readonly CargoPendente[]): void {
-  for (const { channel, role, at, seq, por, payload } of pendentes) {
+export function gravarCargos(contents: VaultContents, pendentes: readonly CargoPendente[], agora?: number): void {
+  for (const { channel, role, at, seq, por, payload, ef } of pendentes) {
     const doCanal = contents.channelRoles[channel] ?? {}
     const actual = doCanal[role]
     /*
@@ -84,7 +86,7 @@ export function gravarCargos(contents: VaultContents, pendentes: readonly CargoP
       actual.at === at &&
       typeof fundido["rank"] === "number" &&
       typeof (actual.payload as { rank?: unknown }).rank !== "number"
-    if (venceCarimbo(actual, { at, seq }) || maisCompleto) {
+    if (venceCarimbo(actual, { at, seq, ef }, agora) || maisCompleto) {
       // A tie that changes the powers is marked (I1 of the polls-somem review). See `seqDoEmpate`.
       const empateSeq = seqDoEmpate(actual, { at, seq }, !mesmosPoderes(actual?.payload, fundido))
       doCanal[role] = {
@@ -92,6 +94,7 @@ export function gravarCargos(contents: VaultContents, pendentes: readonly CargoP
         payload: structuredClone(fundido) as StoredChatMessage["payload"],
         ...comSeq(seq),
         por,
+        ...(ef !== undefined ? { ef } : {}),
         ...(empateSeq !== undefined ? { empateSeq } : {}),
       }
     }
@@ -110,6 +113,7 @@ export function gravarAutoridade(
   pendentes: readonly AutoridadePendente[],
   dono: DonoDoCanal,
   canaisComDono: Iterable<string>,
+  agora?: number,
 ): { largados: string[]; semAdmin: Set<string> } {
   const semAdmin = new Set<string>()
   for (const entrada of pendentes) {
@@ -153,8 +157,9 @@ export function gravarAutoridade(
         at: entrada.at,
         seq: entrada.seq,
         por: entrada.por,
+        ...(entrada.ef !== undefined ? { ef: entrada.ef } : {}),
         ...(entrada.autoria !== undefined ? { autoria: entrada.autoria } : {}),
-      })
+      }, agora)
       if (eraAdmin && !(contents.channelMemberRoles[channel]?.[address] ?? []).includes(CARGO_ADMIN)) semAdmin.add(channel)
     }
   }

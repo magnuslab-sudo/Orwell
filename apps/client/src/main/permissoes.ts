@@ -24,3 +24,8 @@ export function permissaoConcedida(permissao: string, emChamada: boolean): boole
   if (PERMISSOES_SEMPRE.has(permissao)) return true
   return emChamada && PERMISSOES_DE_MEDIA.has(permissao)
 }
+
+/** Media asks for two things: the interface says that it is in use, and an account is open. */
+export function mediaPermitida(emUso: boolean, contaAberta: boolean): boolean {
+  return emUso && contaAberta
+}

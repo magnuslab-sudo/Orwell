@@ -1,4 +1,4 @@
-import { generateIdentity, identityFromPrivateKey, moradaDeSala, type Identity } from "@enclave/protocol"
+import { generateIdentity, identityFromPrivateKey, moradaDeSala, signDeviceManifest, toBase64, type Identity } from "@enclave/protocol"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 import { PACOTE_DE_TESTE } from "../testes/convite-com-prova.js"
@@ -12,6 +12,7 @@ import { Gateway } from "./gateway.js"
  * is neither the common room nor a public voice room. Anybody else is a
  * stranger, and strangers have a cap per pair (asker, target) and per target,
  * and never take the last `KEY_PACKAGES_KEPT_FOR_NEAR` packages of a device.
+ * The last `KEY_PACKAGES_KEPT_FOR_OWN` are for the account itself (B-5).
  * Past a cap the answer is the one of an empty pool, with `retryAfterMs`, and
  * nothing is spent. Loopback connections (development on this machine) are left
  * alone, as by the other brakes.
@@ -98,8 +99,83 @@ describe("invite keys under strangers' claims", () => {
     servidor.enclave.store.claimChannel(channel, v.identity.address)
     servidor.enclave.store.subscribe(channel, v.identity.address)
     servidor.enclave.store.subscribe(channel, m.identity.address)
-    publish(v.identity, 3)
+    publish(v.identity, 8)
     expect((await claims(m.client, v.identity.address, 3)).served).toBe(3)
+    // The last ones are the account's own (B-5).
+    expect((await claims(m.client, v.identity.address, 3)).served).toBe(0)
+    expect(left(v.identity)).toBe(Gateway.KEY_PACKAGES_KEPT_FOR_OWN)
+  })
+
+  it("50 claims by a member against a device that is away leave the reserve, and the account's own claim gets one (B-5)", async () => {
+    const away = generateIdentity(servidor.casa)
+    const m = await connect()
+    const channel = moradaDeSala(servidor.casa)
+    servidor.enclave.store.claimChannel(channel, away.address)
+    servidor.enclave.store.subscribe(channel, away.address)
+    servidor.enclave.store.subscribe(channel, m.identity.address)
+    publish(away, 40)
+    expect((await claims(m.client, away.address, 50)).served).toBe(40 - Gateway.KEY_PACKAGES_KEPT_FOR_OWN)
+    const sibling = await connect(identityFromPrivateKey(away.signingPrivateKey, servidor.casa))
+    expect((await claims(sibling.client, away.address, 1)).served).toBe(1)
+  })
+
+  it("a member has a cap an hour too, and the answer past it is a wait, not an empty pool", async () => {
+    const v = await connect()
+    const m = await connect()
+    const channel = moradaDeSala(servidor.casa)
+    servidor.enclave.store.claimChannel(channel, v.identity.address)
+    servidor.enclave.store.subscribe(channel, v.identity.address)
+    servidor.enclave.store.subscribe(channel, m.identity.address)
+    publish(v.identity, 200)
+    const cap = Gateway.NEAR_CLAIMS_PER_PAIR_PER_HOUR
+    expect((await claims(m.client, v.identity.address, cap)).served).toBe(cap)
+    m.client.enviar({ t: "keypackage.claim", address: v.identity.address, bundle: true })
+    const answer = await m.client.proximoDe("keypackage.claimed")
+    expect(answer.keyPackage).toBeNull()
+    expect(answer.semChaves).toBeUndefined()
+    expect(answer.retryAfterMs).toBeGreaterThan(60_000)
+  })
+
+  it("a repair gets no package of a device away for 14 days; an invite does, and so does the repair once it signs in", async () => {
+    const v = await connect()
+    const m = await connect()
+    const channel = moradaDeSala(servidor.casa)
+    const { store } = servidor.enclave
+    store.claimChannel(channel, v.identity.address)
+    store.subscribe(channel, v.identity.address)
+    store.subscribe(channel, m.identity.address)
+    publish(v.identity, 40)
+    const device = toBase64(v.identity.deviceSigningPublicKey)
+    const agora = Math.floor(Date.now() / 1000)
+    v.client.enviar({
+      t: "manifest.publish",
+      manifest: signDeviceManifest(v.identity.signingPrivateKey, {
+        address: v.identity.address,
+        version: 1,
+        devices: [{ deviceKey: v.identity.deviceSigningPublicKey, addedAt: agora }],
+        signedAt: agora,
+      }),
+    })
+    expect((await v.client.proximoDe("manifest.published")).ok).toBe(true)
+    const claim = async (devices?: string[]) => {
+      m.client.enviar({ t: "keypackage.claim", address: v.identity.address, bundle: true, ...(devices ? { devices } : {}) })
+      return m.client.proximoDe("keypackage.claimed")
+    }
+    v.client.fechar()
+    const lastSeen = store.lastSeenOf.bind(store)
+    const today = Math.floor(Date.now() / 86_400_000)
+    store.lastSeenOf = () => [{ deviceKey: device, day: today - Gateway.ABSENT_DEVICE_DAYS }]
+    try {
+      const repair = await claim([device])
+      expect(repair.keyPackage).toBeNull()
+      expect(repair.semChaves).toEqual([device])
+      expect(left(v.identity)).toBe(40)
+      expect((await claim()).keyPackages).toHaveLength(1)
+    } finally {
+      store.lastSeenOf = lastSeen
+    }
+    await connect(v.identity)
+    expect((await claim([device])).keyPackages).toHaveLength(1)
   })
 
   it("the account's own devices claim its keys without the strangers' caps", async () => {

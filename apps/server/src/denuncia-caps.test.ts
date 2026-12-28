@@ -11,6 +11,7 @@ import {
   CaixaDeEntrega,
   COPIES_PER_INBOX_MAX,
   INBOX_FILES_READ_MAX,
+  OPEN_REPORTS_PER_ACCOUNT,
   REPORTS_IN_FOLDER_MAX,
   type DenunciaGuardada,
   type Fila,
@@ -71,7 +72,7 @@ describe("the reports folder", () => {
     expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toBeNull()
     expect(readdirSync(dir).filter((name) => /^\d+\.json$/.test(name))).toHaveLength(3)
     rmSync(join(dir, "2.json"))
-    expect((await archive.guardarSeCouber(stored(`@late:${SERVER}`)))?.numero).toBe(4)
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toMatchObject({ numero: 4 })
   })
 
   it("refuses a new report at the ceiling of bytes", async () => {
@@ -80,6 +81,86 @@ describe("the reports folder", () => {
     expect(await archive.guardarSeCouber(big)).not.toBeNull()
     expect(await archive.guardarSeCouber(big)).not.toBeNull()
     expect(await archive.guardarSeCouber(big)).toBeNull()
+  })
+
+  // B-6: four accounts filled the folder in an hour, and from there every report was refused.
+  it("keeps room for reasons 1 and 2 when the folder is full of others, and says once that it is filling", async () => {
+    const lines: string[] = []
+    const archive = new ArquivoDeDenuncias(dir, { maxReports: 20 }, (line) => lines.push(line))
+    const from = (who: string, priority = false): ReturnType<typeof stored> =>
+      stored(`@b:${SERVER}`, { denunciante: `@${who}:${SERVER}`, ...(priority ? { prioridade: "alta" as const, art18: true } : {}) })
+    for (let i = 0; i < 15; i++) expect(await archive.guardarSeCouber(from(`m${i % 4}`))).toMatchObject({ numero: i + 1 })
+    expect(await archive.guardarSeCouber(from("m9"))).toBeNull()
+    for (let i = 0; i < 5; i++) expect(await archive.guardarSeCouber(from(`v${i}`, true))).toMatchObject({ prioridade: "alta", brief: true })
+    expect(await archive.guardarSeCouber(from("v9", true))).toBeNull()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/reports folder is filling up/)
+  })
+
+  it("an account with many open reports waits until a person closes one", async () => {
+    const archive = new ArquivoDeDenuncias(dir)
+    const inbox = new CaixaDeEntrega(join(dir, "caixa"))
+    for (let i = 0; i < OPEN_REPORTS_PER_ACCOUNT; i++) await archive.guardarSeCouber(stored(`@b${i}:${SERVER}`))
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toBe("account-full")
+    // Somebody else, and the same person about a life at risk, are heard.
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`, { denunciante: `@rui:${SERVER}` }))).toMatchObject({ estado: "aberta" })
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`, { prioridade: "alta" }))).toMatchObject({ estado: "aberta" })
+    await archive.fechar(1, "sem-accao", inbox)
+    await archive.fechar(2, "sem-accao", inbox)
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toMatchObject({ estado: "aberta" })
+  })
+
+  it("while filling, the reported message is kept if it is short, and the rest of the evidence is not", async () => {
+    const archive = new ArquivoDeDenuncias(dir, { maxBytes: 100_000 }, () => {})
+    const item = (body: string): DenunciaGuardada["corpo"]["itens"][number] => ({ a: `@b:${SERVER}`, s: 1, p: { t: "message", body } }) as never
+    const verdicts = [0, 1].map((indice) => ({ indice, veredicto: "assinatura-valida" })) as never
+    const report = (body: string): ReturnType<typeof stored> =>
+      stored(`@b:${SERVER}`, {
+        verificacao: { geral: "verificada", itens: verdicts },
+        corpo: { ...stored("x").corpo, itens: [item("y".repeat(60_000)), item(body)], denunciada: 1 },
+      })
+    expect(await archive.guardarSeCouber(report("threat"))).not.toHaveProperty("brief")
+    const short = (await archive.guardarSeCouber(report("threat"))) as DenunciaGuardada
+    expect(short).toMatchObject({ brief: true, corpo: { motivo: 3, nota: "x", denunciada: 0, alvo: { id: "m-1" } }, verificacao: { itens: [{ indice: 0 }] } })
+    expect(short.corpo.itens).toEqual([item("threat")])
+    const long = (await archive.guardarSeCouber(report("z".repeat(20_000)))) as DenunciaGuardada
+    expect(long).toMatchObject({ brief: true, corpo: { itens: [], denunciada: -1, alvo: { id: "m-1" } }, verificacao: { itens: [] } })
+  })
+
+  // B-6: closing made no room for 90 days. The operator's script closes by writing the file, so the server shrinks it.
+  it("while filling, closed reports let go of their evidence and make room, except what may still be needed", async () => {
+    const archive = new ArquivoDeDenuncias(dir, { maxReports: 8 }, () => {})
+    const item = { a: `@b:${SERVER}`, s: 1, p: { t: "message", body: "threat" } } as never
+    const big = { ...stored("x").corpo, itens: [item, item, item], denunciada: 1 }
+    for (let i = 0; i < 6; i++) await archive.guardar(stored(`@b${i}:${SERVER}`, { corpo: { ...big, denunciado: `@b${i}:${SERVER}` } }))
+    const read = (n: number): DenunciaGuardada => JSON.parse(readFileSync(join(dir, `${n}.json`), "utf8")) as DenunciaGuardada
+    const close = (n: number, change: object): void =>
+      writeFileSync(join(dir, `${n}.json`), JSON.stringify({ ...read(n), estado: "fechada", fechada: new Date().toISOString(), decisao: "sem-accao", ...change }, null, 2))
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toBeNull()
+    close(1, {})
+    close(2, { decisao: "suspensa" })
+    close(3, { art18: true })
+    close(4, { autoridades: { informado: "PJ" } })
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toMatchObject({ numero: 7 })
+    expect(read(1)).toMatchObject({ numero: 1, brief: true, estado: "fechada", decisao: "sem-accao", corpo: { itens: [item], denunciada: 0 } })
+    for (const n of [2, 3, 4, 5, 6]) expect(read(n).corpo.itens, String(n)).toHaveLength(3)
+  })
+
+  it("closed reports that stay whole do not use up the turn of the others", async () => {
+    const archive = new ArquivoDeDenuncias(dir, { maxReports: 80 }, () => {})
+    const suspended = `@out:${SERVER}`
+    await archive.escreverAviso(suspended, {
+      v: 1, endereco: suspended, motivo: 3, medida: "suspensao-da-conta", desde: "2026-12-01", ate: null, ambito: "x", factos: "x",
+      origem: "denuncia", semMeiosAutomaticos: true, norma: "x", revisao: { pedida: null, decisao: "pendente", nota: "" },
+    })
+    const item = { a: `@b:${SERVER}`, s: 1, p: { t: "message", body: "x" } } as never
+    const closed = (who: string) =>
+      stored(who, { estado: "fechada", fechada: new Date().toISOString(), decisao: "sem-accao", corpo: { ...stored(who).corpo, itens: [item, item], denunciada: 0 } })
+    for (let i = 0; i < 55; i++) await archive.guardar(closed(suspended))
+    for (let i = 0; i < 10; i++) await archive.guardar(closed(`@b${i}:${SERVER}`))
+    expect(await archive.guardarSeCouber(stored(`@late:${SERVER}`))).toMatchObject({ numero: 66 })
+    expect((await archive.ler(1))?.corpo.itens).toHaveLength(2)
+    expect((await archive.ler(65))?.corpo.itens).toHaveLength(1)
   })
 
   it("writes the queue from a small index: a report that did not change is not read again", async () => {

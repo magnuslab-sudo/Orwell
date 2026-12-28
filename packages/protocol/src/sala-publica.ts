@@ -296,6 +296,40 @@ export function chaveDeEstado(corpo: Pick<CorpoPublico, "k" | "p" | "alvo" | "au
   }
 }
 
+/**
+ * The fields of a room or a category that say nothing when they are absent (1.4.20, B-1):
+ * "does not change", never "remove". A pin, a rename or a slow-mode change repeats the room
+ * without the others. An empty list, a zero and an empty text are how each one is removed.
+ *
+ * The body is signed, so the server cannot merge them into one row: next to the newest event
+ * of a key it keeps the last one that spoke of each of these. See `#keepUnsaidFields` in the
+ * server.
+ */
+export function fieldsAbsentUnchanged(p: Record<string, unknown> | undefined): readonly string[] {
+  if (p?.["t"] === "channel.meta") return ["perms", "slow", "pinned", "topic"]
+  return p?.["t"] === "channel.category" ? ["perms"] : []
+}
+
+/** The state key of the last event that spoke of `field`, when the newest event of `key` did not. */
+export function keyOfUnsaidField(field: string, key: string): string {
+  return `campo:${field}:${key}`
+}
+
+/**
+ * Whether the payload of a state event is one every client can read (1.4.20, B-2).
+ *
+ * The client refuses a whole event that fails the schema: a room stored with `pinned: 5` was
+ * never seen by whoever joined after. `pinnedProof`, `slow` and `perms` fall back to absent when
+ * malformed, so that a client keeps the room; the server refuses them instead of storing them.
+ */
+export function readableStatePayload(corpo: Pick<CorpoPublico, "k" | "p">): boolean {
+  if (corpo.k !== "payload") return true
+  const lido = Payload.safeParse(corpo.p)
+  if (!lido.success) return false
+  const dado = lido.data as Record<string, unknown>
+  return ["pinnedProof", "slow", "perms"].every((campo) => corpo.p?.[campo] === undefined || dado[campo] !== undefined)
+}
+
 /** The stamp a state event carries, the field the "newest wins" rule reads. */
 export function carimboDoEstado(corpo: Pick<CorpoPublico, "k" | "p" | "em">): number {
   if (corpo.k === "ban") return corpo.em
@@ -336,6 +370,16 @@ export function podeBanirEm(estado: EstadoDePermissoes, actor: string, alvo: str
 }
 
 /**
+ * Whether `actor` may expel `alvo` (H-2, 1.4.20): the shape of `podeBanirEm`, with
+ * `expulsar`. Until then a low role with `expulsar` took administrators out.
+ */
+export function podeExpulsarEm(estado: EstadoDePermissoes, actor: string, alvo: string): boolean {
+  if (estado.fundador === null || alvo === estado.fundador || alvo === actor) return false
+  if (!permissoesEm(estado, actor).includes("expulsar")) return false
+  return alturaDe(estado, alvo) < alturaDe(estado, actor)
+}
+
+/**
  * What a room IS, apart from its pins: the fields only `gerirsalas` may state
  * (1.4.17.1). The category and the overrides are held next to these.
  *
@@ -359,6 +403,9 @@ interface FormaDaSala {
   removed: boolean
   /** The minutes of the AFK mark of a voice room, or `undefined`. */
   afk: number | undefined
+  /** Absent in the event: what was held. See `fieldsAbsentUnchanged`. */
+  topic: string
+  slow: number
 }
 
 interface SalaNoEstado extends FormaDaSala {
@@ -369,7 +416,7 @@ interface SalaNoEstado extends FormaDaSala {
   aberta: boolean
 }
 
-function formaDaSala(p: Record<string, unknown>): FormaDaSala {
+function formaDaSala(p: Record<string, unknown>, antes: FormaDaSala | undefined): FormaDaSala {
   const kind = p["kind"] === "voice" ? "voice" : "text"
   return {
     name: typeof p["name"] === "string" ? p["name"] : "",
@@ -379,6 +426,8 @@ function formaDaSala(p: Record<string, unknown>): FormaDaSala {
     closed: p["closed"] === true,
     removed: p["removed"] === true,
     afk: kind === "voice" ? SalaAfk.safeParse(p["afk"]).data?.minutos : undefined,
+    topic: typeof p["topic"] === "string" ? p["topic"] : (antes?.topic ?? ""),
+    slow: typeof p["slow"] === "number" ? p["slow"] : (antes?.slow ?? 0),
   }
 }
 
@@ -390,7 +439,9 @@ function mesmaForma(a: FormaDaSala, b: FormaDaSala): boolean {
     a.position === b.position &&
     a.closed === b.closed &&
     a.removed === b.removed &&
-    a.afk === b.afk
+    a.afk === b.afk &&
+    a.topic === b.topic &&
+    a.slow === b.slow
   )
 }
 
@@ -519,6 +570,9 @@ export class PermissoesDaSalaPublica {
       case "role.assign": {
         const subject = typeof p.subject === "string" ? p.subject : ""
         const roles = Array.isArray(p.roles) ? p.roles.filter((role): role is string => typeof role === "string") : []
+        // A ban or a timeout is not an assignment (P-6, 1.4.20): the room has its own ban event, and a client
+        // that read either of them here let go of the roles the event replaced on the server.
+        if (julgar && (p.ban !== undefined || p.mute !== undefined)) return false
         const antes = this.#atribuicoes.get(subject)
         if (subject === "" || (antes && antes.assignedAt >= carimbo)) return false
         if (julgar && !podeAtribuir(estado, autor, subject, antes?.roles ?? [], roles)) return false
@@ -529,7 +583,8 @@ export class PermissoesDaSalaPublica {
         const room = typeof p.room === "string" ? p.room : ""
         const antes = this.#salas.get(room)
         if (antes && antes.updatedAt >= carimbo) return false
-        const perms = lerSobreposicoes(p.perms)
+        // Absent says nothing (B-1): read as "none", a pin opened a read-only room to everybody.
+        const perms = lerSobreposicoes(p.perms) ?? antes?.perms
         const category = typeof p.category === "string" ? p.category : ""
         const poderes = this.poderes(autor, room)
         // Pins are written through `channel.meta` by whoever has `fixar` there;
@@ -543,7 +598,7 @@ export class PermissoesDaSalaPublica {
         const aberta = p.removed !== true && p.closed !== true
         if (!geremSalas && (antes?.feed !== feed || (feed && antes.aberta !== aberta))) return false
         // With `fixar` alone the room goes back exactly as it is held (1.4.17.1): only the pins may differ.
-        const forma = formaDaSala(p)
+        const forma = formaDaSala(p, antes)
         if (!geremSalas && !(antes && mesmaForma(antes, forma))) return false
         if (mudar) this.#salas.set(room, { category, perms, updatedAt: carimbo, feed, aberta, ...forma })
         return true
@@ -552,7 +607,7 @@ export class PermissoesDaSalaPublica {
         const category = typeof p.category === "string" ? p.category : ""
         const antes = this.#categorias.get(category)
         if (antes && antes.updatedAt >= carimbo) return false
-        const perms = lerSobreposicoes(p.perms)
+        const perms = lerSobreposicoes(p.perms) ?? antes?.perms
         if (julgar && !permissoesEm(estado, autor, { categoria: category }).includes("gerirsalas")) return false
         if (julgar && mudouSobreposicoes(antes?.perms, perms) && !podeSobrepor(estado, autor, { categoria: category }, antes?.perms, perms ?? [])) return false
         if (mudar) this.#categorias.set(category, { perms, updatedAt: carimbo })

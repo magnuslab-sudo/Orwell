@@ -42,6 +42,10 @@ function makeBridge(options: Options, refs: { emit: ((message: unknown) => void)
     ordem.push("expel")
     return { ok: true }
   })
+  const ban = vi.fn(async (_c: string, _who: string, _on?: boolean) => {
+    ordem.push("ban")
+    return { ok: true }
+  })
   const beforeRoleChange = vi.fn(async (_c: string, _who: string, _papeis: readonly string[]) => {
     ordem.push("beforeRoleChange")
     return "resigned" as const
@@ -90,6 +94,8 @@ function makeBridge(options: Options, refs: { emit: ((message: unknown) => void)
       mayExpel: () => true,
       expel,
       setAdmin,
+      mayBan: () => true,
+      ban,
     },
     invites: {
       create: async () => "enclave://join/x/y#z",
@@ -154,7 +160,7 @@ function makeBridge(options: Options, refs: { emit: ((message: unknown) => void)
     },
     call: { on: () => () => {}, setMuted: () => {} },
   }
-  return { bridge: bridge as unknown as EnclaveBridge, setAdmin, expel, beforeRoleChange, stateOf, ordem }
+  return { bridge: bridge as unknown as EnclaveBridge, setAdmin, expel, ban, beforeRoleChange, stateOf, ordem }
 }
 
 async function openApp(options: Options) {
@@ -263,5 +269,17 @@ describe("T61: removing the admin role from the person who signed the Explore li
     await user.click(screen.getByRole("button", { name: strings.userMenu.expelConfirm }))
     await waitFor(() => expect(expel).toHaveBeenCalledWith(CHANNEL, ANA))
     expect(beforeRoleChange).not.toHaveBeenCalled()
+  })
+
+  it("banning the signer says the same, and re-signs before the ban (L-4)", async () => {
+    const { user, ban, beforeRoleChange, ordem } = await openApp({ estado: listada(ANA), livres: 2 })
+    await user.pointer({ keys: "[MouseRight]", target: await within(memberList()).findByText("Ana") })
+    await user.click(await screen.findByRole("menuitem", { name: strings.userMenu.ban }))
+    expect(await screen.findByText(strings.explore.signerBanResign("Ana"))).toBeTruthy()
+    await user.type(screen.getByLabelText(strings.userMenu.banConfirmLabel("Ana")), "Ana")
+    await user.click(screen.getByRole("button", { name: strings.userMenu.banConfirm }))
+    await waitFor(() => expect(ban).toHaveBeenCalledWith(CHANNEL, ANA, true))
+    expect(beforeRoleChange).toHaveBeenCalledWith(CHANNEL, ANA, [])
+    expect(ordem).toEqual(["beforeRoleChange", "ban"])
   })
 })

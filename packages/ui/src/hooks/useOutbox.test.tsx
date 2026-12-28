@@ -596,6 +596,29 @@ describe("useOutbox: a write that failed (R1-40)", () => {
   })
 })
 
+describe("useOutbox: a delete, an edit or a reaction that waits off the disk (A-9)", () => {
+  it("the close asks while the host counts one, and stops asking when it is gone", async () => {
+    let say: (event: { count: number }) => void = () => {}
+    const ponte = {
+      channels: { send: vi.fn() },
+      outbox: { pendentes: async () => [], descartar: vi.fn(), duravel: async () => true, guardar: vi.fn() },
+      on: { unsavedActs: (handler: (event: { count: number }) => void) => ((say = handler), () => {}) },
+    } as unknown as EnclaveBridge
+    renderHook(() => useOutbox(ponte, "offline", vi.fn()))
+    const asks = (): boolean => {
+      const event = new Event("beforeunload", { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    await act(async () => {})
+    expect(asks()).toBe(false)
+    act(() => say({ count: 1 }))
+    expect(asks()).toBe(true)
+    act(() => say({ count: 0 }))
+    expect(asks()).toBe(false)
+  })
+})
+
 describe("useOutbox: the disk read waits for the unlock (1.3.42 battery)", () => {
   it("a read while the vault is locked finds nothing; the next connection change reads the disk and sends", async () => {
     let aberto = false

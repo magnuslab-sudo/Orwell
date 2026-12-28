@@ -458,3 +458,53 @@ describe("uma chamada por conta", () => {
     for (const cada of [primeiro, segundo, terceiro.client]) cada.close()
   })
 })
+
+/**
+ * Who is in a call, told by the server (1.4.20, J-5): an account that enters the
+ * scope, sends nothing and announces nothing received the call and nobody saw it.
+ */
+describe("the server says who is in the call", () => {
+  const listas = (client: TestClient): string[][] =>
+    client.recebidos.flatMap((frame) => (frame.t === "sfu.scope.roster" ? [[...frame.addresses].sort()] : []))
+
+  it("each join, leave and drop, to those who asked, and nothing to an older client", async () => {
+    const { canal, primeiro, segundo, terceiro } = await contaComDoisAparelhos()
+    const sala = ambitoDe("quem-esta")
+    const conta = (address: string): string[] => [address, terceiro.address].sort()
+
+    terceiro.client.send({ t: "sfu.scope.join", channel: canal, scope: sala, roster: true })
+    await terceiro.client.nextOf("sfu.scope.joined")
+    expect((await terceiro.client.nextOf("sfu.scope.roster")).addresses).toEqual([terceiro.address])
+
+    // An older client: it is on the list of the others, and it hears no list.
+    primeiro.send({ t: "sfu.scope.join", channel: canal, scope: sala })
+    await primeiro.nextOf("sfu.scope.joined")
+    const comDois = await terceiro.client.nextOf("sfu.scope.roster")
+    expect(comDois).toMatchObject({ channel: canal, scope: sala })
+    expect(comDois.addresses).toHaveLength(2)
+    const doPrimeiro = comDois.addresses.find((cada) => cada !== terceiro.address)!
+
+    // Another room of the same channel says nothing here.
+    segundo.send({ t: "sfu.scope.join", channel: canal, scope: ambitoDe("outra"), roster: true })
+    expect((await segundo.nextOf("sfu.scope.roster")).addresses).toEqual([doPrimeiro])
+    // One call per account: that took the first device out of this one.
+    expect((await terceiro.client.nextOf("sfu.scope.roster")).addresses).toEqual([terceiro.address])
+
+    // Back, and then the socket drops with no goodbye.
+    primeiro.send({ t: "sfu.scope.join", channel: canal, scope: sala, tomar: true })
+    await primeiro.nextOf("sfu.scope.joined")
+    expect([...(await terceiro.client.nextOf("sfu.scope.roster")).addresses].sort()).toEqual(conta(doPrimeiro))
+    primeiro.close()
+    expect((await terceiro.client.nextOf("sfu.scope.roster")).addresses).toEqual([terceiro.address])
+
+    // A resynchronisation answers who asked, and leaving says nothing to who left.
+    const antes = listas(terceiro.client).length
+    terceiro.client.send({ t: "sfu.scope.join", channel: canal, scope: sala, roster: true })
+    await terceiro.client.nextOf("sfu.scope.roster")
+    terceiro.client.send({ t: "sfu.scope.leave", channel: canal, scope: sala })
+    await terceiro.client.sync()
+    expect(listas(terceiro.client)).toHaveLength(antes + 1)
+    expect(listas(primeiro)).toEqual([])
+    for (const cada of [segundo, terceiro.client]) cada.close()
+  })
+})

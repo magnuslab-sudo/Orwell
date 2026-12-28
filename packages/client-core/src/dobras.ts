@@ -27,6 +27,7 @@
  * same output.
  */
 
+import { competingStamp } from "./sessao/actStamps.js"
 import { entryMediaBytes } from "./medidaDeMedia.js"
 import type { RefDeMedia } from "./vault.js"
 
@@ -131,13 +132,20 @@ export function porOrdemDoServidor<E extends EntradaDeDobra>(entradas: readonly 
  * (`-1` or absent) loses to a known one; two unknowns give the win to the proposal, which is
  * what we always did (the most recent to arrive). Pure, so all the vault records (rooms,
  * categories, roles, assignments, banner) decide the same way.
+ *
+ * A stamp past the bound competes with its effective value (`ef`, 1.4.20, see
+ * `sessao/actStamps.ts`). `agora`, when given, is the best server time this
+ * device knows: a stored stamp far past it no longer holds its key.
  */
 export function venceCarimbo(
-  guardado: { at: number; seq?: number | undefined } | undefined,
-  proposta: { at: number; seq?: number | undefined },
+  guardado: { at: number; seq?: number | undefined; ef?: number | undefined } | undefined,
+  proposta: { at: number; seq?: number | undefined; ef?: number | undefined },
+  agora?: number,
 ): boolean {
   if (!guardado) return true
-  if (proposta.at !== guardado.at) return proposta.at > guardado.at
+  const nosso = competingStamp(guardado, agora)
+  const dele = competingStamp(proposta)
+  if (dele !== nosso) return dele > nosso
   const a = guardado.seq ?? -1
   const b = proposta.seq ?? -1
   if (a < 0 || b < 0) return b >= 0 || a < 0

@@ -189,12 +189,17 @@ export interface PortaDosMembros {
     canal: string,
     itens: readonly unknown[],
     lugar: number,
+    repair?: boolean,
   ): Promise<{ aplicados: number; recusados: Record<string, number>; rooms?: Record<string, number> }>
   /** A change to the vault, in the session's write batch. */
   gravar(mudar: (contents: VaultContents) => void): void
   agora(): number
   /** The set of channels whose past is arriving may have changed (`canaisATrazer`). */
   mudou?(): void
+  /** Whether a range asked with `repair` still lacks something (Q-1). */
+  repairMissing?(canal: string): boolean
+  /** A range asked with `repair` ended, complete or not. */
+  repairEnded?(canal: string): void
 }
 
 /** What the module keeps in the vault, per channel (a loose field, like `sincronia`). */
@@ -561,6 +566,11 @@ interface SessaoDeQuemPede {
   com: Folha
   lugar: number
   chave?: Uint8Array
+  /**
+   * This session fetches one range the anti-entropy found missing (Q-1), not the past
+   * before our place: `plan` is its buckets, in memory only, the most recent first.
+   */
+  repair?: { from: number; plan: { b: number; under: number }[] }
   inventario?: Chegada | undefined
   pedido?: { id: string; corpo: PedidoDePagina; enviadoEm: number; ultimaParte: number; tentativas: number } | undefined
   chegada?: Chegada | undefined
@@ -633,6 +643,8 @@ export class HistoricoDosMembros {
    * would wait for nothing.
    */
   readonly #parked = new Map<string, { sessao: SessaoDeQuemPede; em: number }>()
+  /** Ranges to fetch for the anti-entropy (Q-1): `[from, to)`, the device that showed it, and who was asked. */
+  readonly #repairs = new Map<string, { from: number; to: number; device: string; asked: Set<string> }>()
   readonly estatisticas: EstatisticasDosMembros = {
     enviados: 0,
     recebidos: 0,
@@ -676,6 +688,7 @@ export class HistoricoDosMembros {
     this.#sal.clear()
     this.#fila.length = 0
     this.#parked.clear()
+    this.#repairs.clear()
     for (const canal of [...this.#demands.keys()]) this.#settle(canal, "offline")
     if (trazia) this.#porta.mudou?.()
   }
@@ -687,7 +700,7 @@ export class HistoricoDosMembros {
   canaisATrazer(): string[] {
     const pedinte = this.#pedinte
     const contents = this.#porta.conteudo()
-    if (!pedinte?.chave || !contents) return []
+    if (!pedinte?.chave || pedinte.repair || !contents) return []
     if (!this.#demands.has(pedinte.canal) && !this.#wantsMore(pedinte.canal)) return []
     return (this.#estado(contents, pedinte.canal)?.porTrazer?.length ?? 0) > 0 ? [pedinte.canal] : []
   }
@@ -755,6 +768,55 @@ export class HistoricoDosMembros {
     })
   }
 
+  /**
+   * Fetch the conversation in `[from, to)`, which the anti-entropy saw in `device` and
+   * may not get in a report to the group: someone joined after it (Q-1). The same
+   * session as the channel's past, with `to` as the place asked for, so any member since
+   * 1.3.26 answers it, and its own rules say which rooms go.
+   */
+  repair(canal: string, from: number, to: number, device: string): boolean {
+    if (to <= from || !this.#porta.podeSinalizar() || !this.#porta.conteudo() || !this.#porta.canais().includes(canal)) return false
+    this.#repairs.set(canal, { from, to, device, asked: new Set() })
+    void this.#passo()
+    return true
+  }
+
+  /** The next member for a pending range. `true`: a session opened. */
+  async #repairStep(agora: number): Promise<boolean> {
+    for (const [canal, range] of this.#repairs) {
+      const members = this.#candidatos(canal).sort((a, b) => Number(b.aparelho === range.device) - Number(a.aparelho === range.device))
+      const next = members.find((folha) => !range.asked.has(folha.aparelho))
+      const missing = range.asked.size === 0 || this.#porta.repairMissing?.(canal) === true
+      if (!missing || !next || range.asked.size >= TECTOS_DOS_MEMBROS.membrosPorVolta) {
+        this.#repairs.delete(canal)
+        this.#porta.repairEnded?.(canal)
+        continue
+      }
+      range.asked.add(next.aparelho)
+      await this.#abrirSessao(canal, next, range.to, agora, { from: range.from, plan: [] })
+      return true
+    }
+    return false
+  }
+
+  /** The inventory for a range: the buckets that touch it and differ from ours. */
+  #planRepair(pedinte: SessaoDeQuemPede, theirs: ReadonlyMap<number, string>, ours: ReadonlyMap<number, string>): void {
+    const repair = pedinte.repair!
+    repair.plan = [...theirs]
+      .filter(([b, h]) => b >= baldeDe(Math.max(0, repair.from)) && ours.get(b) !== h)
+      .sort((x, y) => y[0] - x[0])
+      .map(([b]) => ({ b, under: pedinte.lugar }))
+  }
+
+  /** A page of a range came: the next one goes below it, down to `from`. */
+  #afterRepairPage(repair: { from: number; plan: { b: number; under: number }[] }, pagina: Pagina): void {
+    const current = repair.plan[0]
+    if (!current || current.b !== pagina.b) return
+    const moves = pagina.d === 1 && pagina.ate !== null && pagina.ate >= 0 && pagina.ate < current.under
+    if (pagina.fim || !moves || pagina.ate! <= repair.from) repair.plan.shift()
+    else current.under = pagina.ate!
+  }
+
   #settle(canal: string, outcome: LoadOlderResult["outcome"]): void {
     const demand = this.#demands.get(canal)
     if (!demand) return
@@ -804,6 +866,7 @@ export class HistoricoDosMembros {
     this.#bombear()
     const pedinte = this.#pedinte
     if (pedinte) return this.#vigiar(pedinte, agora)
+    if (this.#demands.size === 0 && (await this.#repairStep(agora))) return
     /*
       What the reader asked for goes first, and does not wait for the first round
       nor for the account history: someone is looking at the button.
@@ -897,6 +960,8 @@ export class HistoricoDosMembros {
   /** The member answered all we asked: it counts in this round, and the next member is asked too. */
   #membroServiu(pedinte: SessaoDeQuemPede): void {
     if (this.#pedinte === pedinte) this.#pedinte = null
+    // `#repairStep` keeps its own list of who was asked.
+    if (pedinte.repair) return
     const canal = pedinte.canal
     const tentados = this.#tentados.get(canal) ?? new Set<string>()
     tentados.add(pedinte.com.aparelho)
@@ -919,6 +984,7 @@ export class HistoricoDosMembros {
     if (this.#pedinte === pedinte) this.#pedinte = null
     if (!contar) return
     this.estatisticas.semResposta += 1
+    if (pedinte.repair) return
     const tentados = this.#tentados.get(pedinte.canal) ?? new Set<string>()
     tentados.add(pedinte.com.aparelho)
     this.#tentados.set(pedinte.canal, tentados)
@@ -942,8 +1008,8 @@ export class HistoricoDosMembros {
 
   // ------------------------------------------------------------ requester
 
-  async #abrirSessao(canal: string, com: Folha, lugar: number, agora: number): Promise<void> {
-    const sessao: SessaoDeQuemPede = { canal, s: novoId(), par: novoParDoHistorico(), aberta: agora, com, lugar }
+  async #abrirSessao(canal: string, com: Folha, lugar: number, agora: number, repair?: SessaoDeQuemPede["repair"]): Promise<void> {
+    const sessao: SessaoDeQuemPede = { canal, s: novoId(), par: novoParDoHistorico(), aberta: agora, com, lugar, ...(repair ? { repair } : {}) }
     this.#pedinte = sessao
     this.estatisticas.sessoes += 1
     await this.#enviar(canal, { v: 1, k: "mi", s: sessao.s, ap: this.#meuAparelho(), para: com.aparelho, x: toBase64(sessao.par.publica), l: lugar }, new Uint8Array(0))
@@ -970,6 +1036,7 @@ export class HistoricoDosMembros {
       deles.set(par[0], par[1])
     }
     const nossos = inventarioDosMembros(passadoLegivel(this.#porta.itens(canal), contents, canal, pedinte.lugar, TODOS_LEEM))
+    if (pedinte.repair) return this.#planRepair(pedinte, deles, nossos)
     const antes = this.#estado(contents, canal)
     const porTrazer: NonNullable<EstadoDosMembrosNoCanal["porTrazer"]> = []
     for (const [b, h] of [...deles].sort((x, y) => y[0] - x[0])) {
@@ -996,6 +1063,12 @@ export class HistoricoDosMembros {
   }
 
   async #proximoPedido(pedinte: SessaoDeQuemPede): Promise<void> {
+    if (pedinte.repair) {
+      const next = pedinte.repair.plan[0]
+      if (next) return this.#pedir(pedinte, { b: next.b, desde: null, d: 1, u: next.under, m: TECTOS_DOS_MEMBROS.itensPorPagina }, 0)
+      this.#membroServiu(pedinte)
+      return
+    }
     const contents = this.#porta.conteudo()
     const proximo = contents ? this.#estado(contents, pedinte.canal)?.porTrazer?.[0] : undefined
     if (!proximo) {
@@ -1090,9 +1163,10 @@ export class HistoricoDosMembros {
   async #aoPagina(pedinte: SessaoDeQuemPede, pedido: PedidoDePagina, pagina: Pagina): Promise<void> {
     this.estatisticas.paginasRecebidas += 1
     const canal = pedinte.canal
-    const { aplicados, recusados, rooms } = await this.#porta.receber(canal, pagina.e.slice(0, TECTOS_DOS_MEMBROS.itensPorPagina * 4), pedinte.lugar)
+    const { aplicados, recusados, rooms } = await this.#porta.receber(canal, pagina.e.slice(0, TECTOS_DOS_MEMBROS.itensPorPagina * 4), pedinte.lugar, pedinte.repair !== undefined)
     this.estatisticas.aplicados += aplicados
     for (const [razao, n] of Object.entries(recusados)) this.estatisticas.recusados[razao] = (this.estatisticas.recusados[razao] ?? 0) + n
+    if (pedinte.repair) return this.#afterRepairPage(pedinte.repair, pagina)
     const demand = this.#demands.get(canal)
     if (demand) {
       const lines = rooms ? (demand.room === null ? Object.values(rooms).reduce((soma, n) => soma + n, 0) : (rooms[demand.room] ?? 0)) : aplicados

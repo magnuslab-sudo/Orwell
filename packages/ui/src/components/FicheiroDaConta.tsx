@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { useBridge } from "../App.js"
+import type { FicheiroDeContaExportado } from "../bridge.js"
+import { useDeliverAccountFile } from "../hooks/useDeliverAccountFile.js"
 import { marcarFicheiroTratado } from "../lib/ficheiroDaConta.js"
 import { fraseDoCampo } from "../screens/gate/fraseDoCampo.js"
 import { strings, traduzirErro } from "../strings.js"
@@ -24,9 +26,10 @@ import { useToast } from "./Toast.js"
  * one for the file first.
  *
  * One button. Where the browser can share files (the iPhone), it opens the
- * share sheet, which has "Save to Files"; elsewhere it downloads. The file is
- * made ready before the tap: a share must start inside the tap, and making the
- * file can take a second.
+ * share sheet, which has "Save to Files"; the desktop app asks where and writes
+ * it; elsewhere it downloads, and the person says if the file is there (L-5,
+ * 1.4.20). The file is made ready before the tap: a share must start inside the
+ * tap, and making the file can take a second.
  */
 
 const PRECISA_DE_FRASE = "an export passphrase is required"
@@ -61,6 +64,7 @@ function podePartilharFicheiros(): boolean {
 
 function useFicheiro(address: string, onGuardado: () => void): Ficheiro {
   const bridge = useBridge()
+  const deliver = useDeliverAccountFile()
   const toast = useToast()
   const [pedeFrase, setPedeFrase] = useState(false)
   const [pronto, setPronto] = useState<string | null>(null)
@@ -68,6 +72,8 @@ function useFicheiro(address: string, onGuardado: () => void): Ficheiro {
   const [podePartilhar] = useState(podePartilharFicheiros)
   // One export at a time: Argon2id runs for each one (see `SettingsScreen.exportAccount`).
   const emCurso = useRef<Promise<string | null> | null>(null)
+  /** A file is being saved, or the question about it is open: a second tap does nothing. */
+  const aEntregar = useRef(false)
 
   const preparar = (frase?: string): Promise<string | null> => {
     if (emCurso.current) return emCurso.current
@@ -99,9 +105,12 @@ function useFicheiro(address: string, onGuardado: () => void): Ficheiro {
       .status()
       .then((estado) => {
         if (estado.protection === "os") setPedeFrase(true)
-        else void preparar()
+        // The desktop makes the file and writes it on the tap.
+        else if (!bridge.vault.savesFile) void preparar()
       })
-      .catch(() => void preparar())
+      .catch(() => {
+        if (!bridge.vault.savesFile) void preparar()
+      })
     // Once per screen: the file is the vault as it is now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -127,16 +136,26 @@ function useFicheiro(address: string, onGuardado: () => void): Ficheiro {
 
   const guardar = async (frase?: string): Promise<boolean> => {
     if (podePartilhar && pronto !== null) return partilhar(pronto)
-    const data = pronto ?? (await preparar(frase))
-    if (data === null) return false
-    const url = URL.createObjectURL(new Blob([data], { type: "application/json" }))
-    const ancora = document.createElement("a")
-    ancora.href = url
-    ancora.download = nomeDoFicheiro()
-    ancora.click()
-    URL.revokeObjectURL(url)
-    guardado()
-    return true
+    if (aEntregar.current) return false
+    aEntregar.current = true
+    try {
+      let exportado: FicheiroDeContaExportado
+      if (bridge.vault.savesFile) exportado = await bridge.vault.export(frase, { save: true })
+      else {
+        const data = pronto ?? (await preparar(frase))
+        if (data === null) return false
+        exportado = { data }
+      }
+      if (!(await deliver(exportado))) return false
+      guardado()
+      return true
+    } catch (erro) {
+      if ((erro as Error).message === PRECISA_DE_FRASE) setPedeFrase(true)
+      else toast(traduzirErro(erro), "error")
+      return false
+    } finally {
+      aEntregar.current = false
+    }
   }
 
   return { pedeFrase, pronto, aPreparar, guardar }

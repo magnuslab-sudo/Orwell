@@ -1,9 +1,11 @@
 import { CAPACIDADE_COFRE_CIFRADO, generateIdentity, moradaDeSala, toBase64, type ServerFrame } from "@enclave/protocol"
 import { randomBytes } from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
+import { DatabaseSync } from "node:sqlite"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { conviteComProva } from "../testes/convite-com-prova.js"
 import { Cliente, COMMIT_DEPOIS_DO_ECO, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 import { TECTOS_DO_COFRE } from "./config.js"
+import { Gateway } from "./gateway.js"
 
 /**
  * Bounds on the channel vault (1.4.7, gateway audit G1 and G2).
@@ -125,7 +127,7 @@ describe("vault bounds (1.4.7, G1 and G2)", () => {
   }, 60_000)
 
   it("G2: the vaults of the channels one account created stop at its budget; the server's stop at the global budget", async () => {
-    servidor = await levantarServidor({ cofre: { accountBudgetBytes: 8 * 1024, globalBudgetBytes: 12 * 1024 } })
+    servidor = await levantarServidor({ cofre: { accountBudgetBytes: 8 * 1024, globalBudgetBytes: 16 * 1024 } })
     const s = servidor
     const ana = await entrar(s)
     const carla = await entrar(s)
@@ -146,8 +148,43 @@ describe("vault bounds (1.4.7, G1 and G2)", () => {
     expect(await apagar(ana.cliente, `canal:${c1}`, em1[1]?.chave as string)).toMatchObject({ t: "cofre.del.result" })
     expect(aceites(await por(ana.cliente, `canal:${c2}`, [{ chave: chave(), conteudo: cifra() }]))).toBe(1)
 
-    // Another account: its own budget is free, but the server holds 8 KiB of 12.
+    // Another account: its own budget is free, but the server holds 8 KiB of the 12 (of 16) a new account may use.
     expect(aceites(await por(carla.cliente, `canal:${c3}`, Array.from({ length: 6 }, () => ({ chave: chave(), conteudo: cifra() }))))).toBe(4)
+  }, 60_000)
+
+  it("K-4: vaults of new accounts leave room for an old community, and the log says it once", async () => {
+    servidor = await levantarServidor({ cofre: { newAccountBudgetBytes: 4 * 1024, globalBudgetBytes: 16 * 1024 } })
+    const s = servidor
+    const lines: string[] = []
+    const log = vi.spyOn(Gateway, "registar").mockImplementation((line) => void lines.push(line))
+    try {
+      const open = async (): Promise<{ cliente: Cliente; address: string; canal: string }> => {
+        const who = await entrar(s)
+        const canal = moradaDeSala(s.casa)
+        who.cliente.enviar({ t: "channel.subscribe", channels: [canal] })
+        await who.cliente.ateAoPong()
+        return { cliente: who.cliente, address: who.endereco, canal }
+      }
+      const some = (n: number) => Array.from({ length: n }, () => ({ chave: chave(), conteudo: cifra() }))
+      const old = await open()
+      const db = new DatabaseSync(s.baseDeDados)
+      const longAgo = Math.floor(Date.now() / 60_000) - 40 * 1440
+      db.prepare("UPDATE accounts SET created_minute = ? WHERE address = ?").run(longAgo, old.address)
+      db.close()
+      // Three new accounts, each refused past its own 4 KiB: 12 of 16.
+      for (let i = 0; i < 3; i++) {
+        const fresh = await open()
+        expect(aceites(await por(fresh.cliente, `canal:${fresh.canal}`, some(5)))).toBe(4)
+      }
+      const late = await open()
+      expect(await por(late.cliente, `canal:${late.canal}`, some(1))).toMatchObject({ recusadas: [{ razao: "tecto" }] })
+      expect(aceites(await por(old.cliente, `canal:${old.canal}`, some(2)))).toBe(2)
+      expect(aceites(await por(old.cliente, `canal:${old.canal}`, some(4)))).toBe(2)
+      expect(aceites(await por(old.cliente, `canal:${old.canal}`, some(1)))).toBe(0)
+      expect(lines.filter((line) => line.includes("80 % of their budget"))).toHaveLength(1)
+    } finally {
+      log.mockRestore()
+    }
   }, 60_000)
 
   it("G2: the default budgets leave every honest use far below them", () => {

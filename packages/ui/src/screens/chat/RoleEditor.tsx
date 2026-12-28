@@ -16,6 +16,7 @@ import {
 } from "../../lib/estiloDoCargo.js"
 import { degrausDe, gruposDePermissoes, POWERS, RolePowers } from "../../components/RolePowers.js"
 import { Interruptor } from "../../components/Interruptor.js"
+import { useConfirmar } from "../../hooks/useConfirmar.js"
 import { useTelemovel } from "../../hooks/useTelemovel.js"
 import {
   AnuncioDaOrdem,
@@ -190,6 +191,7 @@ export function RoleEditor({
   /** Make an icon from a picture, on this device. Injectable for tests (jsdom has no canvas). */
   fazerIcone?: ((ficheiro: Blob) => Promise<string>) | undefined
 }): React.JSX.Element {
+  const confirmar = useConfirmar()
   const base = useId()
   const nomeDoNovo = `${base}-nome`
   const separadoresRef = useRef<HTMLDivElement>(null)
@@ -246,6 +248,21 @@ export function RoleEditor({
     if (rascunho.role === CARGO_FUNDADOR) return onEditFounder?.(nome, rascunho.colour)
     if (!rascunho.role || !nome) return
     onEditRole(rascunho.role, nome, POWERS.filter((poder) => rascunho.powers.includes(poder)), rascunho.colour)
+  }
+
+  /** Deleting a role takes it from everyone who has it, and there is no undo: ask first, with how many (L-8, 1.4.20). */
+  const apagarCargo = (role: string): void => {
+    const nome = lista.find((papel) => papel.role === role)?.name ?? role
+    void confirmar({
+      titulo: strings.roles.deleteQuestion(nome),
+      corpo: strings.roles.deleteBody(membros?.filter((membro) => membro.roles.includes(role)).length),
+      verbo: strings.roles.deleteLabel,
+      destructive: true,
+    }).then((sim) => {
+      if (!sim) return
+      onDeleteRole(role)
+      setNovo((aberto) => (aberto?.role === role ? null : aberto))
+    })
   }
 
   /** The style changed (1.4.11): a role that exists saves it at once. */
@@ -323,7 +340,7 @@ export function RoleEditor({
                 soOrdenar={modoOrdenar}
                 souFundador={souFundador}
                 onAbrir={() => abrirExistente(papel)}
-                onDeleteRole={onDeleteRole}
+                onDeleteRole={apagarCargo}
                 onRenomear={(nome) => onEditRole(papel.role, nome, papel.powers, papel.colour)}
               />
             ))}
@@ -442,10 +459,7 @@ export function RoleEditor({
               const actual = lista.find((papel) => papel.role === novo.role)
               if (actual && novo.name.trim() !== actual.name) guardarJa(novo)
             }}
-            onDeleteRole={(role) => {
-              onDeleteRole(role)
-              setNovo(null)
-            }}
+            onDeleteRole={apagarCargo}
             onGuardar={() => {
               const nome = novo.name.trim()
               // A role with no name is not a role: it's a label nobody can read in a

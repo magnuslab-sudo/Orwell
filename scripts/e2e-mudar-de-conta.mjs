@@ -25,7 +25,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, firefox, webkit } from "playwright"
-import { criarConta } from "./conta.mjs"
+import { criarConta, tenhoOFicheiro } from "./conta.mjs"
 import { contasDoServidor, verificador } from "./fase7-comum.mjs"
 import { levantarServidor } from "./servidor-descartavel.mjs"
 
@@ -182,6 +182,7 @@ try {
       if (await exportar.count()) {
         const [descarga] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), exportar.click()])
         const caminho = await descarga.path()
+        await tenhoOFicheiro(page)
         const { readFileSync } = await import("node:fs")
         const texto = readFileSync(caminho, "utf8")
         check(`[${motor}] a Ana exporta um ficheiro de conta`, texto.includes("enclave-vault"))

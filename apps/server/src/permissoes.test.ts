@@ -225,7 +225,7 @@ describe("compatibilidade com o escritor antigo (1.0.x e 1.1.0)", () => {
     expect(chefe?.powers).toEqual(["convidar", "mover", "gerircargos"])
   }, 120_000)
 
-  it("uma sala republicada sem perms mantém as sobreposições; perms de quem não pode caem e o resto da sala passa", async () => {
+  it("uma sala republicada sem perms mantém as sobreposições; a sala inteira de quem não pode é recusada (P-1)", async () => {
     const [ana, bruno, carla] = (await contas("Ana", "Bruno", "Carla")) as [ContaDeTeste, ContaDeTeste, ContaDeTeste]
     const canal = await canalComTodos(servidor, ana, [bruno, carla])
     await ana.session.upsertRoom(canal, { room: "estudio", name: "Estúdio", kind: "voice" })
@@ -246,7 +246,10 @@ describe("compatibilidade com o escritor antigo (1.0.x e 1.1.0)", () => {
       perms: [],
       updatedAt: Date.now() + 60_000,
     })
-    await ate(() => bruno.session.roomsOf(canal).some((sala) => sala.name === "Estúdio 3"), "o Bruno lê o nome da Carla")
+    // Sent after it by the same person: once this arrives, Bruno has judged her room.
+    await carla.session.send(canal, { t: "message", id: "depois-da-sala", body: "depois", sentAt: Date.now() })
+    await ate(() => bruno.session.history(canal).some((entrada) => entrada.payload["id"] === "depois-da-sala"), "a mensagem seguinte da Carla")
+    expect(bruno.session.roomsOf(canal).find((sala) => sala.room === "estudio")?.name).toBe("Estúdio 2")
     expect(bruno.session.sobreposicoesDe(canal, { sala: "estudio" })).toEqual([{ role: CARGO_TODOS, allow: [], deny: ["ligar"] }])
     expect(bruno.session.permissoesEm(canal, carla.address, "estudio")).not.toContain("ligar")
   }, 120_000)

@@ -4,7 +4,8 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event"
 import type { AvisoDeSuspensao } from "@enclave/protocol"
 import type { EnclaveBridge } from "./bridge.js"
-import { App } from "./App.js"
+import { App, BridgeContext } from "./App.js"
+import { cartoesNaSessao, LinkAttach } from "./screens/chat/LinkAttach.js"
 import { cacheDeMedia } from "./lib/cacheDeMedia.js"
 import { LAST_READ_KEY, desligarEstadoDaConta, lerEstadoDaConta } from "./lib/estadoDaConta.js"
 import { DM_CLOSED_KEY } from "./lib/directs.js"
@@ -187,12 +188,23 @@ describe("um aparelho revogado volta ao portão", () => {
     render(<App bridge={bridge} />)
     await screen.findByRole("button", { name: strings.rail.chat })
     const url = await cacheDeMedia.obter("sha-teste-trancar", "image/png", async () => new Uint8Array([1]))
+    // The addresses this account wrote, with their titles, go the same way (C-8).
+    const hostPreview = { social: { linkPreview: async () => ({ title: "Um título" }) } } as unknown as EnclaveBridge
+    const cartao = render(
+      <BridgeContext.Provider value={hostPreview}>
+        <LinkAttach url="https://exemplo.pt/escrito" card={null} onChange={() => {}} onDismiss={() => {}} />
+      </BridgeContext.Provider>,
+    )
+    await waitFor(() => expect(cartoesNaSessao()).toBe(1), { timeout: 3000 })
+    cartao.unmount()
+    expect(cartoesNaSessao()).toBe(1)
     expect(cacheDeMedia.ainda("sha-teste-trancar", url!)).toBe(true)
     act(() => {
       statusRef.current?.({ detail: "este aparelho foi tirado da conta noutro aparelho", level: "error", code: "device-revoked", route: "toast" })
     })
     await waitFor(() => expect(lock).toHaveBeenCalled())
     await waitFor(() => expect(cacheDeMedia.ainda("sha-teste-trancar", url!)).toBe(false))
+    expect(cartoesNaSessao()).toBe(0)
   })
 })
 

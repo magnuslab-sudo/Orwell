@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import * as mediasoup from "mediasoup"
 import type { types } from "mediasoup"
 import { PESSOAS_COM_ECRA, TECTO_DA_CAMARA, TECTO_DO_ECRA, TECTO_DO_SOM_DO_ECRA } from "@enclave/protocol"
 import {
@@ -34,10 +35,34 @@ import {
  */
 
 let motor: MotorDeMedia
+/** The worker of `motor`, which the engine does not hand out. See `tectosQueOWorkerRecebe`. */
+let worker: types.Worker
 
 beforeAll(async () => {
+  mediasoup.observer.once("newworker", (novo) => (worker = novo))
   motor = await MotorDeMedia.arrancar({ porto: 0, anunciarIp: "", escutarEm: "127.0.0.1" })
 })
+
+/** The incoming bitrate caps the worker says it stored while `gesto` ran, in bits per second. */
+async function tectosQueOWorkerRecebe(gesto: () => Promise<unknown>): Promise<number[]> {
+  const tectos: number[] = []
+  mediasoup.setLogEventListeners({
+    ondebug: (_origem, linha) => {
+      const visto = /maximum incoming bitrate set to (\d+)/.exec(linha)
+      if (visto) tectos.push(Number(visto[1]))
+    },
+  })
+  await worker.updateSettings({ logLevel: "debug", logTags: ["bwe"] })
+  try {
+    await gesto()
+    // The log and the answers share one channel, in order: after this answer, the lines are here.
+    await worker.dump()
+  } finally {
+    await worker.updateSettings({ logLevel: "warn", logTags: [] })
+    mediasoup.setLogEventListeners()
+  }
+  return tectos
+}
 
 afterAll(async () => {
   await motor?.fechar()
@@ -468,9 +493,10 @@ describe("os tectos", () => {
    * And until now no one had seen it applied, Phase 1 wrote the line and moved on.
    * A test that just checked the call does not break would pass with it deleted:
    * `setMaxIncomingBitrate` is async and returns `void`, and a resolved promise proves
-   * nothing. So the number is read from `getStats()`, which comes from the other side
-   * of the subprocess, from the C++ that routes the packets, not from a variable of
-   * ours saying yes.
+   * nothing. So the number is read from the worker's own log, written by the C++ that
+   * routes the packets when it stores the cap, and not from a variable of ours saying
+   * yes. It used to be read from `getStats()`: since mediasoup 3.32 the statistics only
+   * show the cap once a browser connected, which this suite does not have.
    *
    * **What this does NOT prove, and is said so no one confuses it:** that the cap
    * BITES. Biting is the worker sending REMB/TWCC to a real sender and the sender
@@ -481,36 +507,33 @@ describe("os tectos", () => {
   it("aplica o tecto de banda no transporte de envio, e o worker confirma-o", async () => {
     const chave = ambito()
     await motor.entrar(chave, eu())
-    const transporte = await motor.criarTransporte(chave, eu(), "envio")
-
-    const stats = await motor.estatisticasDoTransporte(transporte.id)
-    expect(stats).not.toHaveLength(0)
-    expect(stats[0]?.maxIncomingBitrate).toBe(BANDA_DE_ENTRADA_POR_TRANSPORTE)
+    const tectos = await tectosQueOWorkerRecebe(() => motor.criarTransporte(chave, eu(), "envio"))
+    expect(tectos).toEqual([BANDA_DE_ENTRADA_POR_TRANSPORTE])
   })
 
   it("e não o põe no de recepção, que não tem nada que limitar", async () => {
     const chave = ambito()
     await motor.entrar(chave, eu())
-    const transporte = await motor.criarTransporte(chave, eu(), "recepcao")
-
     // What comes out here is decided by us: putting a cap on INCOMING would limit a path
     // where nothing comes in, and give the appearance of protection that is not where it
     // is needed.
-    const stats = await motor.estatisticasDoTransporte(transporte.id)
-    expect(stats[0]?.maxIncomingBitrate).toBeUndefined()
+    const tectos = await tectosQueOWorkerRecebe(() => motor.criarTransporte(chave, eu(), "recepcao"))
+    expect(tectos).toEqual([])
   })
 
   it("o tecto não depende de o cliente declarar nada", async () => {
     const chave = ambito()
     await motor.entrar(chave, eu())
-    const transporte = await motor.criarTransporte(chave, eu(), "envio")
 
     // A producer with no `maxaveragebitrate` at all passes the budget check on purpose: refusing
     // its absence would break honest clients without catching anyone. What holds it back is
     // the transport cap, which was already there before it produced.
-    await motor.produzir(eu(), transporte.id, "audio", vozDe(9001))
-    const stats = await motor.estatisticasDoTransporte(transporte.id)
-    expect(stats[0]?.maxIncomingBitrate).toBe(BANDA_DE_ENTRADA_POR_TRANSPORTE)
+    const tectos = await tectosQueOWorkerRecebe(async () => {
+      const transporte = await motor.criarTransporte(chave, eu(), "envio")
+      await motor.produzir(eu(), transporte.id, "audio", vozDe(9001))
+    })
+    // Set before the producer, and never lifted (0) by it.
+    expect(tectos).toEqual([BANDA_DE_ENTRADA_POR_TRANSPORTE])
   })
 })
 

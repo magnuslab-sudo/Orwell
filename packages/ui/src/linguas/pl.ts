@@ -253,6 +253,10 @@ export const pl: Traducao = {
     faixa: "Nie zapisano jeszcze pliku konta.",
     faixaGuardar: "Zapisz",
     guardado: "Zapisano plik konta.",
+    /** After a browser download: the page cannot know if the file is there (L-5, 1.4.20). */
+    haveFileTitle: "Masz już plik?",
+    haveFileBody: (name: string): string => `Pobieranie się rozpoczęło. Poszukaj pliku "${name}" w pobranych na tym urządzeniu.`,
+    haveFile: "Mam plik",
     escolherFicheiro: "Wybierz plik",
     arrastarOu: "Przeciągnij plik tutaj lub",
     escolheO: "wybierz go",
@@ -773,6 +777,14 @@ export const pl: Traducao = {
     save: "Zapisz",
     deleteLabel: "Usuń",
     deleteTitle: (role: string): string => `Usuń rolę ${role}`,
+    /** The question before a role goes (L-8, 1.4.20). `n` is undefined when the member list is not here. */
+    deleteQuestion: (role: string): string => `Usunąć rolę ${role}?`,
+    deleteBody: (n?: number): string =>
+      n === undefined
+        ? "Osoby z tą rolą stracą to, na co ona pozwala. Tego nie można cofnąć."
+        : n === 0
+          ? "Nikt nie ma tej roli. Tego nie można cofnąć."
+          : `${n} ${plural(n, "osoba ma tę rolę i straci", "osoby mają tę rolę i stracą", "osób ma tę rolę i straci")} to, na co ona pozwala. Tego nie można cofnąć.`,
     deleteNote: "Osoby, które mają tę rolę, stracą jej uprawnienia. Nikt nie zostanie wyrzucony.",
     founderRow: "Założyciel",
     founderNameLabel: "Nazwa roli Założyciel",
@@ -1080,6 +1092,7 @@ export const pl: Traducao = {
     connecting: "łączenie…",
     naChamadaSemSom: "w rozmowie, brak dźwięku",
     semSomHaMuito: "w rozmowie, ale nie dociera do nas żaden dźwięk",
+    semAnuncio: "słucha, bez zgłoszenia",
     semLigacao: "nie udało się połączyć z tą osobą",
     silenced: "wyciszony przez ciebie",
     micOffOf: (name: string): string => `Osoba ${name} wyciszyła swój mikrofon`,
@@ -1513,6 +1526,8 @@ export const pl: Traducao = {
         ? "1 plik nie przyszedł: główne urządzenie nie mogło go wysłać."
         : `${n} ${plural(n, "plik nie przyszedł", "pliki nie przyszły", "plików nie przyszło")}: główne urządzenie nie mogło ich wysłać.`,
     /* A page of history that failed three times (22/11/2026): its channel's rest is skipped, and the sync continues. */
+    /* The other device is before 1.4.20: it cannot say, nor send, what is past the newest 400 of a room. */
+    historyOlderUnknown: "Twoje drugie urządzenie może mieć starsze wiadomości. Zaktualizuj na nim Orwell, aby je tu przenieść.",
     historyNotReceived: (n: number): string =>
       n === 1
         ? "1 wiadomość nie przyszła. Synchronizacja trwała dalej bez niej."
@@ -1572,6 +1587,8 @@ export const pl: Traducao = {
 
   avisosDoNucleo: {
     channelRemoved: (canal: string): string => `Nie jesteś już w społeczności ${canal}. Nie otrzymujesz jej wiadomości.`,
+    seatFromUnknown: (canal: string): string =>
+      `Ktoś, kogo to urządzenie nie zna, wpuścił je ponownie do ${canal}. Sprawdź członków. Jeśli ich nie znasz, opuść społeczność.`,
     welcomeDead: "To zaproszenie nie działa. Wysłaliśmy prośbę o nowe.",
     channelDeleted: (canal: string): string =>
       `Administrator usunął społeczność ${canal}. Aplikacja każdego członka usuwa wiadomości tej społeczności.`,
@@ -2081,6 +2098,20 @@ export const pl: Traducao = {
     destroyConfirm: "Wymaż na zawsze",
     destroySteps:
       "Przed usunięciem konto opuszcza wszystkie społeczności.",
+    destroyOneTitle: "Wymazać konto z tego urządzenia?",
+    destroyOneBody: "Konto pozostaje na twoich innych urządzeniach, razem ze społecznościami i znajomymi.",
+    destroyOneDetail: "To urządzenie traci konto, wiadomości i pliki. To, co jest tylko na tym urządzeniu, przepadnie.",
+    destroyOneListed: "To urządzenie pozostanie na liście urządzeń, dopóki nie usuniesz go na innym urządzeniu.",
+    destroyBots: "Boty zainstalowane na tym urządzeniu opuszczą swoje społeczności.",
+    destroyOneConfirm: "Wymaż z tego urządzenia",
+    destroyUnknownBody: "To wymazuje konto tylko z tego urządzenia.",
+    destroyUnknownDetail:
+      "Jeśli to ostatnie urządzenie konta, konto opuszcza wszystkie społeczności i zostaje trwale usunięte.",
+    destroyEverywhereAction: "Wymaż konto ze wszystkich urządzeń",
+    destroyEverywhereTitle: "Wymazać konto ze wszystkich urządzeń?",
+    destroyEverywhereDetail:
+      "Konto opuszcza wszystkie społeczności. Twoje inne urządzenia wymażą swoją kopię przy następnym połączeniu.",
+    destroyEverywhereConfirm: "Wymaż ze wszystkich urządzeń",
     destroyStepsJoin:
       "Dołączenie usuwa to konto z tego urządzenia. Najpierw konto informuje swoje kontakty i społeczności, kończy znajomości i opuszcza wszystkie społeczności. Jeśli parowanie się nie uda, nic nie zostanie usunięte.",
     destroyRetry: "Spróbuj ponownie",
@@ -2611,6 +2642,9 @@ export const pl: Traducao = {
   confirmar: {
     cancelar: "Anuluj",
     descartarCorpo: "Twoje zmiany zostaną utracone.",
+    /** Leaving something written and not sent (L-7, L-11, 1.4.20). */
+    discardWritten: "Odrzucić to, co zostało napisane?",
+    discardWrittenBody: "Napisany tutaj tekst zostanie utracony.",
     descartar: "Odrzuć",
   },
 
@@ -3532,6 +3566,9 @@ export const pl: Traducao = {
     signerExpelResign: (nome: string): string => `Osoba ${nome} opublikowała tę społeczność w Odkrywaj. Jeśli wyrzucisz osobę ${nome}, społeczność zostanie opublikowana ponownie z twojego konta.`,
     signerExpelLimit: (nome: string): string =>
       `Osoba ${nome} opublikowała tę społeczność w Odkrywaj. Masz już 4 publiczne społeczności. Jeśli wyrzucisz osobę ${nome}, społeczność zniknie z Odkrywaj, chyba że inny administrator opublikuje ją ponownie.`,
+    signerBanResign: (nome: string): string => `Osoba ${nome} opublikowała tę społeczność w Odkrywaj. Jeśli zbanujesz osobę ${nome}, społeczność zostanie opublikowana ponownie z twojego konta.`,
+    signerBanLimit: (nome: string): string =>
+      `Osoba ${nome} opublikowała tę społeczność w Odkrywaj. Masz już 4 publiczne społeczności. Jeśli zbanujesz osobę ${nome}, społeczność zniknie z Odkrywaj, chyba że inny administrator opublikuje ją ponownie.`,
     resigned: "Społeczność zostaje w Odkrywaj, opublikowana z twojego konta.",
     /* What a member who does not manage the community sees (1.4.11, T62). */
     publicNotice: "Ta społeczność jest publiczna w Odkrywaj.",

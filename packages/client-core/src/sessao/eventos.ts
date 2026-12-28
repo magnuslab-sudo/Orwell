@@ -87,6 +87,7 @@ export type StatusCode =
   | "identity-obsolete"
   /** The server does not know our slot on this channel. See `channel.rejected`. */
   | "channel-orphaned"
+  | "channel-no-seat"
   | "handshake-failed"
   | "channels-unreadable"
   | "channel-forked"
@@ -208,12 +209,21 @@ export type StatusCode =
   | "poll-without-power"
   /** A poll outside a polls room (12/2026), read as a plain message. See `RoomKindRule.pollOutOfPlace`. */
   | "poll-outside-polls-room"
+  | "act-refused"
   /** A link entry request from a device outside the account's manifest, or revoked. See `#admit`. */
   | "device-not-in-account"
+  | "invite-not-allowed"
+  | "invite-admit-failed"
   /** This device is not in the manifest and the account is at the limit: not adding it. See `#garantirManifesto`. */
   | "manifest-full"
   /** A group with the name of the account's channel that has leaves from another account, or from devices that account does not declare. Rejected. See `#confiarNoCanalDaConta`. */
   | "account-channel-foreign"
+  /** A Welcome nobody with a say in the channel signed; never opened. Log only. See `welcomeGuard.ts`. */
+  | "welcome-refused"
+  /** A Welcome for a channel this device still holds, with nothing that explains it yet. Log only. */
+  | "welcome-held"
+  /** A deaf channel took a new seat from an account this device did not know there. Toast, with `actor`. */
+  | "channel-seat-from-unknown"
   /** A report arrived in a channel this account created. The channel only: nothing from who reported. See `recolherDenuncias`. */
   | "denuncia-recebida"
   /** The decision on a report this account made arrived (article 16, section 5 of the DSA). The `decision` only: not the number or the facts. See `recolherDenuncias`. */
@@ -419,6 +429,8 @@ export type SessionEvents = {
 
 /** An alert from the SFU, of those that arrive without a request. See the `sfu` event. */
 export type SfuAviso =
+  /** The accounts the server has in this call (1.4.20). See `sfu.scope.roster`. */
+  | { t: "scope.roster"; channel: string; scope: string; addresses: UserAddress[] }
   | {
       t: "producer.new"
       channel: string

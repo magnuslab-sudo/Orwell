@@ -221,6 +221,7 @@ export interface SessaoDeCanais {
   mayDeleteChannel(channel: string): boolean
   /** As responsabilidades: `atender`, `mover`, `convidar`, `expulsar`. */
   may(channel: string, power: Power, room?: string): boolean
+  mayExpel(channel: string, target?: string): boolean
   /** This person's `moderate` power (default is this account), no DMs or feeds. Phase 3. */
   mayModerate(channel: string, address?: string): boolean
   /** The channel's nicknames, by address (phase 3). */
@@ -573,7 +574,7 @@ export function ligarCanais({ registarPedido, registarLeitura, sessao, actos }: 
     happened; what did not happen was the person knowing, before trying, that
     they could not.
   */
-  leitura(LEITURAS_DE_CANAL.podeExpulsar, (channel: string) => sessao.may(channel, "expulsar"))
+  leitura(LEITURAS_DE_CANAL.podeExpulsar, (channel: string, target?: string) => sessao.mayExpel(channel, target))
   // The Orwell channel (public common room, 1.4.0): a read, for the reason above.
   leitura(LEITURAS_DE_CANAL.podeBanir, (channel: string, address: string) => sessao.mayBan(channel, address))
   leitura(LEITURAS_DE_CANAL.banimentos, (channel: string) => sessao.bansOf(channel))

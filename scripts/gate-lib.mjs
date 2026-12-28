@@ -6,7 +6,7 @@
 
 /**
  * The ten test suites, in the order of `npm test` (root `package.json`) and of
- * the CI step "Test suites". `apps/site/testes/ci-igual-ao-gate.test.ts` fails
+ * the matrix of the CI job "suites". `apps/site/testes/ci-igual-ao-gate.test.ts` fails
  * when the three lists differ.
  */
 export const SUITES = [
@@ -28,15 +28,13 @@ export function pacotesDoLaco(texto) {
   return laco ? laco[1].trim().split(/\s+/) : []
 }
 
+/** The packages of the CI matrix (`- pacote: apps/server`), once each: a long suite has one line per shard. */
+export function pacotesDaMatriz(texto) {
+  return [...new Set([...texto.matchAll(/^\s*- pacote: (\S+)/gm)].map((m) => m[1]))]
+}
+
 /** The script that checks the Explore chunk (F4 of 1.4.16). */
 export const GUIAO_DO_CHUNK = "scripts/verificar-chunk-do-explorar.mjs"
-
-/**
- * The only steps a result may carry as "skipped" and still be approved. Every
- * other step runs: a check whose script was deleted fails, it does not drop
- * out of the gate.
- */
-export const SALTOS_PERMITIDOS = ["orcamento"]
 
 /** Minutes a step may take before it is stopped and counted as failed (about five times the slowest green run). */
 const LIMITE_CURTO_MIN = 10
@@ -55,6 +53,7 @@ export function planoDoGate({ only, desde } = {}) {
   const passos = [
     { nome: "tecto", comando: ["node", "scripts/tecto-da-sessao.mjs"], limiteMin: LIMITE_CURTO_MIN },
     { nome: "limites", comando: ["node", "scripts/verificar-limites-dos-testes.mjs"], limiteMin: LIMITE_CURTO_MIN },
+    { nome: "remendos", comando: ["node", "patches/verificar.mjs"], limiteMin: LIMITE_CURTO_MIN },
     { nome: "limpar", accao: "limpar", bloqueia: true },
     { nome: "typecheck", comando: ["npm", "run", "typecheck"], bloqueia: true, limiteMin: LIMITE_LONGO_MIN },
     ...SUITES.map((pacote) => ({
@@ -62,10 +61,10 @@ export function planoDoGate({ only, desde } = {}) {
       comando: ["npx", "vitest", "run", "--root", pacote],
       limiteMin: LIMITE_LONGO_MIN,
     })),
-    { nome: "build", comando: ["npm", "run", "build"], limiteMin: LIMITE_LONGO_MIN },
+    // The record lets the nightly reuse this build. On a tree with changes there is none, and the nightly builds again.
+    { nome: "build", comando: ["sh", "-c", "npm run build && { node scripts/build-record.mjs write || true; }"], limiteMin: LIMITE_LONGO_MIN },
     { nome: "pwa", comando: ["node", "scripts/verificar-pwa.mjs", "--sem-construir"], limiteMin: LIMITE_CURTO_MIN },
     { nome: "chunk-do-explorar", comando: ["node", GUIAO_DO_CHUNK], limiteMin: LIMITE_CURTO_MIN },
-    { nome: "orcamento", salto: "the budget check arrives in 1.4.17" },
   ]
   let escolhidos = passos
   if (desde !== undefined) {
@@ -118,12 +117,13 @@ export function arvoreLimpa(porcelana) {
     .every((linha) => linha.slice(3).replace(/^"|"$/g, "").startsWith("docs/plans/gate/"))
 }
 
-const passou = (passo) => passo.estado === "passed" || (passo.estado === "skipped" && SALTOS_PERMITIDOS.includes(passo.nome))
+/** No step may be skipped: a check whose script was deleted fails, it does not drop out of the gate. */
+const passou = (passo) => passo.estado === "passed"
 
 /**
  * Approved: a full run (no --only, no --desde), on a tree that was clean at
  * the start and is the same clean commit at the end (`limpaNoFim`), where
- * every step passed. Only the steps of `SALTOS_PERMITIDOS` may be skipped.
+ * every step passed.
  */
 export function aprovado({ passos, arvoreLimpa: limpa, parcial, limpaNoFim = true }) {
   return !parcial && limpa && limpaNoFim && passos.length > 0 && passos.every(passou)
@@ -171,4 +171,14 @@ export function porqueNaoVale(resultado, nomes) {
     if (!passou(passo)) return `the step ${nome} did not pass (${passo.estado})`
   }
   return null
+}
+
+/** The earlier runs on the same commit that were not approved, with what failed: a green after a red is said, not hidden. */
+export function redAttempts(resultado) {
+  return (Array.isArray(resultado?.tentativas) ? resultado.tentativas : [])
+    .filter((t) => t?.aprovado !== true)
+    .map((t) => {
+      const red = (t.passos ?? []).filter((p) => p?.estado === "failed").map((p) => p.nome)
+      return { inicio: t.inicio, parcial: t.parcial === true, falhados: red, porque: red.length > 0 ? `failed: ${red.join(", ")}` : t.fim ? "not approved" : "stopped half way" }
+    })
 }

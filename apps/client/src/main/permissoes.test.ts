@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { permissaoConcedida } from "./permissoes.js"
+import { mediaPermitida, permissaoConcedida } from "./permissoes.js"
 
 describe("as permissões da app de secretária", () => {
   it('escrever na área de transferência vale sempre, dentro e fora de chamada (os botões "Copiar")', () => {
@@ -22,6 +24,17 @@ describe("as permissões da app de secretária", () => {
       expect(permissaoConcedida(p, false)).toBe(false)
       expect(permissaoConcedida(p, true)).toBe(true)
     }
+  })
+
+  it("the interface alone does not open the microphone: with no account open, it stays closed (R1-50)", () => {
+    expect(mediaPermitida(true, false)).toBe(false)
+    expect(mediaPermitida(false, true)).toBe(false)
+    expect(mediaPermitida(true, true)).toBe(true)
+    const index = readFileSync(join(import.meta.dirname, "index.ts"), "utf8")
+    // Every gate asks `mediaOpen`, never the word of the interface alone.
+    expect(index.match(/permissaoConcedida\(permission, mediaOpen\(\)\)/g)).toHaveLength(2)
+    expect(index).toContain("if (!mediaOpen() || !janelaPrincipal)")
+    expect(index).toContain("if (!mediaOpen()) return []")
   })
 
   it("o resto nunca", () => {

@@ -80,7 +80,8 @@ adds a line here.
 | An opaque account id and its Ed25519 public key | Logins must be verified | A hash of a key, linked to no person and to nothing on other servers |
 | A key per device, its first-login minute, and so the device count (max four, `APARELHOS_POR_CONTA`) | Key packages belong to devices | From 1.4.0 also the day each device last logged in (`devices.last_seen_day`, day only), so a fifth device can replace the least recently used. Which device is online when is visible live |
 | Each account's signed device manifest | Inviters must know which devices to admit | The server cannot forge it, but can serve an old one. See "Accounts and devices" |
-| Which device each waiting key package belongs to | Inviters ask for one per device | Inviters check bundles against the signed manifest. Leaving a device out is delay, not exclusion |
+| That an account was deleted, and the day (`account_deletions`, from 1.4.20) | "Delete the account" sends `account.delete`, so the server can forget the account too | 30 days later an hourly sweep removes the account's rows: key, creation minute, devices, manifest, key packages, push subscriptions, seats and its own vault. A login from any device before that cancels it. **What stays:** the keys of revoked devices, so a stolen device cannot bring the account back; who first claimed a channel, while the channel holds anything; and the whole account while it is suspended. An app older than 1.4.20 does not send this, and its account stays |
+| Which device each waiting key package belongs to | Inviters ask for one per device | Inviters check bundles against the signed manifest. Leaving a device out is delay, not exclusion. From 1.4.20 a package goes within an hour of being served, and the free ones of a device go after 90 days without a login |
 | Which opaque addresses each account subscribes to, and who first claimed each (`channel_claims`) | Offline delivery needs a queue | Addresses cannot be inverted. Co-membership stays visible, and a two-subscriber channel is very likely a direct conversation |
 | Ciphertext and its size | It stores and forwards it | Every message is padded to at least 512 bytes. Short messages look alike; longer ones show their size |
 | That an account sent to a channel, to the minute | It assigns sequence numbers | Kept as long as events. Live, the gateway sees who sends where |
@@ -99,7 +100,7 @@ adds a line here.
 | **A bug report, when the person sends one** ("Report a bug"; `POST /_enclave/bug`, `apps/server/src/bugs.ts`): the description, the technical details the form shows (app version, platform, system and browser names, language, up to 20 error codes, connection and sync state) and the time it arrived, in `<data>/bugs/<number>.json`, outside `enclave.sqlite`. The account address only when the person ticks "Let us contact you" | The operator reads it to fix the bug, and writes back only when asked to | Sent on a click, or as the automatic crash signal in the next row. The schema is strict (`packages/protocol/src/bugs.ts`): short capped fields and no free list, so message content, channel names, other addresses and keys have nowhere to ride. With technical details on, the description ends with the session log as the form shows it, built from a closed list (`packages/ui/src/lib/reportLog.ts`): times, event kinds and codes, the number of channels, and the name, frames and components of errors, never the free text of a log line. A signed request, like the diagnostic log; without "Let us contact you" the address is used to count and then forgotten. Caps: 16 kB per report, 5 per day per account, 20 per day per IP (counted in memory, never written), 2 000 files in the folder. Each report is **deleted after 90 days** (`BUGS_DIAS`) |
 | The automatic crash signal (from 1.3.30; the same route and folder as a bug report, "Let us contact you" off): the app version, which kind of failure (crash card, page ended without a clean exit, or automatic reload with its reason from a fixed list), the device class (`phone`, `desktop` or `app`), the step the app was in, whether the page was on screen, the error name and boundary, up to six minified frames and four component names, counts (channels, entries in memory, profile sends, failed storage reads), `vaultMB` and the last startup step (`step`, from 1.3.33), the React error code (`reactCode`, from 1.3.35), and the time it arrived. No address | A crash on a phone leaves no card and no report, so without a signal the operator does not know it happened | A closed list (`packages/ui/src/lib/crashSignal.ts`): every field is rebuilt from fixed values, strict patterns and whole numbers; the error message goes only as a phrase from a fixed list (`ENGINE_PHRASES`). The user agent never leaves the device. Only with the vault open and the session online; at most three a day per device and one a day per crash. On by default; Help shows the last signal word for word and has the switch. Deleted after 90 days. It tells that some device of some account crashed, its channel and entry counts, and the rough size of its vault. See "The automatic crash signal" |
 | Empty key-package claims, in memory only (from 1.3.31): per empty answer, the claiming account, the target, the bundle flag, the devices named and when; per account, its last key-package publish; per connection, its last top-up nudge. Two counts on loopback (`/_interno/canais`): connected devices at 0 packages for over two minutes, and nudges not answered within 60 seconds | The same empty claims came back on every pass, each a store read and a nudge | Who asks for whom, which the server sees at every claim anyway, kept for 10 minutes (at most 10 000 entries) instead of none. A restart forgets it. The loopback counts are numbers only. See "Empty key-package claims" |
-| **The public common room, when the operator turns it on** (from 1.4.0, `ENCLAVE_SALA_PUBLICA=on`; `public_*` tables): every event of its text rooms in clear to the running server (text, author, device key, time, reactions, edits, rooms, roles, assignments), its members and bans | It keeps that one room | Each event signed by the author's device; sealed at rest with a server key kept out of the backups. Profiles never go there. See "The public common room" |
+| **The public common room, when the operator turns it on** (from 1.4.0, `ENCLAVE_SALA_PUBLICA=on`; `public_*` tables): every event of its text rooms in clear to the running server (text, author, device key, time, reactions, edits, rooms, roles, assignments), its members and bans | It keeps that one room | Each event signed by the author's device; sealed at rest with a server key that is not in the database (the nightly backup carries it in a separate file). Profiles never go there. See "The public common room" |
 
 **Outside the text rooms of the public common room, it never has:** message text, the author of a stored message, display names,
 avatars, topics, reactions, mentions, read receipts, typing, attachment names or
@@ -299,8 +300,13 @@ and no table growth, and Apple and Google stay out of the path.
   subscribers was very likely a direct conversation before; now the list
   confirms it, for the accounts that turn the notice on.
 - **Calls.** The ring is the first `voice.join` of a call, a stored event like
-  a message, so it wakes the phone by the same path; the server cannot tell a
-  ring from a message. Live-only call beats (`channel.sinal`) never wake anyone.
+  a message, so it wakes the phone by the same path. Live-only call beats
+  (`channel.sinal`) never wake anyone. From 1.4.20 the app marks the other stored
+  call frames of a direct conversation as `quiet`, and the server wakes nobody for
+  them; before, each stored beat woke the closed devices again. **What the server
+  learns in addition:** that such an event belongs to a call and is not a message,
+  which its rhythm already said. The mark is not stored and is not carried in
+  federation: a peer server still wakes for each beat.
 - **What the homeserver learns in addition** is the `push_subscriptions` row
   above. A muted room and a mention in a muted channel cannot be honoured: both
   are inside the ciphertext. The settings say so.
@@ -352,9 +358,11 @@ signals, but receivers drop them: it has no key for the current epoch.
 
 **A signal with `para` (from 1.3.26, `sinal-para`)** names the one device it is
 for. The server delivers it only to that device's connections and drops it when
-none is connected. Today only the channel's past served by members (D2) sets
-it. So, for that exchange, the server learns which device talks to which, where
-before it saw one connection send to all.
+none is connected. The channel's past served by members (D2) sets it and,
+since 1.4.20, so does the sync between accounts, in a request and in its answer.
+So, for those exchanges, the server learns which device talks to which, where
+before it saw one connection send to all. The summary that opens a comparison
+still goes to everyone.
 
 **Two more kinds (from 1.3.34)**, with the same key, signature, padding and
 ceilings. The voice beat (`vz`): every second 50 s beat of a person in a voice
@@ -417,7 +425,9 @@ is delay while one honest holder is online), misplace an item through `seq`
 (no access gained), or replay a signal within an epoch (extra work within
 ceilings). **It cannot** alter an item, give history from before the receiver's
 seat in a report (that past has its own path, below), revive a deleted item,
-replace what the receiver holds, or bypass a block.
+replace what the receiver holds, or bypass a block. Since 1.4.20 one account gets
+at most half of a device's daily reports in a channel, so repeating a request no
+longer spends the day of everyone else.
 
 **Restricted rooms are an interface rule, not a secret.** A member who answers
 leaves out the items of rooms in a category restricted to roles the asker does
@@ -494,6 +504,14 @@ founder, through the server, which cannot open it.
   room, up to 16 items with authors, text and `autoria`, an optional contact, and
   the app version. Files live in `<data>/denuncias/` (mode `0700`) until 90 days
   after closing (`ENCLAVE_DENUNCIAS_DIAS`), longer during a suspension or review.
+  The suspension notice and the review requests go 90 days after the case is over
+  (1.4.20); a suspension with no end date keeps its notice and its reports for as
+  long as it is in force.
+- **In the backups, from 1.4.20 on.** Each night has an archive of this folder and
+  of `<data>/relatos/`, separate from the database, readable by the operator only,
+  kept 7 nights, and Sundays for 4 weeks. So a report can exist in a copy for up to
+  28 days after the server deleted it. Bug reports (`<data>/bugs/`) and the
+  encrypted files between devices (`<data>/blobs/`) are in no nightly backup.
 - **The founder learns** the same content with only the UTC day, without the
   reporter's address, device, version or contact, and without the reporter's
   own messages or sequence gaps. They still learn that someone reported, which in
@@ -586,10 +604,35 @@ through the SFU.
 - **The SFU terminates DTLS-SRTP, not the content** (`apps/server/src/media.ts`).
   It exists so joining a call does not show your IP to every participant, as a
   mesh does.
+- **On a server with a media engine, no call goes peer to peer** (1.4.20). The path
+  is chosen before the call listens to any signal and stays the same until the call
+  ends. If the engine is down, the call fails and says so. Until 1.4.19 a signal
+  that arrived while the microphone opened, or while the media was rebuilt, opened a
+  direct connection to its sender, and so did every call made while the engine was
+  down. Two cases still go peer to peer, and still show each participant the
+  others' addresses: a server whose operator runs no media engine, and a client
+  that cannot encrypt media (no SFrame path).
 - **It sees** RTP headers, packet sizes and timing, the SFrame header (epoch,
   leaf index, counter), the VP8 payload descriptor (keyframe flag, picture ids),
   and whether a stream is microphone, camera or screen. **It never sees** codec
-  bytes: the whole frame is encrypted.
+  bytes: the whole frame is encrypted. The counter of a new sender starts from the
+  clock (1.4.20), so it also says when that device started to send with that key,
+  which the stream itself already shows.
+- **Who is in a call is what the server says plus what each member announces.**
+  Until 1.4.19 the screen showed only the encrypted announcements: a member with a
+  modified client could enter, announce nothing and receive the call unseen. From
+  1.4.20 the server sends each app in the call the accounts it has in it
+  (`sfu.scope.roster`), and an account with no announcement after 10 seconds appears
+  as "listening, not announced". The server can still leave an account out of the
+  list, and then nobody sees it. It cannot let in someone without a key: who has no
+  seat in the channel receives only encrypted frames.
+- **No SFrame nonce repeats for a key** (1.4.20). A sender counts only inside blocks
+  whose end is already written to the vault, asks for the next one before the
+  current one ends, and sends nothing when it has none. If a confirmed write is lost
+  all the same (a power cut, an old copy of the vault), the clock puts the next
+  sender after what the lost block held; only a clock that also went back defeats
+  that. If the key changes and no counters can be reserved for the new one, the old
+  sender is dropped at once: silence, not media under a key a removed member holds.
 - **Who speaks is visible.** Silence sends about 2.5 packets per second instead
   of 50, so packet rate shows who talks and for how long. Voice, screen audio
   and music use constant bitrate (`cbr=1`), so packet sizes do not leak speech.
@@ -667,6 +710,12 @@ event still goes alone) and says `more`.
 **Byte budgets per account (from 1.3.35, in memory only).** A frame of 48 KiB
 or more also spends one of 60 large sends per account per minute and its bytes
 from 64 MiB per account per minute (from 1.3.38), and is refused past either.
+From 1.4.20 commits and Welcomes of 48 KiB or more spend their own 64 MiB per
+minute, none may pass 6 MiB, and an account stores at most
+`Gateway.BYTES_PER_DAY` (2 GiB) a day of each class (256 MiB in its first 72
+hours); past that, only frames of up to 4 KiB go through until the day ends. With
+less than 1 GiB free on the disk (`ENCLAVE_DISK_MIN_FREE_MIB`), large frames and
+new uploads are refused. The day counts are in memory, by account, never by channel.
 History pages count their bytes per account per hour; past 1 GiB a page is
 refused with `retryAfterMs` until the hour ends. Logins are counted in
 ten-minute windows and never refused. Each budget writes at most one line per
@@ -844,6 +893,17 @@ signal, sent through the bug route with "Let us contact you" off.
   hours). A lying server can say a device has no package or ask for a long
   wait; it could always withhold packages. Delay, not exclusion, and it cannot
   add or replace a device.
+- **An empty pool and a wait are two answers (from 1.4.20).** An answer with
+  `retryAfterMs` and without `semChaves` says that the claim is held, not that the
+  devices have no keys. The client then takes no conclusion about them.
+- **The last packages are the account's own (from 1.4.20).** Another account, also
+  one that shares a channel, never gets a device's last 5 key packages, and has a
+  cap of 120 claims an hour for one target (600 for all such accounts together).
+  Before, a member could empty the pool of a device that was offline, and that
+  device had no seat until it came back. The caps are in memory only.
+- **A device away for 14 days is not repaired by others (from 1.4.20).** A claim that
+  names it gets no package of it, and the claiming account learns only that the
+  device is either out of keys or away, not which.
 - **Nudges stop when nobody answers.** A connection told its pool is low that
   did not publish within 60 seconds is not told again for 10 minutes.
 - **A failed top-up** is written to the local diagnostic log
@@ -888,6 +948,11 @@ names"). Up to
   adds a key from the same network address, then a login with the new key.
 - A stolen file with a weak password is an Argon2id search away from a full
   device; the notice is how the account holder sees it.
+- **What the file does not carry.** The bots that run on the exporting device (their
+  settings and the passwords of their vaults) stay there since 1.4.20. A file saved
+  while the vault was locked, or by 1.4.19 or older, still has them inside, sealed
+  with the rest; the import drops them. Such a password opens nothing without the
+  bot's vault, which never leaves its device.
 
 ## One password on every device of the account (from 1.3.26)
 
@@ -1074,7 +1139,8 @@ goes end to end; the address is the SHA-256 of the sealed bytes.
   the disk, uploads in progress per account, and a 24 h life.
 - **What the server keeps:** the sealed bytes in `<data>/blobs/` and one row per
   upload (address, account, channel for class "channel", size), both for 24 h;
-  tokens in memory for 15 min. That an account moved so many bytes between its
+  tokens, and the bytes each account downloaded (for the cap of 2 GiB an hour,
+  1.4.20), in memory for 15 min and 1 h. That an account moved so many bytes between its
   devices, or in a channel, at a given time: the signal relay showed the same.
 - A member removed from a channel keeps a token it already had for up to
   15 minutes, only for blobs it could read before.
@@ -1094,7 +1160,8 @@ Clients write and read the cofre of community channels (not the account
 channel, directs, feeds or the common room).
 
 - **Stored per channel:** one entry per fact of the channel state (founding,
-  roles, assignments, categories, rooms, banner; not profiles yet). Each entry is
+  roles, assignments, categories, rooms, banner and, from 1.4.20, bans, running
+  timeouts and rooms in slow mode; not profiles yet). Each entry is
   the original signed payload, sealed with XChaCha20-Poly1305 under the channel
   key `K_canal`, with the channel address, entry name and key id as additional
   data.
@@ -1108,6 +1175,9 @@ channel, directs, feeds or the common room).
   MLS group (`canal.chave`) or the encrypted Welcome portrait. A removal makes a
   new key in the new epoch; the removed member cannot open what is written after.
   Entries under an old key are deleted by the next writer.
+  From 1.4.20 a key that says it was made in an epoch the group has not reached is
+  refused, and one kept by an older version is dropped: with it a member could fix
+  the key for ever, because the key with the highest epoch wins.
 - **Trust:** a reader trusts neither the server nor the writer: every item gets
   the checks of a relayed item (signature, author's device, block, tombstone,
   founder rule, role authority). A dishonest server can hold back, serve old
@@ -1125,7 +1195,11 @@ missing or unreadable one falls back to the default). The checks do not change
 with the mode: a valid Ed25519 signature from the key built into the app, a
 newer version, the same manifest public on GitHub for 72 hours on this device
 (24 if signed urgent) before any download, the installer's SHA-512 checked again
-right before it runs, and UAC for an install to Program Files. What the default
+right before it runs, and UAC for an install to Program Files. What gets that
+permission is the system's `cmd.exe`, then the system's PowerShell, with the
+variables that would load a DLL or a module of the user's choice cleared (from
+1.4.20). It does not stop a hostile program that already runs as the same person
+from asking for its own permission. What the default
 removes is the question before an update that passed all of this: whoever holds
 the signing key could ship a version that installs without a question after the
 wait. The next start says "Updated to <version>.", so an update is never silent.
@@ -1169,10 +1243,15 @@ about 3,500 leaves, every phone applying every commit).
 
 **At rest.** Each stored event is sealed with AES-256-GCM under a key of the
 server (`ENCLAVE_SALA_PUBLICA_CHAVE`, or `sala-publica.key` in the data
-directory), bound to its row. A copy of the database or a backup that does not
-carry the key holds no readable text. This protects against a lost backup, not
-against the running server or anyone who holds both files: the operator must
-keep the key out of the database backups for this to hold.
+directory), bound to its row. A copy of the database without the key holds no
+readable text. This protects against the loss of the database file alone, not
+against the running server or anyone who holds both files.
+
+**The backups carry both, in two files** (from 1.4.20 on). Without the key a
+restored server could not read its own public room, so each night's set has the
+database in one file and the keys in another. Whoever takes the whole set reads the
+public room, which any account on the server can read as well. No private message
+becomes readable: the server never has those keys.
 
 **Calls in its voice rooms.** Each voice room of the public room has its own
 small MLS group, at an address derived from the room. The first person in the
@@ -1275,6 +1354,39 @@ banned account, which then reads what is said until an honest member with
 `banir` commits the removal. The banned person keeps what they read before. The
 server does not know the ban in a community: it never reads the group's state.
 
+From 1.4.20 the bans, the timeouts and slow mode also reach who joins later: in
+the encrypted Welcome portrait, in the channel cofre and in the join cascade, as
+their author signed them. The newcomer checks the power of the signer, so an
+inviter cannot invent one. An inviter with an altered client can still leave
+them out; the cofre, when the channel has one, brings them.
+
+## Who may act: the receiver checks (from 1.4.20)
+
+The server cannot refuse an act it cannot read, and a button that is not shown
+stops only honest clients. Each receiving device asks whether the sender may do
+what it says (`sessao/receiverAuthority.ts`), live, in recovery, in a report, in
+the Welcome portrait and in the channel cofre. Until 1.4.19 it did not ask for
+these: deleting the community, changing a room, a category or the name.
+
+- **Deleting a community** counts only from someone with `eliminar`, with a known
+  founder. In a direct conversation the other person can delete nothing on this
+  device. This account's own devices always can.
+- **Rooms, categories, the name** count only from someone who may arrange them.
+  A device that holds nothing yet takes them from any member as provisional: the
+  first statement with authority replaces them, whatever its date.
+- **After a ban or an expulsion**, what the person signs no longer counts when a
+  member passes it on, because a signature has the date its author chose. What
+  they did while they had the power stays, for everyone.
+- **Dates in the future.** The reference is the server's minute for the event, the
+  same for every device. Up to 2 h 10 min past it, the date counts. Up to a day,
+  the act counts from that minute. Past a day, it only fills what is empty.
+- **What it cannot stop.** A client older than 1.4.20 still takes forged acts, and
+  an administrator on an old client can sign a forged room again without knowing.
+  An inviter with an altered client chooses what a newcomer sees first: it can
+  hold facts back, or pass on what a former administrator who is its accomplice
+  signed. The first statement from someone with authority corrects it. A removal
+  from the group is a commit, and any member can still commit one.
+
 
 ## Voice rooms are voice only, text rooms text only (from 1.4.0)
 
@@ -1290,9 +1402,8 @@ community, carries text and no call. A direct conversation carries both.
   `ROOM_KINDS_SPLIT_SINCE_MINUTE` on are dropped. Text written in a voice room
   before that minute stays in the vault and is not drawn. An event with no
   server minute (a report from another member) is judged by the device clock.
-- **The kind of a room is signed state.** `channel.meta` is accepted from any
-  member, but only a statement from someone who may manage rooms (`gerirsalas`)
-  changes the kind of a room. A member without that power cannot turn a voice
+- **The kind of a room is signed state.** Only a statement from someone who
+  may manage rooms (`gerirsalas`) changes the kind of a room. A member without that power cannot turn a voice
   room into a text room, or the reverse, by republishing it.
 - **What it cannot stop.** An altered client can still send across the rule;
   honest members drop it, and only the sender sees its own line. An app older
@@ -1584,8 +1695,11 @@ an administrator proves the role with the stored signed `role.assign` chain from
 Every device verifies each listing before showing it; a changed listing is dropped.
 
 - Public to everyone and readable by the server: the name, the description, the icon, the
-  approximate member count over time, the signer's address and the addresses in the role
-  proof (at most 3, all administrators).
+  approximate member count over time and the signer's address. Until the 1.4.20 server the page
+  also named the founder and the administrators in the role proof when an administrator had
+  listed the community. The proof now stays on the server, which checks it.
+- When an administrator loses the role, the server keeps the signed role change that proves it
+  (`explorar_contestacoes`), so the old proof does not list the community again.
 - The listing carries a whole invite link, on purpose: "Join" needs nobody online. So the
   member list of a listed community is readable by anyone who takes its card (rate-limited).
   This is accepted by decision, with a warning: the Explore confirmation

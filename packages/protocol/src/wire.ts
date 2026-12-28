@@ -63,6 +63,17 @@ export const PROTOCOL_VERSION = 1
 export const CAPACIDADE_SFU = "sfu"
 
 /**
+ * "The calls of this server go through it" (1.4.20): announced when the operator
+ * configured the media engine, also while that engine is down or restarting.
+ *
+ * `CAPACIDADE_SFU` says the engine is up NOW. Up to 1.4.19 the client had only
+ * that one, and a call made in the minute the engine was down went peer to peer
+ * and told each member the IP address of the others. With this one the call
+ * fails instead, and says so. An older client does not know it and does as before.
+ */
+export const CAPABILITY_MEDIA_BY_SERVER = "media-by-server"
+
+/**
  * The capability that says "this server stores device manifests and accepts
  * more than one device per account".
  *
@@ -791,7 +802,8 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
   }),
 
   z.object({ t: z.literal("channel.subscribe"), channels: z.array(z.string()).max(512) }),
-  z.object({ t: z.literal("channel.unsubscribe"), channels: z.array(z.string()).max(512) }),
+  /** `account` (1.4.20): the person left, so the account's other devices do not keep it subscribed. An older server ignores it. */
+  z.object({ t: z.literal("channel.unsubscribe"), channels: z.array(z.string()).max(512), account: z.boolean().optional() }),
 
   z.object({
     t: z.literal("channel.send"),
@@ -806,6 +818,12 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
      * newest Welcomes per device by it. A server before 1.3.43 ignores it.
      */
     device: Base64.min(43).max(44).optional(),
+    /**
+     * Do not wake closed devices for this one (1.4.20): a call frame of a direct
+     * conversation that is not the ring. Stored and delivered as always. Absent, or a
+     * server before 1.4.20, which strips it: every stored message wakes, as before.
+     */
+    quiet: z.literal(true).optional(),
     /** Client-chosen, so the sender can match its own echo. Never persisted. */
     ref: z.string().max(64).optional(),
   }),
@@ -1110,6 +1128,11 @@ const TramasDoClienteSemCofre = z.discriminatedUnion("t", [
      * An older server strips the field and lets the join through, as before.
      */
     tomar: z.boolean().optional(),
+    /**
+     * "Tell me who is in this call for you" (1.4.20): answer with `sfu.scope.roster`,
+     * now and each time it changes. An older server strips the field and sends none.
+     */
+    roster: z.boolean().optional(),
     /** See `ref` in `sfu.transport.create`. */
     ref: z.string().max(64).optional(),
   }),
@@ -2173,6 +2196,23 @@ const TramasDoServidorSemCofre = z.discriminatedUnion("t", [
   }),
 
   /**
+   * The accounts the server has in this call, in full, each time that changes
+   * (1.4.20). Only to a connection that asked for it (`roster` in `sfu.scope.join`).
+   *
+   * Who is in a call is what each person ANNOUNCES, encrypted, and the server used
+   * to say only who SENDS (`sfu.producer.new`). An account that joined the scope,
+   * sent nothing and announced nothing received the media and nobody saw it. With
+   * this list the client shows it. A server that wants to hide someone can still
+   * leave them out: see THREAT-MODEL.
+   */
+  z.object({
+    t: z.literal("sfu.scope.roster"),
+    channel: z.string(),
+    scope: z.string(),
+    addresses: z.array(Address),
+  }),
+
+  /**
    * A rejection from the media engine, with the physical reason spelled out.
    *
    * Its own frame, not the generic `error`, for two reasons that add up: the
@@ -2707,6 +2747,12 @@ const TramasDoPushDoServidor = [
  */
 export const CAPACIDADE_BLOB = "blob"
 
+/**
+ * The capability that says "this server forgets a deleted account" (1.4.20). Announced by
+ * the server in `hello.ok` only; a client sends `account.delete` only to such a server.
+ */
+export const CAPACIDADE_ACCOUNT_DELETE = "account-delete"
+
 /** The HTTP path of the blob store. A blob lives at `${BLOB_PATH}/<sha>`. */
 export const BLOB_PATH = "/_enclave/blob"
 
@@ -2754,9 +2800,13 @@ const TramasDoBlobDoCliente = [
    * Reply: `blob.token.ok`, or `blob.rejected`.
    */
   z.object({ t: z.literal("blob.token"), canal: z.string().min(1).max(255).optional(), ref: RefDoBlob }),
+  /** The person deleted the account on this device (`CAPACIDADE_ACCOUNT_DELETE`). Answer: `account.deleting`. */
+  z.object({ t: z.literal("account.delete") }),
 ] as const
 
 const TramasDoBlobDoServidor = [
+  /** The server forgets the account after `days` days, unless a device of it signs in before. */
+  z.object({ t: z.literal("account.deleting"), days: z.number().int().nonnegative() }),
   /** The token, to send as `Authorization: Bearer <token>`, and when it stops working (epoch ms). */
   z.object({ t: z.literal("blob.token.ok"), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expiraEm: z.number().int(), ref: RefDoBlob }),
   z.object({

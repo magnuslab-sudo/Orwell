@@ -8,6 +8,7 @@ import {
   type AccountIdentity,
   type ServerFrame,
 } from "@enclave/protocol"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 import { Gateway } from "./gateway.js"
@@ -242,6 +243,15 @@ describe("P8, mais claro (1.3.26)", () => {
 })
 
 describe("ContadoresDosLugares", () => {
+  it("a claim that served some of the devices is a partial one, not a failed one (B-11)", () => {
+    const lines: string[] = []
+    const counters = new ContadoresDosLugares((line) => lines.push(line))
+    counters.semChave("reseat", 3, 1)
+    counters.semChave("reseat", 3, 0)
+    counters.semChave("convite", 3, 0)
+    expect(lines.map((line) => line.split(":")[1]?.trim())).toEqual(["reseat-partial", "reseat-failed", "invite-no-keys"])
+  })
+
   it("uma tentativa repetida não conta, outra reclamação sim, e só a que vem depois de um pedido da conta é `semChaveEmPedido`", () => {
     const contadores = new ContadoresDosLugares(() => {})
     const t = 90_000_000
@@ -524,6 +534,14 @@ describe("empty claims (24/11/2026)", () => {
       expect(((await contagem(s)).json() as ContagemDosLugares).aparelhosLigadosSemChaves).toBe(0)
       await new Promise((resolve) => setTimeout(resolve, 80))
       expect(((await contagem(s)).json() as ContagemDosLugares).aparelhosLigadosSemChaves).toBe(1)
+      // R1-67: by last login, so a dead device is not read as one in use without keys.
+      const { store } = s.enclave
+      store.registerDevice("@old:x", new Uint8Array(32).fill(1), false)
+      store.registerDevice("@old:x", new Uint8Array(32).fill(2))
+      const db = new DatabaseSync(s.baseDeDados)
+      db.prepare("UPDATE devices SET last_seen_day = last_seen_day - 100 WHERE address = '@old:x' AND last_seen_day IS NOT NULL").run()
+      db.close()
+      expect(((await contagem(s)).json() as ContagemDosLugares).devicesWithoutKeys).toEqual({ active: 1, idle: 1, neverSeen: 1 })
       vazio.fechar()
       await vazio.fechado()
       await new Promise((resolve) => setTimeout(resolve, 20))

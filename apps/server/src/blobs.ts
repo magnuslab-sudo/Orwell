@@ -6,9 +6,10 @@ import {
   BLOB_SHA_PATTERN,
   toBase64,
 } from "@enclave/protocol"
+import type { DiskGuard } from "./disk-guard.js"
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify"
 import { createHash, randomBytes } from "node:crypto"
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs"
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, truncateSync } from "node:fs"
 import { join } from "node:path"
 import type { Readable } from "node:stream"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
@@ -39,7 +40,8 @@ import type { DatabaseSync, StatementSync } from "node:sqlite"
  * ## Caps (R13: never a free file host)
  *
  * Quota per account over the bytes it really sent, a ceiling per blob and per piece, a
- * ceiling on the whole disk (same count), a cap on uploads in progress per account, and a
+ * ceiling on the whole disk (same count), caps on the uploads one account runs and leaves unfinished,
+ * a cap on the bytes one account downloads in an hour, and a
  * time to live from the last byte (24 h for a complete blob, 1 h for a partial
  * upload, since 1.4.7). The sweep removes what expired, and
  * the file of a blob when no row names it any more.
@@ -71,6 +73,10 @@ export interface TectosDosBlobs {
   parcialMs: number
   /** Uploads of one account running at the same time. */
   enviosEmCursoPorConta: number
+  /** Unfinished uploads one account may leave here (R1-55): each is a row that lives `parcialMs`. */
+  partialsPerAccount: number
+  /** Bytes one account may download in an hour (K-3). Over it: 429 with `retry-after`. */
+  downloadPerAccountPerHourBytes: number
   /** Bytes of every live blob on this server, counted as for the quota. */
   discoMaxBytes: number
   /** A token works this long. */
@@ -86,6 +92,8 @@ export const TECTOS_DOS_BLOBS: TectosDosBlobs = {
   ttlMs: 24 * 3_600_000,
   parcialMs: 60 * 60_000,
   enviosEmCursoPorConta: 4,
+  partialsPerAccount: 16,
+  downloadPerAccountPerHourBytes: 2 * 1024 * 1024 * 1024,
   discoMaxBytes: 20 * 1024 * 1024 * 1024,
   tokenMs: 15 * 60_000,
   tokensPorMinuto: 30,
@@ -109,15 +117,19 @@ interface Linha {
 
 /** The interval of the sweep. */
 export const VARRER_BLOBS_MS = 10 * 60_000
+const HOUR_MS = 3_600_000
 
 export class ArmazemDeBlobs {
   readonly tectos: TectosDosBlobs
   readonly #pasta: string
   readonly #parciais: string
   readonly #agora: () => number
+  readonly #disk: DiskGuard | undefined
   readonly #tokens = new Map<string, DonoDoToken>()
   /** Uploads running now, per account, and the keys they write (one writer per key). */
   readonly #emCurso = new Map<string, Set<string>>()
+  /** Bytes given to each account in its current hour. Memory only. */
+  readonly #downloads = new Map<string, { since: number; bytes: number }>()
   readonly #sql: {
     linha: StatementSync
     linhaDoCanal: StatementSync
@@ -130,10 +142,13 @@ export class ArmazemDeBlobs {
     expiradas: StatementSync
     apagarExpiradas: StatementSync
     restam: StatementSync
+    partials: StatementSync
+    complete: StatementSync
     todas: StatementSync
   }
 
-  constructor(db: DatabaseSync, pasta: string, tectos: Partial<TectosDosBlobs> = {}, agora: () => number = () => Date.now()) {
+  constructor(db: DatabaseSync, pasta: string, tectos: Partial<TectosDosBlobs> = {}, agora: () => number = () => Date.now(), disk?: DiskGuard) {
+    this.#disk = disk
     this.tectos = { ...TECTOS_DOS_BLOBS, ...tectos }
     this.#pasta = pasta
     this.#parciais = join(pasta, "parciais")
@@ -153,6 +168,8 @@ export class ArmazemDeBlobs {
       expiradas: db.prepare("SELECT * FROM blobs WHERE expira <= ?"),
       apagarExpiradas: db.prepare("DELETE FROM blobs WHERE expira <= ?"),
       restam: db.prepare("SELECT 1 FROM blobs WHERE sha = ? AND recebidos = total LIMIT 1"),
+      partials: db.prepare("SELECT COUNT(*) AS n FROM blobs WHERE dono = ? AND recebidos < total AND expira > ?"),
+      complete: db.prepare("SELECT * FROM blobs WHERE recebidos = total"),
       todas: db.prepare("SELECT sha, dono, canal FROM blobs"),
     }
     this.#limparOrfaos()
@@ -202,6 +219,20 @@ export class ArmazemDeBlobs {
     return linha && linha.expira > this.#agora() ? linha.recebidos : 0
   }
 
+  /**
+   * Counts `bytes` against the account's hour. 0: go on. Otherwise the milliseconds to wait,
+   * and nothing is counted. Without it one account could empty the machine's monthly traffic.
+   */
+  waitToDownload(account: string, bytes: number): number {
+    const now = this.#agora()
+    let hour = this.#downloads.get(account)
+    if (!hour || now - hour.since >= HOUR_MS) this.#downloads.set(account, (hour = { since: now, bytes: 0 }))
+    // One blob always fits in a fresh hour, whatever the operator set.
+    if (hour.bytes > 0 && hour.bytes + bytes > this.tectos.downloadPerAccountPerHourBytes) return hour.since + HOUR_MS - now
+    hour.bytes += bytes
+    return 0
+  }
+
   lerIntervalo(sha: string, inicio: number, fim: number): Readable {
     return createReadStream(this.#caminho(sha), { start: inicio, end: fim })
   }
@@ -234,7 +265,12 @@ export class ArmazemDeBlobs {
       this.#apagarLinha(linha)
       linha = undefined
     }
-    if (linha && linha.recebidos === linha.total) return { estado: "completo" }
+    if (linha && linha.recebidos === linha.total) {
+      if (existsSync(this.#caminho(sha))) return { estado: "completo" }
+      // A row that says complete with no file behind it: take the bytes again (K-5).
+      this.#apagarLinha(linha)
+      linha = undefined
+    }
     if (linha && linha.total !== total) return { estado: "recusado", codigo: 409, razao: "total-changed", recebidos: linha.recebidos }
     const recebidos = linha?.recebidos ?? 0
     if (inicio !== recebidos) return { estado: "fora-de-sitio", recebidos }
@@ -245,10 +281,14 @@ export class ArmazemDeBlobs {
     if (emCurso.size >= this.tectos.enviosEmCursoPorConta) return { estado: "recusado", codigo: 429, razao: "too-many-uploads" }
 
     if (!linha) {
+      // An upload already running may finish: its bytes are few, and refusing them wastes the rest.
+      if (this.#disk?.low()) return { estado: "recusado", codigo: 507, razao: "disk-full" }
       const usado = (this.#sql.usoDaConta.get(dono.conta, agora) as { bytes: number }).bytes
       if (usado + total > this.tectos.quotaPorContaBytes) return { estado: "recusado", codigo: 413, razao: "quota" }
       const disco = (this.#sql.usoTotal.get(agora) as { bytes: number }).bytes
       if (disco + total > this.tectos.discoMaxBytes) return { estado: "recusado", codigo: 507, razao: "disk-full" }
+      if ((this.#sql.partials.get(dono.conta, agora) as { n: number }).n >= this.tectos.partialsPerAccount)
+        return { estado: "recusado", codigo: 429, razao: "too-many-uploads" }
       this.#sql.criar.run(sha, dono.conta, canal, total, agora + this.tectos.parcialMs)
       rmSync(this.#parcial(sha, dono.conta, canal), { force: true })
     }
@@ -265,10 +305,17 @@ export class ArmazemDeBlobs {
     this.#emCurso.set(dono.conta, emCurso)
     const parcial = this.#parcial(sha, dono.conta, canal)
     try {
-      const cortado = await escrever(corpo, parcial, limite)
-      // What is on disk is the truth, also after a cut in the middle of the piece.
-      const tamanho = existsSync(parcial) ? statSync(parcial).size : 0
-      this.#sql.avancar.run(tamanho, this.#agora() + this.tectos.parcialMs, sha, dono.conta, canal)
+      // A server that stopped in the middle left more bytes on disk than the row says: back to the row.
+      if (existsSync(parcial) && statSync(parcial).size > recebidos) truncateSync(parcial, recebidos)
+      const { cortado, falhou } = await escrever(corpo, parcial, limite)
+      // What is on disk is the truth, also after a cut in the middle of the piece. Except the
+      // whole size: only `concluir` writes that, after the hash (K-5). Written before it, a server
+      // that stopped here answered "complete" for a blob nobody could read.
+      const onDisk = existsSync(parcial) ? statSync(parcial).size : 0
+      const tamanho = onDisk >= total && (cortado || falhou) ? recebidos : onDisk
+      if (tamanho < total) this.#sql.avancar.run(tamanho, this.#agora() + this.tectos.parcialMs, sha, dono.conta, canal)
+      // The disk refused the bytes (full, or no file handle left). What is there stays, and the app resumes from it.
+      if (falhou) return { estado: "recusado", codigo: 507, razao: "disk-full", recebidos: tamanho }
       if (cortado) return { estado: "recusado", codigo: 413, razao: "piece-too-large", recebidos: tamanho }
       if (tamanho < total) return { estado: "parcial", recebidos: tamanho }
       if ((await hashDoFicheiro(parcial)) !== sha) {
@@ -297,6 +344,7 @@ export class ArmazemDeBlobs {
       if (!this.#sql.restam.get(linha.sha)) rmSync(this.#caminho(linha.sha), { force: true })
     }
     for (const [token, dono] of this.#tokens) if (dono.expiraEm <= agora) this.#tokens.delete(token)
+    for (const [account, hour] of this.#downloads) if (agora - hour.since >= HOUR_MS) this.#downloads.delete(account)
     return expiradas.length
   }
 
@@ -318,8 +366,9 @@ export class ArmazemDeBlobs {
     if (!this.#sql.restam.get(linha.sha)) rmSync(this.#caminho(linha.sha), { force: true })
   }
 
-  /** After a crash: files with no row, and partial files of rows that are gone. */
+  /** After a crash: complete rows with no file, files with no row, and partial files of rows that are gone. */
   #limparOrfaos(): void {
+    for (const row of this.#sql.complete.all() as unknown as Linha[]) if (!existsSync(this.#caminho(row.sha))) this.#apagarLinha(row)
     const linhas = this.#sql.todas.all() as unknown as Pick<Linha, "sha" | "dono" | "canal">[]
     const completos = new Set(linhas.map((l) => l.sha))
     const parciais = new Set(linhas.map((l) => this.#parcial(l.sha, l.dono, l.canal)))
@@ -337,9 +386,15 @@ export class ArmazemDeBlobs {
 /** Bytes read and dropped past a piece's limit before the request is cut. */
 const DESCARTE_MAX_BYTES = 1024 * 1024
 
-/** Appends the stream to the file, up to `limite` bytes. `true`: the stream had more, and the write stopped at the limit. */
-async function escrever(corpo: Readable, caminho: string, limite: number): Promise<boolean> {
+/**
+ * Appends the stream to the file, up to `limite` bytes. `cortado`: the stream had more, and the
+ * write stopped at the limit. `falhou`: the disk refused a write. Without a listener for `error`
+ * a full disk ended the whole server process (K-2).
+ */
+async function escrever(corpo: Readable, caminho: string, limite: number): Promise<{ cortado: boolean; falhou: boolean }> {
   const saida = createWriteStream(caminho, { flags: "a" })
+  let falhou = false
+  saida.on("error", () => (falhou = true))
   let escritos = 0
   let cortado = false
   try {
@@ -348,8 +403,19 @@ async function escrever(corpo: Readable, caminho: string, limite: number): Promi
       const bytes = pedaco as Buffer
       lidos += bytes.length
       const cabe = Math.min(bytes.length, limite - escritos)
-      if (cabe > 0 && !saida.write(cabe === bytes.length ? bytes : bytes.subarray(0, cabe))) {
-        await new Promise<void>((resolve) => saida.once("drain", () => resolve()))
+      // After a failed write the rest is read and dropped, for the same reason as past the limit.
+      if (cabe > 0 && !falhou && !saida.write(cabe === bytes.length ? bytes : bytes.subarray(0, cabe))) {
+        await new Promise<void>((resolve) => {
+          const seguir = (): void => {
+            saida.off("drain", seguir)
+            saida.off("close", seguir)
+            resolve()
+          }
+          // `close` is what a failed write gives instead of `drain`.
+          saida.on("drain", seguir)
+          saida.on("close", seguir)
+          if (saida.closed) seguir()
+        })
       }
       escritos += cabe
       if (cabe < bytes.length) cortado = true
@@ -364,9 +430,14 @@ async function escrever(corpo: Readable, caminho: string, limite: number): Promi
     // The client went away mid-piece (or sent far too much): what reached the file stays, and the upload resumes from there.
     cortado = cortado || escritos >= limite
   } finally {
-    await new Promise<void>((resolve, reject) => saida.end((erro?: Error | null) => (erro ? reject(erro) : resolve())))
+    await new Promise<void>((resolve) =>
+      saida.end((erro?: Error | null) => {
+        if (erro) falhou = true
+        resolve()
+      }),
+    )
   }
-  return cortado
+  return { cortado, falhou }
 }
 
 async function hashDoFicheiro(caminho: string): Promise<string> {
@@ -427,6 +498,14 @@ export async function registarBlobs(app: FastifyInstance, armazem: ArmazemDeBlob
       return { sha, dono }
     }
 
+    /** Answers 429 when this account already took its hour's bytes. The app tries again, then says the file did not come. */
+    const overTheHour = (resposta: FastifyReply, dono: DonoDoToken, bytes: number): boolean => {
+      const wait = armazem.waitToDownload(dono.conta, bytes)
+      if (wait === 0) return false
+      void resposta.code(429).header("retry-after", String(Math.ceil(wait / 1000))).type("application/json").send({ error: "too-many-bytes" })
+      return true
+    }
+
     escopo.put(`${BLOB_PATH}/:sha`, async (pedido, resposta) => {
       const quem = autenticar(pedido, resposta)
       if (!quem) return resposta
@@ -470,10 +549,12 @@ export async function registarBlobs(app: FastifyInstance, armazem: ArmazemDeBlob
       void resposta.header("content-type", "application/octet-stream").header("accept-ranges", "bytes")
       const range = pedido.headers.range
       if (range === undefined) {
+        if (overTheHour(resposta, quem.dono, linha.total)) return resposta
         return resposta.code(200).header("content-length", String(linha.total)).send(armazem.lerIntervalo(quem.sha, 0, linha.total - 1))
       }
       const intervalo = intervaloPedido(range, linha.total)
       if (!intervalo) return resposta.code(416).header("content-range", `bytes */${linha.total}`).send()
+      if (overTheHour(resposta, quem.dono, intervalo.fim - intervalo.inicio + 1)) return resposta
       return resposta
         .code(206)
         .header("content-range", `bytes ${intervalo.inicio}-${intervalo.fim}/${linha.total}`)

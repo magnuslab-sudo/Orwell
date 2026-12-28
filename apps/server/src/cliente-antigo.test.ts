@@ -33,7 +33,7 @@ import { Cliente, COMMIT_DEPOIS_DO_ECO, levantarServidor, type ServidorDeTeste }
  * If the server accepted either one, it would start following a single-person
  * branch and lock the room for everyone. So a connection is only trusted for
  * commits if the `hello` says `commit-after-echo`, and what does not depend on
- * that (chatting, proposals, Welcomes, history) keeps working for anyone who has not updated.
+ * that (chatting, Welcomes, history) keeps working for anyone who has not updated.
  */
 
 let servidor: ServidorDeTeste
@@ -188,7 +188,7 @@ describe("uma ligação sem commit-after-echo", () => {
     convidado.fechar()
   }, 30_000)
 
-  it("continua a conversar: mensagens, propostas e histórico", async () => {
+  it("goes on talking: messages and history; a proposal outside a commit is refused without closing it (G-1)", async () => {
     const { sala, casa } = servidor
 
     const mensagem = await encryptPayload(cena.grupoDoAntigo, {
@@ -212,7 +212,8 @@ describe("uma ligação sem commit-after-echo", () => {
       mensagem.session.suite,
     )
     cena.antigo.enviar({ t: "channel.send", channel: sala, kind: "handshake", ciphertext: toBase64(encodeMlsMessage(proposta.message)) })
-    expect((await cena.fundador.proximoDe("channel.event")).kind).toBe("handshake")
+    expect(await cena.antigo.proximoDe("error")).toMatchObject({ code: "bad-frame", fatal: false })
+    expect((await cena.fundador.ateAoPong()).map((f) => f.t)).not.toContain("channel.event")
 
     cena.antigo.enviar({ t: "channel.backfill", channel: sala, afterSeq: -1, limit: 100 })
     expect((await cena.antigo.proximoDe("channel.backfill.page")).events.length).toBeGreaterThan(0)

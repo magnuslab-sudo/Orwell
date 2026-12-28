@@ -205,3 +205,53 @@ describe("LinkAttach: an answer that comes late (R1-08)", () => {
     expect(hostPreview.mock.calls.filter(([alvo]) => alvo === B)).toHaveLength(1)
   })
 })
+
+describe("LinkAttach: a failure does not stay for the session (C-3)", () => {
+  const PAGE = "https://exemplo.pt/instavel"
+
+  it("the first request fails: the next card of the same address asks again and gets its title", async () => {
+    hostPreview.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ title: "Voltou" })
+    const { unmount } = render(<Harness url={PAGE} />)
+    await waitFor(() => expect(screen.getByText(strings.chat.linkPreviewAsk)).toBeTruthy(), { timeout: 3000 })
+    unmount()
+    render(<Harness url={PAGE} />)
+    await waitFor(() => expect(screen.getByText("Voltou")).toBeTruthy(), { timeout: 3000 })
+    expect(hostPreview).toHaveBeenCalledTimes(2)
+  })
+
+  it("a page that answers with nothing is not asked again, and the next card still has the button", async () => {
+    hostPreview.mockResolvedValue({})
+    const { unmount } = render(<Harness url={PAGE} />)
+    await waitFor(() => expect(screen.getByText(strings.chat.linkPreviewAsk)).toBeTruthy(), { timeout: 3000 })
+    unmount()
+    render(<Harness url={PAGE} />)
+    await waitFor(() => expect(screen.getByText(strings.chat.linkPreviewAsk)).toBeTruthy())
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    expect(hostPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it("the request is on its way when the card mounts again: one request, and the card gets the title", async () => {
+    let answer!: (value: { title: string }) => void
+    hostPreview.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { unmount } = render(<Harness url={PAGE} />)
+    await waitFor(() => expect(hostPreview).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    unmount()
+    render(<Harness url={PAGE} />)
+    answer({ title: "Chegou depois" })
+    await waitFor(() => expect(screen.getByText("Chegou depois")).toBeTruthy())
+    expect(hostPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it("an answer that comes after the memory was cleared is not kept (C-8)", async () => {
+    let answer!: (value: { title: string }) => void
+    hostPreview.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { unmount } = render(<Harness url={PAGE} />)
+    await waitFor(() => expect(hostPreview).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    unmount()
+    esquecerCartoesDaSessao()
+    answer({ title: "Da outra conta" })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    render(<Harness url={PAGE} />)
+    expect(screen.queryByText("Da outra conta")).toBeNull()
+  })
+})

@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from "react"
+import { semInvisiveis } from "@enclave/client-core"
 import { useMesmoValor } from "./useMesmoValor.js"
 import { BridgeContext } from "../App.js"
 import type { Profile } from "../bridge.js"
@@ -35,7 +36,8 @@ export function profileFromPayload(payload: unknown): Profile {
   const avatarRef = avatarDataUrl === undefined ? (raw.avatarRef ?? raw.avatar?.ref) : undefined
   const avatarMini = avatarRef !== undefined && raw.avatar?.mini !== undefined && raw.avatar.mini !== avatarRef ? raw.avatar.mini : undefined
   return {
-    displayName: raw.displayName ?? "",
+    // Never invisible characters (L-6): a name of only those is no name, and the short address stands in.
+    displayName: semInvisiveis(raw.displayName ?? ""),
     donations: raw.donations ?? [],
     ...(raw.statusText !== undefined ? { statusText: raw.statusText } : {}),
     ...(raw.bio !== undefined ? { bio: raw.bio } : {}),

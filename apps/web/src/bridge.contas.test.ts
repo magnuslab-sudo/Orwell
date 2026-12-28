@@ -34,6 +34,7 @@ vi.mock("@enclave/client-core", async (original) => ({
     reset(): void {
       feito.push("esquecer-grupos")
     }
+    async checkAccountDeletion(): Promise<void> {}
     async prepareAccountDeletion(): Promise<void> {}
     async cancelarPush(): Promise<void> {
       feito.push("cancelar-push-no-servidor")

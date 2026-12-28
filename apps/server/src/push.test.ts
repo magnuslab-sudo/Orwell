@@ -1,7 +1,7 @@
 import { p256 } from "@noble/curves/nist.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { SERVICOS_DE_PUSH } from "./config.js"
-import { CarteiroDoPush, endpointPermitido, linhaDoPush, type TransporteDoPush } from "./push.js"
+import { CarteiroDoPush, endpointPermitido, linhaDoPush, pushServiceOf, type TransporteDoPush } from "./push.js"
 import { ServicoDePushFalso } from "../testes/servico-de-push-falso.js"
 
 /**
@@ -66,6 +66,17 @@ describe("o pedido ao serviço de push", () => {
     expect(new Set(tamanhos).size).toBe(1)
     expect(servico.recebidos.find((x) => x.id === b.id)?.texto).toBe("en")
   })
+})
+
+// R1-59: the client chooses the name in front of `.notify.windows.com`.
+it("300 names of one service are one entry in the counts, and the tokens kept have a cap", async () => {
+  const c = new CarteiroDoPush({ chave, contacto: "https://casa.test", servicos: SERVICOS_DE_PUSH, aoExpirar: () => {}, transporte: async () => 201 })
+  for (let i = 0; i < 300; i++) c.enviar({ ...servico.novoAparelho(), endpoint: `https://name${i}.notify.windows.com/w/${i}`, lingua: "pt" })
+  await c.ocioso()
+  expect(c.resultados()).toEqual({ "*.notify.windows.com": { "201": 300 } })
+  expect(c.tokensKept).toBe(CarteiroDoPush.JWTS_MAX)
+  expect(pushServiceOf("https://web.push.apple.com/Q", SERVICOS_DE_PUSH)).toBe("web.push.apple.com")
+  expect(pushServiceOf("https://evil.example/Q", SERVICOS_DE_PUSH)).toBe("?")
 })
 
 describe("Apple's push service (web.push.apple.com)", () => {

@@ -137,6 +137,29 @@ export function confirmarPagina(contents: VaultContents, emCurso: Map<string, Pa
   return true
 }
 
+/**
+ * One page of older conversation another device of the account sent (Q-4), in front of
+ * the pages this device has. The blob first, and the vault only once it is on disk: as in
+ * `selarPaginas`. `null`: it was not written. Otherwise what to do inside a vault write.
+ */
+export async function sealOlderPage(
+  armazem: ArmazemDeMedia,
+  entries: readonly StoredChatMessage[],
+  now: number,
+): Promise<((contents: VaultContents, channel: string) => void) | null> {
+  const bytes = codificador.encode(JSON.stringify({ sal: aleatorio(16), entradas: entries }))
+  const sha = toBase64(sha256(bytes))
+  const ref: RefDeMedia = { v: 1, k: aleatorio(32), n: aleatorio(24), b: bytes.length, t: TIPO_DA_PAGINA, f: "texto", c: "mini", at: now }
+  if (!(await armazem.absorverConfirmado(bytes, ref, sha))) return null
+  return (contents, channel) => {
+    contents.media ??= {}
+    contents.media[sha] = ref
+    contents.arquivoDaConversa ??= {}
+    const index = (contents.arquivoDaConversa[channel] ??= [])
+    index.unshift({ sha, n: entries.length, de: entries[0]?.at ?? now, ate: entries.at(-1)?.at ?? now, media: [] })
+  }
+}
+
 /** The `sha` values the archive keeps alive: the pages and what their messages reference. */
 export function shasDoArquivo(contents: VaultContents): string[] {
   const vivos: string[] = []

@@ -40,9 +40,11 @@ vi.mock("@enclave/client-core", async (original) => ({
     async aplicarSomAoVivo(): Promise<void> {}
   },
   Session: class {
+    readonly connection = "online"
     on(): () => void {
       return () => {}
     }
+    async checkAccountDeletion(): Promise<void> {}
     async prepareAccountDeletion(): Promise<void> {
       feito.push("sair-dos-canais")
       if (saidaFalha) throw saidaFalha

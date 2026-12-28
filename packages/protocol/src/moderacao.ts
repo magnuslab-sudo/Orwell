@@ -75,8 +75,8 @@ export function silenciadoEm(silencio: Pick<Silencio, "ate" | "at"> | undefined,
  * account succession, which carry their own authority), an edit, or a
  * reaction. Deleting one's own message stays allowed, as on Discord.
  */
-export function silencioRecusa(payload: { t: string } & Readonly<Record<string, unknown>>): boolean {
-  return mensagemPrecisaDeEscrita(payload) || payload.t === "edit" || payload.t === "reaction"
+export function silencioRecusa(payload: { t: string } & Readonly<Record<string, unknown>>, author?: { address: string; moderates: boolean }): boolean {
+  return mensagemPrecisaDeEscrita(payload, author) || payload.t === "edit" || payload.t === "reaction"
 }
 
 /**

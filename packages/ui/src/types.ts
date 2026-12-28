@@ -191,6 +191,12 @@ export interface SocialDraft {
    * read as plain paragraphs. See `lib/editorRico/`.
    */
   rich?: RichDoc | undefined
+  /**
+   * The published post this text edits, and the draft to put back at the end
+   * (L-7, 1.4.20). It lives with the text: held by the screen, it was lost on
+   * leaving the feed, and the old post stayed in the box of a new one.
+   */
+  editing?: { id: string; original: string; resume: SocialDraft } | undefined
 }
 
 /** A video in a post draft: the file as received, and what was extracted from it. */

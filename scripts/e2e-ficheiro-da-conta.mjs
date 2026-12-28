@@ -21,7 +21,7 @@
 import { mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { chromium, firefox, webkit } from "playwright"
-import { criarConta } from "./conta.mjs"
+import { criarConta, tenhoOFicheiro } from "./conta.mjs"
 import { criarCanal, dentro, dizer, espera, importarFicheiro, verificador } from "./fase7-comum.mjs"
 import { levantarServidor, RAIZ } from "./servidor-descartavel.mjs"
 
@@ -130,6 +130,13 @@ try {
   const texto = readFileSync(ficheiro, "utf8")
   check("o ficheiro guardado é um ficheiro de conta", texto.includes('"format":"enclave-vault"'), descarga.suggestedFilename())
   check("o ficheiro não traz a palavra-passe", !texto.includes(FRASE))
+  // L-5 (1.4.20): a download that started is not a saved file. The person says it, and only then the banner goes.
+  const pergunta = bruno.page.getByRole("alertdialog", { name: "Já tens o ficheiro?" })
+  check("depois da transferência, a app pergunta se o ficheiro lá está", await pergunta.waitFor({ timeout: 15_000 }).then(() => true, () => false))
+  await pergunta.getByRole("button", { name: "Cancelar", exact: true }).click()
+  check("sem o sim, a faixa fica", await faixaAparece(bruno.page, 5_000))
+  await Promise.all([bruno.page.waitForEvent("download", { timeout: 30_000 }), folha.getByRole("button", { name: "Guardar o ficheiro", exact: true }).click()])
+  await tenhoOFicheiro(bruno.page)
   check("guardado o ficheiro, a faixa sai", await faixa(bruno.page).waitFor({ state: "detached", timeout: 15_000 }).then(() => true, () => false))
   await recarregar(bruno.page)
   check("e não volta", !(await faixaAparece(bruno.page)))

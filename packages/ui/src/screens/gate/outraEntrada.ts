@@ -1,4 +1,5 @@
 import type { EnclaveBridge } from "../../bridge.js"
+import { activeAccountId } from "../../lib/accountNames.js"
 import { pagina } from "./MudarDeConta.js"
 
 /**
@@ -64,6 +65,22 @@ export async function entrarNumaContaNova(bridge: EnclaveBridge, intencao: Inten
   if (!bridge.contas) throw new Error("this version of the app cannot do that")
   await bridge.contas.acrescentar()
   guardarIntencao(intencao)
+  pagina.recarregar()
+  return "recarregou"
+}
+
+/**
+ * Delete the account of this page and go on (M-1, 1.4.20).
+ *
+ * - `"aqui"`: it was the only account; the caller goes on in place.
+ * - `"recarregou"`: another account of this device is active now, and the page
+ *   reloads into it. Until it does, the page still belongs to the deleted one:
+ *   the caller shows nothing that could make or bring in an account.
+ */
+export async function deleteAccountOfThisPage(bridge: EnclaveBridge): Promise<"aqui" | "recarregou"> {
+  const before = await activeAccountId(bridge)
+  await bridge.vault.destroy()
+  if ((await activeAccountId(bridge)) === before) return "aqui"
   pagina.recarregar()
   return "recarregou"
 }

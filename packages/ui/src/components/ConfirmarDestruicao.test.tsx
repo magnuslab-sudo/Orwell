@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { strings } from "../strings.js"
-import { ApagarConta, ConfirmarDestruicao } from "./ConfirmarDestruicao.js"
+import { ApagarConta, ConfirmarDestruicao, palavraDaPessoa } from "./ConfirmarDestruicao.js"
 
 afterEach(cleanup)
 
@@ -93,5 +93,46 @@ describe("ApagarConta: um ritual nas duas portas que apagam (o portão já não 
     expect(folha.textContent).toContain(frase())
     expect(screen.getByLabelText(strings.settings.destroyConfirmLabel)).toBeTruthy()
     expect(screen.getByRole("button", { name: strings.settings.destroyConfirm })).toBeTruthy()
+  })
+})
+
+describe("the typed name of a person, on what the eye sees (L-6)", () => {
+  const sheet = (name: string): void => {
+    const word = palavraDaPessoa(name, "Expulsar")
+    render(<ConfirmarDestruicao titulo="T" avisos={["a"]} rotuloDoCampo="campo" palavra={word} verbo="Expulsar" fazer={vi.fn()} onClose={vi.fn()} />)
+  }
+  const type = (text: string): void => void fireEvent.change(screen.getByLabelText("campo"), { target: { value: text } })
+
+  it.each([
+    ["a zero-width space inside", "An\u200ba", "Ana"],
+    ["a direction mark", "\u202eAna", "Ana"],
+    ["a no-break space and two spaces", "Ana\u00a0  Sá", "ana sá"],
+    ["an accent in two parts", "Joa\u0303o", "João"],
+    ["the short address", "@abcd\u2026wxyz", "@abcd...wxyz"],
+    ["the curly quote of a phone", "O'Neil", "O\u2019Neil"],
+    ["an emoji without its variation selector", "\u2764\ufe0f", "\u2764"],
+  ])("%s: typing what is on the screen arms the verb", (_what, name, typed) => {
+    sheet(name)
+    expect(verbo().disabled).toBe(true)
+    type(typed)
+    expect(verbo().disabled).toBe(false)
+  })
+
+  it("no weaker: another name, half a name or an empty box never arm it", () => {
+    sheet("An\u200ba")
+    for (const text of ["", " ", "\u200b", "An", "Ana Sá", "Anna"]) {
+      type(text)
+      expect(verbo().disabled, JSON.stringify(text)).toBe(true)
+    }
+  })
+
+  it("a name with nothing to see asks for the verb, and an empty box does not arm it", () => {
+    sheet("\u200b\u3164")
+    for (const text of ["", "\u200b"]) {
+      type(text)
+      expect(verbo().disabled).toBe(true)
+    }
+    type("expulsar")
+    expect(verbo().disabled).toBe(false)
   })
 })

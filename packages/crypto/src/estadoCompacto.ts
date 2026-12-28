@@ -1,6 +1,7 @@
 import { decodeGroupState, encodeGroupState, type ClientState, type GroupState, type RatchetTree } from "ts-mls"
 import { decodeNode, encodeNode } from "ts-mls/ratchetTree.js"
 import type { GroupSession } from "./group.js"
+import { unblocked } from "./looseProposals.js"
 import { enclaveClientConfig, loadSuite } from "./suite.js"
 
 /**
@@ -56,7 +57,7 @@ export function importarCompactoCom(suite: GroupSession["suite"], channel: strin
   // hands a buffer of exactly this record (the store decrypts each into its own).
   const state = descompactar(bytes)
   // The config is behaviour, not state: reapplied from code, as in `importSession`.
-  return { channel, state: { ...state, clientConfig: enclaveClientConfig() }, suite }
+  return { channel, state: { ...unblocked(state), clientConfig: enclaveClientConfig() }, suite }
 }
 
 /**

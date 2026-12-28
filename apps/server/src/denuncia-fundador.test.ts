@@ -511,6 +511,9 @@ describe("a caixa e o atraso, sem rede", () => {
     await expect(caixa.depositar(um, { tipo: "copia", id: "../fora", canal: "x", copia }, 1_000)).rejects.toThrow()
     expect(await caixa.varrer(1_000 + 89 * 24 * HORA_MS, 90)).toBe(0)
     expect(await caixa.varrer(1_000 + 91 * 24 * HORA_MS, 90)).toBe(2)
+    // The folder has the start of the address in its name: it goes with the last item (R1-53).
+    expect(readdirSync(pasta)).toEqual([])
+    expect(await caixa.depositar(um, { tipo: "copia", id: "c3", canal: "x", copia }, 1_000)).toBe(true)
     rmSync(pasta, { recursive: true, force: true })
   })
 })

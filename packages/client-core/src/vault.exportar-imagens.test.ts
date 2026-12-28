@@ -71,11 +71,15 @@ async function origemComImagem() {
   return { backend, vault, armazem, imagem, inline, sha: shas[0] as string }
 }
 
-/** The destination: a device with its own account, and an in-memory store with the backend in view. */
-async function destino() {
+/**
+ * The destination: a device with no account (an import never goes over one since
+ * 1.4.20, M-1), and an in-memory store with the backend in view. A test can still
+ * leave blobs of an older account in the store. `withAccount`: a device with an
+ * account, for the files that are refused before anything else.
+ */
+async function destino(withAccount = false) {
   const backend = new MemoryBackend()
-  const local = new Vault(backend)
-  await local.create("conta-local")
+  if (withAccount) await new Vault(backend).create("conta-local")
   const antes = backend.bytes
   const disco = new ArmazemEmMemoria()
   const armazem = new ArmazemDeMedia(disco, null)
@@ -173,7 +177,7 @@ describe("exportar a conta com as imagens", () => {
   it("(c) uma frase errada não escreve nada: nem o cofre nem o armazém", async () => {
     const { vault, armazem } = await origemComImagem()
     const ficheiro = await juntar(await vault.exportarComImagens(undefined, armazem))
-    const d = await destino()
+    const d = await destino(true)
     await expect(d.vault.importVault(ficheiro, "frase-errada", { armazem: d.armazem })).rejects.toThrow("wrong passphrase, or the vault is damaged")
     expect(d.backend.bytes).toBe(d.antes)
     expect(await d.disco.listar()).toEqual([])
@@ -182,7 +186,7 @@ describe("exportar a conta com as imagens", () => {
   it("(d) um contentor cortado a meio de um blob falha e não escreve nada", async () => {
     const { vault, armazem } = await origemComImagem()
     const ficheiro = await juntar(await vault.exportarComImagens(undefined, armazem))
-    const d = await destino()
+    const d = await destino(true)
     await expect(d.vault.importVault(ficheiro.subarray(0, ficheiro.length - 7), FRASE, { armazem: d.armazem })).rejects.toThrow(
       "this is not an enclave account file",
     )
@@ -272,7 +276,7 @@ describe("importar: o que se lê antes da frase", () => {
         return new TextEncoder().encode("orwv2\n{").subarray(0, fim - inicio)
       },
     }
-    const d = await destino()
+    const d = await destino(true)
     await expect(d.vault.importVault(fonte, FRASE, { armazem: d.armazem })).rejects.toThrow("this is not an enclave account file")
     expect(Math.max(...pedidos)).toBeLessThanOrEqual(12)
     expect(d.backend.bytes).toBe(d.antes)
@@ -280,7 +284,7 @@ describe("importar: o que se lê antes da frase", () => {
 
   it("uma leitura que falha antes da frase dá sempre a mesma frase", async () => {
     const fonte: FonteDeBytes = { tamanho: 500, ler: async () => Promise.reject(new Error("EACCES: permission denied")) }
-    const d = await destino()
+    const d = await destino(true)
     await expect(d.vault.importVault(fonte, FRASE)).rejects.toThrow("this is not an enclave account file")
     expect(d.backend.bytes).toBe(d.antes)
   })

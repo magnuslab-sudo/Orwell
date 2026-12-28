@@ -69,7 +69,7 @@ describe("uma chamada por conta, com dois aparelhos reais", () => {
     const telemovel = await emparelharAparelho(ana!)
     abertas.push(telemovel)
     await ate(() => telemovel.session.channels.includes(canal), "o telemóvel tem o canal", 30_000)
-    await ate(() => ana!.session.suportaSfu && telemovel.session.suportaSfu && bruno!.session.suportaSfu, "o servidor encaminha media")
+    await ate(() => ana!.session.serverCapabilities.includes("sfu") && telemovel.session.serverCapabilities.includes("sfu") && bruno!.session.serverCapabilities.includes("sfu"), "o servidor encaminha media")
 
     const escopo = ambitoDaChamada(canal, "")
     const doComputador = avisosSfu(ana!)
@@ -107,7 +107,7 @@ describe("uma chamada por conta, com dois aparelhos reais", () => {
     const telemovel = await emparelharAparelho(ana!)
     abertas.push(telemovel)
     await ate(() => telemovel.session.channels.includes(canal), "o telemóvel tem o canal", 30_000)
-    await ate(() => ana!.session.suportaSfu && telemovel.session.suportaSfu, "o servidor encaminha media")
+    await ate(() => ana!.session.serverCapabilities.includes("sfu") && telemovel.session.serverCapabilities.includes("sfu"), "o servidor encaminha media")
 
     const doComputador = avisosSfu(ana!)
     await ana!.session.sfuEntrarNoAmbito(canal, ambitoDaChamada(canal, ""), { tomar: true })

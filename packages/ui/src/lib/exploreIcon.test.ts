@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { EXPLORE_ICON_BYTES, iconDataUrlOfBytes, iconSource, iconAlreadySynced, iconForExplore, markIconSynced } from "./exploreIcon.js"
+import { EXPLORE_ICON_BYTES, iconDataUrlOfBytes, iconSource, iconAlreadySynced, iconForExplore, listingIcon, markIconSynced } from "./exploreIcon.js"
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 const large = (type: string): string => `data:${type};base64,${"A".repeat(Math.ceil((EXPLORE_ICON_BYTES + 1024) / 3) * 4)}`
@@ -58,5 +58,25 @@ describe("the icon of a community as Explore takes it", () => {
     expect(iconAlreadySynced("@ana:o", "!c:o", "ref1")).toBe(true)
     expect(iconAlreadySynced("@ana:o", "!c:o", "ref2")).toBe(false)
     expect(iconAlreadySynced("@bruno:o", "!c:o", "ref1")).toBe(false)
+  })
+})
+
+describe("the icon of a listing, read one way (C-5)", () => {
+  it("inline first and from the store later: the same bytes, so the listing is published once", async () => {
+    const draw = async (): Promise<string> => "data:image/webp;base64,UklGRg=="
+    const bytes = Uint8Array.from(atob(PNG.slice(PNG.indexOf(",") + 1)), (c) => c.charCodeAt(0))
+    const read = vi.fn(async () => bytes)
+    const inline = await listingIcon({ icon: PNG }, read, { draw })
+    // What the interface holds after a while: the reference, and a `blob:` URL of the thumbnail.
+    const stored = await listingIcon({ icon: "blob:thumbnail", iconRef: "sha" }, read, { draw })
+    expect(stored).toBe(inline)
+    expect(read).toHaveBeenCalledExactlyOnceWith("sha")
+  })
+
+  it("a store that cannot give the bytes falls back to the drawn icon; no icon is null", async () => {
+    const draw = async (): Promise<string> => PNG
+    expect(await listingIcon({ icon: "blob:x", iconRef: "sha" }, async () => null, { draw })).toBe(PNG)
+    expect(await listingIcon({ icon: "blob:x", iconRef: "sha" }, async () => Promise.reject(new Error("offline")), { draw })).toBe(PNG)
+    expect(await listingIcon(undefined, undefined, { draw })).toBeNull()
   })
 })

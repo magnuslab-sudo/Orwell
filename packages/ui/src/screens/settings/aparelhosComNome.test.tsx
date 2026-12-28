@@ -162,6 +162,7 @@ describe("importing the account file into a full account", () => {
     const chamadas: { frase: string; opcoes: unknown }[] = []
     const bridge = {
       vault: {
+        status: vi.fn(async () => ({ exists: false, supportsOsProtection: false })),
         import: vi.fn(async (_dados: unknown, frase: string, opcoes?: { substituir?: string }) => {
           chamadas.push({ frase, opcoes })
           return opcoes?.substituir ? { ok: true } : { ok: false, contaCheia: ESCOLHA }

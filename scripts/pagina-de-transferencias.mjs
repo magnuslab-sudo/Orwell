@@ -114,6 +114,9 @@ const TEXTOS = {
         `Compare it with the checksum under the download button. If they are the same, install. If they are different,
             delete the file and write to us.`,
       ],
+      noutroSitio: (somas) => `This page and the files come from the same server. To check them against another place, use
+            <a href="${somas}" target="_blank" rel="noopener noreferrer">the checksums of this version on GitHub</a>. A
+            published version cannot be changed there.`,
     },
     versao: (curta, nome) => `Orwell ${curta} "${nome}"`,
     rodape: [
@@ -206,6 +209,9 @@ const TEXTOS = {
         `Compara com a soma que está por baixo do botão. Se forem iguais, instala. Se forem diferentes, apaga o ficheiro e
             escreve-nos.`,
       ],
+      noutroSitio: (somas) => `Esta página e os ficheiros vêm do mesmo servidor. Para os conferires com outro sítio, usa
+            <a href="${somas}" target="_blank" rel="noopener noreferrer">as somas desta versão no GitHub</a>. Lá, uma
+            versão publicada não se pode alterar.`,
     },
     versao: (curta, nome) => `Orwell ${curta} "${nome}"`,
     rodape: [
@@ -241,6 +247,9 @@ function selector(lingua, rotulo) {
         ${pt}
       </nav>`
 }
+
+/** The sums of a version in its GitHub release (`publicar-instaladores.mjs` puts them there, and a published release is immutable). */
+export const somasNoGitHub = (versao) => `https://github.com/magnuslab-sudo/orwell/releases/download/v${versao}/somas-sha256.txt`
 
 /**
  * The whole page, in one language.
@@ -435,6 +444,7 @@ ${passos}
             <h3>${t.confirmar.depois[0]}</h3>
             <div>
               <p>${t.confirmar.depois[1]}</p>
+              <p>${t.confirmar.noutroSitio(somasNoGitHub(versao))}</p>
             </div>
           </li>
         </ul>

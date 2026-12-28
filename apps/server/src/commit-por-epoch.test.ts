@@ -168,7 +168,7 @@ describe("um commit por epoch, por canal", () => {
     expect(guardar(COMUM, commits[1] as Uint8Array).ok).toBe(true)
   }, 30_000)
 
-  it("propostas, mensagens de aplicação e Welcomes não são travados, seja qual for a epoch", async () => {
+  it("mensagens de aplicação e Welcomes não são travados, seja qual for a epoch", async () => {
     const { commits, sessoes } = await cadeia(COMUM, 3)
     for (const commit of commits) guardar(COMUM, commit)
     const velha = sessoes[1] as GroupSession
@@ -177,13 +177,33 @@ describe("um commit por epoch, por canal", () => {
 
     const [pacote] = await generateKeyPackages(generateIdentity(HOME), 1)
     if (!pacote) throw new Error("sem key package")
-    const proposta = await createProposal(velha.state, false, { proposalType: "add", add: { keyPackage: pacote.publicPackage } }, velha.suite)
-    expect(guardar(COMUM, encodeMlsMessage(proposta.message)).ok).toBe(true)
-
     // The Welcome is encrypted: it does not even have an epoch to read.
     const adicao = await addMembers(velha, [pacote.publicPackage])
     expect(guardar(COMUM, adicao.welcome, { kind: "welcome" }).ok).toBe(true)
     expect(store.epochDoCanal(COMUM)).toBe(3)
+  }, 30_000)
+
+  it("a loose proposal is never stored, in the clear or encrypted, whatever kind it declares (G-1)", async () => {
+    // It used to be: one of these from a member with no role muted the whole channel, and the next commit carried it out.
+    const { sessoes } = await cadeia(COMUM, 1)
+    const session = sessoes[1] as GroupSession
+    const [stranger] = await generateKeyPackages(generateIdentity(HOME), 1)
+    if (!stranger) throw new Error("no key package")
+    for (const inTheClear of [true, false]) {
+      for (const proposal of [
+        { proposalType: "add", add: { keyPackage: stranger.publicPackage } },
+        { proposalType: "remove", remove: { removed: 0 } },
+      ] as const) {
+        const loose = encodeMlsMessage((await createProposal(session.state, inTheClear, proposal, session.suite)).message)
+        for (const kind of ["handshake", "application"] as const) {
+          expect(guardar(COMUM, loose, { kind })).toEqual({ ok: false, reason: "loose-proposal" })
+        }
+      }
+    }
+    expect(store.backfill(COMUM, undefined, 1000, LEITOR)).toHaveLength(0)
+    // The commit that carries its proposals inside is what every app sends, and it goes through.
+    const admission = await addMembers(session, [stranger.publicPackage])
+    expect(guardar(COMUM, admission.commit).ok).toBe(true)
   }, 30_000)
 
   it("um commit declarado como mensagem de aplicação continua a ser um commit", async () => {

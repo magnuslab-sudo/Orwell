@@ -43,7 +43,7 @@ export function BotaoDeReaccao({
   /** Everyone who reacted, any reaction. */
   total: number
   onEscolher: (emoji: string) => void
-  /** In a comment: smaller, and no count (the chips say it). */
+  /** In a comment: smaller, and no count while it is zero. */
   compacto?: boolean
 }): React.JSX.Element {
   const [aberto, setAberto] = useState(false)
@@ -114,7 +114,7 @@ export function BotaoDeReaccao({
             </svg>
           )}
         </span>
-        {!compacto && (
+        {(!compacto || total > 0) && (
           <span className="cartao-contagem" aria-hidden="true">
             {total}
           </span>

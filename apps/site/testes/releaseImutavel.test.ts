@@ -206,6 +206,35 @@ describe("uma versão publicada fica queimada (revisão M8)", () => {
   })
 })
 
+describe("the version the site announces is public on GitHub too (N-3)", () => {
+  const SITE = "https://chat.example/transferencias"
+  const PUBLICO = "https://github.com/a/b/releases/download/v1.4.17/actualizacao-windows.json"
+  const manifesto = (versao: string) => `{"versao":"${versao}"}`
+  const conferir = async (respostas: Record<string, string>) => {
+    // @ts-expect-error plain JavaScript script, no declarations
+    const { conferirVersaoAnunciada } = await import("../../../scripts/instaladores.mjs")
+    const buscar = async (url: string) => (respostas[url] === undefined ? new Response("", { status: 404 }) : new Response(respostas[url]))
+    return conferirVersaoAnunciada({ transferencias: SITE, repositorio: "a/b", buscar })
+  }
+  const TUDO = { [`${SITE}/versao.json`]: '{"versao":"1.4.17"}', [`${SITE}/actualizacao-windows.json`]: manifesto("1.4.17"), [PUBLICO]: manifesto("1.4.17") }
+
+  it("passes when the same signed manifest is in both places", async () => {
+    expect(await conferir(TUDO)).toEqual({ ok: true, versao: "1.4.17" })
+  })
+
+  it("fails when the release stayed a draft: no Windows installs it by itself", async () => {
+    const r = await conferir({ ...TUDO, [PUBLICO]: undefined as unknown as string })
+    expect(r.ok).toBe(false)
+    expect(r.porque).toMatch(/v1\.4\.17.*404.*rascunho/s)
+  })
+
+  it("fails when the two manifests differ, or the site still serves the one before", async () => {
+    expect((await conferir({ ...TUDO, [PUBLICO]: `${manifesto("1.4.17")}\n` })).porque).toMatch(/não é o mesmo/)
+    expect((await conferir({ ...TUDO, [`${SITE}/actualizacao-windows.json`]: manifesto("1.4.16") })).porque).toMatch(/1\.4\.16/)
+    expect((await conferir({})).ok).toBe(false)
+  })
+})
+
 describe("a cadência do Windows: 72 h entre versões (revisão N3)", () => {
   it("recusa uma versão nova com a anterior a menos de 72 h, salvo urgente ou forçado", async () => {
     // @ts-expect-error plain JavaScript script, no declarations

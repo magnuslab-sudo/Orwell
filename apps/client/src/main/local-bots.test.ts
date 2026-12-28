@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -32,6 +32,29 @@ function fakes(records: unknown[], off: string[] = []) {
   const session = { preferencias: () => ({ "bots.off": JSON.stringify(off) }), definirPreferencia: async () => {} }
   return { vault, session }
 }
+
+describe("deleting the account on the desktop (M-2)", () => {
+  it("the folder of its bots goes, and the folder of another account stays", () => {
+    const root = mkdtempSync(join(tmpdir(), "local-bots-"))
+    folders.push(root)
+    for (const account of ["a", "b"]) {
+      mkdirSync(join(root, account))
+      writeFileSync(join(root, account, "b1.orwv"), "x")
+    }
+    const { vault, session } = fakes([])
+    localBotsOfTheMainProcess(vault as never, session as never, "1.4.6", () => join(root, "a")).deleteFolder()
+    expect(existsSync(join(root, "a"))).toBe(false)
+    expect(existsSync(join(root, "b", "b1.orwv"))).toBe(true)
+  })
+
+  it("the bots leave before the vault that holds their keys is destroyed", () => {
+    const source = readFileSync(join(__dirname, "index.ts"), "utf8")
+    const handler = source.slice(source.indexOf("const destroyActiveAccount"))
+    const order = ["leaveBeforeDeletingTheAccount(session, localBots.manager, reach)", "await vault.destroy()", "localBots.deleteFolder()", "contas.esquecerActiva()"].map((part) => handler.indexOf(part))
+    expect(order.every((at) => at > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+})
 
 describe("the desktop host of the bots on this device", () => {
   it("signed out: lists no bot and starts none", async () => {

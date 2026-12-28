@@ -10,7 +10,7 @@ import {
   COFRE_ENTRADAS_POR_TRAMA,
   fromBase64,
   kidDaEntrada,
-  nomeDoFacto,
+  factNames,
   nomeOpaco,
   novaChaveDoCanal,
   selarEntrada,
@@ -21,6 +21,7 @@ import {
   type Payload,
   type ServerFrame,
 } from "@enclave/protocol"
+import { competingStamp } from "./sessao/actStamps.js"
 import type { Vault } from "./vault.js"
 
 /**
@@ -72,6 +73,10 @@ export interface PortaDoCofre {
   /** Applies items read from the cofre, as a portrait. Returns how many were kept. */
   aplicar(canal: string, itens: ItemRelatado[]): Promise<number>
   eu(): string
+  /** The best server time this device knows (`sessao/actStamps.ts`). */
+  relogio(): number
+  /** Whether the author of this fact may state it here today (`sessao/receiverAuthority.ts`). */
+  comAutoridade(canal: string, facto: { a: string; p: Record<string, unknown> }): boolean
   registar(detalhe: string, canal: string): void
   agendar(fn: () => void, ms: number): () => void
 }
@@ -97,6 +102,8 @@ interface Conhecida {
   carimbo: number
   /** Canonical digest of the item's payload and author. */
   resumo: string
+  /** What the fact is about, to judge its author at write time. */
+  facto: { a: string; p: Record<string, unknown> }
 }
 
 function escopoDe(canal: string): string {
@@ -108,6 +115,11 @@ export function carimboDoItem(item: ItemRelatado): number {
   let maior = 0
   for (const [campo, valor] of Object.entries(item.p)) {
     if (campo.endsWith("At") && typeof valor === "number" && valor > maior) maior = valor
+  }
+  // A ban or a timeout has its own date (1.4.20): its `assignedAt` is 0.
+  for (const campo of ["ban", "mute"]) {
+    const at = (item.p[campo] as { at?: unknown } | undefined)?.at
+    if (typeof at === "number" && at > maior) maior = at
   }
   return maior
 }
@@ -188,11 +200,11 @@ export class CofreDoCanal {
           continue
         }
         const item = abrirEntrada(chave, canal, entrada.chave, bytes)
-        if (!item || nomeOpacoDoItem(chave, item) !== entrada.chave) {
+        if (!item || !factNames(item).some((nome) => nomeOpaco(chave, nome) === entrada.chave)) {
           this.estatisticas.recusadas += 1
           continue
         }
-        conhecidas.set(entrada.chave, { autor: item.a, carimbo: carimboDoItem(item), resumo: resumoDoItem(item) })
+        conhecidas.set(entrada.chave, conhecidaDe(item))
         itens.push(item)
       }
       desde = frame.ate
@@ -245,15 +257,27 @@ export class CofreDoCanal {
     if (!this.#lidos.has(canal)) await this.ler(canal)
     const conhecidas = this.#conhecidas.get(canal) ?? new Map<string, Conhecida>()
     const eu = this.#p.eu()
+    const agora = this.#p.relogio()
     const porEscrever: { chave: string; conteudo: string; conhecida: Conhecida }[] = []
+    // One item per fact, the newest: a room and its slow mode may come in two declarations.
+    const porFacto = new Map<string, ItemRelatado>()
     for (const item of await this.#p.itens(canal)) {
-      const nome = nomeOpacoDoItem(chave, item)
-      if (!nome) continue
-      const nossa: Conhecida = { autor: item.a, carimbo: carimboDoItem(item), resumo: resumoDoItem(item) }
+      for (const facto of factNames(item)) {
+        const outro = porFacto.get(facto)
+        if (!outro || carimboDoItem(outro) < carimboDoItem(item)) porFacto.set(facto, item)
+      }
+    }
+    for (const [facto, item] of porFacto) {
+      const nome = nomeOpaco(chave, facto)
+      const nossa = conhecidaDe(item)
       const la = conhecidas.get(nome)
       if (la && la.resumo === nossa.resumo) continue
       // Someone else's fact the cofre already has: theirs to keep current, not ours.
-      if (la && (item.a !== eu || nossa.carimbo <= la.carimbo)) continue
+      // Except one whose author may not state it, over one whose author may (1.4.20): a changed app can write
+      // any entry, and nobody else would put the right one back.
+      if (la && (item.a !== eu || competingStamp({ at: nossa.carimbo }, agora) <= competingStamp({ at: la.carimbo }, agora))) {
+        if (this.#p.comAutoridade(canal, la.facto) || !this.#p.comAutoridade(canal, nossa.facto)) continue
+      }
       const selada = selarEntrada(chave, canal, nome, item)
       if (!selada) continue
       porEscrever.push({ chave: nome, conteudo: toBase64(selada), conhecida: nossa })
@@ -285,10 +309,31 @@ export class CofreDoCanal {
 
   // ---------------------------------------------------------------- keys and leaves
 
-  /** The channel key this device holds. */
+  /**
+   * The channel key this device holds.
+   *
+   * A key says the epoch it was made in, and the highest wins. One "made" in an epoch the group
+   * has not reached is a lie that would win over every real rotation, also the one that follows
+   * the removal of whoever sent it (1.4.20, G-4). Versions before 1.4.20 kept such a key: here it
+   * goes, and the next writer makes a new one.
+   */
   chave(canal: string): ChaveDoCanal | undefined {
     const vault = this.#p.vault()
-    return vault.unlocked ? vault.contents.chavesDosCanais?.[canal] : undefined
+    if (!vault.unlocked) return undefined
+    const guardada = vault.contents.chavesDosCanais?.[canal]
+    if (!guardada || !this.#doFuturo(canal, guardada)) return guardada
+    const { [canal]: _falsa, ...resto } = vault.contents.chavesDosCanais ?? {}
+    vault.contents.chavesDosCanais = resto
+    this.#p.sujar()
+    this.chaveMudou(canal)
+    return undefined
+  }
+
+  /** Whether the key claims an epoch after `ate` (the group's own, without one). */
+  #doFuturo(canal: string, chave: ChaveDoCanal, ate?: bigint): boolean {
+    const grupo = this.#p.grupoDe(canal)
+    const limite = ate ?? (grupo ? epochOf(grupo) : undefined)
+    return limite !== undefined && BigInt(chave.desde) > limite
   }
 
   /** Whether this channel uses the cofre at all: not the account channel, a direct, a feed or the common room. */
@@ -366,10 +411,16 @@ export class CofreDoCanal {
     this.#p.sujar()
   }
 
-  /** A `canal.chave` arrived in the group: kept when it wins over ours, and the cofre is read under it. */
-  chaveRecebida(canal: string, payload: { k: string; kid: string; desde: number }): void {
+  /**
+   * A `canal.chave` arrived: kept when it wins over ours, and the cofre is read under it.
+   *
+   * `epocaDaTrama`: the epoch the message was said in, so a device that reads it days later
+   * decides what those who read it live decided. A key from a Welcome or a link card has
+   * none, and is measured against the group. See `chave`.
+   */
+  chaveRecebida(canal: string, payload: { k: string; kid: string; desde: number }, epocaDaTrama?: bigint): void {
     const nova = { k: payload.k, kid: payload.kid, desde: payload.desde }
-    if (!eChaveDoCanal(nova) || !this.#guardarChave(canal, nova)) return
+    if (!eChaveDoCanal(nova) || this.#doFuturo(canal, nova, epocaDaTrama) || !this.#guardarChave(canal, nova)) return
     void this.ler(canal).catch(() => {})
   }
 
@@ -377,7 +428,7 @@ export class CofreDoCanal {
   #guardarChave(canal: string, chave: ChaveDoCanal): boolean {
     const vault = this.#p.vault()
     if (!vault.unlocked) return false
-    const actual = vault.contents.chavesDosCanais?.[canal]
+    const actual = this.chave(canal)
     if (actual?.kid === chave.kid || !chaveVence(chave, actual)) return false
     vault.contents.chavesDosCanais = { ...vault.contents.chavesDosCanais, [canal]: chave }
     this.#p.sujar()
@@ -405,7 +456,7 @@ export class CofreDoCanal {
   /** A new key in the current epoch, after a removal we committed. The cofre is rewritten under it. */
   async rodarChave(canal: string): Promise<void> {
     const grupo = this.#p.grupoDe(canal)
-    if (!grupo || !this.chave(canal) || !this.#capaz() || !this.todasAsFolhasLeem(canal)) return
+    if (!grupo || !this.usaCofre(canal) || !this.#capaz() || !this.todasAsFolhasLeem(canal)) return
     await this.#enviarChave(canal, novaChaveDoCanal(Number(epochOf(grupo))))
   }
 
@@ -431,11 +482,12 @@ export class CofreDoCanal {
   }
 }
 
-function novaRef(): string {
-  return toBase64(globalThis.crypto.getRandomValues(new Uint8Array(12)))
+function conhecidaDe(item: ItemRelatado): Conhecida {
+  const p: Record<string, unknown> = {}
+  for (const campo of ["t", "role", "subject", "room", "category", "ban", "mute"]) if (item.p[campo] !== undefined) p[campo] = item.p[campo]
+  return { autor: item.a, carimbo: carimboDoItem(item), resumo: resumoDoItem(item), facto: { a: item.a, p } }
 }
 
-function nomeOpacoDoItem(chave: ChaveDoCanal, item: ItemRelatado): string | null {
-  const logico = nomeDoFacto(item)
-  return logico === null ? null : nomeOpaco(chave, logico)
+function novaRef(): string {
+  return toBase64(globalThis.crypto.getRandomValues(new Uint8Array(12)))
 }

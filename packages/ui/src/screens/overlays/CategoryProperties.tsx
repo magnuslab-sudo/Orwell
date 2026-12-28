@@ -1,6 +1,7 @@
 import { useId, useState } from "react"
 import { Button } from "../../components/Button.js"
 import { Modal } from "../../components/Modal.js"
+import { useAskDiscard } from "../../hooks/useAskDiscard.js"
 import type { ChannelRole } from "../../bridge.js"
 import { modoDeVisibilidade, papeisDoModo, type ModoDeVisibilidade } from "../chat/categorias.js"
 import { strings, traduzirErro } from "../../strings.js"
@@ -70,6 +71,7 @@ export function CategoryProperties({
   onCancel: () => void
 }): React.JSX.Element {
   const heading = useId()
+  const askDiscard = useAskDiscard()
   const campoDoPapel = useId()
   const modoInicial = modoDeVisibilidade(initial)
   const [modo, setModo] = useState<ModoDeVisibilidade>(modoInicial)
@@ -157,7 +159,7 @@ export function CategoryProperties({
   }
 
   return (
-    <Modal className="sheet narrow" labelledBy={heading} onClose={onCancel} onSubmit={submit}>
+    <Modal className="sheet narrow" labelledBy={heading} onClose={onCancel} onSubmit={submit} confirmDiscard={() => (modo === modoInicial && !mudou && nomeDoNovo.trim() === "") || askDiscard()}>
       <header className="sheet-header">
         <h2 id={heading}>{strings.categoryProperties.title}</h2>
       </header>

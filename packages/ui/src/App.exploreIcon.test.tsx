@@ -22,8 +22,13 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 
 type Meta = { name: string; icon?: string; iconRef?: string; updatedAt: number } | null
 
-async function abrir(meta: Meta, listada = true, media?: (sha: string) => Promise<Uint8Array | null>): Promise<ReturnType<typeof vi.fn>> {
-  const syncIcon = vi.fn(async () => "updated" as const)
+async function abrir(
+  meta: Meta,
+  listada = true,
+  media?: (sha: string) => Promise<Uint8Array | null>,
+  resposta: "updated" | "same" | "none" = "updated",
+): Promise<ReturnType<typeof vi.fn>> {
+  const syncIcon = vi.fn(async () => resposta)
   const { bridge } = shellBench({ channels: [LAGAR], history: async () => [], channelReads: { meta: () => meta } })
   if (media) (bridge as { media?: unknown }).media = { ...(bridge.media ?? {}), bytes: media }
   ;(bridge as { explore?: unknown }).explore = {
@@ -103,5 +108,29 @@ describe("Explore: the listing's icon follows the community's icon", () => {
     const jaFeito = await abrir({ name: "Lagar", icon: PNG, updatedAt: 1 })
     await assentar()
     expect(jaFeito).not.toHaveBeenCalled()
+  })
+
+  it("an answer that sent nothing this account could send is not remembered: the next start asks again", async () => {
+    const meta = { name: "Lagar", icon: PNG, updatedAt: 1 }
+    const primeira = await abrir(meta, true, undefined, "none")
+    await waitFor(() => expect(primeira).toHaveBeenCalledWith(LAGAR, PNG))
+    await assentar()
+    expect(iconAlreadySynced(EU, LAGAR, iconSource(meta))).toBe(false)
+    expect(primeira).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    const segunda = await abrir(meta, true, undefined, "same")
+    await waitFor(() => expect(segunda).toHaveBeenCalledWith(LAGAR, PNG))
+    await waitFor(() => expect(iconAlreadySynced(EU, LAGAR, iconSource(meta))).toBe(true))
+  })
+
+  it("a device that 1.4.19 marked asks once more: its mark may stand for an answer that sent nothing", async () => {
+    const meta = { name: "Lagar", icon: PNG, updatedAt: 1 }
+    localStorage.setItem(`orwell.explore.iconSynced:${EU}`, JSON.stringify({ [LAGAR]: iconSource(meta) }))
+    const syncIcon = await abrir(meta)
+    await waitFor(() => expect(syncIcon).toHaveBeenCalledWith(LAGAR, PNG))
+    // Its old mark goes with the new one.
+    await waitFor(() => expect(localStorage.getItem(`orwell.explore.iconSynced:${EU}`)).toBeNull())
+    expect(iconAlreadySynced(EU, LAGAR, iconSource(meta))).toBe(true)
   })
 })

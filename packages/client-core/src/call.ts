@@ -112,6 +112,14 @@ export interface Participant {
    */
   micMuted: boolean
   /**
+   * The server has this account in the call, and it never announced itself (1.4.20).
+   *
+   * It receives the sound of everybody, and nobody saw it until 1.4.19: who is in
+   * the call is what each one says. `true` only after `CARENCIA_DO_ANUNCIO_MS`, the
+   * time an honest announcement takes. The other fields say nothing about it.
+   */
+  semAnuncio?: boolean
+  /**
    * The screen this person is sharing, or nothing.
    *
    * `null` covers two cases the interface does not need to tell apart: not
@@ -289,8 +297,11 @@ export interface CallBridge {
    * closed would restart at zero with the SAME key-the epoch and device index
    * do not change when a window closes-and would repeat all nonces from the
    * previous call. See `SframeSender` and `sframeReservas` in the vault.
+   *
+   * `desde` is the end of the block a live sender still holds, when it asks for
+   * the next one. It resolves only with the block written; a failed write rejects.
    */
-  reservarContadorSframe(channel: string, keyId: number): Promise<number>
+  reservarContadorSframe(channel: string, keyId: number, desde?: number): Promise<number>
   /**
    * How to build the worker where media cipher runs, when the host knows how.
    *
@@ -784,6 +795,9 @@ function comParametroNoOpus(sdp: string, chave: string, valor: string): string {
   return final.join(fim)
 }
 
+/** The person left while a join was on its way: the join stops, and it is not an error. */
+class SaidaAMeio extends Error {}
+
 /** Our screen audio: going out, muted by us, or none. */
 export type EstadoDoSomDoEcra = "a-sair" | "calado" | null
 
@@ -1144,11 +1158,23 @@ export class Call extends Emitter<CallEvents> {
    * downgrade to a version without SFU must close the gate by itself in the next
    * call. See `CallBridge.sfu`.
    *
-   * **This field is the entire gate.** Null, everything that follows in this
-   * file is the same mesh code without a line different; not null, the
-   * peer-to-peer negotiation branches never run.
+   * **It is not the gate** (J-1): it is null while the call opens the microphone
+   * and while the media is rebuilt, and a call by the server is by the server in
+   * those moments too. The gate is `#caminho`.
    */
   #motor: MotorSfu | null = null
+
+  /**
+   * Which way the media of THIS call goes. Null outside a call, and in the AFK
+   * room, which has no media at all.
+   *
+   * Decided before `#channel` is set, so no signal ever finds a call without a
+   * path, and it does not change until the call ends. With "sfu" this object
+   * never builds an `RTCPeerConnection` to another member, whatever arrives and
+   * whatever state the engine is in: a direct connection tells that member our
+   * IP address, which is what the server in the middle exists to prevent.
+   */
+  #caminho: "sfu" | "malha" | null = null
 
   /**
    * Who is in the call over SFU, by the encrypted roster.
@@ -1474,9 +1500,86 @@ export class Call extends Emitter<CallEvents> {
     if (this.bridge.roomTakesCalls?.(channel, options.room ?? "") === false) {
       throw new Error(ERRO_CHAMADA_NA_SALA_DE_TEXTO, { cause: { channel } })
     }
-    const run = this.#queue.catch(() => {}).then(() => this.#join(channel, options))
+    const saidas = this.#saidas
+    const entrada = ++this.#entradas
+    const run = this.#queue
+      .catch(() => {})
+      .then(() => this.#join(channel, options, {}, saidas))
+      .catch(async (erro: unknown) => {
+        if (!(erro instanceof SaidaAMeio)) throw erro
+        // Left before it was in: not an error, and nobody needs to read one. With
+        // the channel set, the `#leave` that waits in the queue says it ended.
+        this.emit("diagnostic", { code: "call-entrada-largada" })
+        if (this.#channel) return
+        await this.bridge.setMediaActive?.(false)
+        if (this.#entradas === entrada) this.emit("ended", { channel })
+      })
     this.#queue = run.catch(() => {})
     return run
+  }
+
+  /** How many times the person left: a join that sees it change stops where it is. */
+  #saidas = 0
+  /** How many joins were asked for. An abandoned one only says "ended" while it is the last. */
+  #entradas = 0
+  /** Wakes a join that waits for the microphone: the person left. */
+  readonly #aoSairAMeio = new Set<() => void>()
+
+  #verSaida(saidas: number): void {
+    if (saidas !== this.#saidas) throw new SaidaAMeio()
+  }
+
+  /**
+   * Wait for a capture, or for the person to leave, whichever comes first.
+   *
+   * A permission dialog stays open as long as nobody answers it, and it held the
+   * whole queue: leaving did nothing until then. A capture that opens after the
+   * person left is stopped here.
+   */
+  async #capturaOuSaida(saidas: number, captura: Promise<MediaStream>): Promise<MediaStream> {
+    this.#verSaida(saidas)
+    let acordar!: () => void
+    const saiu = new Promise<never>((_, rejeitar) => {
+      acordar = () => rejeitar(new SaidaAMeio())
+    })
+    this.#aoSairAMeio.add(acordar)
+    void captura.then(
+      (fluxo) => {
+        if (saidas !== this.#saidas) for (const faixa of fluxo.getTracks()) faixa.stop()
+      },
+      () => {},
+    )
+    try {
+      return await Promise.race([captura, saiu])
+    } finally {
+      this.#aoSairAMeio.delete(acordar)
+    }
+  }
+
+  /**
+   * Stop everything we send, now, outside the queue (J-6).
+   *
+   * Up to 1.4.19 leaving waited for what was in the queue: a join on a slow
+   * network, or a rebuild. For those seconds the microphone stayed open and the
+   * others kept hearing the person who had left. What the queue still does after
+   * this is only the cleanup and the goodbye.
+   */
+  #calarJa(): void {
+    this.#vigiaDoMicrofone.desligar()
+    // A microphone recovery in flight checks this, and drops what it opens.
+    this.#joinId = null
+    for (const fluxo of [this.#local, this.#capturaCrua, this.#capturaGuardada]) {
+      for (const faixa of fluxo?.getTracks() ?? []) faixa.stop()
+    }
+    this.#capturaGuardada = null
+    this.#largarGanho()
+    this.#largarEcra()
+    this.#largarMusica()
+    this.#stopAnnouncing()
+    this.#pararBatimento()
+    this.#motor?.sair()
+    this.#motor = null
+    for (const acordar of [...this.#aoSairAMeio]) acordar()
   }
 
   /**
@@ -1831,8 +1934,10 @@ export class Call extends Emitter<CallEvents> {
   async #join(
     channel: string,
     options: { video?: boolean; room?: string } = {},
-    transicao: { manterCaptura?: boolean } = {},
+    transicao: { manterCaptura?: boolean },
+    saidas: number,
   ): Promise<void> {
+    this.#verSaida(saidas)
     /**
      * Clicking the room you are already in is not joining again: it is doing
      * nothing.
@@ -1887,6 +1992,26 @@ export class Call extends Emitter<CallEvents> {
     })
 
     if (this.#channel) await this.#leave(true, transicao.manterCaptura === true)
+
+    /*
+      Everything a signal needs to be handled right is known BEFORE `#channel` is
+      set (J-1). Up to 1.4.19 the path was chosen after the capture, and with the
+      permission dialog open a `voice.join` from anyone in the room built a direct
+      connection to them. Until the channel is set, signals wait in
+      `#heardBeforeJoining`, as for any call we are not in.
+    */
+    const sala = options.room ?? ""
+    const afk = sala !== "" && (await this.bridge.salaAfk?.(channel, sala)) === true
+    /*
+      The `await` is not decoration: the desktop bridge answers with a promise,
+      because its session is on the other side of IPC, and a promise is an object,
+      and an object is always true. Without this word, the installed application
+      joined via SFU against ALL servers, including ones with no media engine.
+    */
+    const servidorEncaminha = !afk && (await this.bridge.sfu?.suportaSfu()) === true
+    const semCifra = cifraDeMediaEmFalta(this.bridge.criarWorkerDeCifra?.bind(this.bridge))
+    this.#verSaida(saidas)
+
     const guardada = this.#capturaGuardada
     this.#capturaGuardada = null
     // Belt and braces: whatever the state machine believes, no capture this
@@ -1902,12 +2027,14 @@ export class Call extends Emitter<CallEvents> {
     // And music by the same reason: it was for the room that ended.
     this.#largarMusica()
 
+    this.#afk = afk
+    this.#caminho = afk ? null : servidorEncaminha && !semCifra ? "sfu" : "malha"
     this.#channel = channel
     // The cipher now derives from this call's channel. Before it read `#channel`
     // from inside; now that it is a separate object, whoever enters tells it where
     // we are, and it is the same line in both engines.
     this.#cifra.canal = channel
-    this.#room = options.room ?? ""
+    this.#room = sala
     this.#video = options.video ?? false
     /**
      * New life, new number, and before any announcement goes out.
@@ -1918,8 +2045,9 @@ export class Call extends Emitter<CallEvents> {
      * the entire failure.
      */
     this.#joinId = novoJoinId()
+    // The first beat of this call is only live once this call has a stored announcement.
+    this.#ultimoGuardado = 0
 
-    this.#afk = this.#room !== "" && (await this.bridge.salaAfk?.(channel, this.#room)) === true
     if (this.#afk) {
       for (const track of guardada?.getTracks() ?? []) track.stop()
       await this.#entrarSemVoz(channel)
@@ -2001,7 +2129,7 @@ export class Call extends Emitter<CallEvents> {
       // The capture that came from a move stays as is: it is the same microphone,
       // with the same permission, and processing redoes on top of it.
       const abrir = (a: MediaTrackConstraints, v: MediaTrackConstraints | boolean): Promise<MediaStream> =>
-        guardada ? Promise.resolve(guardada) : navigator.mediaDevices.getUserMedia({ audio: a, video: v })
+        this.#capturaOuSaida(saidas, guardada ? Promise.resolve(guardada) : navigator.mediaDevices.getUserMedia({ audio: a, video: v }))
 
       // A capture that came from a move already has the permission. A new one asks
       // the system first: a refusal there gives silence, not an error.
@@ -2013,6 +2141,7 @@ export class Call extends Emitter<CallEvents> {
       try {
         this.#local = await abrir(comMicrofone, comCamara)
       } catch (erro) {
+        if (erro instanceof SaidaAMeio) throw erro
         const avisoDaCamara = { code: "camara-escolhida-sumiu", detail: camaraEscolhida }
         const avisoDoMicrofone = { code: "microfone-escolhido-sumiu", detail: audio.inputDeviceId ?? "" }
         const tentativas: Array<{
@@ -2031,6 +2160,7 @@ export class Call extends Emitter<CallEvents> {
           try {
             aberto = await abrir(tentativa.audio, tentativa.video)
           } catch (outro) {
+            if (outro instanceof SaidaAMeio) throw outro
             ultimo = outro
             continue
           }
@@ -2063,12 +2193,16 @@ export class Call extends Emitter<CallEvents> {
         }
         if (this.inputGain !== 1 || this.filtroDeMicrofone) this.#local = this.#comTratamento(bruto)
       }
+      this.#verSaida(saidas)
       // There are tracks: whoever was waiting to build a peer can go ahead.
       capturaPronta()
     } catch (error) {
       capturaFalhou(error)
       this.#capturaEmCurso = null
+      // The person left: the queued `#leave` drops the rest, and there is no error to show.
+      if (saidas !== this.#saidas) throw new SaidaAMeio()
       this.#channel = null
+      this.#caminho = null
       this.#cifra.canal = null
       this.#room = ""
       // The phrase below goes to the screen and stays there. The log carries the
@@ -2128,19 +2262,9 @@ export class Call extends Emitter<CallEvents> {
      *
      * The `voice.join` still goes out, and still is the roster: who is in the
      * call, muted or not, sharing or not. It stopped firing negotiation.
+     *
+     * The answer was read at the top, before `#channel` was set. See `#caminho`.
      */
-    /*
-      The `await` is not decoration: without it this is always true.
-
-      The desktop bridge answers with a promise, because its session is on the
-      other side of IPC, and a promise is an object, and an object is always
-      true. Without this word, the installed application joined via SFU against
-      ALL servers, including ones with no media engine at all: the call
-      negotiates with a port that does not exist and never connects. It is the
-      exact opposite of what this gate exists to guarantee.
-    */
-    const servidorEncaminha = (await this.bridge.sfu?.suportaSfu()) === true
-
     /**
      * The second half of the gate: the server knows how to route, and we know
      * how to encrypt?
@@ -2165,7 +2289,6 @@ export class Call extends Emitter<CallEvents> {
      * about what we can do (`sframe: mediaE2EE`) so the other side does not
      * encrypt against a wall.
      */
-    const semCifra = cifraDeMediaEmFalta(this.bridge.criarWorkerDeCifra?.bind(this.bridge))
     if (servidorEncaminha && semCifra) {
       this.emit("diagnostic", { code: "call-sfu-sem-cifra-de-media", detail: semCifra })
     }
@@ -2203,14 +2326,20 @@ export class Call extends Emitter<CallEvents> {
     // rate. Up here for the same reason as the heartbeat.
     this.#comecarVarrimento(channel)
 
-    if (servidorEncaminha && !semCifra) {
+    if (this.#caminho === "sfu") {
       // The person asked for this call: it takes the call from another device of the account.
       await this.#entrarPorSfu(channel, { tomar: true })
-      await this.#anunciar(channel)
+      this.#verSaida(saidas)
+      // A share that started while the engine was entering had nowhere to go yet.
+      await this.#voltarAPartilharOEcra()
+      await this.#voltarAPartilharAMusica()
+      this.#verSaida(saidas)
+      await this.#anunciarComRepeticao(channel)
       return
     }
 
-    await this.#anunciar(channel)
+    await this.#anunciarComRepeticao(channel)
+    this.#verSaida(saidas)
     this.#comecarAnuncio(channel)
 
     // Anyone who was here and announced before we entered will never do it again.
@@ -2273,7 +2402,7 @@ export class Call extends Emitter<CallEvents> {
     this.emit("diagnostic", { code: "call-caminho", detail: "afk: sem voz" })
     this.#comecarBatimento(channel)
     this.#comecarVarrimento(channel)
-    await this.#anunciar(channel)
+    await this.#anunciarComRepeticao(channel)
     this.#announce()
     // Anyone who was here and announced before we entered goes into the roster.
     const ouvidos = this.#heardBeforeJoining.get(channel) ?? []
@@ -2413,6 +2542,48 @@ export class Call extends Emitter<CallEvents> {
     if (efemero && this.bridge.sendEphemeralSignal && (await this.bridge.sendEphemeralSignal(channel, anuncio).catch(() => false))) return
     await this.bridge.sendSignal(channel, anuncio)
     this.#ultimoGuardado = Date.now()
+    // This one said everything a repetition would say.
+    if (this.#channel === channel) this.#esquecerRepeticaoDoAnuncio()
+  }
+
+  /** The waits between attempts of an announcement that must go out. */
+  static ESPERAS_DO_ANUNCIO_MS: readonly number[] = [2_000, 5_000, 10_000]
+  #relogioDoAnuncio: ReturnType<typeof setTimeout> | null = null
+
+  #esquecerRepeticaoDoAnuncio(): void {
+    if (this.#relogioDoAnuncio) clearTimeout(this.#relogioDoAnuncio)
+    this.#relogioDoAnuncio = null
+  }
+
+  /**
+   * Announce us, and never reject (J-4).
+   *
+   * The announcement goes out after the media is up. When it failed, `join`
+   * rejected with the microphone open and the engine running: the screen closed
+   * the call and said it had failed, and the others went on hearing the person.
+   * The call is up, so it stays, and what is missing is tried again. After the
+   * last attempt the person reads that the others do not see them (the beat keeps
+   * trying, more slowly).
+   */
+  async #anunciarComRepeticao(channel: string, tentativa = 0): Promise<void> {
+    this.#esquecerRepeticaoDoAnuncio()
+    const vida = this.#joinId
+    try {
+      await this.#anunciar(channel)
+    } catch (erro) {
+      // The call ended or changed meanwhile, or another announcement already waits to repeat.
+      if (this.#channel !== channel || this.#joinId !== vida || this.#relogioDoAnuncio) return
+      this.emit("diagnostic", { code: "call-anuncio-falhou", detail: String((erro as Error)?.message ?? erro) })
+      const espera = Call.ESPERAS_DO_ANUNCIO_MS[tentativa]
+      if (espera === undefined) {
+        this.emit("error", erroDaChamada(erro, "could not announce you in the call"))
+        return
+      }
+      this.#relogioDoAnuncio = setTimeout(() => {
+        this.#relogioDoAnuncio = null
+        if (this.#channel === channel && this.#joinId === vida) void this.#anunciarComRepeticao(channel, tentativa + 1)
+      }, espera)
+    }
   }
 
   /** What we say about our music: the name, only while it plays. See `aTocar`. */
@@ -2804,6 +2975,22 @@ export class Call extends Emitter<CallEvents> {
    * `semAPessoa` returns the original map.
    */
   desligouSeDoServidor(address: UserAddress): void {
+    if (!this.#rosterSfu.has(address)) return
+    this.#desligados.add(address)
+    this.#tirarSeSaiu(address)
+  }
+
+  /**
+   * Who the server says is offline and is still in the call (D-11): "invisible"
+   * chosen in the middle of a call is announced as going offline, and it took the
+   * person off everyone's screen until their next beat, still heard.
+   */
+  readonly #desligados = new Set<UserAddress>()
+
+  /** Take out who went offline, unless the server still has them in the call or we still receive them. */
+  #tirarSeSaiu(address: UserAddress): void {
+    if (this.#noServidor?.has(address) || this.#motor?.emissores().includes(address)) return
+    this.#desligados.delete(address)
     if (!this.#rosterSfu.delete(address)) return
     // For the same reason as in `#varrerRoster`: they left the call, so our choice
     // to see their screen stops counting for `aVer`. See `#esquecerEscolhaDeEcra`.
@@ -2913,7 +3100,7 @@ export class Call extends Emitter<CallEvents> {
     if (this.#joinsDosIrmaos.has(joinId)) return
     this.#joinsDosIrmaos.add(joinId)
     if (this.#joinsDosIrmaos.size > 64) this.#joinsDosIrmaos.delete(this.#joinsDosIrmaos.values().next().value!)
-    if (!this.#channel || this.#motor) return
+    if (!this.#channel || this.#caminho === "sfu") return
     const mesmaChamada = channel === this.#channel && (payload.room ?? "") === this.#room
     await this.#chamadaNoutroAparelho(!mesmaChamada)
   }
@@ -3027,6 +3214,7 @@ export class Call extends Emitter<CallEvents> {
           erro = null
           break
         } catch (falha) {
+          if (falha instanceof SaidaAMeio) return
           erro = falha
           this.emit("diagnostic", { code: "call-sfu-refazer-tentativa", detail: `${tentativa}/${Call.TENTATIVAS_DE_REFAZER}: ${String((falha as Error)?.message ?? falha)}` })
           // A refusal with its own name (full, encryption) does not change by trying again.
@@ -3099,7 +3287,7 @@ export class Call extends Emitter<CallEvents> {
     // After the screen, never before: this announcement says `screen` from
     // `#ecra`, and sending it first would light the badge next to our name over a
     // share that had no path yet, or that already will not have one.
-    await this.#anunciar(channel)
+    if (this.#channel === channel && this.#motor) await this.#anunciarComRepeticao(channel)
   }
 
   /**
@@ -3159,6 +3347,8 @@ export class Call extends Emitter<CallEvents> {
       this.#desistirDeRefazer = true
       this.#acordarORefazer?.()
     }
+    this.#saidas++
+    this.#calarJa()
     const run = this.#queue.catch(() => {}).then(() => this.#leave())
     this.#queue = run.catch(() => {})
     return run
@@ -3201,7 +3391,13 @@ export class Call extends Emitter<CallEvents> {
     this.#motor?.sair()
     this.#motor = null
     this.#rosterSfu.clear()
+    this.#desligados.clear()
+    this.#noServidor = null
+    this.#semAnuncioDesde.clear()
+    if (this.#relogioDoSemAnuncio) clearTimeout(this.#relogioDoSemAnuncio)
+    this.#relogioDoSemAnuncio = null
     this.#afk = false
+    this.#caminho = null
 
     for (const [, peer] of this.#peers) peer.connection.close()
     this.#peers.clear()
@@ -3212,6 +3408,7 @@ export class Call extends Emitter<CallEvents> {
     // The presence heartbeat ends the call, not the negotiation: they are two
     // clocks with different lives, and that difference is why they exist.
     this.#pararBatimento()
+    this.#esquecerRepeticaoDoAnuncio()
     // And the sweep with it. A surviving sweep is an `#announce` of a call that
     // already ended, the family of the phantom connection that erased its
     // successor, and the reason `ended` takes everything that beats with it.
@@ -3426,6 +3623,8 @@ export class Call extends Emitter<CallEvents> {
       this.setMuted(true)
       for (const track of this.#local?.getVideoTracks() ?? []) track.enabled = false
       if (this.#ecra) void this.stopScreenShare().catch(() => {})
+      // The music has its own track, which the microphone does not mute (J-10).
+      if (this.#musica) void this.pararMusica().catch(() => {})
     }
     this.#announce()
     this.#vigiarSilencios()
@@ -3519,7 +3718,7 @@ export class Call extends Emitter<CallEvents> {
    * the next `join` asks the server.
    */
   get tectoDePartilha(): number {
-    return this.#motor ? PESSOAS_COM_ECRA : Call.LIMITE_DE_PARTILHA
+    return this.#caminho === "sfu" ? PESSOAS_COM_ECRA : Call.LIMITE_DE_PARTILHA
   }
 
   /** Our screen, for anyone who wants to draw it back to whoever is sharing. */
@@ -3712,6 +3911,7 @@ export class Call extends Emitter<CallEvents> {
 
   async startScreenShare(): Promise<boolean> {
     const canal = this.#channel
+    const vida = this.#joinId
     if (!canal) {
       this.emit("error", { detail: "you are not in a call" })
       return false
@@ -3760,14 +3960,14 @@ export class Call extends Emitter<CallEvents> {
      * actually refuses-this one exists so the refusal happens BEFORE the system
      * selector opens.
      */
-    const pessoas = this.#motor ? this.#rosterSfu.size + 1 : this.#peers.size + 1
+    const pessoas = this.#caminho === "sfu" ? this.#rosterSfu.size + 1 : this.#peers.size + 1
     if (pessoas > this.tectoDePartilha) {
       // The sentence states the reason, and the reason is physical. Without it, this
       // is a product refusing on a whim; with it, whoever reads it knows what the
       // alternative would cost.
       this.emit("error", {
         detail: "the call is too large to share a screen",
-        cause: { pessoas, tecto: this.tectoDePartilha, caminho: this.#motor ? "servidor" : "directo" },
+        cause: { pessoas, tecto: this.tectoDePartilha, caminho: this.#caminho === "sfu" ? "servidor" : "directo" },
       })
       return false
     }
@@ -3859,9 +4059,17 @@ export class Call extends Emitter<CallEvents> {
       capture stayed alive and alone, with the OS recording indicator on over a
       call that no longer exists.
     */
-    if (this.#channel !== canal) {
+    // The room too, not only the channel (J-7): `#joinId` is new in every join. The
+    // picker opened in one voice room must not show the screen in another.
+    if (this.#channel !== canal || this.#joinId !== vida) {
       for (const faixa of fluxo.getTracks()) faixa.stop()
       this.emit("diagnostic", { code: "call-ecra-fora-de-tempo" })
+      return false
+    }
+    // Timed out while the picker was open.
+    if (this.caladoAte !== null) {
+      for (const faixa of fluxo.getTracks()) faixa.stop()
+      this.emit("error", { detail: "you are timed out in this community" }) // ERRO_SILENCIADO (850)
       return false
     }
 
@@ -3919,7 +4127,8 @@ export class Call extends Emitter<CallEvents> {
      * intact: it is what the person reads. And the capture stops, leaving it
      * alive was the OS recording indicator on over a share that does not exist.
      */
-    if (this.#motor) {
+    const motor = this.#motor
+    if (this.#caminho === "sfu") {
       if (!faixa) {
         // A capture with no video track does not exist in practice, and if it did
         // there would be nothing to send. Dropping is better than announcing an empty
@@ -3928,17 +4137,30 @@ export class Call extends Emitter<CallEvents> {
         this.emit("diagnostic", { code: "call-ecra-sem-faixa" })
         return false
       }
+      // The media is entering or being rebuilt: whoever does it takes this screen with it.
+      if (!motor) return true
       try {
-        await this.#motor.partilharEcra(faixa, this.#somDoEcra)
+        const noAr = await motor.partilharEcra(faixa, this.#somDoEcra)
+        // Stopped, or the call ended, while the server answered (J-3): the engine already closed it.
+        if (this.#ecra !== fluxo) return false
+        // Rebuilt meanwhile: the new engine takes the screen (`#voltarAPartilharOEcra`).
+        if (motor !== this.#motor) return true
+        if (!noAr) {
+          this.#largarEcra()
+          this.emit("diagnostic", { code: "call-ecra-nao-saiu" })
+          return false
+        }
         // A server before screen audio rejects it, and the image follows without it.
         // It is logged (`sfu-ecra-som-recusado`, in the engine).
-        if (this.#somDoEcra && !this.#motor.aEnviarSomDoEcra) {
+        if (this.#somDoEcra && !motor.aEnviarSomDoEcra) {
           this.emit("diagnostic", { code: "call-ecra-som-sem-servidor" })
           // The signal "Sharing system audio" cannot lie: the audio does not go out.
           this.#somDoEcra = null
           this.emit("screen-sound", { estado: null })
         }
       } catch (erro) {
+        if (this.#ecra !== fluxo) return false
+        if (motor !== this.#motor) return true
         this.#largarEcra()
         this.emit("error", erroDaChamada(erro, "could not share the screen"))
         this.emit("diagnostic", { code: "call-ecra-recusado-pelo-servidor", detail: String((erro as Error)?.message ?? erro) })
@@ -3949,7 +4171,7 @@ export class Call extends Emitter<CallEvents> {
     }
     // The announcement is what makes the other side draw. The track alone isn't
     // enough: see `screen` in the protocol.
-    await this.#anunciar(canal)
+    await this.#anunciarComRepeticao(canal)
     return true
   }
 
@@ -4047,8 +4269,11 @@ export class Call extends Emitter<CallEvents> {
     }
     this.emit("diagnostic", { code: "call-ecra-fim" })
     // The announcement stops carrying `screen`, and the absence is what says it ended.
-    if (this.#channel) await this.#anunciar(this.#channel)
+    if (this.#channel) await this.#anunciarComRepeticao(this.#channel)
   }
+
+  /** The Play in force. See `partilharMusica`. */
+  #pedidoDeMusica: object | null = null
 
   /** Our music in the call. See `EstadoDaMusica` and the `music` event. */
   get musica(): EstadoDaMusica {
@@ -4083,6 +4308,11 @@ export class Call extends Emitter<CallEvents> {
       this.emit("error", { detail: "the afk room has no voice and no text" })
       return false
     }
+    // Timed out: no sound of any kind goes out, and music is sound (J-10).
+    if (this.caladoAte !== null) {
+      this.emit("error", { detail: "you are timed out in this community" }) // ERRO_SILENCIADO (850)
+      return false
+    }
     if (this.#musica === faixa) {
       this.mudarATocar(aTocar)
       return true
@@ -4093,17 +4323,22 @@ export class Call extends Emitter<CallEvents> {
     ;(faixa as MediaStreamTrack & { contentHint?: string }).contentHint = "music"
     this.#musica = faixa
     this.#aTocar = nomeCortado(aTocar)
+    // The player always gives the same track: the request, not the track, says whether this Play still counts.
+    const pedido = {}
+    this.#pedidoDeMusica = pedido
 
-    if (this.#motor) {
+    if (this.#caminho === "sfu") {
+      const motor = this.#motor
       let noAr: boolean
       try {
-        noAr = await this.#motor.partilharMusica(faixa)
+        // With no engine now, the one that comes takes the music (`#voltarAPartilharAMusica`).
+        noAr = motor === null || (await motor.partilharMusica(faixa))
+        if (this.#pedidoDeMusica !== pedido) return false
+        if (motor !== this.#motor) noAr = true
       } catch (erro) {
+        if (this.#pedidoDeMusica !== pedido) return false
         // Encryption isn't ready (448): music won't send without it.
-        if (this.#musica === faixa) {
-          this.#musica = null
-          this.#aTocar = null
-        }
+        this.#largarMusica()
         this.emit("error", erroDaChamada(erro))
         this.emit("diagnostic", { code: "call-musica-sem-cifra" })
         return false
@@ -4111,10 +4346,7 @@ export class Call extends Emitter<CallEvents> {
       if (!noAr) {
         // The server didn't take it (today: a gateway without `musica` on the wire). The
         // call continues; music stays on this device only.
-        if (this.#musica === faixa) {
-          this.#musica = null
-          this.#aTocar = null
-        }
+        this.#largarMusica()
         this.emit("error", { detail: "this call server does not carry music" })
         this.emit("diagnostic", { code: "call-musica-recusada-pelo-servidor" })
         return false
@@ -4123,10 +4355,10 @@ export class Call extends Emitter<CallEvents> {
       for (const [address, peer] of this.#peers) await this.#porMusicaNoPar(address, peer)
     }
     // Dropped while producing: the output already said what there was to say.
-    if (this.#musica !== faixa) return false
+    if (this.#pedidoDeMusica !== pedido) return false
     this.emit("diagnostic", { code: "call-musica-inicio", detail: `pares=${this.#peers.size}` })
     this.emit("music", { estado: this.musica })
-    await this.#anunciar(canal)
+    await this.#anunciarComRepeticao(canal)
     return true
   }
 
@@ -4152,13 +4384,14 @@ export class Call extends Emitter<CallEvents> {
     if (this.#motor) await this.#motor.pararMusica()
     else for (const [address, peer] of this.#peers) await this.#tirarMusicaDoPar(address, peer)
     this.emit("diagnostic", { code: "call-musica-fim" })
-    if (this.#channel) await this.#anunciar(this.#channel)
+    if (this.#channel) await this.#anunciarComRepeticao(this.#channel)
   }
 
   /** The local half of stopping music: forget it and tell the UI. */
   #largarMusica(): void {
     if (!this.#musica) return
     this.#musica = null
+    this.#pedidoDeMusica = null
     this.#aTocar = null
     this.emit("music", { estado: null })
   }
@@ -4370,12 +4603,23 @@ export class Call extends Emitter<CallEvents> {
         whoever was moved had to click "Allow" for the change to take. For the
         AFK room nothing is stored: there's no voice there (`#entrarSemVoz`).
       */
+      const saidas = this.#saidas
       const paraAfk = destino !== "" && (await this.bridge.salaAfk?.(channel, destino)) === true
+      let largada = false
       const run = this.#queue
         .catch(() => {})
-        .then(() => this.#join(channel, { room: destino, video: comVideo }, { manterCaptura: !paraAfk }))
+        .then(() => this.#join(channel, { room: destino, video: comVideo }, { manterCaptura: !paraAfk }, saidas))
+        .catch(async (erro: unknown) => {
+          if (!(erro instanceof SaidaAMeio)) throw erro
+          largada = true
+          if (this.#channel) return
+          // Left between the two rooms: the old one is already closed, and nothing else says it.
+          await this.bridge.setMediaActive?.(false)
+          this.emit("ended", { channel })
+        })
       this.#queue = run.catch(() => {})
       await run
+      if (largada) return
       this.emit("moved", { channel, room: destino, by: from })
       return
     }
@@ -5128,8 +5372,54 @@ export class Call extends Emitter<CallEvents> {
 
   // ----------------------------------------------------------------- peers
 
+  /** The accounts the server has in this call, us aside. Null with a server that does not say. */
+  #noServidor: ReadonlySet<UserAddress> | null = null
+  /** Since when each of them is in the call without a word in the encrypted roster. */
+  readonly #semAnuncioDesde = new Map<UserAddress, number>()
+  #relogioDoSemAnuncio: ReturnType<typeof setTimeout> | null = null
+
+  /**
+   * How long an account may be in the call before the screen says it did not
+   * announce itself. The announcement goes out after the media is up, and it is
+   * tried again for 17 s when it fails (`ESPERAS_DO_ANUNCIO_MS`).
+   */
+  static CARENCIA_DO_ANUNCIO_MS = 10_000
+
+  /** Who receives this call and never said so (J-5). Read from the two lists each time: nothing to keep in step. */
+  #quemNaoSeAnunciou(): UserAddress[] {
+    const agora = Date.now()
+    for (const address of [...this.#semAnuncioDesde.keys()]) {
+      if (!this.#noServidor?.has(address) || this.#rosterSfu.has(address)) this.#semAnuncioDesde.delete(address)
+    }
+    let falta = Infinity
+    const lista: UserAddress[] = []
+    for (const address of this.#noServidor ?? []) {
+      if (this.#rosterSfu.has(address)) continue
+      const desde = this.#semAnuncioDesde.get(address) ?? agora
+      this.#semAnuncioDesde.set(address, desde)
+      const resta = desde + Call.CARENCIA_DO_ANUNCIO_MS - agora
+      if (resta <= 0) lista.push(address)
+      else falta = Math.min(falta, resta)
+    }
+    if (this.#relogioDoSemAnuncio) clearTimeout(this.#relogioDoSemAnuncio)
+    this.#relogioDoSemAnuncio = Number.isFinite(falta)
+      ? setTimeout(() => {
+          this.#relogioDoSemAnuncio = null
+          this.#announce()
+        }, falta)
+      : null
+    return lista
+  }
+
   /** `null` when the call ended or changed while this was being built. */
   async #createPeer(peerAddress: UserAddress, peerVideo: boolean): Promise<Peer | null> {
+    // The last gate before a direct connection. The signals already stop in
+    // `#sinalPorSfu`; whatever path reaches this line in a call by the server, now
+    // or in a later change, ends here. See `#caminho`.
+    if (this.#caminho !== "malha") {
+      this.emit("diagnostic", { code: "call-ligacao-directa-recusada", detail: peerAddress })
+      return null
+    }
     const existing = this.#peers.get(peerAddress)
     if (existing) return existing
     // One build at a time per person: arriving mid-way waits on the same promise
@@ -5214,7 +5504,8 @@ export class Call extends Emitter<CallEvents> {
      * the next call, where `#peers.size > 0` silences the reannouncement and
      * nobody connects to anybody.
      */
-    if (this.#channel !== canal || canal === null) return null
+    // The path too: the same channel may have been joined again by the server meanwhile.
+    if (this.#channel !== canal || canal === null || this.#caminho !== "malha") return null
 
     const temTurn = servidores.some((s) =>
       (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => String(u).startsWith("turn")),
@@ -5856,9 +6147,10 @@ once, and it left.
       })
       return
     }
-    const motor = this.#motor
-    if (motor) {
-      this.#anunciarPorSfu(motor)
+    if (this.#caminho === "sfu") {
+      // Also with no engine (the join, a rebuild): who is there comes from the
+      // roster, and nobody disappears from the screen while the media comes back.
+      this.#anunciarPorSfu(this.#motor)
       return
     }
 
@@ -6002,6 +6294,13 @@ once, and it left.
       return
     }
 
+    // By the server and with no engine yet: the keys rotate all the same, and the
+    // engine that comes takes them from the cipher.
+    if (this.#caminho === "sfu") {
+      await this.#cifra.rodar(this.#rosterSfu.keys())
+      return
+    }
+
     // With no key of our own nothing is concluded about anyone: a channel this
     // device has not yet set up returns `null` for everyone, and throwing away
     // the call because of that would be worse than the failure. That is what the
@@ -6131,8 +6430,15 @@ once, and it left.
         // A group voice room: the camera goes out small (1.4.13).
         { tomar: opcoes.tomar === true, camaraNaSala: this.#room !== "" },
       )
+      // Left while it entered: `entrar` comes back without an error, and there is no call.
+      if (motor !== this.#motor) throw new SaidaAMeio()
       this.emit("diagnostic", { code: "call-sfu-ligado", detail: motor.ambito ?? "" })
     } catch (erro) {
+      // The person left (`#calarJa`): whatever failed, failed because of that.
+      if (motor !== this.#motor) {
+        motor.sair()
+        throw new SaidaAMeio()
+      }
       // Drop everything before going up: an engine halfway leaves transports
       // standing in the server worker and a `#channel` that lies to the interface.
       this.#motor = null
@@ -6215,8 +6521,19 @@ once, and it left.
           /** With music: see `FONTE_DA_MUSICA` in the protocol. */
           fonte?: FonteDoFluxo
         }
-      | { t: "scope.closed"; channel: string; scope: string; mesmaChamada?: boolean },
+      | { t: "scope.closed"; channel: string; scope: string; mesmaChamada?: boolean }
+      | { t: "scope.roster"; channel: string; scope: string; addresses: readonly UserAddress[] },
   ): Promise<void> {
+    if (aviso.t === "scope.roster") {
+      // Also with no engine: the first one arrives while it is still entering.
+      const canal = this.#channel
+      if (this.#caminho !== "sfu" || !canal || aviso.channel !== canal || aviso.scope !== ambitoDaChamada(canal, this.#room)) return
+      this.#noServidor = new Set(aviso.addresses.filter((cada) => cada !== this.bridge.selfAddress))
+      // Those who went offline and stayed only because the server still had them in the call (D-11).
+      for (const address of [...this.#desligados]) this.#tirarSeSaiu(address)
+      this.#announce()
+      return
+    }
     /*
       One call per account (1.3.25): the server closed THIS call because the
       account joined one on another device. Checked against the call we are in
@@ -6233,6 +6550,7 @@ once, and it left.
     if (!motor) return
     if (aviso.t === "producer.closed") {
       motor.produtorFechado(aviso.producer)
+      for (const address of [...this.#desligados]) this.#tirarSeSaiu(address)
       return
     }
     if (!aviso.address) return
@@ -6252,13 +6570,18 @@ once, and it left.
    * protocol forever, removing them would make these frames count as unknown,
    * and ignored frames in a row mark the channel as dead and trigger repair,
    * which clears history.
+   *
+   * **By the path, not by the engine** (J-1): during the join and a rebuild there
+   * is no engine, and a signal that fell to the mesh then opened a direct
+   * connection to whoever sent it.
    */
   #sinalPorSfu(from: UserAddress, payload: Payload): boolean {
+    if (this.#caminho !== "sfu") return false
     const motor = this.#motor
-    if (!motor) return false
 
     if (payload.t === "voice.join") {
       const novo = !this.#rosterSfu.has(from)
+      this.#desligados.delete(from)
       this.#rosterSfu.set(from, {
         video: payload.video === true,
         micMuted: payload.muted === true,
@@ -6299,6 +6622,8 @@ once, and it left.
        * forever, until the cap on `sfu.*` per minute closes the call. Anyone
        * already in the roster already heard us; do not repeat.
        */
+      // With no engine our own announcement is still to go out, and it answers everyone.
+      if (!motor) return true
       if (novo && this.#channel) {
         void this.#anunciar(this.#channel).catch((erro: unknown) => {
           this.emit("error", erroDaChamada(erro, "could not announce you in the call"))
@@ -6318,6 +6643,7 @@ once, and it left.
 
     if (payload.t === "voice.leave") {
       this.#rosterSfu.delete(from)
+      this.#desligados.delete(from)
       // And our choice to watch their screen, which belonged to this call and to
       // them. See `#esquecerEscolhaDeEcra`.
       this.#esquecerEscolhaDeEcra(from)
@@ -6345,65 +6671,79 @@ once, and it left.
    * the roster is the source of truth for who belongs, and the gateway does not
    * decide that.
    */
-  #anunciarPorSfu(motor: MotorSfu): void {
-    const fluxos = new Map(motor.fluxos().map((cada) => [cada.address, cada]))
-    this.emit("participants", {
-      participants: [...this.#rosterSfu].map(([address, estado]) => ({
-        address,
-        stream: fluxos.get(address)?.stream ?? null,
-        // With SFU there is no ICE state per person: there is one connection, to the
-        // server. Whoever is in the roster is in the call, and what is missing is
-        // sound, which the absence of a stream already says. Also whoever has a stream
-        // (the camera, an old consumer) but whose voice is missing: "connected" only
-        // for those you hear (4/11/2026). The card says "in call, no sound yet".
-        connected: fluxos.has(address) && !motor.somEmFaltaDe(address),
-        video: estado.video,
-        /*
-          Whoever has a stream brings a fact; whoever does not brings a
-          capability.
-          
-          The `?? mediaE2EE` is what is left when there is no stream to talk
-          about, and it is a statement about the ENGINE, not about this person,           in Firefox over SFU it is `false` in an entirely encrypted call. Anyone
-          reading this field must cross it with the `connected` right next to it:
-          without a stream, `encrypted` is not a fact. That is what `notaDaChamada`
-          does in the interface, and that is why the footer stopped lying.
-          */
-        encrypted: fluxos.get(address)?.encrypted ?? mediaE2EE,
-        micMuted: estado.micMuted,
-        /*
-         * The screen, when it exists, and both halves must agree.
-         *
-         * The stream comes from the engine; the `screen: true` from the encrypted
-         * roster is what LIGHTS the badge next to the name. Drawing the stage
-         * from the roster alone would give a black rectangle until the stream
-         * arrives; from the stream alone would give a stage of someone the server
-         * introduced and the roster has not yet confirmed. Here the stage follows
-         * the stream, which is what you see.
-         *
-         * And the stream now only exists if we REQUESTED it: a screen producer
-         * is not consumed without choice (see `#consumir` in the engine). That is
-         * why `ecraOferecido` next to it, it lights the bar with the "Watch"
-         * button, and it comes from the roster, which knows there is a screen to
-         * offer.
-         */
-        screen: fluxos.get(address)?.ecra ?? null,
-        ecraOferecido: estado.screen,
-        /*
-          Is she watching OUR screen?
-
-          Read from her roster, not from the server: the SFU knows who consumes
-          what, and whoever shares has no way to ask. What shows is what each
-          person SAID they chose, which is a statement from whoever makes it, not
-          a record by anyone. See `aVer` in the protocol.
+  #anunciarPorSfu(motor: MotorSfu | null): void {
+    const fluxos = new Map((motor?.fluxos() ?? []).map((cada) => [cada.address, cada]))
+    const semAnuncio = this.#quemNaoSeAnunciou().map((address) => ({
+      address,
+      stream: null,
+      connected: false,
+      video: false,
+      encrypted: mediaE2EE,
+      micMuted: false,
+      semAnuncio: true,
+      screen: null,
+      ecraOferecido: false,
+      aVerONossoEcra: false,
+      aVer: [],
+      musica: null,
+      aTocar: null,
+    }))
+    const participants: Participant[] = [...this.#rosterSfu].map(([address, estado]) => ({
+      address,
+      stream: fluxos.get(address)?.stream ?? null,
+      // With SFU there is no ICE state per person: there is one connection, to the
+      // server. Whoever is in the roster is in the call, and what is missing is
+      // sound, which the absence of a stream already says. Also whoever has a stream
+      // (the camera, an old consumer) but whose voice is missing: "connected" only
+      // for those you hear (4/11/2026). The card says "in call, no sound yet".
+      connected: fluxos.has(address) && motor?.somEmFaltaDe(address) === false,
+      video: estado.video,
+      /*
+        Whoever has a stream brings a fact; whoever does not brings a
+        capability.
+        
+        The `?? mediaE2EE` is what is left when there is no stream to talk
+        about, and it is a statement about the ENGINE, not about this person,           in Firefox over SFU it is `false` in an entirely encrypted call. Anyone
+        reading this field must cross it with the `connected` right next to it:
+        without a stream, `encrypted` is not a fact. That is what `notaDaChamada`
+        does in the interface, and that is why the footer stopped lying.
         */
-        aVerONossoEcra: estado.aVer.includes(this.bridge.selfAddress),
-        aVer: estado.aVer,
-        // With SFU the producer only exists while she shares music: the stream is the
-        // fact, and the name comes from the roster.
-        musica: fluxos.get(address)?.musica ?? null,
-        aTocar: estado.aTocar,
-      })),
-    })
+      encrypted: fluxos.get(address)?.encrypted ?? mediaE2EE,
+      micMuted: estado.micMuted,
+      /*
+       * The screen, when it exists, and both halves must agree.
+       *
+       * The stream comes from the engine; the `screen: true` from the encrypted
+       * roster is what LIGHTS the badge next to the name. Drawing the stage
+       * from the roster alone would give a black rectangle until the stream
+       * arrives; from the stream alone would give a stage of someone the server
+       * introduced and the roster has not yet confirmed. Here the stage follows
+       * the stream, which is what you see.
+       *
+       * And the stream now only exists if we REQUESTED it: a screen producer
+       * is not consumed without choice (see `#consumir` in the engine). That is
+       * why `ecraOferecido` next to it, it lights the bar with the "Watch"
+       * button, and it comes from the roster, which knows there is a screen to
+       * offer.
+       */
+      screen: fluxos.get(address)?.ecra ?? null,
+      ecraOferecido: estado.screen,
+      /*
+        Is she watching OUR screen?
+
+        Read from her roster, not from the server: the SFU knows who consumes
+        what, and whoever shares has no way to ask. What shows is what each
+        person SAID they chose, which is a statement from whoever makes it, not
+        a record by anyone. See `aVer` in the protocol.
+      */
+      aVerONossoEcra: estado.aVer.includes(this.bridge.selfAddress),
+      aVer: estado.aVer,
+      // With SFU the producer only exists while she shares music: the stream is the
+      // fact, and the name comes from the roster.
+      musica: fluxos.get(address)?.musica ?? null,
+      aTocar: estado.aTocar,
+    }))
+    this.emit("participants", { participants: [...participants, ...semAnuncio] })
   }
 
   async #protectSender(sender: RTCRtpSender): Promise<boolean> {

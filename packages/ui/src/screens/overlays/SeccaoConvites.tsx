@@ -3,7 +3,6 @@ import type { AparelhoDaConta, EnclaveBridge, ExploreBridge, ExploreState, Invit
 import { useConfirmar } from "../../hooks/useConfirmar.js"
 import { strings, traduzirErro, translateError } from "../../strings.js"
 import { copiarTexto } from "../../lib/copiar.js"
-import { iconForExplore } from "../../lib/exploreIcon.js"
 import { localeDaLingua } from "../../lib/format.js"
 import { nomeDoAparelho } from "../../lib/nomeDoAparelho.js"
 
@@ -39,7 +38,7 @@ export function SeccaoConvites({
   explore,
   exploreOn,
   description,
-  icon,
+  listingIcon,
   onListingChanged,
   devices,
   nomeDe,
@@ -50,8 +49,8 @@ export function SeccaoConvites({
   exploreOn: boolean
   /** The community's own description, to prefill the listing's. */
   description?: string | undefined
-  /** The community's icon as the interface holds it (1.4.18): it goes to Explore with the listing. */
-  icon?: string | undefined
+  /** The community's icon ready for Explore (1.4.18), `listingIcon` of `lib/exploreIcon.ts`: it goes with the listing. */
+  listingIcon?: (() => Promise<string | null>) | undefined
   /** The community was made public or taken out of Explore here (1.4.18): the app reads its public communities again. */
   onListingChanged?: (() => void) | undefined
   /** The devices of this account and their removal (`bridge.pairing`), to name and revoke the old one of Error 393. */
@@ -340,7 +339,7 @@ export function SeccaoConvites({
                 disabled={ocupado || !entendido}
                 onClick={() =>
                   void agir(async () => {
-                    const ready = await iconForExplore(icon)
+                    const ready = (await listingIcon?.()) ?? null
                     await explore.publish(channel, { description: descricao, ...(ready ? { icon: ready } : {}) })
                     onListingChanged?.()
                     setConfirmar(false)

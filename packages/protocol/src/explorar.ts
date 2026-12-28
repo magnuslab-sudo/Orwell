@@ -85,7 +85,7 @@ export const AnuncioNoIndice = z.object({
   membros: z.number().int().nonnegative(),
   novos7d: z.number().int().nonnegative(),
   publicadoEm: z.number().int(),
-  /** The founder the server knows, for an outside viewer to check the proof. */
+  /** Who the listing stands on, with `prova` below them. From the 1.4.20 server: the signer, and no proof (R1-52). */
   fundador: z.string().max(300),
 })
 export type AnuncioNoIndice = z.infer<typeof AnuncioNoIndice>

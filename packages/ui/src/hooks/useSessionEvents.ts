@@ -46,6 +46,8 @@ export interface SessionEventHandlers {
     room: string
     /** What the person transmits in that room, read from the announcement (phase 1i). */
     transmite?: "ecra" | "musica" | "ecra+musica"
+    /** Which join the announcement is from. See `VoiceRoomEvent.joinId`. */
+    joinId?: string
     /** Another device of this account (1.4.0). */
     aparelho?: { deviceKey: string; tipo?: string; cliente?: string; nome?: string }
   }) => void

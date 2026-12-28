@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { Ticket, TicketLine } from "@enclave/client-core"
 import { strings } from "../../strings.js"
@@ -276,5 +276,38 @@ describe("eliminar um ticket fechado (fase 3)", () => {
     unmount()
     render(ecra({ tickets: [ticket({ state: "closed" })], aberto: "t1", mayModerate: false, onEliminar: async () => {} }))
     expect(screen.queryByRole("button", { name: strings.tickets.delete })).toBeNull()
+  })
+})
+
+describe("the reply belongs to its ticket (L-9)", () => {
+  const two = [ticket(), ticket({ id: "t2", subject: "Outro assunto" })]
+  const reply = (): HTMLInputElement => screen.getByLabelText(strings.tickets.replyPlaceholder) as HTMLInputElement
+
+  it("written in one ticket, it is not in the next, and is there on the way back", () => {
+    const { rerender } = render(ecra({ tickets: two, aberto: two[0]!.id }))
+    fireEvent.change(reply(), { target: { value: "só para este" } })
+    rerender(ecra({ tickets: two, aberto: "t2" }))
+    expect(reply().value).toBe("")
+    rerender(ecra({ tickets: two, aberto: two[0]!.id }))
+    expect(reply().value).toBe("só para este")
+  })
+
+  it("an answer that ends after the person moved on clears its own ticket only; a refusal keeps the text and stays there", async () => {
+    let done!: () => void
+    const onResponder = vi.fn(() => new Promise<void>((resolve) => (done = resolve)))
+    const { rerender } = render(ecra({ tickets: two, aberto: two[0]!.id, onResponder }))
+    fireEvent.change(reply(), { target: { value: "um" } })
+    fireEvent.submit(reply().closest("form")!)
+    rerender(ecra({ tickets: two, aberto: "t2", onResponder }))
+    fireEvent.change(reply(), { target: { value: "dois" } })
+    await act(async () => done())
+    expect(reply().value).toBe("dois")
+    onResponder.mockRejectedValueOnce(new Error("refused"))
+    await act(async () => void fireEvent.submit(reply().closest("form")!))
+    expect(reply().value).toBe("dois")
+    expect(document.querySelector(".error")).not.toBeNull()
+    rerender(ecra({ tickets: two, aberto: two[0]!.id, onResponder }))
+    expect(reply().value).toBe("")
+    expect(document.querySelector(".error")).toBeNull()
   })
 })

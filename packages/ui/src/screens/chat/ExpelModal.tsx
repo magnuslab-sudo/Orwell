@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react"
 import { useBridge } from "../../App.js"
-import { ConfirmarDestruicao } from "../../components/ConfirmarDestruicao.js"
+import { ConfirmarDestruicao, palavraDaPessoa } from "../../components/ConfirmarDestruicao.js"
 import { useToast } from "../../components/Toast.js"
+import { resignListing, useSignerLeaves } from "../../lib/exploreSigner.js"
 import { strings } from "../../strings.js"
 
 /**
@@ -47,21 +47,7 @@ export function ExpelModal({
     the sheet says so. With a free slot, the listing is published again under this account
     before the expel; at the cap of 4, the sheet warns that the community leaves Explore.
   */
-  const [explorar, setExplorar] = useState<"reassinar" | "limite" | null>(null)
-  useEffect(() => {
-    const explore = bridge.explore
-    if (!exploreOn || !explore?.beforeRoleChange) return
-    let vivo = true
-    void (async () => {
-      const estado = await explore.stateOf(channel).catch(() => null)
-      if (!estado || estado.signer !== who || estado.estado === "escondido") return
-      const livres = await explore.freeSlots().catch(() => 0)
-      if (vivo) setExplorar(livres > 0 ? "reassinar" : "limite")
-    })()
-    return () => {
-      vivo = false
-    }
-  }, [bridge, channel, who, exploreOn])
+  const explorar = useSignerLeaves(bridge, exploreOn, channel, who)
 
   // The sheet is the common one for written text (`ConfirmarDestruicao`), the
   // same as deleting the account: the same card, the same Cancel, the verb in red.
@@ -74,24 +60,23 @@ export function ExpelModal({
       onClose()
       return
     }
-    if (explorar === "reassinar" && (await bridge.explore?.beforeRoleChange?.(channel, who, [])) === "resigned") {
-      toast(strings.explore.resigned)
-    }
+    if (await resignListing(bridge, explorar, channel, who)) toast(strings.explore.resigned)
     await gesto(channel, who)
     toast(strings.userMenu.expelDone(name))
     onClose()
   }
 
+  const palavra = palavraDaPessoa(name, strings.userMenu.expelConfirm)
   return (
     <ConfirmarDestruicao
       titulo={strings.userMenu.expelTitle(name)}
       avisos={[
         strings.userMenu.expelBody,
-        ...(explorar === "reassinar" ? [strings.explore.signerExpelResign(name)] : []),
-        ...(explorar === "limite" ? [strings.explore.signerExpelLimit(name)] : []),
+        ...(explorar === "resign" ? [strings.explore.signerExpelResign(name)] : []),
+        ...(explorar === "limit" ? [strings.explore.signerExpelLimit(name)] : []),
       ]}
-      rotuloDoCampo={strings.userMenu.expelConfirmLabel(name)}
-      palavra={name}
+      rotuloDoCampo={strings.userMenu.expelConfirmLabel(palavra)}
+      palavra={palavra}
       verbo={strings.userMenu.expelConfirm}
       verboDepoisDeFalhar={strings.userMenu.expelConfirm}
       fazer={expulsar}

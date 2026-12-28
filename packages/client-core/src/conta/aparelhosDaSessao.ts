@@ -4,6 +4,7 @@ import { toBase64, friendsOfTies, CAPABILITY_PAIRING_PAKE, type AccountIdentity,
 import { AnfitriaoDeEmparelhamento, ConvidadoDeEmparelhamento, type CofreDeAparelho } from "../emparelhar.js"
 import { comContaJuntada, corpoDaSucessao, marcarSucessaoFeita, PREFERENCIA_CONTAS_JUNTADAS, sucessoesDoCofre, type RegistoDeSucessao } from "../sucessao.js"
 import { canaisAvisados, canaisComFalha, esquecerRevogado, estaRevogado, notarAvisado, notarRevogado, revogarAparelho, SEM_RESPOSTA, type SessaoParaRevogar } from "../revogacao.js"
+import type { AccountDeletionHost } from "./accountDeletion.js"
 import { type AparelhoComNome, type PropostaDeSubstituicao } from "./aparelhos.js"
 import { aplicarEstadoDeConta, deviceManifestSeen, type Vault } from "../vault.js"
 import { formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, sameHomeserver } from "../ligacoes.js"
@@ -127,6 +128,23 @@ export class AparelhosDaSessao {
     this.#p.manifestosRecentes().delete(this.#p.identity().address)
     if (relatorio.falhas.length > 0) {
       throw new Error("device-revoke-incomplete", { cause: { channels: canaisComFalha(relatorio) } })
+    }
+  }
+
+  /** What `prepareDeletion` (`accountDeletion.ts`) needs from the account's devices. */
+  deletionHost(): AccountDeletionHost {
+    const port = this.#portaDeRevogacao()
+    return {
+      address: port.address,
+      ownDevice: port.chaveDesteAparelho,
+      accountKey: port.chaveDeConta,
+      serverRevokes: port.servidorRevoga,
+      readManifest: () => port.lerManifestoProprio(),
+      versionSeen: () => port.versaoVista(),
+      keyHolders: () => this.#p.aparelhos().comChave(),
+      hasChannels: () => Object.keys(this.#p.vault().contents.groups).length > 0 || port.canais().length > 0,
+      leaveAllChannels: () => this.#p.leaveAllChannels(),
+      publish: (manifest, revoke) => port.publicarManifesto(manifest, [...revoke]),
     }
   }
 

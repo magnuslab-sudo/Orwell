@@ -1450,10 +1450,22 @@ describe("a câmara e o ecrã", () => {
   it("não partilha duas vezes o mesmo ecrã", async () => {
     const { motor, sinalizacao } = montar()
     await motor.entrar("#c:s", "a".repeat(43), faixa())
-    await motor.partilharEcra(faixa("video"))
-    await motor.partilharEcra(faixa("video"))
+    const ecra = faixa("video")
+    await Promise.all([motor.partilharEcra(ecra), motor.partilharEcra(ecra)])
+    await motor.partilharEcra(ecra)
 
     expect(sinalizacao.produzidos.filter((cada) => cada.fonte === "ecra")).toHaveLength(1)
+  })
+
+  // Up to 1.4.19 a second, different screen answered "on air" and nobody saw it (J-3).
+  it("another screen takes the place of the first", async () => {
+    const { motor, sinalizacao, dispositivo } = montar()
+    await motor.entrar("#c:s", "a".repeat(43), faixa())
+    await motor.partilharEcra(faixa("video"))
+    expect(await motor.partilharEcra(faixa("video"))).toBe(true)
+
+    expect(sinalizacao.produzidos.filter((cada) => cada.fonte === "ecra")).toHaveLength(2)
+    expect(dispositivo.transportes[0]!.produtores.filter((cada) => cada.fonte === "ecra").map((cada) => cada.fechado)).toEqual([true, false])
   })
 
   it("larga a partilha ao sair, e não a leva para a chamada seguinte", async () => {

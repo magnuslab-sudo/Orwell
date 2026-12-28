@@ -67,7 +67,7 @@ function workerComServico(): {
   servirCifraDeMedia(escopo)
 
   const worker = {
-    addEventListener: (_tipo: string, ouvinte: (evento: MessageEvent) => void) => paraOPrincipal.push(ouvinte),
+    addEventListener: (tipo: string, ouvinte: (evento: MessageEvent) => void) => void (tipo === "message" && paraOPrincipal.push(ouvinte)),
     postMessage: (mensagem: OrdemDeCifra) => {
       recebidas.push(mensagem)
       maisTarde(() => {

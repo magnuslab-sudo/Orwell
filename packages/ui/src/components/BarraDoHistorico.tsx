@@ -138,6 +138,7 @@ export function avisoDoHistorico(estado: HistoricoDosIrmaos | null): string | nu
       ...((estado.perdidas ?? 0) > 0 ? [strings.sincronia.historicoPerdidas(estado.perdidas ?? 0)] : []),
       ...((estado.notReceived ?? 0) > 0 ? [strings.sincronia.historyNotReceived(estado.notReceived ?? 0)] : []),
       ...((estado.ficheirosPerdidos ?? 0) > 0 ? [strings.sincronia.historicoFicheirosPerdidos(estado.ficheirosPerdidos ?? 0)] : []),
+      ...(estado.olderUnknown ? [strings.sincronia.historyOlderUnknown] : []),
     ]
     return linhas.length > 0 ? linhas.join(" ") : null
   }

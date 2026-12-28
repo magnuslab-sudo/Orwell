@@ -29,6 +29,11 @@ export async function gravarPorPartes(caminho: string, partes: AsyncIterable<Uin
   await rename(parcial, caminho)
 }
 
+/** A file that is already whole, for `gravarPorPartes`: the same `.parcial` and the same rename. */
+export async function* umaParte(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield bytes
+}
+
 /**
  * A `FonteDeBytes` over a file on disk, read by offset. Whoever opens it closes
  * it. Regular files only: the `stat` comes before the `open`, because opening a

@@ -1,4 +1,4 @@
-import { epochOf, type GroupSession } from "@enclave/crypto"
+import { epochOf, memberAddresses, type GroupSession } from "@enclave/crypto"
 import { MAX_PINNED, PinnedMessage, Sobreposicao } from "@enclave/protocol"
 
 /*
@@ -15,6 +15,17 @@ export interface MembrosVistos {
 
 export function estaRemovido(group: GroupSession): boolean {
   return group.state.groupActiveState.kind === "removedFromGroup"
+}
+
+/** Who is in the tree right now. */
+export function seenMembers(group: GroupSession): MembrosVistos {
+  const leaves = [...memberAddresses(group.state.ratchetTree).values()]
+  return { folhas: leaves.length, enderecos: new Set<string>(leaves) }
+}
+
+/** Whether the tree gained someone since `before` was read. */
+export function someoneJoined(before: MembrosVistos | undefined, group: GroupSession | undefined): boolean {
+  return before !== undefined && group !== undefined && chegouAlguemNovo(before, [...memberAddresses(group.state.ratchetTree).values()])
 }
 
 export function chegouAlguemNovo(antes: MembrosVistos | undefined, agora: readonly string[]): boolean {

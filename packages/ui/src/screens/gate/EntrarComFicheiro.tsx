@@ -63,6 +63,13 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
    */
   const [cheia, setCheia] = useState<{ escolha: EscolhaDoImportar; sai: string | null; frase: string } | null>(null)
 
+  /**
+   * The account is written on this device, and what failed came after it (no network).
+   * The next try goes on from there: a second import would refuse the account that
+   * this very screen has just brought in.
+   */
+  const [imported, setImported] = useState(false)
+
   const aceitar = (forma: "conta" | "beta" | "outro", ficheiro: Blob | FicheiroDeContaEscolhido, nomeDoFicheiro: string): void => {
     if (forma !== "conta") {
       setData(null)
@@ -110,16 +117,22 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
     setAEntrar(true)
     setErro(null)
     void (async () => {
-      const resultado = await bridge.vault.import(data, escrita, substituir !== undefined ? { substituir } : undefined)
-      if (resultado.contaCheia) {
-        setCheia({ escolha: resultado.contaCheia, sai: resultado.contaCheia.proposto, frase: escrita })
-        setAEntrar(false)
-        return
+      // The last check before a write, as in `Setup` and `Emparelhar`: the file never goes over an account (M-1).
+      if (!imported) {
+        const { exists } = await bridge.vault.status()
+        if (exists) throw new Error("this vault already holds an account")
+        const resultado = await bridge.vault.import(data, escrita, substituir !== undefined ? { substituir } : undefined)
+        if (resultado.contaCheia) {
+          setCheia({ escolha: resultado.contaCheia, sai: resultado.contaCheia.proposto, frase: escrita })
+          setAEntrar(false)
+          return
+        }
+        setImported(true)
+        setCheia(null)
+        // The account got in; the images that did not stay are said, and come back from another device.
+        const emFalta = resultado.emFalta ?? 0
+        if (emFalta > 0) toast(strings.gate.importImagensEmFalta(emFalta))
       }
-      setCheia(null)
-      // The account got in; the images that did not stay are said, and come back from another device.
-      const emFalta = resultado.emFalta ?? 0
-      if (emFalta > 0) toast(strings.gate.importImagensEmFalta(emFalta))
       await bridge.vault.unlock(escrita)
       const identity = await bridge.identity.load()
       await bridge.session.connect()
@@ -171,7 +184,7 @@ export function EntrarComFicheiro({ onDone, onVoltar }: { onDone: (address: stri
           <div className="entrada-ficheiro-escolhido">
             <IconeFicheiro tamanho={24} />
             <span className="entrada-ficheiro-nome">{nome}</span>
-            <button type="button" className="gate-link entrada-link" disabled={aEntrar} onClick={escolher}>
+            <button type="button" className="gate-link entrada-link" disabled={aEntrar || imported} onClick={escolher}>
               {strings.entrada.trocar}
             </button>
           </div>

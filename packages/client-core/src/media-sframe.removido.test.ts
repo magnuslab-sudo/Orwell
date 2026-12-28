@@ -207,7 +207,7 @@ describe("quem fica sem folha nenhuma, pelo worker", () => {
     }
     servirCifraDeMedia(escopo)
     const worker = {
-      addEventListener: (_tipo: string, ouvinte: (evento: MessageEvent) => void) => paraOPrincipal.push(ouvinte),
+      addEventListener: (tipo: string, ouvinte: (evento: MessageEvent) => void) => void (tipo === "message" && paraOPrincipal.push(ouvinte)),
       postMessage: (mensagem: OrdemDeCifra) =>
         setTimeout(() => {
           rasto.push(mensagem.t === "esquecer" ? `esquecer:${mensagem.address}` : `ordem:${mensagem.t}`)

@@ -153,7 +153,10 @@ export async function passarOFicheiroDaConta(page, { timeout = 90_000, guardar =
     await botao.and(page.locator(":enabled")).waitFor({ timeout })
     // Where the browser can share files (WebKit), the button opens the share sheet and nothing downloads.
     const [descarga] = await Promise.all([page.waitForEvent("download", { timeout: 15_000 }).catch(() => null), botao.click()])
-    if (descarga) return descarga
+    if (descarga) {
+      await tenhoOFicheiro(page)
+      return descarga
+    }
     await page.getByRole("button", { name: FAZER_MAIS_TARDE_ANTIGO }).click({ timeout: 5_000 }).catch(() => {})
     await app.first().waitFor({ timeout })
   }
@@ -168,6 +171,12 @@ async function seccaoConta(page) {
   if (await conta.isVisible().catch(() => false)) await conta.click()
 }
 
+/** After a browser download the app asks "Já tens o ficheiro?" (1.4.20). An older app does not: nothing to answer. */
+export async function tenhoOFicheiro(page) {
+  const sim = page.getByRole("button", { name: "Tenho o ficheiro", exact: true })
+  if (await sim.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await sim.click()
+}
+
 /** Settings › Conta e segurança › Guardar o ficheiro da conta › Guardar o ficheiro, on a computer width. Returns the download. */
 export async function guardarPelasConfiguracoes(page, { timeout = 90_000 } = {}) {
   const config = page.getByRole("button", { name: "Configurações", exact: true }).first()
@@ -179,6 +188,7 @@ export async function guardarPelasConfiguracoes(page, { timeout = 90_000 } = {})
     page.waitForEvent("download", { timeout: 60_000 }),
     page.locator(".sheet").getByRole("button", { name: "Guardar o ficheiro", exact: true }).click(),
   ])
+  await tenhoOFicheiro(page)
   // Leave Settings on its first section, as a fresh account finds it: Settings opens on the section it showed last,
   // and a script that opens it next (memorizarSessao, for one) expects "Conta".
   await seccaoConta(page)

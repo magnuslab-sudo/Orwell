@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { BridgeContext } from "../App.js"
-import type { EnclaveBridge } from "../bridge.js"
+import type { EnclaveBridge, FicheiroDeContaExportado } from "../bridge.js"
 import { FICHEIRO_DA_CONTA_KEY, ficheiroPorTratar } from "../lib/ficheiroDaConta.js"
 import { strings } from "../strings.js"
+import { ConfirmarProvider } from "../hooks/useConfirmar.js"
 import { ToastProvider } from "./Toast.js"
 import { FolhaDoFicheiroDaConta } from "./FicheiroDaConta.js"
 
@@ -16,7 +17,9 @@ import { FolhaDoFicheiroDaConta } from "./FicheiroDaConta.js"
  */
 
 const ENDERECO = "@ana:orwell.test"
-const exportar = vi.fn(async (_frase?: string) => ({ data: "ficheiro-da-conta" }))
+const exportar = vi.fn(async (_frase?: string, _opcoes?: { save?: boolean }): Promise<FicheiroDeContaExportado> => ({ data: "ficheiro-da-conta" }))
+/** The desktop writes the file itself. */
+let savesFile = false
 let proteccao: "os" | "passphrase" = "passphrase"
 const descargas: string[] = []
 
@@ -25,6 +28,7 @@ function ponte(): EnclaveBridge {
     vault: {
       status: async () => ({ exists: true, supportsOsProtection: proteccao === "os", protection: proteccao }),
       export: exportar,
+      ...(savesFile ? { savesFile: true } : {}),
     },
   } as unknown as EnclaveBridge
 }
@@ -37,6 +41,7 @@ beforeEach(() => {
     return { data: `ficheiro${frase ? `-${frase}` : ""}` }
   })
   proteccao = "passphrase"
+  savesFile = false
   descargas.length = 0
   URL.createObjectURL = vi.fn(() => "blob:conta")
   URL.revokeObjectURL = vi.fn()
@@ -56,7 +61,9 @@ function passo(onContinuar = vi.fn()): typeof onContinuar {
   render(
     <ToastProvider>
       <BridgeContext.Provider value={ponte()}>
-        <FolhaDoFicheiroDaConta address={ENDERECO} onGuardado={onContinuar} onFechar={vi.fn()} />
+        <ConfirmarProvider>
+          <FolhaDoFicheiroDaConta address={ENDERECO} onGuardado={onContinuar} onFechar={vi.fn()} />
+        </ConfirmarProvider>
       </BridgeContext.Provider>
     </ToastProvider>,
   )
@@ -64,6 +71,9 @@ function passo(onContinuar = vi.fn()): typeof onContinuar {
 }
 
 const botao = (): HTMLButtonElement => screen.getByRole("button", { name: strings.entrada.guardarFicheiro }) as HTMLButtonElement
+
+/** The answer to "Do you have the file?", after a download. */
+const tenho = async (): Promise<void> => void fireEvent.click(await screen.findByRole("button", { name: strings.entrada.haveFile }))
 
 /*
   Since 1.4.16 (F10a) the gate has no account-file step: the file is saved from
@@ -82,6 +92,7 @@ describe("Guardar o ficheiro, na folha da faixa", () => {
     const onContinuar = passo()
     await waitFor(() => expect(botao().disabled).toBe(false))
     fireEvent.click(botao())
+    await tenho()
     await waitFor(() => expect(onContinuar).toHaveBeenCalledOnce())
     expect(descargas).toEqual([strings.ficheiroDaConta.nomeDoFicheiro])
     expect(await ficheiroPorTratar(ENDERECO)).toBe(false)
@@ -95,6 +106,7 @@ describe("Guardar o ficheiro, na folha da faixa", () => {
     expect(botao().disabled).toBe(true)
     fireEvent.change(campo, { target: { value: "frase-do-ficheiro" } })
     fireEvent.click(botao())
+    await tenho()
     await waitFor(() => expect(onContinuar).toHaveBeenCalledOnce())
     expect(exportar).toHaveBeenCalledWith("frase-do-ficheiro")
   })
@@ -131,7 +143,9 @@ describe("a folha da faixa", () => {
     render(
       <ToastProvider>
         <BridgeContext.Provider value={ponte()}>
-          <FolhaDoFicheiroDaConta address={ENDERECO} onGuardado={onGuardado} onFechar={onFechar} />
+          <ConfirmarProvider>
+            <FolhaDoFicheiroDaConta address={ENDERECO} onGuardado={onGuardado} onFechar={onFechar} />
+          </ConfirmarProvider>
         </BridgeContext.Provider>
       </ToastProvider>,
     )
@@ -141,7 +155,49 @@ describe("a folha da faixa", () => {
     expect(await ficheiroPorTratar(ENDERECO)).toBe(true)
     await waitFor(() => expect(botao().disabled).toBe(false))
     fireEvent.click(botao())
+    await tenho()
     await waitFor(() => expect(onGuardado).toHaveBeenCalledOnce())
+    expect(await ficheiroPorTratar(ENDERECO)).toBe(false)
+  })
+})
+
+describe("saved means the file is there (L-5)", () => {
+  it("a browser download that the person does not have: not saved, and the button is there for another try", async () => {
+    const onGuardado = passo()
+    await waitFor(() => expect(botao().disabled).toBe(false))
+    fireEvent.click(botao())
+    const question = await screen.findByRole("alertdialog", { name: strings.entrada.haveFileTitle })
+    expect(descargas).toHaveLength(1)
+    expect(screen.queryByText(strings.entrada.guardado)).toBeNull()
+    fireEvent.click(within(question).getByRole("button", { name: strings.confirmar.cancelar }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(onGuardado).not.toHaveBeenCalled()
+    expect(await ficheiroPorTratar(ENDERECO)).toBe(true)
+    fireEvent.click(botao())
+    await tenho()
+    await waitFor(() => expect(onGuardado).toHaveBeenCalledOnce())
+  })
+
+  it("the desktop asks where on the tap, never before; a cancelled dialog is not saved, a written file is", async () => {
+    savesFile = true
+    let written = false
+    exportar.mockImplementation(async () => ({ gravado: written }))
+    const onGuardado = passo()
+    await waitFor(() => expect(botao().disabled).toBe(false))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(exportar).not.toHaveBeenCalled()
+
+    fireEvent.click(botao())
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith(undefined, { save: true }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onGuardado).not.toHaveBeenCalled()
+    expect(screen.queryByText(strings.entrada.guardado)).toBeNull()
+    expect(await ficheiroPorTratar(ENDERECO)).toBe(true)
+
+    written = true
+    fireEvent.click(botao())
+    await waitFor(() => expect(onGuardado).toHaveBeenCalledOnce())
+    expect(descargas).toEqual([])
     expect(await ficheiroPorTratar(ENDERECO)).toBe(false)
   })
 })

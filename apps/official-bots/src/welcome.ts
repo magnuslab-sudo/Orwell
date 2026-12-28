@@ -23,12 +23,20 @@ export interface Community {
 
 export const acceptLine = (emoji: string): string => `React with ${emoji} to this message to accept the rules.`
 
+/** What the rules message says, as a digest: the state never holds text. */
+async function digestOf(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
 /**
  * The welcome and rules bot.
  *
  * - On start, the members already there count as greeted: no welcome storm.
  * - A new member gets the welcome text, with `{member}` as a mention.
- * - With rules: the bot posts the rules once (it keeps the message id), and a
+ * - With rules: the bot posts the rules once (it keeps the message id and a
+ *   digest of the text). Changed rules, or another accept emoji, go out as a
+ *   new message, and only that one counts from then on (K-7). A
  *   member who reacts with the accept emoji gets the role. Removing the
  *   reaction does not take the role back: a moderator does that.
  * - Giving a role needs the bot's role to hold `gerircargos` above that role
@@ -65,10 +73,21 @@ export function startWelcome(ctx: PluginContext<WelcomeEntry>, community: Commun
   }
 
   const ensureRules = async (): Promise<void> => {
-    if (settings.rulesText.trim() === "" || ctx.state.get<string>("rules") !== undefined) return
+    const rules = settings.rulesText.trim()
+    if (rules === "") return
+    const text = `${rules}\n\n${acceptLine(settings.acceptEmoji)}`
+    const digest = await digestOf(text)
+    if (ctx.state.get<string>("rules") !== undefined) {
+      const posted = ctx.state.get<string>("rulesDigest")
+      // A bot from before 1.4.20 kept only the id: what is out counts as these rules, so the update posts nothing.
+      if (posted === undefined) ctx.state.set("rulesDigest", digest)
+      if (posted === undefined || posted === digest) return
+    }
     if (community.members(channel).length === 0) return
-    const [id] = await ctx.post(`${settings.rulesText.trim()}\n\n${acceptLine(settings.acceptEmoji)}`, inRoom)
-    if (id) ctx.state.set("rules", id)
+    const [id] = await ctx.post(text, inRoom)
+    if (!id) return
+    ctx.state.set("rules", id)
+    ctx.state.set("rulesDigest", digest)
   }
 
   const onReaction = async (reaction: { author: string; target: string; emoji: string; remove: boolean }): Promise<void> => {

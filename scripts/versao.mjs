@@ -8,7 +8,8 @@
  *
  * Writes the version to the root `package.json`, to the `package.json` of each
  * workspace (`apps/*`, `packages/*`) and to `package-lock.json` (the root
- * `version`, `packages[""]` and each workspace entry). It does not run
+ * `version`, `packages[""]` and each workspace entry), and to the first line of
+ * `README.md`. It does not run
  * `npm install`. Each file keeps its indentation and its final newline.
  *
  * Then, when `docs/novidades.json` has no entry for the version, it adds an
@@ -22,7 +23,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { acrescentarNovidade, hoje, mudarLock, mudarManifesto, recusarVersao } from "./versao-lib.mjs"
+import { acrescentarNovidade, hoje, mudarLock, mudarManifesto, mudarReadme, recusarVersao } from "./versao-lib.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const args = process.argv.slice(2)
@@ -70,6 +71,7 @@ const mudar = (relativo, transformar) => {
 mudar("package.json", (t) => mudarManifesto(t, nova, NOME))
 for (const pasta of pastas) mudar(`${pasta}/package.json`, (t) => mudarManifesto(t, nova))
 mudar("package-lock.json", (t) => mudarLock(t, nova, pastas))
+mudar("README.md", (t) => mudarReadme(t, nova, nome))
 mudar("docs/novidades.json", (t) => acrescentarNovidade(t, { versao: nova, nome, data: hoje() }))
 
 console.log(`version ${actual} -> ${nova}${nome !== raiz.nomeDaVersao ? `, name ${raiz.nomeDaVersao} -> ${nome}` : ""}`)

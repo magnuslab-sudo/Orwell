@@ -174,24 +174,24 @@ export function ProfileEditor({
   // edits away — but they should not be trapped either. Ask.
   const dirty = JSON.stringify(draft) !== JSON.stringify(inicial) || listaMudou
 
+  const podeFechar = (): boolean | Promise<boolean> =>
+    !dirty ||
+    confirmar({
+      titulo: strings.profileEditor.discard,
+      corpo: strings.confirmar.descartarCorpo,
+      verbo: strings.confirmar.descartar,
+      destructive: true,
+    })
+  // "Close" does not say that it throws the changes away: it asks like Escape (L-11, 1.4.20).
+  const fechar = async (): Promise<void> => {
+    if (await podeFechar()) onClose()
+  }
+
   return (
-    <Modal
-      className="sheet"
-      labelledBy={heading}
-      onClose={onClose}
-      confirmDiscard={() =>
-        !dirty ||
-        confirmar({
-          titulo: strings.profileEditor.discard,
-          corpo: strings.confirmar.descartarCorpo,
-          verbo: strings.confirmar.descartar,
-          destructive: true,
-        })
-      }
-    >
+    <Modal className="sheet" labelledBy={heading} onClose={onClose} confirmDiscard={podeFechar}>
       <header className="sheet-header">
         <h2 id={heading}>{strings.profileEditor.title}</h2>
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={() => void fechar()}>
           {strings.common.close}
         </Button>
       </header>

@@ -16,7 +16,7 @@ import {
 } from "@enclave/protocol"
 import { randomBytes } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import { epochDeCartao, epochDeCommit, epochDeMensagem } from "./cabecalho-mls.js"
+import { ehProposta, epochDeCartao, epochDeCommit, epochDeMensagem } from "./cabecalho-mls.js"
 import { LigacoesDeConvite } from "./ligacoes.js"
 import { AnunciosDoExplorar } from "./explorar.js"
 import { currentDay, currentMinute, currentSecond, type StoredEvent } from "./db.js"
@@ -34,6 +34,8 @@ export type EventoGuardado =
   | { ok: false; reason: "stale-epoch"; epoch: number }
   /** A recipient in an event that is not Welcome. See `appendEvent`. */
   | { ok: false; reason: "recipient-not-welcome" }
+  /** An MLS proposal sent on its own. See `ehProposta`. */
+  | { ok: false; reason: "loose-proposal" }
 
 /** What happened to an entry card we tried to store. See `putGroupInfo`. */
 export type CartaoGuardado =
@@ -229,7 +231,7 @@ export class Store {
 
   constructor(db: DatabaseSync) {
     this.#db = db
-    this.ligacoes = new LigacoesDeConvite(db)
+    this.ligacoes = new LigacoesDeConvite(db, Date.now, (conta, aparelho) => this.isDeviceRevoked(conta, aparelho))
     this.explorar = new AnunciosDoExplorar(db)
   }
 
@@ -450,6 +452,55 @@ export class Store {
     return rows.map((row) => ({ deviceKey: toBase64(row.device_key), day: Number(row.last_seen_day) }))
   }
 
+  /** Days between "delete the account" and the server forgetting it. Any login in between cancels it. */
+  static readonly DELETED_ACCOUNT_DAYS = 30
+
+  /** The person deleted the account on one device. Another device that still uses it cancels this by signing in. Returns the days left. */
+  markAccountDeleted(address: string, today = currentDay()): number {
+    this.#db.prepare("INSERT INTO account_deletions (address, at_day) VALUES (?, ?) ON CONFLICT (address) DO UPDATE SET at_day = excluded.at_day").run(address, today)
+    return Store.DELETED_ACCOUNT_DAYS
+  }
+
+  cancelAccountDeletion(address: string): void {
+    this.#db.prepare("DELETE FROM account_deletions WHERE address = ?").run(address)
+  }
+
+  /**
+   * Forgets the accounts deleted 30 days ago that nobody signed in to since (M-4).
+   *
+   * What stays, and why: the revoked device keys, so a stolen device cannot bring the account
+   * back; who first claimed a channel, while the channel has anything in it, because its other
+   * members check their founder against it; and the whole account while it is suspended.
+   */
+  sweepDeletedAccounts(isOnline: (address: string) => boolean = () => false, today = currentDay()): number {
+    const marked = this.#db.prepare("SELECT address, at_day FROM account_deletions WHERE at_day < ?").all(today) as { address: string; at_day: number }[]
+    // Another device that stays connected for days uses the account, and does not sign in again to say so.
+    for (const { address } of marked) if (isOnline(address)) this.cancelAccountDeletion(address)
+    const due = marked.filter((row) => row.at_day <= today - Store.DELETED_ACCOUNT_DAYS && !isOnline(row.address) && !this.estaSuspensa(row.address)).map((row) => row.address)
+    for (const address of due) {
+      this.#transaction(() => {
+        for (const table of Store.TABLES_OF_AN_ACCOUNT) this.#db.prepare(`DELETE FROM ${table} WHERE address = ?`).run(address)
+        for (const table of ["cofres", "cofres_meta"]) this.#db.prepare(`DELETE FROM ${table} WHERE escopo = ?`).run(`conta:${address}`)
+      })
+    }
+    return due.length
+  }
+
+  /** Every table keyed by `address` alone or first. A new one belongs here, or in the note above. */
+  static readonly TABLES_OF_AN_ACCOUNT = [
+    "accounts",
+    "devices",
+    "device_manifests",
+    "device_posse",
+    "pairing_windows",
+    "key_packages",
+    "push_subscriptions",
+    "subscriptions",
+    "canal_saidas",
+    "device_unsubscribes",
+    "account_deletions",
+  ] as const
+
   /** The device keys this account registered, from oldest to newest. */
   devicesOf(address: string): Uint8Array[] {
     const rows = this.#db
@@ -528,6 +579,8 @@ export class Store {
            ON CONFLICT(address) DO UPDATE SET version = excluded.version, manifest = excluded.manifest, published_minute = excluded.published_minute`,
         )
         .run(wire.address, wire.version, JSON.stringify(wire), minuto)
+      // The device that just left the account no longer holds it in a channel the others left (B-8).
+      this.#settleLeavers(wire.address)
       return { ok: true as const, version: wire.version, revogados }
     })
   }
@@ -728,6 +781,8 @@ export class Store {
     if ((input.recipient !== undefined || input.device !== undefined) && input.kind !== "welcome") {
       return { ok: false, reason: "recipient-not-welcome" }
     }
+    // Whatever `kind` it declares: the client hands MLS everything that is not a Welcome.
+    if (input.kind !== "welcome" && ehProposta(input.ciphertext)) return { ok: false, reason: "loose-proposal" }
 
     return this.#transaction(() => {
       // A Welcome goes to the client's `#acceptWelcome`, never to MLS.
@@ -748,16 +803,23 @@ export class Store {
         }
         this.#gravarEpoch(input.channel, proxima)
         this.#descartarCartaoVencido(input.channel, proxima)
-      } else if (politica.recusarAtrasadas && input.kind === "application") {
+      } else if (input.kind === "application") {
         /*
           An application message more than `EPOCHS_QUE_SE_ABREM` behind the
           channel opens for nobody (A-044): refused, so its sender learns it and
           catches up. Only with memory of the channel's epoch, and only for a
           caller that asks (a client that reads the refusal).
+
+          One of an epoch AHEAD is refused for everybody (1.4.20, G-2). No honest
+          client writes in an epoch whose commit this server has not taken, and
+          receivers read such a frame as "the channel went on without me", which
+          makes them accept a new seat: one frame of noise opened the door to a
+          forged group. Measured on 112,633 stored messages: none.
         */
         const daMensagem = epochDeMensagem(input.ciphertext, input.channel)
         const atual = daMensagem === undefined ? undefined : this.epochDoCanal(input.channel)
-        if (daMensagem !== undefined && atual !== undefined && atual - daMensagem > Store.EPOCHS_QUE_SE_ABREM) {
+        const tooOld = politica.recusarAtrasadas === true && daMensagem !== undefined && atual !== undefined && atual - daMensagem > Store.EPOCHS_QUE_SE_ABREM
+        if (atual !== undefined && daMensagem !== undefined && (tooOld || daMensagem > atual)) {
           return { ok: false as const, reason: "stale-epoch" as const, epoch: atual }
         }
       }
@@ -1377,15 +1439,10 @@ export class Store {
    * How many subscriptions each push service host holds, for the operator's
    * line (`linhaDoPush`). The host only: the endpoint path names one device.
    */
-  contarPushPorServico(): Record<string, number> {
+  contarPushPorServico(serviceOf: (endpoint: string) => string): Record<string, number> {
     const contagem: Record<string, number> = {}
     for (const linha of this.#db.prepare("SELECT endpoint FROM push_subscriptions").all() as unknown as { endpoint: string }[]) {
-      let anfitriao: string
-      try {
-        anfitriao = new URL(linha.endpoint).hostname.toLowerCase()
-      } catch {
-        anfitriao = "?"
-      }
+      const anfitriao = serviceOf(linha.endpoint)
       contagem[anfitriao] = (contagem[anfitriao] ?? 0) + 1
     }
     return contagem
@@ -1437,7 +1494,7 @@ export class Store {
 
   // ------------------------------------------------------------- subscriptions
 
-  /** `deviceKey`: the device that asks. It follows the channel again (see `unsubscribeDevice`). */
+  /** `deviceKey`: the device that asks. It follows the channel again (see `unsubscribeDeviceFrom`). */
   subscribe(channel: string, address: string, deviceKey?: Uint8Array | null): void {
     this.#db.prepare("INSERT OR IGNORE INTO subscriptions (channel, address) VALUES (?, ?)").run(channel, address)
     this.#db.prepare("DELETE FROM canal_saidas WHERE channel = ? AND address = ?").run(channel, address)
@@ -1448,12 +1505,31 @@ export class Store {
     }
   }
 
-  /** The ACCOUNT leaves the channel, whatever its devices said. A device's own frame goes through `unsubscribeDevice`. */
+  /** The ACCOUNT leaves the channel, whatever its devices said. A device's own frame goes through `unsubscribeDeviceFrom`. */
   unsubscribe(channel: string, address: string): void {
     this.#db.prepare("DELETE FROM subscriptions WHERE channel = ? AND address = ?").run(channel, address)
     this.#db.prepare("DELETE FROM device_unsubscribes WHERE channel = ? AND address = ?").run(channel, address)
     // The account left (or one of its devices was dropped): see `convidadosPorEntrar`.
     this.#db.prepare("INSERT OR IGNORE INTO canal_saidas (channel, address) VALUES (?, ?)").run(channel, address)
+  }
+
+  /**
+   * One `channel.unsubscribe` frame: one transaction, whatever the number of channels (B-4).
+   * A channel the account neither follows nor was ever invited to writes nothing: each made-up
+   * name used to cost a row and a disk sync, and 40 frames a second held the whole server.
+   */
+  unsubscribeDeviceFrom(channels: readonly string[], address: string, deviceKey: Uint8Array | null, wholeAccount = false): void {
+    const invited = this.#db.prepare("SELECT 1 FROM events WHERE recipient = ? AND channel = ? AND kind = 'welcome' LIMIT 1")
+    const known = [...new Set(channels)].filter((channel) => this.isSubscribed(channel, address) || invited.get(address, channel) !== undefined)
+    if (known.length === 0) return
+    this.#transaction(() => {
+      // The person chose to leave (1.4.20): the devices that are off do not keep the account in.
+      const speaksForAll = wholeAccount && (deviceKey === null || this.#speaksForAccount(address, deviceKey))
+      for (const channel of known) {
+        if (speaksForAll) this.unsubscribe(channel, address)
+        else this.#unsubscribeDevice(channel, address, deviceKey)
+      }
+    })
   }
 
   /**
@@ -1473,11 +1549,11 @@ export class Store {
    * or a connection with no device key, leaves at once, as before. A device
    * outside the manifest (the pairing window) speaks for nobody.
    *
-   * What this costs: an account that left on purpose stays subscribed until its
-   * other devices say so too, and for good when one of them never comes back.
-   * The same as a member removed by a commit, whose row the server never saw go.
+   * What this costs: an account that left on purpose with an app older than 1.4.20
+   * stays subscribed until its other devices say so too. A device revoked, or with no
+   * login for 30 days, no longer counts (B-8): see `settleLeavers`.
    */
-  unsubscribeDevice(channel: string, address: string, deviceKey: Uint8Array | null): boolean {
+  #unsubscribeDevice(channel: string, address: string, deviceKey: Uint8Array | null): boolean {
     const devices = deviceKey === null ? [] : this.#liveDevicesOf(address)
     if (deviceKey === null || devices.length <= 1 || !this.isSubscribed(channel, address)) {
       this.unsubscribe(channel, address)
@@ -1486,6 +1562,10 @@ export class Store {
     const mine = toBase64(deviceKey)
     if (!devices.includes(mine)) return false
     this.#db.prepare("INSERT OR IGNORE INTO device_unsubscribes (channel, address, device_key) VALUES (?, ?, ?)").run(channel, address, mine)
+    return this.#leaveIfAllDid(channel, address, this.#devicesThatCount(address, deviceKey))
+  }
+
+  #leaveIfAllDid(channel: string, address: string, devices: readonly string[]): boolean {
     const gone = new Set(
       (this.#db.prepare("SELECT device_key FROM device_unsubscribes WHERE channel = ? AND address = ?").all(channel, address) as { device_key: string }[]).map(
         (row) => row.device_key,
@@ -1494,6 +1574,42 @@ export class Store {
     if (!devices.every((device) => gone.has(device))) return false
     this.unsubscribe(channel, address)
     return true
+  }
+
+  /**
+   * Looks again at the channels some device left while another had not said so (B-8): that
+   * other one may have been revoked, or not signed in for 30 days. Without this the account
+   * stayed subscribed for ever, and passed for a founder still in the community.
+   */
+  settleLeavers(address?: string): number {
+    return this.#transaction(() => this.#settleLeavers(address))
+  }
+
+  #settleLeavers(address?: string): number {
+    const pending = this.#db
+      .prepare(`SELECT DISTINCT channel, address FROM device_unsubscribes ${address === undefined ? "" : "WHERE address = ?"} ORDER BY address`)
+      .all(...(address === undefined ? [] : [address])) as { channel: string; address: string }[]
+    const counted = new Map<string, string[]>()
+    let left = 0
+    for (const row of pending) {
+      if (!counted.has(row.address)) counted.set(row.address, this.#devicesThatCount(row.address))
+      const devices = counted.get(row.address) as string[]
+      // With no device to count (all of them silent) nothing is decided: the account may be on holiday.
+      if (devices.length > 0 && this.#leaveIfAllDid(row.channel, row.address, devices)) left += 1
+    }
+    return left
+  }
+
+  #speaksForAccount(address: string, deviceKey: Uint8Array): boolean {
+    const devices = this.#liveDevicesOf(address)
+    return devices.length === 0 || devices.includes(toBase64(deviceKey))
+  }
+
+  /** The live devices whose word is needed to leave: not one with no login for 30 days, unless it is the one speaking. */
+  #devicesThatCount(address: string, speaking?: Uint8Array): string[] {
+    const silent = new Set(this.#devicesWithoutLogin(Store.LEAVER_WITHOUT_LOGIN_DAYS, currentDay(), address).map((row) => toBase64(row.device_key)))
+    if (speaking) silent.delete(toBase64(speaking))
+    return this.#liveDevicesOf(address).filter((device) => !silent.has(device))
   }
 
   /** The device keys of the account's manifest that it did not revoke, in the one spelling of a key. */
@@ -1521,7 +1637,7 @@ export class Store {
   convidadosPorEntrar(channel: string, desdeMinuto: number): string[] {
     const rows = this.#db
       .prepare(
-        `SELECT DISTINCT e.recipient AS address FROM events e
+        `SELECT DISTINCT e.recipient AS address FROM events e INDEXED BY events_welcomes_by_channel
          WHERE e.channel = ? AND e.kind = 'welcome' AND e.recipient IS NOT NULL AND e.received_minute >= ?
            AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.channel = e.channel AND s.address = e.recipient)
            AND NOT EXISTS (SELECT 1 FROM canal_saidas x WHERE x.channel = e.channel AND x.address = e.recipient)`,
@@ -2003,9 +2119,9 @@ export class Store {
   /**
    * How many unclaimed packages the account, or one of its devices, has.
    *
-   * With `device`, count those from that device AND those with no device: for a
-   * 0.2.3 client whose entire pool has no device, this is the only answer that
-   * doesn't make it re-upload twenty packages on every connect after seeing zero.
+   * With `device`, only those from that device. Until 1.4.20 the ones with no device
+   * counted too, for the 0.2.3 client; a claim never serves those for a device, so a
+   * device at zero looked stocked and was never asked for more (B-7).
    */
   availableKeyPackages(address: string, device?: Uint8Array): number {
     const row = (
@@ -2013,11 +2129,76 @@ export class Store {
         ? this.#db.prepare("SELECT COUNT(*) AS count FROM key_packages WHERE address = ? AND claimed = 0").get(address)
         : this.#db
             .prepare(
-              "SELECT COUNT(*) AS count FROM key_packages WHERE address = ? AND claimed = 0 AND (device = ? OR device IS NULL)",
+              "SELECT COUNT(*) AS count FROM key_packages WHERE address = ? AND claimed = 0 AND device = ?",
             )
             .get(address, device)
     ) as { count: number } | undefined
     return row?.count ?? 0
+  }
+
+  /**
+   * A device with a key signed in and is about to be asked for its own packages: the ones
+   * of nobody go, when the account says which devices it has (B-7). An inviter was given
+   * one of them for a device it does not open, and spent it.
+   */
+  dropPackagesOfNoDevice(address: string): void {
+    if (this.deviceManifestOf(address) === null) return
+    this.#db.prepare("DELETE FROM key_packages WHERE address = ? AND device IS NULL").run(address)
+  }
+
+  /** Days without a login after which a device's free packages go. At its next login it publishes again. */
+  static readonly PACKAGES_WITHOUT_LOGIN_DAYS = 90
+  /** Days without a login after which a device no longer keeps its account in a channel the others left. */
+  static readonly LEAVER_WITHOUT_LOGIN_DAYS = 30
+
+  /**
+   * The devices with no login for `days` days. A row with no day never signed in since the
+   * column exists, so it counts from the oldest day the column holds, or from today when it is new.
+   */
+  #devicesWithoutLogin(days: number, today: number, address?: string): { address: string; device_key: Uint8Array }[] {
+    const since = (this.#db.prepare("SELECT MIN(last_seen_day) AS day FROM devices").get() as { day: number | null }).day ?? today
+    return this.#db
+      .prepare(
+        `SELECT address, device_key FROM devices
+          WHERE coalesce(last_seen_day, max(added_minute / 1440, ?)) < ? ${address === undefined ? "" : "AND address = ?"}`,
+      )
+      .all(since, today - days, ...(address === undefined ? [] : [address])) as { address: string; device_key: Uint8Array }[]
+  }
+
+  /** Devices, not revoked, with no free key package, by last login. For `GET /_interno/canais` (R1-67). */
+  devicesWithoutKeys(today = currentDay()): { active: number; idle: number; neverSeen: number } {
+    const row = this.#db
+      .prepare(
+        `SELECT coalesce(sum(last_seen_day >= ?1), 0) AS active, coalesce(sum(last_seen_day < ?1), 0) AS idle, coalesce(sum(last_seen_day IS NULL), 0) AS neverSeen
+           FROM devices d
+          WHERE NOT EXISTS (SELECT 1 FROM key_packages k WHERE k.address = d.address AND k.device = d.device_key AND k.claimed = 0)`,
+      )
+      .get(today - Store.PACKAGES_WITHOUT_LOGIN_DAYS) as { active: number; idle: number; neverSeen: number }
+    return { active: Number(row.active), idle: Number(row.idle), neverSeen: Number(row.neverSeen) }
+  }
+
+  /**
+   * Key packages nobody will use (B-9): the served ones, and the free ones of devices with
+   * no login for 90 days. Each seat given to a device that does not come back is one more
+   * leaf in the group. At most `max` rows in one run, so the first one does not hold the server.
+   */
+  sweepKeyPackages(today = currentDay(), max = 2_000): number {
+    return this.#transaction(() => {
+      let gone = this.#db
+        .prepare("DELETE FROM key_packages WHERE id IN (SELECT id FROM key_packages INDEXED BY key_packages_available WHERE claimed = 1 LIMIT ?)")
+        .run(max).changes as number
+      const ofDevice = this.#db.prepare("DELETE FROM key_packages WHERE id IN (SELECT id FROM key_packages WHERE address = ? AND claimed = 0 AND device = ? LIMIT ?)")
+      const ofNobody = this.#db.prepare(
+        `DELETE FROM key_packages WHERE id IN (SELECT id FROM key_packages WHERE address = ?1 AND claimed = 0 AND device IS NULL LIMIT ?3)
+           AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.address = ?1 AND coalesce(d.last_seen_day, d.added_minute / 1440) >= ?2)`,
+      )
+      for (const { address, device_key } of this.#devicesWithoutLogin(Store.PACKAGES_WITHOUT_LOGIN_DAYS, today)) {
+        if (gone >= max) break
+        gone += ofDevice.run(address, device_key, max - gone).changes as number
+        gone += ofNobody.run(address, today - Store.PACKAGES_WITHOUT_LOGIN_DAYS, Math.max(0, max - gone)).changes as number
+      }
+      return gone
+    })
   }
 
   // ------------------------------------------------------------------ invites

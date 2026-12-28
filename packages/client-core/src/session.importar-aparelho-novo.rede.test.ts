@@ -157,14 +157,13 @@ describe("importar o ficheiro da conta num aparelho novo", () => {
 
     const ficheiro = await exportar(ana!)
     const disco = new CofreEmMemoria()
-    disco.bytes = new TextEncoder().encode("conta-de-outra-pessoa")
     const vault = new Vault(disco)
     const session = new Session(vault)
     await expect(vault.importVault(ficheiro, FRASE, { passagem: (pedido) => session.passagemDoImportar(pedido) })).rejects.toThrow(
       ERRO_CONTA_CHEIA_ESCOLHER,
     )
     // Nothing was written here, and nobody left the account.
-    expect(new TextDecoder().decode(disco.bytes!)).toBe("conta-de-outra-pessoa")
+    expect(disco.bytes).toBeNull()
     expect((await ana!.session.aparelhosDaConta())?.map((aparelho) => aparelho.deviceKey)).toEqual(antes)
     expect(ana!.avisos).not.toContain("device-revoked")
   }, 180_000)

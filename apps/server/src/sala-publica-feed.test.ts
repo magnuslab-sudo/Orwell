@@ -49,7 +49,7 @@ it("accepts feed room metadata from the founder and room managers and serves pos
 
   const room = { t: "channel.meta", room: "feed", name: "Updates", kind: "text", layout: "feed", updatedAt: Date.now() }
   expect(await send(owner, founder, room)).toMatchObject({ t: "pub.sent" })
-  expect(await send(owner, founder, { t: "role.define", role: "editor", rank: 10, powers: ["gerirsalas"], definedAt: Date.now() })).toMatchObject({ t: "pub.sent" })
+  expect(await send(owner, founder, { t: "role.define", role: "editor", name: "Editors", rank: 10, powers: ["gerirsalas"], definedAt: Date.now() })).toMatchObject({ t: "pub.sent" })
   expect(await send(owner, founder, { t: "role.assign", subject: manager.address, roles: ["editor"], assignedAt: Date.now() })).toMatchObject({ t: "pub.sent" })
   const latestRoom = await send(editor, manager, { ...room, room: "news" })
   expect(latestRoom?.t).toBe("pub.sent")

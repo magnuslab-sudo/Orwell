@@ -149,6 +149,29 @@ export function ehCommit(bytes: Uint8Array): boolean {
 }
 
 /**
+ * Whether these bytes are an MLS proposal sent on its own, encrypted or in the clear, for
+ * any group (G-1).
+ *
+ * The client writes its proposals inside the commit that applies them; no version ever sent
+ * one alone. A member that stores a loose one can send nothing until a commit takes it, and
+ * that commit then does what the sender proposed: seat a stranger, or remove somebody.
+ */
+export function ehProposta(bytes: Uint8Array): boolean {
+  const cabecalho = lerCabecalhoMls(bytes)
+  return (
+    (cabecalho?.formato === "private_message" || cabecalho?.formato === "public_message") &&
+    cabecalho.conteudo === "proposal"
+  )
+}
+
+/** Whether these bytes are an MLS message (encrypted or in the clear) of THIS CHANNEL. */
+export function ehMlsDoCanal(bytes: Uint8Array, channel: string): boolean {
+  const cabecalho = lerCabecalhoMls(bytes)
+  if (cabecalho?.formato !== "private_message" && cabecalho?.formato !== "public_message") return false
+  return epochDoGrupo(cabecalho, channel) !== undefined
+}
+
+/**
  * The epoch of a commit for THIS CHANNEL, if the frame is one; otherwise
  * `undefined`.
  *

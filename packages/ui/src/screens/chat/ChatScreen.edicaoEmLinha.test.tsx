@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import type { StoredChatMessage } from "@enclave/client-core"
 import { strings } from "../../strings.js"
+import { MENSAGEM_MAX_CARACTERES } from "./Composer.js"
 import { abrirConversa, caixaDaConversa as caixa, ANA, EU, LAGAR } from "../../testes/conversaDeTeste.js"
 
 /**
@@ -136,6 +137,51 @@ describe("ChatScreen: inline message edit", { timeout: 60_000 }, () => {
     expect(editar).not.toHaveBeenCalled()
   })
 
+  it("over the limit, saving says so and keeps the box and the text, with the counter of the input bar (C-4)", async () => {
+    const { editar } = await abrir()
+    await editarUltima()
+    const longo = "a".repeat(MENSAGEM_MAX_CARACTERES + 3)
+    fireEvent.change(campo(), { target: { value: longo } })
+    expect(linha("m2").querySelector(".composer-contador.passou")?.textContent).toBe("-3")
+    fireEvent.keyDown(campo(), { key: "Enter" })
+    expect(editar).not.toHaveBeenCalled()
+    expect(campo().value).toBe(longo)
+    expect(within(linha("m2")).getByRole("alert").textContent).toBe(strings.chat.messageTooLong(MENSAGEM_MAX_CARACTERES))
+    fireEvent.change(campo(), { target: { value: longo.slice(3) } })
+    expect(within(linha("m2")).queryByRole("alert")).toBeNull()
+    fireEvent.keyDown(campo(), { key: "Enter" })
+    expect(editar).toHaveBeenCalledWith(LAGAR, "m2", longo.slice(3))
+  })
+
+  it("a refused edit comes back in its box, with the text (C-4)", async () => {
+    const { editar } = await abrir()
+    editar.mockRejectedValueOnce(new Error("refused"))
+    await editarUltima()
+    fireEvent.change(campo(), { target: { value: "o texto novo" } })
+    fireEvent.keyDown(campo(), { key: "Enter" })
+    await vi.waitFor(() => expect(campo().value).toBe("o texto novo"))
+    fireEvent.keyDown(campo(), { key: "Enter" })
+    await vi.waitFor(() => expect(editar).toHaveBeenCalledTimes(2))
+    expect(editar).toHaveBeenLastCalledWith(LAGAR, "m2", "o texto novo")
+  })
+
+  it("refused late, while the person writes a new message: the box does not take the focus, and the text waits in that edit (C-4)", async () => {
+    const { editar } = await abrir()
+    let refuse!: (error: Error) => void
+    editar.mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)))
+    await editarUltima()
+    fireEvent.change(campo(), { target: { value: "o texto novo" } })
+    fireEvent.keyDown(campo(), { key: "Enter" })
+    fireEvent.change(caixa(), { target: { value: "outra coisa" } })
+    await act(async () => refuse(new Error("refused")))
+    expect(screen.queryByLabelText(strings.chat.messageEditLabel)).toBeNull()
+    fireEvent.change(caixa(), { target: { value: "" } })
+    expect((await editarUltima()).value).toBe("o texto novo")
+    // Cancel lets it go: the next edit starts from the message.
+    fireEvent.keyDown(campo(), { key: "Escape" })
+    expect((await editarUltima()).value).toBe(PARAGRAFOS)
+  })
+
   it("the message menu opens the same box in the line", async () => {
     await abrir()
     fireEvent.contextMenu(linha("m1"))
@@ -143,5 +189,29 @@ describe("ChatScreen: inline message edit", { timeout: 60_000 }, () => {
     const caixaDeEdicao = await screen.findByLabelText(strings.chat.messageEditLabel)
     expect(linha("m1").contains(caixaDeEdicao)).toBe(true)
     expect((caixaDeEdicao as HTMLTextAreaElement).value).toBe("primeira minha")
+  })
+
+  it("from the message menu opened with the focus in the input bar, the focus stays in the edit box (C-2)", async () => {
+    await abrir()
+    caixa().focus()
+    // A long press opens the menu and takes no focus: the input bar still has it.
+    fireEvent.contextMenu(linha("m1"))
+    const item = await screen.findByRole("menuitem", { name: strings.chat.messageEdit })
+    await act(async () => {
+      fireEvent.click(item)
+    })
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+    expect(document.activeElement).toBe(campo())
+  })
+
+  it("Esc on the message menu still gives the focus back to the input bar", async () => {
+    await abrir()
+    caixa().focus()
+    fireEvent.contextMenu(linha("m1"))
+    await screen.findByRole("menuitem", { name: strings.chat.messageEdit })
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" })
+    })
+    await vi.waitFor(() => expect(document.activeElement).toBe(caixa()))
   })
 })

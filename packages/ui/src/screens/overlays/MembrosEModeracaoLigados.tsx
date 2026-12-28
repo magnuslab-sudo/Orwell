@@ -95,9 +95,15 @@ export function SeccaoMembrosLigada({
   verPerfil,
   mensagem,
   onAviso,
+  exploreOn = false,
+  antesDeTirarAdministrador,
 }: PropsComuns & {
   verPerfil: (address: string) => void
   mensagem: (address: string) => void
+  /** The server announces Explore: the expel and ban sheets say what happens to the listing. */
+  exploreOn?: boolean
+  /** Asks before the person who signed the Explore listing loses the admin role. False: cancelled. */
+  antesDeTirarAdministrador?: (quem: string) => Promise<boolean>
   onAviso: (texto: string) => void
 }): React.JSX.Element {
   const [local, setLocal] = useState(0)
@@ -124,6 +130,7 @@ export function SeccaoMembrosLigada({
   const accoes: AccoesDoMembro = {
     podeDarCargo: (quem, role, ter) => m?.podeDarCargo(channel, quem, role, ter) ?? false,
     onCargo: async (quem, role, ter) => {
+      if (role === "admin" && !ter && !((await antesDeTirarAdministrador?.(quem)) ?? true)) return
       const actuais = bridge.channels.rolesFor?.(channel, quem) ?? []
       const proximos = ter ? [...new Set([...actuais, role])] : actuais.filter((id) => id !== role)
       await bridge.channels.setRoles(channel, quem, proximos)
@@ -139,7 +146,7 @@ export function SeccaoMembrosLigada({
       onAviso(strings.moderacaoDaComunidade.levantado)
       mudou()
     },
-    podeExpulsar: (quem) => quem !== address && (bridge.channels.mayExpel?.(channel) ?? false) && bridge.channels.founder?.(channel) !== quem,
+    podeExpulsar: (quem) => quem !== address && (bridge.channels.mayExpel?.(channel, quem) ?? false) && bridge.channels.founder?.(channel) !== quem,
     expulsar: (quem) => setAExpulsar(quem),
     podeBanir: (quem) => bridge.channels.mayBan?.(channel, quem) ?? false,
     banir: (quem) => setABanir(quem),
@@ -156,6 +163,7 @@ export function SeccaoMembrosLigada({
               who={aExpulsar}
               channel={channel}
               name={nomeDe(aExpulsar)}
+              exploreOn={exploreOn}
               onClose={() => {
                 setAExpulsar(null)
                 mudou()
@@ -171,6 +179,7 @@ export function SeccaoMembrosLigada({
               who={aBanir}
               channel={channel}
               name={nomeDe(aBanir)}
+              exploreOn={exploreOn}
               onClose={() => {
                 setABanir(null)
                 mudou()

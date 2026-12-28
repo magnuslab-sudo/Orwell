@@ -714,6 +714,12 @@ export interface DependenciasDoMotorSfu {
   aoChamadaNoutroAparelho?: () => void
 }
 
+/** A share the person asked for, and whether it went on air. See `MotorSfu.partilharEcra`. */
+interface PedidoDePartilha {
+  readonly faixa: MediaStreamTrack
+  resultado: Promise<boolean>
+}
+
 /** The server's outgoing budget refusal? By the code in `cause`, which crosses the IPC. */
 function ehServidorCheio(erro: unknown): erro is Error {
   if (!(erro instanceof Error) || erro.name !== "RecusaDoSfu") return false
@@ -922,9 +928,21 @@ export class MotorSfu {
 
     const { rtpCapabilities, producers } = await (opcoes.tomar === true
       ? this.deps.sinalizacao.sfuEntrarNoAmbito(canal, ambito, { tomar: true })
-      : this.deps.sinalizacao.sfuEntrarNoAmbito(canal, ambito))
-    // Nothing built yet: leaving here just drops the request and nothing else.
-    if (!aindaNesta()) return
+      : this.deps.sinalizacao.sfuEntrarNoAmbito(canal, ambito)
+    ).catch((erro: unknown) => {
+      if (!aindaNesta()) this.deps.sinalizacao.sfuSairDoAmbito(canal, ambito)
+      throw erro
+    })
+    /*
+      Left while the server was answering (J-6). `sair` already sent the goodbye,
+      and the server ignores one that arrives before the join is done: it goes
+      again, or the account stays in this call for the server until the socket falls.
+      The call queue is still held by this join, so no newer one is hit by it.
+    */
+    if (!aindaNesta()) {
+      this.deps.sinalizacao.sfuSairDoAmbito(canal, ambito)
+      return
+    }
 
     const dispositivo = await this.deps.criarDispositivo()
     if (!aindaNesta()) return
@@ -1380,23 +1398,80 @@ export class MotorSfu {
    * lit, and the server's physical message goes to whoever reads it on screen.
    */
   async partilharEcra(faixa: MediaStreamTrack, som: MediaStreamTrack | null = null): Promise<boolean> {
-    if (this.#produtores.has("ecra")) return true
+    // The same screen, on air or on its way: one producer, one answer.
+    if (this.#ecraPedido?.faixa === faixa) return this.#ecraPedido.resultado
+    // Another one: it only starts when the last one is closed on the server, which takes one screen.
+    if (this.#ecraPedido) await this.pararEcra()
     if (!this.podeVideo) {
       this.deps.aoDiagnosticar("sfu-sem-video")
       return false
     }
+    const pedido: PedidoDePartilha = { faixa, resultado: Promise.resolve(false) }
+    this.#ecraPedido = pedido
+    const emVoo = this.#ecraEmVoo
+    pedido.resultado = (async () => {
+      await emVoo
+      return this.#porEcraNoAr(pedido, som)
+    })()
+    this.#ecraEmVoo = pedido.resultado.then(
+      () => {},
+      () => {},
+    )
+    try {
+      const noAr = await pedido.resultado
+      if (!noAr && this.#ecraPedido === pedido) this.#ecraPedido = null
+      return noAr
+    } catch (erro) {
+      if (this.#ecraPedido === pedido) this.#ecraPedido = null
+      throw erro
+    }
+  }
+
+  /**
+   * What the person asked to share. It is the wish, and `#produtores` is the fact:
+   * between the two there is a trip to the server, and stopping in that window
+   * used to find nothing to close. The producer arrived later, stayed on air with
+   * nobody to stop it, and the next share found "a screen" and did nothing (J-3).
+   */
+  #ecraPedido: PedidoDePartilha | null = null
+  #musicaPedida: PedidoDePartilha | null = null
+  /** The last request, until it settles, also when it was stopped: the next one waits for it. */
+  #ecraEmVoo: Promise<void> = Promise.resolve()
+  #musicaEmVoo: Promise<void> = Promise.resolve()
+
+  /** Close a producer that arrived after nobody wanted it. */
+  async #fecharTardio(produtor: ProdutorDeMedia, rotulo: string): Promise<void> {
+    this.deps.aoDiagnosticar("sfu-partilha-tardia-fechada", rotulo)
+    void produtor.rtpSender?.replaceTrack?.(null)?.catch?.(() => {})
+    try {
+      await this.deps.sinalizacao.sfuFecharProdutor(produtor.id)
+    } catch (erro) {
+      this.deps.aoDiagnosticar("sfu-partilha-tardia-nao-fechou", `${rotulo} · ${String((erro as Error)?.message ?? erro)}`)
+    }
+    produtor.close()
+  }
+
+  async #porEcraNoAr(pedido: PedidoDePartilha, som: MediaStreamTrack | null): Promise<boolean> {
+    if (this.#ecraPedido !== pedido) return false
+    const { faixa } = pedido
 
     // Image first: the server only accepts sound after the same person's image (`ecra-som-sem-imagem`). With sound, the image drops its 64 kbps. A cipher that is not ready retries before the share fails with 448 (`#insistirNaCifra`). The person reads notification 449 while waiting.
     const imagem = await this.#insistirNaCifra(
-      () => faixa,
+      () => (this.#ecraPedido === pedido ? faixa : null),
       "ecra",
       { tectoDaImagem: tectoDaImagemDoEcra(som !== null) },
       this.#geracao,
       false,
     )
-    if (som && imagem) await this.#produzirSomDoEcra(som, imagem)
+    if (!imagem) return false
+    if (this.#ecraPedido !== pedido) {
+      if (this.#produtores.get("ecra") === imagem) this.#produtores.delete("ecra")
+      await this.#fecharTardio(imagem, "ecra")
+      return false
+    }
+    if (som) await this.#produzirSomDoEcra(som, imagem)
     this.deps.aoMudar()
-    return true
+    return this.#ecraPedido === pedido
   }
 
   /**
@@ -1451,12 +1526,37 @@ export class MotorSfu {
    * @returns `true` when music is on air (or already was).
    */
   async partilharMusica(faixa: MediaStreamTrack): Promise<boolean> {
-    if (this.#musica) return true
+    // The same track, on air or on its way. See `#ecraPedido`.
+    if (this.#musicaPedida?.faixa === faixa) return this.#musicaPedida.resultado
+    if (this.#musicaPedida) await this.pararMusica()
     if (!this.#envio) return false
+    const pedido: PedidoDePartilha = { faixa, resultado: Promise.resolve(false) }
+    this.#musicaPedida = pedido
+    const emVoo = this.#musicaEmVoo
+    pedido.resultado = (async () => {
+      await emVoo
+      return this.#porMusicaNoAr(pedido)
+    })()
+    this.#musicaEmVoo = pedido.resultado.then(
+      () => {},
+      () => {},
+    )
+    try {
+      const noAr = await pedido.resultado
+      if (!noAr && this.#musicaPedida === pedido) this.#musicaPedida = null
+      return noAr
+    } catch (erro) {
+      if (this.#musicaPedida === pedido) this.#musicaPedida = null
+      throw erro
+    }
+  }
+
+  async #porMusicaNoAr(pedido: PedidoDePartilha): Promise<boolean> {
+    if (this.#musicaPedida !== pedido) return false
     const geracao = this.#geracao
     let produtor: ProdutorDeMedia | null
     try {
-      produtor = await this.#insistirNaCifra(() => faixa, "musica", {}, geracao, false)
+      produtor = await this.#insistirNaCifra(() => (this.#musicaPedida === pedido ? pedido.faixa : null), "musica", {}, geracao, false)
     } catch (erro) {
       this.#musica = null
       this.deps.aoDiagnosticar("sfu-musica-recusada", String((erro as Error)?.message ?? erro))
@@ -1470,6 +1570,11 @@ export class MotorSfu {
       this.#musica = null
       return false
     }
+    if (this.#musicaPedida !== pedido) {
+      if (this.#musica === produtor) this.#musica = null
+      await this.#fecharTardio(produtor, "musica")
+      return false
+    }
     this.deps.aoMudar()
     return true
   }
@@ -1481,6 +1586,7 @@ export class MotorSfu {
    * the local object.
    */
   async pararMusica(): Promise<void> {
+    this.#musicaPedida = null
     const produtor = this.#musica
     if (!produtor) return
     this.#musica = null
@@ -1506,6 +1612,11 @@ export class MotorSfu {
    * lose the identifier the message needs to carry.
    */
   async pararEcra(): Promise<void> {
+    if (this.#ecraPedido) {
+      this.#ecraPedido = null
+      // One that waits between two attempts of the cipher ends now.
+      this.cifraPodeTerMudado()
+    }
     const produtor = this.#produtores.get("ecra")
     if (!produtor) return
     this.#produtores.delete("ecra")
@@ -3076,6 +3187,8 @@ export class MotorSfu {
     this.#produtores.clear()
     this.#somDoEcra = null
     this.#musica = null
+    this.#ecraPedido = null
+    this.#musicaPedida = null
     this.#faixaDoMicrofone = null
     // Whoever was waiting for the cipher wakes up, sees the new generation and clears it.
     this.cifraPodeTerMudado()

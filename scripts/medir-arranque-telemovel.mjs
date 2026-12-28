@@ -183,6 +183,14 @@ async function arrumar(codigo) {
   process.exit(codigo)
 }
 
+/** Waits until the opening no longer covers the screen, the same test the "utilizavel" mark uses. */
+const semVeu = (page) =>
+  page.waitForFunction(
+    () => !document.querySelector(".abertura, .abertura-veu") && !["abertura-a-segurar", "abertura-a-sair"].some((c) => document.documentElement.classList.contains(c)),
+    null,
+    { timeout: 60_000 },
+  )
+
 async function medirAbertura(ctx, rotulo, { frase = null, alvo } = {}) {
   const page = await ctx.newPage()
   if (MOTOR === "chromium") {
@@ -198,6 +206,9 @@ async function medirAbertura(ctx, rotulo, { frase = null, alvo } = {}) {
     const caixa = page.locator('input[name="memorizar"]')
     if (await caixa.count()) await caixa.setChecked(false)
     await campo.fill(frase)
+    // The opening veil holds a few seconds for its tip, and a key pressed then only skips the tip
+    // (abertura-viva.ts). From 1.4.16 to 1.4.18 the Enter below was that key, and the app never opened.
+    await semVeu(page)
     await page.evaluate(() => (window.__arranque.ecra.submeteu = performance.now()))
     await page.keyboard.press("Enter")
   }
@@ -335,6 +346,7 @@ try {
     if ((await caixa.count()) === 0) throw new Error('the gate has no "remember session" box: the opens below cannot be remembered')
     await caixa.setChecked(true)
     await campo.fill(FRASE)
+    await semVeu(p)
     await p.keyboard.press("Enter")
     await appAberta(p)
     await wait(4_000)
@@ -400,4 +412,7 @@ try {
 }
 if (SAIDA) writeFileSync(SAIDA, JSON.stringify(resultado, null, 2))
 if (foraDoOrcamento.length > 0) console.error(`\nFora do orçamento do telemóvel (WebKit x5):\n  ${foraDoOrcamento.join("\n  ")}`)
-await arrumar(foraDoOrcamento.length > 0 ? 1 : 0)
+// A run where the app or the conversation never opened measured its own time limit, not the app.
+const vazias = resultado.corridas.filter((c) => !c.entrou || c.msAteConversa < 0).map((c) => `${c.rotulo}: ${c.entrou ? "the conversation" : "the app"} did not open`)
+if (vazias.length > 0) console.error(`\nNOT A MEASURE:\n  ${vazias.join("\n  ")}`)
+await arrumar(foraDoOrcamento.length > 0 || vazias.length > 0 ? 1 : 0)

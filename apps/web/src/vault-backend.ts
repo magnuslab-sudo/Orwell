@@ -1,5 +1,5 @@
 import type { LoteDeGrupos, MemoriaDaSessao, RegistosDaCaixa, RegistosDeGrupos, VaultBackend } from "@enclave/client-core"
-import { CONTA_PRINCIPAL, idDeContaValido } from "@enclave/client-core/contas"
+import { CONTA_PRINCIPAL, VAULT_HOLDS_ACCOUNT, idDeContaValido } from "@enclave/client-core/contas"
 import type { TabKeyWrap } from "./tab-key.js"
 
 /**
@@ -538,7 +538,7 @@ export class BrowserVaultBackend implements VaultBackend {
     )
   }
 
-  write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void> {
+  write(bytes: Uint8Array, lote?: LoteDeGrupos, onlyIfEmpty = false): Promise<void> {
     if (this.#selado) return Promise.reject(new Error(RECUSA_DE_ESCRITA, { cause: { porque: "selado" } }))
     // Store a copy detached from any larger buffer, so IndexedDB does not retain
     // more of memory than the record itself. A view that already IS its whole
@@ -553,7 +553,7 @@ export class BrowserVaultBackend implements VaultBackend {
       copy.set(bytes)
     }
     return this.#seguir(
-      this.#escreverComFicha(copy.buffer, lote).catch((error: unknown) => {
+      this.#escreverComFicha(copy.buffer, lote, onlyIfEmpty).catch((error: unknown) => {
         /**
          * Name the one failure that is not a fault.
          *
@@ -593,9 +593,11 @@ export class BrowserVaultBackend implements VaultBackend {
    * Rejected, the transaction aborts entirely and nothing reaches disk. Accepted,
    * it writes the vault and the new summary to the record, together.
    *
-   * `novo` is the vault to write, or `null` to delete it.
+   * `novo` is the vault to write, or `null` to delete it. With `onlyIfEmpty` (a
+   * new account), a vault already there refuses it, in the same transaction:
+   * two windows without protection between tabs cannot write over each other.
    */
-  #escreverComFicha(novo: ArrayBuffer | null, lote?: LoteDeGrupos): Promise<void> {
+  #escreverComFicha(novo: ArrayBuffer | null, lote?: LoteDeGrupos, onlyIfEmpty = false): Promise<void> {
     const minha = this.#minhaFicha
     // Read the key now, not inside the `onsuccess`: a write belongs to the
     // account as it was when requested.
@@ -612,7 +614,15 @@ export class BrowserVaultBackend implements VaultBackend {
     }
     return this.#emTransacao<void>("readwrite", (store, recusar) => {
       if (minha === null) {
-        gravar(store)
+        if (!onlyIfEmpty) {
+          gravar(store)
+          return () => undefined
+        }
+        const existing = store.count(chaveDoCofre)
+        existing.onsuccess = () => {
+          if (existing.result > 0) recusar(new Error(VAULT_HOLDS_ACCOUNT))
+          else gravar(store)
+        }
         return () => undefined
       }
       const pedidoDaFicha = store.get(FICHA)
@@ -627,6 +637,10 @@ export class BrowserVaultBackend implements VaultBackend {
         if (!confereResumo(pedidoDoCofre.result, ficha.ultimo)) {
           recusar(new Error(RECUSA_DE_ESCRITA, { cause: { porque: "outro-escritor" } }))
           this.#perdeuPosse("outro-escritor")
+          return
+        }
+        if (onlyIfEmpty && pedidoDoCofre.result !== undefined) {
+          recusar(new Error(VAULT_HOLDS_ACCOUNT))
           return
         }
         gravar(store)

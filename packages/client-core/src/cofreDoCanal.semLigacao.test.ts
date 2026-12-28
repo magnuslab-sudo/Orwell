@@ -21,7 +21,7 @@ afterEach(() => {
 
 function porta(): PortaDoCofre {
   return {
-    vault: () => ({ unlocked: true, contents: { chavesDosCanais: { [CANAL]: { kid: "k", chave: "x" } } } }) as never,
+    vault: () => ({ unlocked: true, contents: { chavesDosCanais: { [CANAL]: { kid: "k", k: "x", desde: 0 } } } }) as never,
     sujar: () => {},
     ligado: () => true,
     servidorCapaz: () => true,
@@ -31,7 +31,7 @@ function porta(): PortaDoCofre {
     // The session's wait: it rejects on its own after its time, whoever listens.
     esperar: () => new Promise((_, rejeitar) => setTimeout(() => rejeitar(new Error("the server did not answer in time")), 5)),
     enviarPayload: async () => {},
-    grupoDe: () => ({}) as never,
+    grupoDe: () => ({ state: { groupContext: { epoch: 1n } } }) as never,
     todasAsFolhasDisseram: () => true,
     canalDaConta: () => "!conta:casa.pt",
     salaComum: () => null,

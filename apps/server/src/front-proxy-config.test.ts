@@ -67,12 +67,80 @@ describe("the front proxy counts an IPv6 /64 as one caller", () => {
     for (const address of ["2001:db8:12:3400::1", "2001:db8::1", "a::1", "a::b:1:2:3:4"]) expect(network(address).length).toBeGreaterThan(4)
   })
 
-  it("both limits use the network, under zone names of their own", () => {
-    expect(code(nginx)).toContain("limit_req_zone $orwell_network zone=orwell64:10m rate=10r/s;")
-    expect(code(nginx)).toContain("limit_conn_zone $orwell_network zone=orwellconn64:10m;")
-    expect(code(nginx)).toContain("limit_req zone=orwell64 burst=40 nodelay;")
-    expect(code(nginx)).toContain("limit_conn orwellconn64 12;")
-    expect(code(nginx)).not.toMatch(/zone=orwell[:; ]|zone=orwellconn[:; ]|limit_conn orwellconn /)
+  it("every limit counts by the network, under zone names of its own", () => {
+    const zones = [...code(nginx).matchAll(/^limit_(?:req|conn)_zone (\S+) zone=(\w+):/gm)]
+    expect(zones.length).toBe(9)
+    for (const [, key, name] of zones) {
+      expect(key).toBe("$orwell_network")
+      expect(name).toMatch(/64$/)
+    }
+    // Each zone is used, and nothing uses a zone that is not there.
+    const used = [...code(nginx).matchAll(/^\s+limit_(?:req zone=|conn )(\w+)/gm)].map((m) => m[1])
+    expect(new Set(used)).toEqual(new Set(zones.map((m) => m[2])))
+  })
+})
+
+/** The body of a `location` of the site's server block. */
+function location(head: string): string {
+  const text = code(nginx)
+  const start = text.indexOf(`\n    location ${head} {\n`)
+  if (start < 0) throw new Error(`no location ${head}`)
+  return text.slice(start, text.indexOf("\n    }", start))
+}
+const INSTALLERS = "~ ^/transferencias/.+\\.(dmg|exe|zip|AppImage|deb|rpm)$"
+const LOCATIONS = ["= /_enclave/gateway", "/_enclave/blob/", "/_enclave/", INSTALLERS, "/app/assets/", "/"]
+
+describe("many people behind one IPv4 address (1.4.20)", () => {
+  const connections = (head: string): number => Number(/limit_conn \w+ (\d+);/.exec(location(head))?.[1])
+
+  it("a school or a LAN party can hold its live connections, apart from every other request", () => {
+    expect(connections("= /_enclave/gateway")).toBeGreaterThanOrEqual(100)
+    const zone = /limit_conn (\w+)/.exec(location("= /_enclave/gateway"))?.[1]
+    for (const head of LOCATIONS.slice(1)) expect(location(head), head).not.toContain(`limit_conn ${zone} `)
+  })
+
+  it("a whole room can open the app, and download the installer, at the same time", () => {
+    expect(location("/")).toMatch(/limit_req zone=orwellpages64 burst=400 nodelay;/)
+    expect(connections("/")).toBeGreaterThanOrEqual(100)
+    expect(connections(INSTALLERS)).toBeGreaterThanOrEqual(40)
+    expect(location(INSTALLERS)).toContain("burst=100 nodelay;")
+  })
+
+  it("a refusal is a 429, in every location", () => {
+    expect(code(nginx)).toMatch(/\n {4}limit_req_status 429;/)
+    expect(code(nginx)).toMatch(/\n {4}limit_conn_status 429;/)
+  })
+})
+
+describe("what one network can take out of the line (1.4.20)", () => {
+  /** The bytes per second one request may take, from `limit_rate`. */
+  const rate = (head: string): number => Number(/limit_rate (\d+)m;/.exec(location(head))?.[1]) * 1024 * 1024
+
+  it("the big answers have a speed limit, and an installer still fits in the update's 15 minutes", () => {
+    expect(rate("/_enclave/blob/")).toBeGreaterThan(0)
+    expect((400 * 1024 * 1024) / rate(INSTALLERS)).toBeLessThan(5 * 60)
+  })
+
+  it("installers have a sustained limit, counted in files per minute", () => {
+    expect(code(nginx)).toContain("limit_req_zone $orwell_network zone=orwellfiles64:10m rate=1r/m;")
+  })
+
+  it("so do the files of the app, apart from the pages, and 40 people can still open it in one second (K-3)", () => {
+    expect(code(nginx)).toContain("limit_req_zone $orwell_network zone=orwellassets64:10m rate=2r/s;")
+    expect(location("/app/assets/")).toContain("limit_req zone=orwellassets64 burst=600 nodelay;")
+    expect(rate("/app/assets/")).toBeGreaterThan(0)
+  })
+
+  it("a limited download never piles up on the disk of the host", () => {
+    expect(code(nginx)).toMatch(/\n {4}proxy_max_temp_file_size 0;/)
+  })
+
+  it("every location gets the proxy headers of the server block: none sets one of its own", () => {
+    for (const head of LOCATIONS) {
+      expect(location(head), head).toContain("proxy_pass http://127.0.0.1:8080;")
+      expect(location(head), head).not.toMatch(/proxy_set_header|add_header/)
+    }
+    expect(code(nginx)).toMatch(/\n {4}proxy_set_header X-Forwarded-For \$remote_addr;/)
   })
 })
 

@@ -10,13 +10,18 @@ import {
   type Identity,
 } from "@enclave/protocol"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readdirSync } from "node:fs"
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { Readable } from "node:stream"
 import { WebSocket } from "ws"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 import { conviteComProva } from "../testes/convite-com-prova.js"
-import { intervaloPedido } from "./blobs.js"
+import { ArmazemDeBlobs, intervaloPedido } from "./blobs.js"
+import { openDatabase } from "./db.js"
+import { DiskGuard } from "./disk-guard.js"
 
 /**
  * The blob store (1.3.43, A-058), against a real server on loopback: tokens
@@ -300,3 +305,191 @@ describe("Range header", () => {
 function blobsDir(): string {
   return join(dirname(servidor.baseDeDados), "blobs")
 }
+
+describe("a disk that refuses the bytes (K-2)", () => {
+  const holder = { conta: "@ana:enclave.test", canal: null, expiraEm: Number.MAX_SAFE_INTEGER }
+  function store(disk?: DiskGuard): { blobs: ArmazemDeBlobs; parts: string; close: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), "enclave-blobs-"))
+    const db: DatabaseSync = openDatabase(join(dir, "test.sqlite"))
+    const folder = join(dir, "blobs")
+    const parts = join(folder, "parciais")
+    return {
+      blobs: new ArmazemDeBlobs(db, folder, {}, undefined, disk),
+      parts,
+      close: () => {
+        chmodSync(parts, 0o755)
+        db.close()
+        rmSync(dir, { recursive: true, force: true })
+      },
+    }
+  }
+
+  // An unhandled `error` of the file ended the whole process: here it would fail the run.
+  it("answers 507, keeps the server up, and the upload goes on when there is room", async () => {
+    const { blobs, parts, close } = store()
+    try {
+      const bytes = new Uint8Array(randomBytes(300 * 1024))
+      const sha = shaDe(bytes)
+      const body = (from: number, to: number): Readable => Readable.from([Buffer.from(bytes.subarray(from, to))])
+      expect(await blobs.receber(sha, holder, bytes.length, 0, body(0, 100 * 1024))).toMatchObject({ estado: "parcial", recebidos: 100 * 1024 })
+      const [partial] = readdirSync(parts)
+      chmodSync(join(parts, partial!), 0o444)
+      // Three chunks, so the write also waits for a `drain` that never comes.
+      const chunks = [0, 1, 2].map((i) => Buffer.from(bytes.subarray((100 + i * 60) * 1024, (160 + i * 60) * 1024)))
+      expect(await blobs.receber(sha, holder, bytes.length, 100 * 1024, Readable.from(chunks))).toEqual({
+        estado: "recusado",
+        codigo: 507,
+        razao: "disk-full",
+        recebidos: 100 * 1024,
+      })
+      chmodSync(join(parts, partial!), 0o644)
+      expect(await blobs.receber(sha, holder, bytes.length, 100 * 1024, body(100 * 1024, bytes.length))).toEqual({ estado: "completo" })
+      expect(blobs.legivel(sha, holder)).not.toBeNull()
+    } finally {
+      close()
+    }
+  })
+
+  it("takes no new upload while the disk is low, and finishes the ones it has", async () => {
+    let free = 1_000
+    let now = 0
+    const { blobs, close } = store(new DiskGuard("/", { minFree: 100, readFree: () => free, now: () => (now += DiskGuard.CACHE_MS), log: () => {} }))
+    try {
+      const bytes = new Uint8Array(randomBytes(2_000))
+      const sha = shaDe(bytes)
+      const body = (from: number, to: number): Readable => Readable.from([Buffer.from(bytes.subarray(from, to))])
+      await blobs.receber(sha, holder, 2_000, 0, body(0, 1_000))
+      free = 10
+      const other = shaDe(new Uint8Array(randomBytes(9)))
+      expect(await blobs.receber(other, holder, 2_000, 0, body(0, 1_000))).toMatchObject({ codigo: 507, razao: "disk-full" })
+      expect(await blobs.receber(sha, holder, 2_000, 1_000, body(1_000, 2_000))).toEqual({ estado: "completo" })
+    } finally {
+      close()
+    }
+  })
+})
+
+/** A store of its own with the server's clock in hand. `reopen` is a restart: the same files, a new process. */
+function ownStore(tectos: ConstructorParameters<typeof ArmazemDeBlobs>[2] = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "orwell-blobs-own-"))
+  const db = openDatabase(join(dir, "test.sqlite"))
+  const clock = { now: 1_000_000 }
+  const reopen = (): ArmazemDeBlobs => new ArmazemDeBlobs(db, join(dir, "blobs"), tectos, () => clock.now)
+  return {
+    db,
+    clock,
+    folder: join(dir, "blobs"),
+    reopen,
+    blobs: reopen(),
+    close: () => {
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+const accountOf = (name: string) => ({ conta: `@${name}:test`, canal: null, expiraEm: Number.MAX_SAFE_INTEGER })
+const pieces = (bytes: Uint8Array, from = 0, to = bytes.length): Readable => Readable.from([Buffer.from(bytes.subarray(from, to))])
+
+describe("a server that stops at the end of an upload (K-5)", () => {
+  it("does not answer complete for a blob with no file: it takes the bytes again", async () => {
+    const own = ownStore()
+    try {
+      const bytes = new Uint8Array(randomBytes(3_000))
+      const sha = shaDe(bytes)
+      const ana = accountOf("ana")
+      // What the server wrote before 1.4.20 when it stopped while hashing, met by a running server and by a new one.
+      for (const restart of [false, true]) {
+        own.db.prepare("INSERT INTO blobs (sha, dono, canal, total, recebidos, expira) VALUES (?, ?, '', 3000, 3000, ?)").run(sha, ana.conta, own.clock.now + 9_999)
+        const blobs = restart ? own.reopen() : own.blobs
+        if (restart) expect(own.db.prepare("SELECT COUNT(*) AS n FROM blobs").get()).toEqual({ n: 0 })
+        expect(await blobs.receber(sha, ana, 3_000, 0, pieces(bytes))).toEqual({ estado: "completo" })
+        expect(blobs.legivel(sha, ana)).not.toBeNull()
+        own.db.exec("DELETE FROM blobs")
+        rmSync(join(own.folder, sha))
+      }
+    } finally {
+      own.close()
+    }
+  })
+
+  it("the row is not complete while the hash is not checked, and bytes past the row are written again", async () => {
+    const own = ownStore()
+    try {
+      const bytes = new Uint8Array(randomBytes(3_000))
+      const sha = shaDe(bytes)
+      const ana = accountOf("ana")
+      await own.blobs.receber(sha, ana, 3_000, 0, pieces(bytes, 0, 1_000))
+      // The server stopped after the bytes reached the file and before the row moved.
+      const [partial] = readdirSync(join(own.folder, "parciais"))
+      appendFileSync(join(own.folder, "parciais", partial!), bytes.subarray(1_000, 2_500))
+      const blobs = own.reopen()
+      expect(blobs.recebidos(sha, ana)).toBe(1_000)
+      expect(await blobs.receber(sha, ana, 3_000, 1_000, pieces(bytes, 1_000))).toEqual({ estado: "completo" })
+
+      // More bytes than declared: refused, and the next upload is checked all the same.
+      const junk = new Uint8Array(randomBytes(500))
+      const other = shaDe(new Uint8Array(randomBytes(4)))
+      expect(await blobs.receber(other, ana, 400, 0, pieces(junk))).toMatchObject({ codigo: 413, recebidos: 0 })
+      expect(await blobs.receber(other, ana, 400, 0, pieces(junk, 0, 400))).toMatchObject({ codigo: 422 })
+    } finally {
+      own.close()
+    }
+  })
+})
+
+describe("what one account may cost", () => {
+  it("16 unfinished uploads; the next empty one is refused, until one ends or expires (R1-55)", async () => {
+    const own = ownStore()
+    try {
+      const start = (name: string, bytes: Uint8Array, to = 0) => own.blobs.receber(shaDe(bytes), accountOf(name), bytes.length, 0, pieces(bytes, 0, to))
+      const uploads = Array.from({ length: 17 }, () => new Uint8Array(randomBytes(64)))
+      for (const bytes of uploads.slice(0, 16)) expect(await start("ana", bytes)).toMatchObject({ estado: "parcial" })
+      expect(await start("ana", uploads[16]!)).toMatchObject({ codigo: 429, razao: "too-many-uploads" })
+      expect(await start("rui", uploads[16]!)).toMatchObject({ estado: "parcial" })
+      expect(await start("ana", uploads[0]!, 64)).toEqual({ estado: "completo" })
+      expect(await start("ana", uploads[16]!)).toMatchObject({ estado: "parcial" })
+      own.clock.now += own.blobs.tectos.parcialMs + 1
+      expect(await start("ana", new Uint8Array(randomBytes(64)))).toMatchObject({ estado: "parcial" })
+    } finally {
+      own.close()
+    }
+  })
+
+  it("downloads of one hour are capped by account, and a blob larger than the cap still comes once (K-3)", () => {
+    const own = ownStore({ downloadPerAccountPerHourBytes: 1_000 })
+    try {
+      expect(own.blobs.waitToDownload("@ana:test", 600)).toBe(0)
+      own.clock.now += 60_000
+      expect(own.blobs.waitToDownload("@ana:test", 600)).toBe(3_540_000)
+      expect(own.blobs.waitToDownload("@ana:test", 400)).toBe(0)
+      expect(own.blobs.waitToDownload("@rui:test", 5_000)).toBe(0)
+      own.clock.now += 3_540_000
+      expect(own.blobs.waitToDownload("@ana:test", 600)).toBe(0)
+    } finally {
+      own.close()
+    }
+  })
+
+  it("over the cap the route answers 429 with retry-after, whole or by range (K-3)", async () => {
+    const small = await levantarServidor({ blobs: { ligado: true, tectos: { downloadPerAccountPerHourBytes: 5_000 } } })
+    try {
+      const url = `http://127.0.0.1:${(small.enclave.app.server.address() as { port: number }).port}${BLOB_PATH}`
+      const cliente = await Cliente.ligar(small.url, generateIdentity(small.casa))
+      const tk = await token(cliente)
+      const bytes = new Uint8Array(randomBytes(4_000))
+      const headers = { authorization: `Bearer ${tk}` }
+      const put = await fetch(`${url}/${shaDe(bytes)}`, { method: "PUT", headers: { ...headers, "content-type": "application/octet-stream", [BLOB_HEADER_TOTAL]: "4000" }, body: bytes })
+      expect(put.status).toBe(201)
+      expect((await fetch(`${url}/${shaDe(bytes)}`, { headers })).status).toBe(200)
+      for (const range of [undefined, "bytes=0-1999"]) {
+        const refused = await fetch(`${url}/${shaDe(bytes)}`, { headers: { ...headers, ...(range ? { range } : {}) } })
+        expect(refused.status).toBe(429)
+        expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(3_000)
+      }
+      expect((await fetch(`${url}/${shaDe(bytes)}`, { headers: { ...headers, range: "bytes=0-99" } })).status).toBe(206)
+      cliente.fechar()
+    } finally {
+      await small.fechar()
+    }
+  })
+})

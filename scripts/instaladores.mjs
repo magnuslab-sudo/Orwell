@@ -252,6 +252,39 @@ export async function publicarManifestoNaRelease({ tag, repositorio, alvo, fiche
   return { ok: true, publicouAgora }
 }
 
+/**
+ * Is the version the site announces one that Windows installs by itself (N-3)?
+ *
+ * The app needs the signed manifest in two places, with the same bytes: the
+ * site and the public GitHub release. Version 1.4.17 was announced while its
+ * release was still a draft: the site offered it, no Windows installed it, and
+ * nothing said so. This reads what the apps read.
+ *
+ * @param {{transferencias: string, repositorio: string, buscar: typeof fetch}} p
+ * @returns {Promise<{ok: true, versao: string} | {ok: false, porque: string}>}
+ */
+export async function conferirVersaoAnunciada({ transferencias, repositorio, buscar }) {
+  const ler = async (url) => {
+    const resposta = await buscar(url, { cache: "no-store", signal: AbortSignal.timeout(30_000) })
+    if (!resposta.ok) throw new Error(`${url} respondeu ${resposta.status}.`)
+    return resposta.text()
+  }
+  try {
+    const versao = JSON.parse(await ler(`${transferencias}/versao.json`)).versao
+    if (!/^\d+\.\d+\.\d+$/.test(versao)) throw new Error(`O versao.json não diz uma versão: ${versao}`)
+    const servido = await ler(`${transferencias}/actualizacao-windows.json`)
+    const assinada = JSON.parse(servido).versao
+    if (assinada !== versao) throw new Error(`O site anuncia a ${versao}, mas o manifesto assinado do Windows é o da ${assinada}.`)
+    const publico = await ler(`https://github.com/${repositorio}/releases/download/v${versao}/actualizacao-windows.json`).catch((erro) => {
+      throw new Error(`O manifesto da v${versao} não se lê no GitHub (${erro.message}) Se a release ainda é um rascunho, nenhum Windows a instala sozinho: publica-a.`)
+    })
+    if (publico !== servido) throw new Error(`O manifesto da v${versao} no GitHub não é o mesmo que o do site: nenhum Windows a instala sozinho.`)
+    return { ok: true, versao }
+  } catch (erro) {
+    return { ok: false, porque: erro.message }
+  }
+}
+
 /** The installers' SHA-256 sums, one line each, as `sha256sum` writes them. */
 export function textoDasSomas(ficheiros) {
   return ficheiros.map((f) => `${f.soma}  ${f.nome}\n`).join("")

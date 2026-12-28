@@ -512,6 +512,17 @@ export const INTERVALO_DA_CHAVE_DO_ECRA = 3000
  */
 export const INTERVALO_DO_FOTOGRAMA_CHAVE_PEDIDO = 1000
 
+/**
+ * How long the engine waits before each attempt to start the worker again after it
+ * died (D-6). The last value repeats. The first is short because every call is down
+ * until then; the growth is for a worker that dies as soon as it starts, or a port
+ * that something else took.
+ */
+export const PAUSAS_DE_REARRANQUE_MS: readonly number[] = [250, 1_000, 5_000, 15_000, 60_000]
+
+/** A worker that lived this long starts the count of `PAUSAS_DE_REARRANQUE_MS` again. */
+export const VIDA_QUE_ZERA_O_RECUO_MS = 10 * 60_000
+
 interface Ambito {
   chave: string
   router: types.Router
@@ -554,6 +565,46 @@ export interface OpcoesDoMotor {
   orcamentoDeSaida?: { videoBps: number; reservaDaVozBps: number }
   /** Where to write engine log lines. Default, stderr. */
   registar?: (linha: string) => void
+  /** The waits before each new start of a dead worker. Only tests change it. See `PAUSAS_DE_REARRANQUE_MS`. */
+  pausasDeRearranque?: readonly number[]
+  /**
+   * When the first worker does not start, return an engine that is down and keeps trying,
+   * instead of throwing. The server asks for it: a port still held for a moment during a
+   * deploy must not leave every call dead until someone restarts the process. A wrong
+   * configuration still throws, because trying again does not fix it.
+   */
+  insistir?: boolean
+}
+
+/** The two native objects of the engine. They are born together and die together. */
+interface MotorNativo {
+  worker: types.Worker
+  webRtcServer: types.WebRtcServer
+}
+
+/** One worker with its `WebRtcServer`: at the first start, and again after a worker died. See `MotorDeMedia.arrancar`. */
+async function erguerWorker(opcoes: OpcoesDoMotor): Promise<MotorNativo> {
+  const escuta = opcoes.escutarEm ?? "0.0.0.0"
+  const worker = await mediasoup.createWorker({ logLevel: "warn" })
+  // Empty `announcedAddress` must be ABSENT, not an empty string: mediasoup
+  // treats the empty string as an address to announce and ICE
+  // candidates come out with no address at all.
+  const anunciado = opcoes.anunciarIp ? { announcedAddress: opcoes.anunciarIp } : {}
+  try {
+    const webRtcServer = await worker.createWebRtcServer({
+      listenInfos: [
+        { protocol: "udp", ip: escuta, port: opcoes.porto, ...anunciado },
+        { protocol: "tcp", ip: escuta, port: opcoes.porto, ...anunciado },
+      ],
+    })
+    return { worker, webRtcServer }
+  } catch (erro) {
+    // An orphaned worker is a subprocess consuming memory forever. The
+    // common case here is the port in use, which on a shared machine is
+    // exactly what you expect to happen one day.
+    worker.close()
+    throw erro
+  }
 }
 
 /** An `entrar` waiting on its scope. See `MotorDeMedia.#entradasPendentes`. */
@@ -564,8 +615,9 @@ interface EntradaPendente {
 }
 
 export class MotorDeMedia {
-  #worker: types.Worker
-  #webRtcServer: types.WebRtcServer
+  /** Absent only until the first start works. See `OpcoesDoMotor.insistir`. */
+  #worker: types.Worker | undefined
+  #webRtcServer: types.WebRtcServer | undefined
   /** Scopes being created or already created, as promises. See `#ambito`. */
   #ambitos = new Map<string, Promise<Ambito>>()
   /** The same, resolved, for those who need to look without waiting. */
@@ -596,12 +648,22 @@ export class MotorDeMedia {
   #reservasDosConsumidores = new Map<string, { chave: string; produtor: string; faixa: FaixaDeSaida; bits: number }>()
   /** For the keys of reservations made before the consumer has an id. */
   #reservasFeitas = 0
+  readonly #opcoes: OpcoesDoMotor
+  readonly #registar: (linha: string) => void
+  /** The next attempt to start the worker again. See `#agendarRearranque`. */
+  #rearranque: ReturnType<typeof setTimeout> | null = null
+  /** Attempts since the worker last lived for `VIDA_QUE_ZERA_O_RECUO_MS`. */
+  #tentativasDeRearranque = 0
+  #dePeDesde = Date.now()
+  #aoVoltar: () => void = () => {}
 
-  private constructor(worker: types.Worker, webRtcServer: types.WebRtcServer, opcoes: OpcoesDoMotor) {
-    this.#worker = worker
-    this.#webRtcServer = webRtcServer
+  private constructor(nativo: MotorNativo | null, opcoes: OpcoesDoMotor) {
+    this.#worker = nativo?.worker
+    this.#webRtcServer = nativo?.webRtcServer
+    this.#opcoes = opcoes
     this.#intervaloDaChaveDoEcra = opcoes.intervaloDaChaveDoEcra ?? INTERVALO_DA_CHAVE_DO_ECRA
     const registar = opcoes.registar ?? ((linha: string) => void process.stderr.write(`${linha}\n`))
+    this.#registar = registar
     this.#orcamento = new OrcamentoDeSaida(
       opcoes.orcamentoDeSaida?.videoBps ?? ORCAMENTO_DE_VIDEO_MBPS * 1_000_000,
       opcoes.orcamentoDeSaida?.reservaDaVozBps ?? RESERVA_DA_VOZ_MBPS * 1_000_000,
@@ -609,24 +671,80 @@ export class MotorDeMedia {
       (leitura) => registar(`enclave: a voz passou da reserva de saída, e continua a passar: ${linhaDaSaida(leitura)}`),
     )
 
-    /**
-     * The worker is a subprocess, and a subprocess dies.
-     *
-     * When it dies, all routers, transports, and producers die with it on the native
-     * side. On the Node side, our maps would fill with objects that no longer
-     * represent anything, and the worst that could happen next would be `hello.ok`
-     * still announcing the `sfu` capability to clients who would then negotiate
-     * with a closed port. That is why the gateway reads `estaDePe()` at each `hello`
-     * instead of keeping a boolean decided at startup: the truth changes, and it
-     * changes without asking anyone.
-     */
-    worker.on("died", () => {
+    if (nativo) this.#vigiar(nativo.worker)
+    else this.#agendarRearranque()
+  }
+
+  /**
+   * The worker is a subprocess, and a subprocess dies.
+   *
+   * When it dies, all routers, transports, and producers die with it on the native
+   * side. On the Node side, our maps would fill with objects that no longer
+   * represent anything, and the worst that could happen next would be `hello.ok`
+   * still announcing the `sfu` capability to clients who would then negotiate
+   * with a closed port. That is why the gateway reads `estaDePe()` at each `hello`
+   * instead of keeping a boolean decided at startup: the truth changes, and it
+   * changes without asking anyone.
+   *
+   * It is also written down and started again (D-6). It used to be neither: every
+   * call on the server stopped until someone restarted the process by hand, and no
+   * line said why.
+   */
+  #vigiar(worker: types.Worker): void {
+    worker.on("died", (erro) => {
+      if (this.#fechado || worker !== this.#worker) return
+      const chamadas = this.#ambitosResolvidos.size
       this.#ambitos.clear()
       this.#ambitosResolvidos.clear()
       this.#transportes.clear()
       this.#reservasDosConsumidores.clear()
       this.#orcamento.limpar()
+      if (Date.now() - this.#dePeDesde >= VIDA_QUE_ZERA_O_RECUO_MS) this.#tentativasDeRearranque = 0
+      this.#registar(`enclave: media worker died: ${String((erro as Error | undefined)?.message ?? erro)}. Calls dropped: ${chamadas}.`)
+      this.#agendarRearranque()
     })
+  }
+
+  #agendarRearranque(): void {
+    const pausas = this.#opcoes.pausasDeRearranque ?? PAUSAS_DE_REARRANQUE_MS
+    const pausa = pausas[Math.min(this.#tentativasDeRearranque, pausas.length - 1)] ?? 60_000
+    this.#tentativasDeRearranque++
+    this.#rearranque = setTimeout(() => {
+      this.#rearranque = null
+      void this.#rearrancar()
+    }, pausa)
+    this.#rearranque.unref?.()
+  }
+
+  async #rearrancar(): Promise<void> {
+    let nativo: MotorNativo
+    try {
+      nativo = await erguerWorker(this.#opcoes)
+    } catch (erro) {
+      if (this.#fechado) return
+      this.#registar(`enclave: media worker did not start again (attempt ${this.#tentativasDeRearranque}): ${String(erro)}`)
+      this.#agendarRearranque()
+      return
+    }
+    // Closed while the subprocess was starting: nobody else will ever close this one.
+    if (this.#fechado) {
+      nativo.worker.close()
+      return
+    }
+    this.#worker = nativo.worker
+    this.#webRtcServer = nativo.webRtcServer
+    this.#dePeDesde = Date.now()
+    this.#vigiar(nativo.worker)
+    this.#registar(`enclave: media worker is up again (pid ${nativo.worker.pid}, attempt ${this.#tentativasDeRearranque})`)
+    this.#aoVoltar()
+  }
+
+  /**
+   * Called each time a new worker replaced a dead one. The calls of the old worker do
+   * not come back by themselves: the gateway makes the clients in them join again.
+   */
+  quandoVoltar(aviso: () => void): void {
+    this.#aoVoltar = aviso
   }
 
   /**
@@ -691,25 +809,13 @@ export class MotorDeMedia {
       )
     }
 
-    const worker = await mediasoup.createWorker({ logLevel: "warn" })
-    // Empty `announcedAddress` must be ABSENT, not an empty string: mediasoup
-    // treats the empty string as an address to announce and ICE
-    // candidates come out with no address at all.
-    const anunciado = opcoes.anunciarIp ? { announcedAddress: opcoes.anunciarIp } : {}
     try {
-      const webRtcServer = await worker.createWebRtcServer({
-        listenInfos: [
-          { protocol: "udp", ip: escuta, port: opcoes.porto, ...anunciado },
-          { protocol: "tcp", ip: escuta, port: opcoes.porto, ...anunciado },
-        ],
-      })
-      return new MotorDeMedia(worker, webRtcServer, opcoes)
+      return new MotorDeMedia(await erguerWorker(opcoes), opcoes)
     } catch (erro) {
-      // An orphaned worker is a subprocess consuming memory forever. The
-      // common case here is the port in use, which on a shared machine is
-      // exactly what you expect to happen one day.
-      worker.close()
-      throw erro
+      if (!opcoes.insistir) throw erro
+      const motor = new MotorDeMedia(null, opcoes)
+      motor.#registar(`enclave: o motor de media não arrancou no porto ${opcoes.porto} (${String(erro)}). Calls do not work until it starts; it keeps trying.`)
+      return motor
     }
   }
 
@@ -721,12 +827,18 @@ export class MotorDeMedia {
    * a promise, and a client that hears it stops building the mesh.
    */
   estaDePe(): boolean {
-    return !this.#fechado && !this.#worker.closed
+    return !this.#fechado && this.#worker !== undefined && !this.#worker.closed
   }
 
-  /** The worker's pid, so startup can say it out loud. */
+  /** The gateway asks `estaDePe` first; this is for whoever does not. */
+  #requireNative<T>(native: T | undefined): T {
+    if (native === undefined) throw new Error("the media engine is not running")
+    return native
+  }
+
+  /** The worker's pid, so startup can say it out loud. Zero while no worker ever started. */
   get pid(): number {
-    return this.#worker.pid
+    return this.#worker?.pid ?? 0
   }
 
   // ------------------------------------------------------------------ scopes
@@ -747,7 +859,7 @@ export class MotorDeMedia {
     if (existente) return existente
 
     const criacao = (async (): Promise<Ambito> => {
-      const router = await this.#worker.createRouter({ mediaCodecs: CODECS })
+      const router = await this.#requireNative(this.#worker).createRouter({ mediaCodecs: CODECS })
       const ambito: Ambito = { chave, router, membros: new Map(), produtores: new Map(), fechado: false }
       // The resolved map exists for SYNCHRONOUS reads (`sairDoAmbito` and counting
       // a connection's scopes), which cannot wait for a promise without opening a
@@ -761,8 +873,9 @@ export class MotorDeMedia {
       return await criacao
     } catch (erro) {
       // A failed creation cannot stay in the map: everyone asking for
-      // this scope afterwards would get the same failure, forever.
-      this.#ambitos.delete(chave)
+      // this scope afterwards would get the same failure, forever. Only this one:
+      // the worker may have died and a new one already serve this scope.
+      if (this.#ambitos.get(chave) === criacao) this.#ambitos.delete(chave)
       throw erro
     }
   }
@@ -948,7 +1061,7 @@ export class MotorDeMedia {
     meus: Set<string>,
   ): Promise<ParametrosDoTransporte> {
     const transporte = await ambito.router.createWebRtcTransport({
-      webRtcServer: this.#webRtcServer,
+      webRtcServer: this.#requireNative(this.#webRtcServer),
       enableUdp: true,
       enableTcp: true,
       preferUdp: true,
@@ -1017,6 +1130,23 @@ export class MotorDeMedia {
 
   // ----------------------------------------------------------------- produzir
 
+  /** Producers the worker is still creating: they hold their slot in every cap (J-8). */
+  readonly #producoesPendentes = new Set<{ transporte: string; ambito: Ambito; fonte: FonteDoFluxo; kind: types.MediaKind }>()
+
+  /** The scope this transport lives in, or a refusal when the call has ended. */
+  #ambitoDoTransporte(registo: RegistoDeTransporte): Ambito {
+    const ambito = this.#ambitosResolvidos.get(registo.chaveDoAmbito)
+    if (!ambito || !this.#aindaDePe(registo, ambito)) {
+      throw new RecusaDeMedia("fora-do-ambito", "esta ligação não está nesta chamada")
+    }
+    return ambito
+  }
+
+  /** Asked again after every `await`: leaving, or the worker dying, takes the transport away meanwhile. */
+  #aindaDePe(registo: RegistoDeTransporte, ambito: Ambito): boolean {
+    return !ambito.fechado && !registo.transporte.closed && this.#transportes.get(registo.transporte.id) === registo
+  }
+
   /**
    * The source of this stream, with the absence read by `kind`.
    *
@@ -1083,21 +1213,28 @@ export class MotorDeMedia {
 
     const fonte = this.#fonteDe(kind, fonteDeclarada)
 
-    if (registo.produtores.size >= PRODUTORES_POR_TRANSPORTE) {
+    // Read, not opened: a transport of a live scope has its scope resolved, and opening one here
+    // would bring back a call that has just closed. And with no `await` between the checks and
+    // the reservation below, two requests side by side cannot both pass (J-8).
+    const ambito = this.#ambitoDoTransporte(registo)
+
+    const pendentes = [...this.#producoesPendentes]
+    const pendentesAqui = pendentes.filter((cada) => cada.transporte === transporteId)
+    if (registo.produtores.size + pendentesAqui.length >= PRODUTORES_POR_TRANSPORTE) {
       throw new RecusaDeMedia("demasiados-produtores", `um transporte de envio leva ${PRODUTORES_POR_TRANSPORTE} fluxos de cada vez`)
     }
 
-    for (const existente of registo.produtores.values()) {
+    const noAr = [...registo.produtores.values()].map((cada) => ({ fonte: cada.fonte, kind: cada.produtor.kind }))
+    for (const existente of [...noAr, ...pendentesAqui]) {
       // Source AND `kind`: image and audio of the same screen are two flows.
-      if (existente.fonte !== fonte || existente.produtor.kind !== kind) continue
+      if (existente.fonte !== fonte || existente.kind !== kind) continue
       // A second camera from the same person doubles their output to everyone
       // and adds nothing visible. And two microphones are the same voice twice, half
       // a second apart, which sounds like echo and sends you looking in the wrong place.
       throw new RecusaDeMedia("fonte-repetida", `esta ligação já está a enviar ${nomeDoFluxo(fonte, kind, true)} nesta chamada`)
     }
 
-    const ambito = await this.#ambito(registo.chaveDoAmbito)
-    this.#exigirTectoDaFonte(ambito, fonte, kind, dono)
+    this.#exigirTectoDaFonte(ambito, fonte, kind, dono, pendentes.filter((cada) => cada.ambito === ambito))
 
     const pedido = this.#orcamentoExcedido(rtpParameters, fonte, kind)
     if (pedido === null && fonte === "ecra" && kind === "audio") {
@@ -1131,7 +1268,20 @@ export class MotorDeMedia {
       throw servidorCheio(this.#orcamento.ler())
     }
 
-    const produtor = await registo.transporte.produce({ kind, rtpParameters })
+    // Counted from now: the producer only enters the maps after the worker answers.
+    const pendente = { transporte: transporteId, ambito, fonte, kind }
+    this.#producoesPendentes.add(pendente)
+    let produtor: types.Producer
+    try {
+      produtor = await registo.transporte.produce({ kind, rtpParameters })
+    } finally {
+      this.#producoesPendentes.delete(pendente)
+    }
+    // The person left meanwhile: announced now, it would be a flow with nobody behind it.
+    if (!this.#aindaDePe(registo, ambito)) {
+      produtor.close()
+      throw new RecusaDeMedia("fora-do-ambito", "esta ligação saiu da chamada antes de o fluxo ficar pronto")
+    }
 
     registo.produtores.set(produtor.id, { produtor, fonte })
     ambito.produtores.set(produtor.id, { id: produtor.id, kind, dono, fonte })
@@ -1168,7 +1318,13 @@ export class MotorDeMedia {
    * `PARTICIPANTES_POR_AMBITO`, because everyone in a call has one and voice
    * fits in any realistic scenario on this platform.
    */
-  #exigirTectoDaFonte(ambito: Ambito, fonte: FonteDoFluxo, kind: types.MediaKind, dono: string): void {
+  #exigirTectoDaFonte(
+    ambito: Ambito,
+    fonte: FonteDoFluxo,
+    kind: types.MediaKind,
+    dono: string,
+    pendentes: readonly { fonte: FonteDoFluxo; kind: types.MediaKind }[],
+  ): void {
     if (fonte === "microfone") return
 
     /*
@@ -1205,7 +1361,8 @@ export class MotorDeMedia {
 
     let camaras = 0
     let ecras = 0
-    for (const produtor of ambito.produtores.values()) {
+    // Those still being created hold their slot too (J-8).
+    for (const produtor of [...ambito.produtores.values(), ...pendentes]) {
       if (produtor.fonte === "camara") camaras++
       // Only the IMAGE counts as a screen: the audio goes with it and does not take the stage.
       else if (produtor.fonte === "ecra" && produtor.kind === "video") ecras++
@@ -1349,6 +1506,9 @@ export class MotorDeMedia {
 
   // ----------------------------------------------------------------- consumir
 
+  /** Consumes the worker is still answering, as "transport, producer". See `consumir`. */
+  readonly #consumosPendentes = new Set<string>()
+
   /**
    * Listen to a producer in the SAME scope.
    *
@@ -1380,14 +1540,34 @@ export class MotorDeMedia {
       throw new RecusaDeMedia("sentido-errado", "não se consome num transporte de envio")
     }
 
-    const ambito = await this.#ambito(registo.chaveDoAmbito)
-    if (!ambito.produtores.has(produtorId)) {
+    const ambito = this.#ambitoDoTransporte(registo)
+    const produtorGuardado = ambito.produtores.get(produtorId)
+    if (!produtorGuardado) {
       throw new RecusaDeMedia("produtor-desconhecido", "esse fluxo não existe nesta chamada")
+    }
+
+    /*
+      One live consumer per listener and flow, and never one's own flow (J-2).
+
+      Without this, one account that shared a screen and consumed it 126 times took
+      the video budget of the whole server: nobody else could turn a camera on.
+      A person's own flow is never drawn from the server, so no app asks for it.
+    */
+    if (produtorGuardado.dono === dono) {
+      throw new RecusaDeMedia("produtor-proprio", "esse fluxo é desta ligação")
+    }
+    const par = `${transporteId}\u0000${produtorId}`
+    if (this.#consumosPendentes.has(par)) {
+      throw new RecusaDeMedia("consumo-repetido", "já há um pedido igual a correr")
     }
 
     if (!ambito.router.canConsume({ producerId: produtorId, rtpCapabilities })) {
       throw new RecusaDeMedia("incompativel", "este dispositivo não sabe ler o que aquele está a enviar")
     }
+
+    // Asked again: the app's own install failed and it starts over. The new consumer takes the
+    // place of the old one, bandwidth included, instead of adding to it.
+    for (const anterior of [...registo.consumidores.values()]) if (anterior.producerId === produtorId) anterior.close()
 
     /*
       The outgoing budget: a new video viewer only enters if there's room.
@@ -1398,7 +1578,6 @@ export class MotorDeMedia {
       `resume` comes next, and refusing it there would mean refusing a consume
       already accepted.
       */
-    const produtorGuardado = ambito.produtores.get(produtorId)!
     const custo = custoNaSaida(produtorGuardado.fonte, produtorGuardado.kind)
     const chaveDaReserva = `consumo-${++this.#reservasFeitas}`
     if (!this.#orcamento.reservar(chaveDaReserva, custo.faixa, custo.bits)) {
@@ -1406,11 +1585,23 @@ export class MotorDeMedia {
     }
 
     let consumidor: types.Consumer
+    this.#consumosPendentes.add(par)
     try {
       consumidor = await registo.transporte.consume({ producerId: produtorId, rtpCapabilities, paused: true })
     } catch (erro) {
       this.#orcamento.libertar(chaveDaReserva)
       throw erro
+    } finally {
+      this.#consumosPendentes.delete(par)
+    }
+    // The listener left, or the flow ended, while the worker was answering (J-8): a consumer kept
+    // now would hold its bandwidth with nobody to close it.
+    const saiu = !this.#aindaDePe(registo, ambito)
+    if (saiu || !ambito.produtores.has(produtorId)) {
+      this.#orcamento.libertar(chaveDaReserva)
+      consumidor.close()
+      if (saiu) throw new RecusaDeMedia("fora-do-ambito", "esta ligação saiu da chamada antes de o fluxo ficar pronto")
+      throw new RecusaDeMedia("produtor-desconhecido", "esse fluxo acabou antes de o pedido ficar pronto")
     }
 
     // The `observer` sees every close: the producer's, the transport's (leaving,
@@ -1422,8 +1613,7 @@ export class MotorDeMedia {
     })
 
     registo.consumidores.set(consumidor.id, consumidor)
-    consumidor.on("transportclose", () => registo.consumidores.delete(consumidor.id))
-    consumidor.on("producerclose", () => registo.consumidores.delete(consumidor.id))
+    consumidor.observer.once("close", () => registo.consumidores.delete(consumidor.id))
 
     // Screen image consumers are kept within reach of the keyframe clock.
     const consumosDoEcra = this.#consumosDoEcra.get(produtorId)
@@ -1644,10 +1834,12 @@ export class MotorDeMedia {
     for (const relogio of this.#relogiosDoEcra.values()) clearInterval(relogio)
     this.#relogiosDoEcra.clear()
     this.#fechado = true
+    if (this.#rearranque) clearTimeout(this.#rearranque)
+    this.#rearranque = null
     this.#ambitos.clear()
     this.#ambitosResolvidos.clear()
     this.#transportes.clear()
-    this.#worker.close()
+    this.#worker?.close()
     this.#reservasDosConsumidores.clear()
     this.#orcamento.limpar()
   }
@@ -1682,24 +1874,5 @@ export class MotorDeMedia {
   /** How many transports are open. Tests only. */
   get transportesAbertos(): number {
     return this.#transportes.size
-  }
-
-  /**
-   * The statistics that the WORKER has for this transport. Tests only.
-   *
-   * It exists for one reason only, and it's worth saying: `setMaxIncomingBitrate`
-   * is the only cap on this list that holds against a lying client, and no one had
-   * seen it applied before. A test that only checked that the method call
-   * doesn't blow up would pass with the line deleted (the method is async and
-   * returns `void`, and a resolved promise proves nothing).
-   *
-   * These statistics come from the other side of the subprocess, from the C++
-   * that forwards packets. Reading the cap HERE is reading it where it actually
-   * takes effect, not in a variable of ours saying it does.
-   */
-  async estatisticasDoTransporte(id: string): Promise<types.WebRtcTransportStat[]> {
-    const registo = this.#transportes.get(id)
-    if (!registo) throw new RecusaDeMedia("transporte-desconhecido", "esse transporte não existe")
-    return registo.transporte.getStats()
   }
 }

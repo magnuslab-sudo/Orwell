@@ -46,6 +46,16 @@ class Rede {
   emVoo = 0
   /** The nodes' clock; `null` is the real one. */
   relogio: number | null = null
+  /** Each stored report: who sent it, and how many items. */
+  reported: [string, number][] = []
+  /** The server delivers a signal to the device it names (`sinal-para`). */
+  byDevice = false
+  /** The device each signal named, in order. */
+  addressed: (string | undefined)[] = []
+  /** The channel is a direct conversation. */
+  directa = false
+  /** The device-to-device path for what the floor keeps out of the reports (`repairBelowFloor`). */
+  repair: ((no: No, from: number, to: number, device: string) => boolean) | null = null
   /** Whether profiles go to third parties here (the common room). */
   perfisATerceiros = false
   /** Whether a request may ask for portraits here (`r`): not in the common room. */
@@ -76,24 +86,28 @@ class Rede {
       conteudo: () => contents,
       podeSinalizar: () => true,
       elegivel: () => true,
-      ehDirecta: () => false,
+      ehDirecta: () => rede.directa,
+      repairBelowFloor: (_canal, from, to, device) => rede.repair?.(no, from, to, device) ?? false,
       membros: () => rede.nos.map((n) => n.eu.address).filter((address) => !rede.foraDosMembros.has(address)),
       folhas: () => [...rede.nos.map((n) => n.folha), ...rede.fantasmas],
       epocaAtual: () => 1n,
       derivarChave: async () => CHAVE,
       lugar: () => no.lugar,
       ancora: () => rede.seq,
-      enviarSinal: (_canal, sinal) => {
+      entregaPorAparelho: () => rede.byDevice,
+      enviarSinal: (_canal, sinal, _ref, para) => {
         no.sinais.push(sinal)
+        rede.addressed.push(para)
         const perder = rede.perderSinais.get(no) ?? 0
         if (perder > 0) {
           rede.perderSinais.set(no, perder - 1)
           return
         }
-        rede.#entregar(no, (outro) => outro.anti.aoSinal({ channel: CANAL, from: eu.address, sinal }))
+        rede.#entregar(no, (outro) => (para === undefined || outro.folha.aparelho === para ? outro.anti.aoSinal({ channel: CANAL, from: eu.address, sinal }) : Promise.resolve()))
       },
       enviarRelatos: async (_canal, relatos: RelatosNoFio) => {
         if (rede.reterRelatosDe === no) return
+        rede.reported.push([no.nome, relatos.itens.length])
         const seq = ++rede.seq
         rede.#entregar(no, (outro) => outro.anti.aoRelatos(CANAL, seq, relatos, folha.aparelho))
       },
@@ -513,7 +527,7 @@ describe("o tecto de relatos por dia vive no cofre (revisão de S4, achado 8)", 
       TECTOS_DA_SINCRONIA.pedidosPorCanalPorMinuto = pedidosAntes
     }
     expect(iguais(ana, bruno)).toBe(true)
-    expect(Object.keys(cofre.sincronia.bytesDoDia ?? {})).toEqual([`${hoje}|${CANAL}`])
+    expect(Object.keys(cofre.sincronia.bytesDoDia ?? {})).toEqual([`${hoje}|${CANAL}`, `${hoje}|de|${bruno.eu.address}|${CANAL}`])
     expect(cofre.sincronia.bytesDoDia?.[`${hoje}|${CANAL}`]).toBeGreaterThan(0)
   })
 })
@@ -852,4 +866,246 @@ describe("o passado servido pelos membros (D2)", () => {
     const post = { s: 5, a: ana.eu.address, p: comAutoria(CANAL, { t: "post", id: "post-5-00000", postedAt: 5, caption: "x" } as never, ana.eu) }
     expect((await carla.anti.aplicarDoPassado(CANAL, [post], 100)).recusados["tipo"]).toBe(1)
   })
+})
+
+describe("Q-1: the floor of a member keeps conversation out of its reports", () => {
+  const bodies = (no: No): number => (no.contents.history[CANAL] ?? []).length
+  const able = (rede: Rede): void => {
+    for (const no of rede.nos) for (const other of rede.nos) no.anti.notarCapacidades(CANAL, other.folha.aparelho, ["sincronia-v1"])
+  }
+  /** Ana has 20 lines, Eva lacks five of them, and someone joined after line 114. */
+  const scene = (): { rede: Rede; ana: No; eva: No } => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    const eva = rede.criar("eva", 1)
+    for (let i = 0; i < 20; i++) {
+      dizer(ana, ana, 100 + i, `m${i}`)
+      if (i < 5 || i > 9) dizer(ana, eva, 100 + i, `m${i}`)
+    }
+    able(rede)
+    ana.anti.aoCrescer(CANAL, 115)
+    eva.anti.aoCrescer(CANAL, 115)
+    return { rede, ana, eva }
+  }
+
+  it("with no way to get it, the channel is not equal and its gap does not heal", async () => {
+    const { rede, eva } = scene()
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(bodies(eva)).toBe(15)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).toBe("sem-resposta")
+    // Another live line does not make up the count.
+    for (const no of rede.nos) dizer(rede.nos[0]!, no, 130, "live")
+    expect(eva.anti.missingBelowFloor(CANAL)).toBe(true)
+    // A dropped connection does not make it equal either.
+    eva.anti.aoDesligar()
+    await eva.anti.enviarResumo(CANAL)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).not.toBe("igual")
+  }, 30_000)
+
+  it("asks for exactly the range the floor hid, once, and is equal when it came", async () => {
+    const { rede, ana, eva } = scene()
+    const asked: [string, number, number, string][] = []
+    rede.repair = (no, from, to, device) => {
+      asked.push([no.nome, from, to, device])
+      return true
+    }
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]![0]).toBe("eva")
+    expect(asked[0]![2]).toBe(115)
+    expect(asked[0]![1]).toBeLessThanOrEqual(105)
+    expect(asked[0]![3]).toBe(ana.folha.aparelho)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).toBe("a-reparar")
+    for (let i = 5; i < 10; i++) dizer(ana, eva, 100 + i, `m${i}`)
+    eva.anti.repairedBelowFloor(CANAL)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).toBe("igual")
+  }, 30_000)
+
+  it("a direct conversation has no floor: another device of the same two people reports it all", async () => {
+    const { rede, eva } = scene()
+    rede.directa = true
+    await eva.anti.aoFimDaRecuperacao([CANAL], () => true)
+    await ateSilencio(rede)
+    expect(bodies(eva)).toBe(20)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).toBe("igual")
+  }, 30_000)
+})
+
+const spentDay = (no: No, key = CANAL): void => {
+  const day = new Date().toISOString().slice(0, 10)
+  const vault = no.contents as { sincronia?: { bytesDoDia?: Record<string, number> } }
+  vault.sincronia = { ...vault.sincronia, bytesDoDia: { [`${day}|${key}`]: TECTOS_DA_SINCRONIA.bytesDeRelatoPorCanalPorDia } }
+}
+const everyoneAble = (rede: Rede): void => {
+  for (const no of rede.nos) for (const other of rede.nos) no.anti.notarCapacidades(CANAL, other.folha.aparelho, ["sincronia-v1"])
+}
+const stored = (no: No): number => (no.contents.history[CANAL] ?? []).length + (no.contents.estadoDoCanal?.[CANAL] ?? []).length
+
+describe("Q-2: a leaf whose day is spent says so, and the next one answers", () => {
+  it("ten messages come from Bruno when the day of Ana is spent", async () => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    const bruno = rede.criar("bruno", 1)
+    const eva = rede.criar("eva", 2)
+    for (let i = 0; i < 10; i++) for (const no of [ana, bruno]) dizer(ana, no, 100 + i, `m${i}`)
+    everyoneAble(rede)
+    spentDay(ana)
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(stored(eva)).toBe(10)
+    expect(rede.reported.every(([who]) => who === "bruno")).toBe(true)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).toBe("igual")
+  }, 30_000)
+
+  it("the snapshot of who joins too", async () => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    const bruno = rede.criar("bruno", 1)
+    for (let i = 0; i < 10; i++) publicar(ana, [ana, bruno], 100 + i, `p${i}`)
+    const eva = rede.criar("eva", 2)
+    eva.lugar = 500
+    everyoneAble(rede)
+    spentDay(ana)
+    eva.anti.aoWelcome(CANAL)
+    await ana.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(stored(eva)).toBe(10)
+  }, 30_000)
+
+  it("with nobody else to ask, the channel is not equal, and nothing is forgotten for a day", async () => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    const eva = rede.criar("eva", 1)
+    for (let i = 0; i < 10; i++) dizer(ana, ana, 100 + i, `m${i}`)
+    everyoneAble(rede)
+    spentDay(ana)
+    rede.relogio = Date.now()
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(eva.anti.estadoDoCanal(CANAL).estado).toBe("sem-resposta")
+    ;(ana.contents as { sincronia?: { bytesDoDia?: unknown } }).sincronia!.bytesDoDia = {}
+    rede.relogio += 122_000
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(stored(eva)).toBe(10)
+  }, 30_000)
+
+  it("a member that repeats the whole-type request stays within its share of the day", async () => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    rede.criar("bruno", 1)
+    const mallory = rede.criar("mallory", 2)
+    for (let i = 0; i < 1000; i++) publicar(ana, [ana], 100 + i, "x".repeat(300))
+    rede.relogio = Date.UTC(2026, 11, 27, 10)
+    for (let minute = 0; minute < 8; minute++) {
+      for (let k = 0; k < 6; k++) {
+        const sinal = sinalDe(mallory, { k: "pt", id: `p${minute}-${k}-xxxxxxxx`, para: ana.folha.aparelho, d: -1, l: -1, tipos: ["publicacao"] })
+        await ana.anti.aoSinal({ channel: CANAL, from: mallory.eu.address, sinal })
+      }
+      rede.relogio += 61_000
+    }
+    expect(ana.anti.estatisticas.bytesDeRelato).toBeLessThan(TECTOS_DA_SINCRONIA.bytesDeRelatoPorContaPorDia * 1.02)
+    // And what is left of the day still serves someone else.
+    const before = ana.anti.estatisticas.relatosEnviados
+    const other = rede.nos[1]!
+    await ana.anti.aoSinal({
+      channel: CANAL,
+      from: other.eu.address,
+      sinal: sinalDe(other, { k: "pt", id: "bruno-xxxxxxxx", para: ana.folha.aparelho, d: -1, l: -1, tipos: ["publicacao"] }),
+    })
+    expect(ana.anti.estatisticas.relatosEnviados).toBeGreaterThan(before)
+  }, 60_000)
+})
+
+describe("Q-5: a difference no report can close is asked once", () => {
+  it("a line past the cap is not stored again, nor copied to the archive", async () => {
+    const rede = new Rede()
+    const others = ["ana", "bruno", "carla", "dora"].map((name, i) => rede.criar(name, i))
+    const eva = rede.criar("eva", 4)
+    const ana = others[0]!
+    const tombstone = comAutoria(CANAL, { t: "redact", id: "lap-000000000", target: "msg-400-0000000", redactedAt: 500 } as never, ana.eu)
+    for (const no of rede.nos) {
+      for (let i = 1; i <= 450; i++) if (no !== eva || i !== 400) dizer(ana, no, i, `m${i}`)
+      appendHistory(no.contents, CANAL, { seq: 451, sender: ana.eu.address, at: 451, payload: tombstone as unknown as StoredPayload })
+    }
+    everyoneAble(rede)
+    const archived = (no: No): number[] => ((no.contents as { porArquivar?: Record<string, { seq: number }[]> }).porArquivar?.[CANAL] ?? []).map((e) => e.seq)
+    rede.relogio = Date.now()
+    for (let round = 0; round < 2; round++) {
+      rede.relogio += 122_000
+      rede.reported = []
+      await eva.anti.enviarResumo(CANAL)
+      await ateSilencio(rede)
+      for (const no of others) expect(new Set(archived(no)).size).toBe(archived(no).length)
+    }
+    expect(rede.reported).toEqual([])
+    expect(ana.anti.estadoDoCanal(CANAL).estado).toBe("igual")
+  }, 60_000)
+
+  it("whoever missed the removal of a reaction is told it, once, and everyone is equal", async () => {
+    const rede = new Rede()
+    const others = Array.from({ length: 4 }, (_, i) => rede.criar(`n${i}`, i))
+    const eva = rede.criar("eva", 4)
+    const ana = others[0]!
+    const act = (remove: boolean): StoredPayload =>
+      comAutoria(CANAL, { t: "reaction", target: "msg-1-0000000", emoji: "x", ...(remove ? { remove: true } : {}) } as never, ana.eu) as unknown as StoredPayload
+    for (const no of rede.nos) {
+      dizer(ana, no, 1, "m1")
+      appendHistory(no.contents, CANAL, { seq: 2, sender: ana.eu.address, at: 2, payload: act(false) })
+      if (no !== eva) appendHistory(no.contents, CANAL, { seq: 3, sender: ana.eu.address, at: 3, payload: act(true) })
+    }
+    everyoneAble(rede)
+    rede.relogio = Date.now()
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(rede.reported.filter(([who]) => who !== "eva")).toEqual([["n0", 1]])
+    expect(iguais(ana, eva)).toBe(true)
+    rede.relogio += 122_000
+    rede.reported = []
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(rede.reported).toEqual([])
+    // An older removal, told late, does not take back a newer press.
+    appendHistory(eva.contents, CANAL, { seq: 9, sender: ana.eu.address, at: 9, payload: act(false) })
+    await eva.anti.aoRelatos(CANAL, 1_500, { v: 1, itens: [{ s: 3, a: ana.eu.address, p: act(true) as never }] }, ana.folha.aparelho)
+    expect(itensDoCanal(eva.contents, CANAL).some((item) => item.tipo === "reaccao")).toBe(true)
+  }, 60_000)
+})
+
+describe("Q-6: with many connections, an answer goes to one device", () => {
+  it("three parts of an answer arrive with 200 leaves, and only the summary goes to all", async () => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    const eva = rede.criar("eva", 1)
+    rede.byDevice = true
+    for (let i = 2; i < 200; i++) rede.fantasmas.push({ indice: i, address: `@g${i}:orwell.test`, aparelho: `ghost-${i}` })
+    // One line per day: the first level names each day, which makes a long answer.
+    for (let i = 0; i < 390; i++) {
+      const payload = comAutoria(CANAL, { t: "message", id: `msg-${i}-0000000`, sentAt: i * 86_400_000, body: "m" } as never, ana.eu)
+      appendHistory(ana.contents, CANAL, { seq: 100 + i, sender: ana.eu.address, at: i, payload: payload as unknown as StoredPayload })
+    }
+    everyoneAble(rede)
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    const parts = ana.sinais.map(corpoDe).filter((c) => c["k"] === "n1")
+    expect(parts.length).toBeGreaterThanOrEqual(2)
+    expect(parts.filter((part) => part["id"] === parts[0]!["id"])).toHaveLength(parts[0]!["de"] as number)
+    expect(stored(eva)).toBe(390)
+    const all = [...ana.sinais, ...eva.sinais].map(corpoDe)
+    expect(rede.addressed.filter((para) => para === undefined)).toHaveLength(all.filter((c) => c["k"] === "r0").length)
+  }, 30_000)
+
+  it("with a server that broadcasts, no device is named", async () => {
+    const rede = new Rede()
+    const ana = rede.criar("ana", 0)
+    const eva = rede.criar("eva", 1)
+    dizer(ana, ana, 100, "m")
+    everyoneAble(rede)
+    await eva.anti.enviarResumo(CANAL)
+    await ateSilencio(rede)
+    expect(stored(eva)).toBe(1)
+    expect(rede.addressed.every((para) => para === undefined)).toBe(true)
+  }, 30_000)
 })

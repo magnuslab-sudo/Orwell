@@ -7,6 +7,7 @@ import { Button } from "../../components/Button.js"
 import { Field } from "../../components/Field.js"
 import { Interruptor } from "../../components/Interruptor.js"
 import { Modal } from "../../components/Modal.js"
+import { useAskDiscard } from "../../hooks/useAskDiscard.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import type { ChannelRole } from "../../bridge.js"
@@ -93,6 +94,7 @@ export function NewRoom({
   comVagas?: boolean | undefined
 }): React.JSX.Element {
   const heading = useId()
+  const askDiscard = useAskDiscard()
   const [name, setName] = useState("")
   const [category, setCategory] = useState(categoria)
   /**
@@ -176,7 +178,7 @@ export function NewRoom({
   }
 
   return (
-    <Modal className="sheet narrow" labelledBy={heading} onClose={onCancel} onSubmit={submit}>
+    <Modal className="sheet narrow" labelledBy={heading} onClose={onCancel} onSubmit={submit} confirmDiscard={() => (name.trim() === "" && category === categoria) || askDiscard()}>
       <header className="sheet-header">
         <h2 id={heading}>{strings.newRoom.title}</h2>
       </header>

@@ -8,6 +8,7 @@ import { codigoDoErro } from "../../lib/codigosDeErro.js"
 import { definirLingua, strings } from "../../strings.js"
 import { abrirCriarConta, enviarCriarConta, FRASE_DE_TESTE, preencherCriarConta } from "../../testes/portao.js"
 import { contaCriadaAgora } from "../../lib/contaCriadaAgora.js"
+import { pagina } from "./MudarDeConta.js"
 import { CHAVE_DA_INTENCAO } from "./outraEntrada.js"
 import { Setup } from "./Setup.js"
 
@@ -309,6 +310,45 @@ describe("Criar conta: nome e palavra-passe num ecrã", () => {
     await user.click(screen.getByRole("button", { name: new RegExp(strings.entrada.voltar) }))
     await screen.findByRole("heading", { name: strings.entrada.bemVindo })
     expect(registo.destruidos).toBe(1)
+  })
+
+  it("with another account on this device, back reloads into it and offers no other way in (M-1)", async () => {
+    const user = userEvent.setup()
+    const reload = vi.spyOn(pagina, "recarregar").mockImplementation(() => {})
+    const bridge = ponte({ connect: async () => Promise.reject(new Error("could not reach the homeserver")) })
+    let active = "b"
+    const destroy = bridge.vault.destroy
+    bridge.vault.destroy = async () => {
+      active = "principal"
+      return destroy()
+    }
+    bridge.contas = { listar: async () => ({ contas: [{ id: active, nome: "", activa: true, temCofre: true, memorizada: false }] }) } as never
+    montar(bridge)
+    await abrirCriarConta(user)
+    await preencherCriarConta(user)
+    enviarCriarConta()
+    await screen.findByRole("alert")
+    const back = screen.getByRole("button", { name: new RegExp(strings.entrada.voltar) })
+    fireEvent.click(back)
+    fireEvent.click(back)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    expect(registo.destruidos).toBe(1)
+    expect(screen.queryByRole("heading", { name: strings.entrada.bemVindo })).toBeNull()
+    reload.mockRestore()
+  })
+
+  it("back after the server took the account says it is here, and offers no account over it (M-1)", async () => {
+    const user = userEvent.setup()
+    const bridge = ponte()
+    bridge.profile.set = async () => Promise.reject(new Error("vault storage is full"))
+    montar(bridge)
+    await abrirCriarConta(user)
+    await preencherCriarConta(user)
+    enviarCriarConta()
+    await screen.findByRole("alert")
+    await user.click(screen.getByRole("button", { name: new RegExp(strings.entrada.voltar) }))
+    expect(await screen.findByText(strings.gate.vaultExists)).toBeTruthy()
+    expect(registo.destruidos).toBe(0)
   })
 })
 

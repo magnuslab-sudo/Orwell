@@ -30,6 +30,7 @@ import { PREFS_EVENT, readPrefs, writePrefs } from "./usePrefs.js"
 type ChamadaComMusica = EnclaveBridge["call"] & {
   musica?: EstadoDaMusica
   emSalaAfk?: boolean
+  caladoAte?: number | null
   partilharMusica?: (faixa: MediaStreamTrack, aTocar?: string | null) => Promise<boolean>
   mudarATocar?: (aTocar: string | null) => void
   pararMusica?: () => Promise<void>
@@ -240,6 +241,11 @@ export function useMusicaDaChamada(call: EnclaveBridge["call"]): MusicaDaChamada
       // An AFK room does not take music: the refusal comes BEFORE the selector, which would light the recording indicator for nothing.
       if (chamada.emSalaAfk === true) {
         setErro({ detail: "the afk room has no voice and no text", nome: "" })
+        return
+      }
+      // Timed out: the call refuses the music, and the selector does not open for nothing (850).
+      if ((chamada.caladoAte ?? null) !== null) {
+        setErro({ detail: "you are timed out in this community", nome: "" })
         return
       }
       const app = appDoDj()

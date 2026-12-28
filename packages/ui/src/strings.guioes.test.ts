@@ -149,6 +149,7 @@ function escritoPeloGuiao(texto: string): Set<string> {
 const FORA = new Map<string, string>([
   ["geral", "o marcador do campo de nome de canal, que é um exemplo e não uma etiqueta"],
   ["sanctus-christus", "canal de um ambiente de diagnóstico, criado fora deste guião"],
+  ["Olaria", "the community `e2e-edit-window.mjs` creates through the core (`createSpace`), not through the interface"],
   ["sala-de-verificacao", "canal criado pela API do núcleo e não pela interface, logo sem `fill`"],
   ["P1 antes de entrarem?", "a pergunta que o `e2e-votacoes-conta-nova.mjs` escreve, por um `fill` com variável (`poll(pergunta)`)"],
   [

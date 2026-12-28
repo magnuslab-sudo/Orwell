@@ -21,6 +21,7 @@ import { Lightbox } from "../../components/Lightbox.js"
 import { Modal } from "../../components/Modal.js"
 import { useToast } from "../../components/Toast.js"
 import { useConfirmar } from "../../hooks/useConfirmar.js"
+import { useAskDiscard } from "../../hooks/useAskDiscard.js"
 import { CropIcon, ImageIcon, LinkIcon, PaperclipIcon } from "../../icons.js"
 import { colarImagens } from "../../lib/colar.js"
 import { extensaoDe, formatarBytes, lerComoDataUrl, nomeSeguro } from "../../lib/ficheiros.js"
@@ -109,6 +110,16 @@ export function limparPublicado(publicado: SocialDraft, atual: SocialDraft): Par
   if (atual.links === publicado.links) limpar.links = []
   if (atual.video === publicado.video) limpar.video = undefined
   return limpar
+}
+
+/** The text of an edit, formatting included, to compare with what the post had. */
+function textoDaEdicao(caption: string, rich: SocialDraft["rich"]): string {
+  return JSON.stringify([caption, rich ?? null])
+}
+
+/** The draft as it was before an edit. Every field, also the ones it did not have: `onDraft` merges. */
+function reporRascunho(resume: SocialDraft): Partial<SocialDraft> {
+  return { title: "", files: [], video: undefined, rich: undefined, ...resume, editing: undefined }
 }
 
 export function Social({
@@ -211,8 +222,9 @@ export function Social({
   const [zoom, setZoom] = useState<MediaItem | null>(null)
   /** "…" on one of my own posts: Editar / Apagar. */
   const [postMenu, setPostMenu] = useState<{ post: ChatMessage; at: { x: number; y: number } } | null>(null)
-  /** Editing a published post: its id, plus the draft to restore afterwards. */
-  const [editing, setEditing] = useState<{ id: string; resume: SocialDraft } | null>(null)
+  /** Editing a published post: its id, plus the draft to restore afterwards. Kept in the draft: see `SocialDraft.editing`. */
+  const editing = draft.editing ?? null
+  const askDiscard = useAskDiscard()
   const captionRef = useRef<HTMLDivElement | null>(null)
   /** The current draft, for anyone finishing after the click (the `.then` of `publish`). */
   const rascunhoAgora = useRef(draft)
@@ -238,6 +250,8 @@ export function Social({
   }, [composeSignal, folhaDeCompor])
 
   const { caption, images, links } = draft
+  /** The edit has text that Save has not sent. */
+  const edicaoMudou = editing !== null && editing.original !== textoDaEdicao(caption, draft.rich)
   const files = draft.files ?? []
   const video = draft.video
   /** The composer's formatted text: the draft's, or its caption read as plain paragraphs. */
@@ -613,10 +627,20 @@ export function Social({
     })
 
   const startEdit = (post: ChatMessage): void => {
-    if (!post.payload.id) return
-    setEditing({ id: post.payload.id, resume: draft })
-    onDraft({ caption: post.payload.caption ?? "", rich: richDoPayload(post.payload) ?? undefined, title: "", images: [], files: [], links: [] })
-    captionRef.current?.focus()
+    const id = post.payload.id
+    if (!id) return
+    const start = (): void => {
+      const caption = post.payload.caption ?? ""
+      const rich = richDoPayload(post.payload) ?? undefined
+      // From one edit to another, the draft to put back is still the first one.
+      const resume = editing?.resume ?? rascunhoAgora.current
+      onDraft({ caption, rich, title: "", images: [], files: [], links: [], video: undefined, editing: { id, original: textoDaEdicao(caption, rich), resume } })
+      captionRef.current?.focus()
+    }
+    if (!edicaoMudou) return start()
+    void askDiscard().then((yes) => {
+      if (yes) start()
+    })
   }
 
   // Editing from Focus or Grid opens the composer first: focus it once it is drawn.
@@ -626,8 +650,7 @@ export function Social({
 
   const cancelEdit = (): void => {
     if (!editing) return
-    onDraft(editing.resume)
-    setEditing(null)
+    onDraft(reporRascunho(editing.resume))
   }
 
   const deletePost = (post: ChatMessage): void => {
@@ -668,9 +691,8 @@ export function Social({
       const editar = leitura.rich ? bridge.social.edit(id, text, leitura.rich) : bridge.social.edit(id, text)
       void editar
         .then(() => {
-          setEditing(null)
           setFolhaDeCompor(false)
-          onDraft(resume)
+          onDraft(reporRascunho(resume))
         })
         .catch((error: Error) => setNote(traduzirErro(error)))
         .finally(() => {
@@ -1119,6 +1141,8 @@ export function Social({
             if (editing) cancelEdit()
             setFolhaDeCompor(false)
           }}
+          /* A draft stays for the next time; the text of an edit does not. */
+          confirmDiscard={() => !edicaoMudou || askDiscard()}
         >
           <h2 id="folha-de-compor-titulo" className="visually-hidden">
             {strings.feed.novaPublicacao}

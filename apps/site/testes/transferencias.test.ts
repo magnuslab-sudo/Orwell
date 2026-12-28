@@ -162,6 +162,10 @@ describe.each(VERSOES)("a página de transferências ($lingua)", (versao) => {
     expect(cabeca).toContain('<link rel="stylesheet" href="/assets/estilo-ensaio.css" />')
   })
 
+  it("the page links the sums of this version in another place, the GitHub release (1.4.20)", () => {
+    expect(html).toContain('href="https://github.com/magnuslab-sudo/orwell/releases/download/v1.0.8/somas-sha256.txt"')
+  })
+
   it("cada instalador é um botão com o sistema no nome, e por baixo a versão, o tamanho e a soma", () => {
     // The button is the site's main focus.
     const instaladores = /<ul class="instaladores">([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? ""

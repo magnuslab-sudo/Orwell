@@ -101,12 +101,15 @@ class FakeSocket {
 }
 
 function respostaBase(sala: string | undefined): Reply {
+  let seq = 0
   return (frame) => {
     if (frame.t === "hello") {
       return [{ t: "hello.ok", version: 1, capabilities: [], ...(sala ? { commonRoom: sala } : {}) }]
     }
     if (frame.t === "auth.begin") return [{ t: "auth.challenge", nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }]
     if (frame.t === "auth.finish") return [{ t: "auth.ok", address: "@x:localhost" }]
+    // The echo of a send is the server's receipt, and deleting waits for it (H-4).
+    if (frame.t === "channel.send") return [{ t: "channel.event", channel: frame.channel, seq: seq++, kind: frame.kind, ciphertext: frame.ciphertext, receivedAtMinute: 0, ref: frame.ref }]
     return undefined
   }
 }

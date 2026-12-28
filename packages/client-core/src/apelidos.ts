@@ -44,6 +44,8 @@ export interface RegistoDeApelido {
   at: number
   /** Server order, to break ties on equal timestamps. */
   seq: number
+  /** What the stamp counts as, when it is past the bound (`sessao/actStamps.ts`). */
+  ef?: number
   /** Who set it: the person themselves, or someone with moderation rights. */
   por: string
 }
@@ -78,10 +80,11 @@ export function registarApelido(
   channel: string,
   subject: string,
   proposta: RegistoDeApelido,
+  agora?: number,
 ): boolean {
   const cofre = registo(contents)
   const doCanal = cofre.apelidosDoCanal?.[channel] ?? {}
-  if (!venceCarimbo(doCanal[subject], proposta)) return false
+  if (!venceCarimbo(doCanal[subject], proposta, agora)) return false
   cofre.apelidosDoCanal = { ...(cofre.apelidosDoCanal ?? {}), [channel]: { ...doCanal, [subject]: proposta } }
   return true
 }

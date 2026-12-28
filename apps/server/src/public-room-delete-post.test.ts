@@ -83,7 +83,7 @@ async function setUp() {
   for (const feedRoom of ["mural", "other-mural"]) {
     expect(await send(founder, { t: "channel.meta", room: feedRoom, name: feedRoom, kind: "text", layout: "feed", updatedAt: now })).toMatchObject({ t: "pub.sent" })
   }
-  expect(await send(founder, { t: "role.define", role: "mods", rank: 10, powers: ["moderar"], definedAt: now })).toMatchObject({ t: "pub.sent" })
+  expect(await send(founder, { t: "role.define", role: "mods", name: "Mods", rank: 10, powers: ["moderar"], definedAt: now })).toMatchObject({ t: "pub.sent" })
   expect(await send(founder, { t: "role.assign", subject: moderator.address, roles: ["mods"], assignedAt: now })).toMatchObject({ t: "pub.sent" })
   const post = async (who: Identity, name: string, extra: Record<string, unknown> = {}, feedRoom = "mural"): Promise<ServerFrame | undefined> =>
     send(who, { t: "post", room: feedRoom, id: idOf(name), caption: `post ${name}`, postedAt: Date.now(), ...extra })

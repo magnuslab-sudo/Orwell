@@ -107,7 +107,7 @@ describe("the Invites tab: invite links and Explore (T57-T60, L-T25)", () => {
     const explore = ponte()
     const mudou = vi.fn()
     await act(async () => {
-      render(<SeccaoConvites channel="!c:x" explore={explore} exploreOn description="Sobre café" icon={PNG} onListingChanged={mudou} />)
+      render(<SeccaoConvites channel="!c:x" explore={explore} exploreOn description="Sobre café" listingIcon={async () => PNG} onListingChanged={mudou} />)
     })
     await act(async () => {
       fireEvent.click(screen.getByRole("switch", { name: texto().toggle }))

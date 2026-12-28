@@ -213,3 +213,29 @@ describe("a saída que não se anuncia", () => {
     expect(vigia.vePresentes([], false)).toBeNull()
   })
 })
+
+describe("someone who left without a goodbye and joins again (1.4.20)", () => {
+  // Nobody told us they left: another device of the account was online, or they were invisible.
+  it("plays: the join is new, even with the person still on the list", () => {
+    const vigia = numaSala()
+    expect(vigia.hear(evento({ joinId: "a" }), 200_000)).toBe("voice-join")
+    expect(vigia.hear(evento({ joinId: "a", connected: true }), 250_000)).toBeNull()
+    expect(vigia.hear(evento({ joinId: "b", connected: true }), 260_000)).toBe("voice-join")
+    // The repeats of both, the late one of the old join included, are not entries.
+    expect(vigia.hear(evento({ joinId: "b", connected: true }), 310_000)).toBeNull()
+    expect(vigia.hear(evento({ joinId: "a", connected: true }), 311_000)).toBeNull()
+  })
+
+  it("the first announcement heard from someone already here is not an entry", () => {
+    const vigia = numaSala()
+    expect(vigia.hear(evento({ joinId: "a", connected: true }), 200_000)).toBeNull()
+    expect(vigia.hear(evento({ joinId: "b", connected: true }), 260_000)).toBe("voice-join")
+  })
+
+  it("muted, it stays silent and still counts the join", () => {
+    const vigia = numaSala()
+    vigia.hear(evento({ joinId: "a" }), 200_000)
+    expect(vigia.hear(evento({ joinId: "b", deafened: true }), 260_000)).toBeNull()
+    expect(vigia.hear(evento({ joinId: "b" }), 270_000)).toBeNull()
+  })
+})

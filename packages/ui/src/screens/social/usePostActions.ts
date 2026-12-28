@@ -33,7 +33,8 @@ export function usePostActions(
   vote: (post: ChatMessage, choice: Vote) => void
   /** React to the post, or to one of its comments (`comentario` = the comment id). */
   reagir: (post: ChatMessage, emoji: string, comentario?: string) => void
-  comment: (post: ChatMessage, body: string, parent?: string) => void
+  /** `false`: it did not go out, and the toast said so. The box gives the text back (L-10). */
+  comment: (post: ChatMessage, body: string, parent?: string) => Promise<boolean>
   deleteComment: (post: ChatMessage, id: string) => void
   votar: (post: ChatMessage, opcao: number) => void
 } {
@@ -83,12 +84,17 @@ export function usePostActions(
     void enviar().catch(() => toast(strings.social.voteFailed, "error"))
   }
 
-  const comment = (post: ChatMessage, body: string, parent?: string): void => {
+  const comment = async (post: ChatMessage, body: string, parent?: string): Promise<boolean> => {
     const target = post.payload.id
-    if (!target) return
+    if (!target) return false
     // A reply carries its parent; a top-level comment is the call it always was.
-    const enviado = parent ? bridge.social.comment(post.channel, target, body, { parent }) : bridge.social.comment(post.channel, target, body)
-    void enviado.catch(() => toast(strings.social.commentFailed, "error"))
+    try {
+      await (parent ? bridge.social.comment(post.channel, target, body, { parent }) : bridge.social.comment(post.channel, target, body))
+      return true
+    } catch {
+      toast(strings.social.commentFailed, "error")
+      return false
+    }
   }
 
   /**

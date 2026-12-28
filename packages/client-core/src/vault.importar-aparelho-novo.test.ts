@@ -121,10 +121,9 @@ describe("importar o ficheiro da conta faz um aparelho novo", () => {
     expect(origem.contents.groups["#sala:localhost"]).toBe("grupo-do-aparelho-antigo")
   })
 
-  it("uma recusa na passagem (conta cheia) não toca no cofre deste aparelho", async () => {
+  it("uma recusa na passagem (conta cheia) não escreve nada neste aparelho", async () => {
     const { ficheiro } = await contaExportada()
     const disco = new Disco()
-    disco.bytes = new TextEncoder().encode("conta-local-preciosa")
     await expect(
       new Vault(disco).importVault(ficheiro, FRASE, {
         passagem: async () => {
@@ -132,7 +131,7 @@ describe("importar o ficheiro da conta faz um aparelho novo", () => {
         },
       }),
     ).rejects.toThrow(ERRO_CONTA_CHEIA_NO_IMPORTAR)
-    expect(new TextDecoder().decode(disco.bytes!)).toBe("conta-local-preciosa")
+    expect(disco.bytes).toBeNull()
     expect(disco.escritas).toBe(0)
   })
 

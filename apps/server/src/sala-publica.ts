@@ -11,6 +11,9 @@ import {
   stateStampWithinBound,
   chaveDeEstado,
   foldAcceptedState,
+  fieldsAbsentUnchanged,
+  keyOfUnsaidField,
+  readableStatePayload,
   moradaDaVozPublica,
   fromBase64,
   toBase64,
@@ -295,6 +298,12 @@ class Ritmo {
   }
 }
 
+/** How long the room holds back the comings and goings of one account, and how many it says at once (R1-56). */
+export const MEMBER_FRAMES_WINDOW_MS = 60_000
+export const MEMBER_FRAMES_PER_WINDOW = 2
+/** `pub.leave` frames one account may send per minute. */
+const LEAVES_PER_MINUTE = 30
+
 /** The counts the operator reads (`metricas()`): numbers only, no accounts, no text. */
 export interface MetricasDaSalaPublica {
   enviados: number
@@ -326,6 +335,10 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   readonly #config: ConfigDaSalaPublica
   readonly #chave: Uint8Array
   readonly #juntas = new Set<L>()
+  /** Connections taken out because another device of their account left (B-12): back in when the account joins again. */
+  readonly #leftByAccount = new Set<L>()
+  /** What the room last said about an account's membership, while its window runs. See `#announceMember`. */
+  readonly #memberFrames = new Map<string, { said: boolean; now: boolean; left: number }>()
   readonly #ritmo: Ritmo
   #permissoes: PermissoesDaSalaPublica | null = null
   /** The voice rooms of the room's state, by the address of their MLS group. `null`: not read yet. */
@@ -415,11 +428,23 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   /** The connection closed: no more live events to it. */
   aoFechar(ligacao: L): void {
     this.#juntas.delete(ligacao)
+    this.#leftByAccount.delete(ligacao)
     for (const [pedido, emCurso] of this.#pedidosDeNomes) if (emCurso.quem === ligacao) this.#pedidosDeNomes.delete(pedido)
+  }
+
+  /**
+   * The counters of revoked devices go (R1-57, 1.4.20). A counter stops a signed event
+   * from being stored twice, and a revoked device can no longer send one: the room takes
+   * an event only from the device that is logged in, and refuses a revoked one. On each
+   * revocation, and with the hourly retention for the ones from before.
+   */
+  forgetRevokedDevices(): void {
+    this.#db.prepare("DELETE FROM public_counters WHERE device_key IN (SELECT device_key FROM revoked_devices)").run()
   }
 
   /** Retention: the log ages out, the state does not. Returns the rows removed. */
   expirar(retentionDays: number, agoraMinuto = Math.floor(Date.now() / 60_000)): number {
+    this.forgetRevokedDevices()
     if (retentionDays <= 0) return 0
     const corte = agoraMinuto - retentionDays * 24 * 60
     // The numbering never goes back once the oldest rows leave: the floor keeps it.
@@ -592,7 +617,15 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
             .prepare("INSERT OR IGNORE INTO public_members (canal, address, minuto) VALUES (?, ?, ?)")
             .run(this.canal, quem, Math.floor(agora / 60_000)).changes > 0
         this.#juntas.add(ligacao)
-        if (novo) this.#difundirMembro(quem, true)
+        this.#leftByAccount.delete(ligacao)
+        for (const other of this.#leftByAccount) {
+          // The account is back: its other devices, which never asked to leave, hear the room again.
+          if (other.address !== quem) continue
+          this.#leftByAccount.delete(other)
+          this.#juntas.add(other)
+          this.#porta.aoJuntar?.(other)
+        }
+        if (novo) this.#announceMember(quem, true)
         const fundador = this.#porta.fundador()
         this.#porta.enviar(ligacao, {
           t: "pub.joined",
@@ -609,10 +642,26 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
         return
       }
       case "pub.leave": {
+        const espera = this.#ritmo.gastar(`sair|${quem}`, LEAVES_PER_MINUTE, agora)
+        if (espera > 0) return recusar({ code: "pub-ritmo", message: "too many leaves this minute", retryAfterMs: espera })
         const estava = this.#juntas.delete(ligacao)
         const saiu = this.#db.prepare("DELETE FROM public_members WHERE canal = ? AND address = ?").run(this.canal, quem).changes > 0
         this.#porta.enviar(ligacao, { t: "pub.left", canal: this.canal, ...ref })
-        if (saiu) this.#difundirMembro(quem, false)
+        /*
+          The account left, on every device (B-12, 1.4.20). Until then only the connection
+          that asked went out: the others kept reading and writing in the room, with the
+          account gone from the member list and refused in the voice rooms.
+        */
+        if (saiu) {
+          for (const other of this.#juntas) {
+            if (other.address !== quem) continue
+            this.#juntas.delete(other)
+            this.#leftByAccount.add(other)
+            this.#porta.enviar(other, { t: "pub.left", canal: this.canal })
+            this.#porta.aoSair?.(other)
+          }
+          this.#announceMember(quem, false)
+        }
         if (estava) this.#porta.aoSair?.(ligacao)
         return
       }
@@ -811,6 +860,33 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     return { salas: contar("sala:"), categorias: contar("categoria:"), cargos: contar("cargo:") }
   }
 
+  /**
+   * A member came or went by their own choice (R1-56, 1.4.20). Each frame goes to every
+   * connection in the room, with a count of the members: an account that joined and left
+   * in a loop cost 40 of them a minute. The first two of a minute go out at once; what
+   * comes after waits for the end of the minute, and goes only if it differs from the
+   * last thing said.
+   */
+  #announceMember(address: string, joined: boolean): void {
+    const running = this.#memberFrames.get(address)
+    if (running && running.left === 0) {
+      running.now = joined
+      return
+    }
+    this.#difundirMembro(address, joined)
+    if (running) {
+      running.left -= 1
+      running.said = running.now = joined
+      return
+    }
+    this.#memberFrames.set(address, { said: joined, now: joined, left: MEMBER_FRAMES_PER_WINDOW - 1 })
+    setTimeout(() => {
+      const ended = this.#memberFrames.get(address)
+      this.#memberFrames.delete(address)
+      if (ended && ended.now !== ended.said && this.#db.isOpen) this.#announceMember(address, ended.now)
+    }, MEMBER_FRAMES_WINDOW_MS).unref()
+  }
+
   /** A member came or went: every joined connection that reads it hears it now (1.4.1). */
   #difundirMembro(address: string, entrou: boolean): void {
     const texto = JSON.stringify({ t: "pub.member", canal: this.canal, address, entrou, total: this.#totalDeMembros() } satisfies ServerFrame)
@@ -881,6 +957,11 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
       return recusar({ code: "pub-relogio", message: "the state stamp is too far ahead of the event's time" })
     }
 
+    const chave = chaveDeEstado(evento)
+    if (chave !== null && !readableStatePayload(evento)) {
+      return recusar({ code: "pub-sem-poder", message: "the room, category or role is not one every app can read" })
+    }
+
     if (efemero) {
       this.#difundir(ligacao, { ...evento })
       this.#porta.enviar(ligacao, { t: "pub.sent", canal: this.canal, ...ref })
@@ -890,7 +971,6 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     if (post && (typeof post.room !== "string" || !this.#lerPermissoes().podePublicar(quem, post.room))) {
       return recusar({ code: "pub-sem-poder", message: "the author may not publish in this feed room" })
     }
-    const chave = chaveDeEstado(evento)
     const permissoes = chave !== null ? this.#lerPermissoes() : null
     if (permissoes && !permissoes.aceita(evento)) {
       return recusar({ code: "pub-sem-poder", message: "the author may not make this change here, or it is older than the current one" })
@@ -970,6 +1050,7 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
         }
         if (toDelete !== null) this.#deletePostRows(toDelete)
         if (chave !== null) {
+          this.#keepUnsaidFields(evento, chave)
           this.#db
             .prepare(
               `INSERT INTO public_state (canal, chave, seq, carimbo, corpo) VALUES (?, ?, ?, ?, ?)
@@ -1022,6 +1103,33 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   }
 
   /**
+   * Before the newest event of a room or a category takes its place: what the one it replaces
+   * said, and this one does not, stays as a row of its own (1.4.20, B-1). A restart and every
+   * client that joins read the older row first, by `seq`, and then the newest.
+   */
+  #keepUnsaidFields(event: Pick<EventoPublico, "p">, key: string): void {
+    const fields = fieldsAbsentUnchanged(event.p)
+    if (fields.length === 0) return
+    const held = this.#db.prepare("SELECT seq, carimbo, corpo FROM public_state WHERE canal = ? AND chave = ?").get(this.canal, key) as
+      | { seq: number; carimbo: number; corpo: Uint8Array }
+      | undefined
+    const before = held ? (JSON.parse(this.#abrir(held.seq, held.corpo)) as EventoPublico).p : undefined
+    for (const field of fields) {
+      const fieldKey = keyOfUnsaidField(field, key)
+      if (event.p?.[field] !== undefined) {
+        this.#db.prepare("DELETE FROM public_state WHERE canal = ? AND chave = ?").run(this.canal, fieldKey)
+      } else if (held && before?.[field] !== undefined) {
+        this.#db
+          .prepare(
+            `INSERT INTO public_state (canal, chave, seq, carimbo, corpo) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (canal, chave) DO UPDATE SET seq = excluded.seq, carimbo = excluded.carimbo, corpo = excluded.corpo`,
+          )
+          .run(this.canal, fieldKey, held.seq, held.carimbo, held.corpo)
+      }
+    }
+  }
+
+  /**
    * Delete post rows, their photos inline with them. Inside the caller's
    * transaction, which runs with `secure_delete` on (see `#enviarEvento`), so
    * the sealed bytes do not stay on free pages of the file.
@@ -1058,6 +1166,8 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
   /** The banned account's connections leave the room now, on every device, and its voice groups too. */
   #expulsarBanido(address: string): void {
     this.#porta.largarCanais(address, [...this.#lerVozes().keys()])
+    this.#memberFrames.delete(address)
+    for (const other of this.#leftByAccount) if (other.address === address) this.#leftByAccount.delete(other)
     for (const ligacao of [...this.#juntas]) {
       if (ligacao.address !== address) continue
       this.#juntas.delete(ligacao)
@@ -1090,10 +1200,10 @@ export class SalaPublicaDoServidor<L extends LigacaoDaSalaPublica> implements Vi
     return { eventos: escolhidas.map((linha) => JSON.parse(this.#abrir(linha.seq, linha.corpo)) as EventoPublico), mais }
   }
 
-  /** The state events above `desde`, ascending, cut by bytes. */
+  /** The state events above `desde`, ascending, cut by bytes. One event may hold several keys (`#keepUnsaidFields`): served once. */
   #estado(desde: number): { eventos: EventoPublico[]; ate: number; mais: boolean } {
     const linhas = this.#db
-      .prepare("SELECT seq, corpo FROM public_state WHERE canal = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
+      .prepare("SELECT seq, MIN(corpo) AS corpo FROM public_state WHERE canal = ? AND seq > ? GROUP BY seq ORDER BY seq ASC LIMIT ?")
       .all(this.canal, desde, PAGINA_PUBLICA_MAX_EVENTOS + 1) as { seq: number; corpo: Uint8Array }[]
     const eventos: EventoPublico[] = []
     let bytes = 0

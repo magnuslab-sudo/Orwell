@@ -1212,6 +1212,38 @@ describe("exportar e importar a conta", () => {
     expect(importado.contents.lastOnlineAt).toBeUndefined()
   }, 60_000)
 
+  it("the bots of this device never travel (M-5): not in the file, and dropped on import from an old file", async () => {
+    const origin = new MemoryBackend()
+    const vault = new Vault(origin)
+    await vault.create("frase-de-viagem")
+    await vault.update((contents) => {
+      contents.localBots = [{ id: "b1", password: "bot-password", state: {} }]
+      contents.profile.displayName = "Viajante"
+    })
+    delete vault.contents.lastOnlineAt
+    const file = await vault.exportVault()
+
+    const envelope = JSON.parse(semCabecalho(file) as string) as { vault: unknown }
+    const soOFicheiro = new MemoryBackend()
+    soOFicheiro.bytes = comCabecalho(JSON.stringify(envelope.vault))
+    const lido = new Vault(soOFicheiro)
+    await lido.unlock("frase-de-viagem")
+    expect(lido.contents.profile.displayName).toBe("Viajante")
+    expect(lido.contents.localBots).toBeUndefined()
+    // The device that exported keeps its bots.
+    expect(vault.contents.localBots).toHaveLength(1)
+
+    // A file of 1.4.19 or older, which carries them: it still opens, without the bots.
+    const antigo = comCabecalho(
+      JSON.stringify({ format: "enclave-vault", formatVersion: 1, exportedAt: 1, vault: JSON.parse(semCabecalho(origin.bytes!) as string) }),
+    )
+    const importado = new Vault(new MemoryBackend())
+    await importado.importVault(antigo, "frase-de-viagem")
+    await importado.unlock("frase-de-viagem")
+    expect(importado.contents.profile.displayName).toBe("Viajante")
+    expect(importado.contents.localBots).toBeUndefined()
+  }, 60_000)
+
   it("passphrase errada falha limpo e não toca no vault local", async () => {
     const origin = new MemoryBackend()
     await new Vault(origin).create("certa")

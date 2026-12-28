@@ -7,8 +7,10 @@
  * signature verification, real HTTP download, checksums and launching detached
  * with NSIS arguments. Only two things change:
  *
- *  - the address: requests to the production server are diverted to the local
- *    server (the application address is a constant, and stays that way);
+ *  - the addresses: requests to the production server, and to the GitHub release
+ *    that makes the manifest public, are diverted to the local server (the
+ *    application addresses are constants, and stay that way). The record of the
+ *    first sight is old, so the 72 hours are over;
  *  - the key: a test pair generated here. The real key is never touched.
  *
  * The "installer" is a Node program that writes a proof file with the arguments
@@ -28,6 +30,7 @@ import { createReadStream, existsSync } from "node:fs"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { dirname, join } from "node:path"
+import { Writable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import { manifestoDeActualizacaoWindows } from "./instaladores.mjs"
 
@@ -41,8 +44,14 @@ try {
   console.error(erro.message)
   process.exit(2)
 }
-const { ARGUMENTOS_DO_INSTALADOR, ENDERECO_DA_ACTUALIZACAO_WINDOWS, arranqueComActualizacao, chavePublicaDe, lancarInstalador } =
-  modulo
+const {
+  ARGUMENTOS_DO_INSTALADOR,
+  ENDERECO_DA_ACTUALIZACAO_WINDOWS,
+  arranqueComActualizacao,
+  chavePublicaDe,
+  enderecoDoManifestoNaRelease,
+  lancarInstalador,
+} = modulo
 
 const BANCO = join(RAIZ, ".verify-data/e2e-actualizacao-windows")
 const PASTA_DO_SERVIDOR = join(BANCO, "transferencias")
@@ -77,8 +86,10 @@ async function publicar({ versao = "1.0.7", conteudo, chave = PRIVADA, servido }
   await writeFile(join(PASTA_DO_SERVIDOR, NOME), servido ?? bytes)
 }
 
+let descargasDoInstalador = 0
 /** A static file server, GET only, this folder only. */
 const servidor = createServer(async (pedido, resposta) => {
+  if (pedido.url.endsWith(".exe")) descargasDoInstalador++
   const nome = decodeURIComponent(new URL(pedido.url, "http://local").pathname.replace(/^\/transferencias\//, ""))
   const caminho = join(PASTA_DO_SERVIDOR, nome)
   if (nome.includes("/") || !existsSync(caminho)) {
@@ -91,16 +102,35 @@ const servidor = createServer(async (pedido, resposta) => {
 await new Promise((pronto) => servidor.listen(0, "127.0.0.1", pronto))
 const LOCAL = `http://127.0.0.1:${servidor.address().port}`
 
-/** The application `fetch`, with the production origin swapped for the local one. */
+/** The application `fetch`, with the two public addresses swapped for the local one. Nothing leaves this machine. */
 const ORIGEM_DE_PRODUCAO = new URL(ENDERECO_DA_ACTUALIZACAO_WINDOWS).origin
-const buscar = (url, init) => fetch(String(url).replace(ORIGEM_DE_PRODUCAO, LOCAL), init)
+const MANIFESTO_LOCAL = `${LOCAL}/transferencias/actualizacao-windows.json`
+const buscar = async (url, init) => {
+  const pedido = String(url)
+  if (pedido.startsWith(`${ORIGEM_DE_PRODUCAO}/`)) return fetch(pedido.replace(ORIGEM_DE_PRODUCAO, LOCAL), init)
+  if (/^https:\/\/github\.com\//.test(pedido)) {
+    const { versao } = JSON.parse(await readFile(join(PASTA_DO_SERVIDOR, "actualizacao-windows.json"), "utf8"))
+    return pedido === enderecoDoManifestoNaRelease(versao) ? fetch(MANIFESTO_LOCAL, init) : new Response(null, { status: 404 })
+  }
+  throw new Error(`pedido inesperado: ${pedido}`)
+}
+/** This device saw the served manifest long ago. */
+const vista = {
+  ler: async () => {
+    const bytes = await readFile(join(PASTA_DO_SERVIDOR, "actualizacao-windows.json"))
+    return { versao: JSON.parse(bytes).versao, hash: createHash("sha256").update(bytes).digest("hex"), vistoEm: 1 }
+  },
+  gravar: async () => {},
+}
 
 /** The installer runs via `node`, because there is no Windows here. The arguments
  *  are the same ones the application passes to NSIS. */
 const instalar = (caminho) => lancarInstalador(process.execPath, [caminho, ...ARGUMENTOS_DO_INSTALADOR], spawn)
 
-async function arrancar(extras = {}) {
+/** `descargaGuardada`: the folder of the start before stays, as the app leaves it after a refused UAC. */
+async function arrancar(extras = {}, { descargaGuardada = false } = {}) {
   await rm(join(BANCO, "prova.json"), { force: true })
+  if (!descargaGuardada) await rm(join(BANCO, "descarga"), { recursive: true, force: true })
   const estados = []
   const resultado = await arranqueComActualizacao({
     instalada: "1.0.6",
@@ -115,6 +145,7 @@ async function arrancar(extras = {}) {
       throw new Error("o e2e local não pede o UAC")
     },
     buscar,
+    vista,
     ...extras,
   })
   return { resultado, estados }
@@ -176,7 +207,34 @@ await publicar({ versao: "1.0.5", conteudo: instaladorDeEnsaio("1.0.5") })
   confere("versão antiga bem assinada: está em dia", resultado.codigo === "em-dia", resultado.codigo)
 }
 
-// 5. No server.
+// 5. The disk fills up during the download (D-3), and then has room again.
+await publicar({ conteudo: instaladorDeEnsaio("1.0.7") })
+{
+  const cheio = () =>
+    new Writable({
+      highWaterMark: 1,
+      write: (_pedaco, _codificacao, pronto) => void setImmediate(() => pronto(Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }))),
+    })
+  const { resultado } = await arrancar({ abrirEscrita: cheio })
+  confere("disco cheio a meio: entra na versão que tem", resultado.codigo === "descarga-falhou", resultado.codigo)
+  const { resultado: semEspaco } = await arrancar({ espacoLivre: async () => 1 })
+  confere("sem espaço: nem descarrega", semEspaco.codigo === "sem-espaco", semEspaco.codigo)
+  const { resultado: depois } = await arrancar()
+  confere("com espaço outra vez: instala", depois.codigo === "a-instalar", depois.codigo)
+  await prova()
+}
+
+// 6. The UAC refused, and accepted at the next start (D-8): one download.
+{
+  const antes = descargasDoInstalador
+  const paraTodos = (resposta) => ({ semAdministrador: () => false, instalarComAdministrador: async () => resposta })
+  const { resultado: recusa } = await arrancar(paraTodos("recusado"))
+  const { resultado: aceite } = await arrancar(paraTodos("aceite"), { descargaGuardada: true })
+  confere("UAC recusado, e aceite no arranque seguinte", recusa.codigo === "uac-recusado" && aceite.codigo === "a-instalar", `${recusa.codigo}, ${aceite.codigo}`)
+  confere("com uma descarga só", descargasDoInstalador - antes === 1, String(descargasDoInstalador - antes))
+}
+
+// 7. No server.
 await new Promise((fechado) => servidor.close(fechado))
 {
   const inicio = Date.now()

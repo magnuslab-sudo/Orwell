@@ -22,6 +22,7 @@ import {
   publishableGroupInfo,
   type GroupSession,
 } from "@enclave/crypto"
+import { DatabaseSync } from "node:sqlite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 
@@ -113,6 +114,26 @@ describe("invite links on the server (L3)", { timeout: 60_000 }, () => {
     await estranho.proximoDe("channel.event")
     expect(servidor.enclave.store.isSubscribed(canal, idEstranho.address)).toBe(true)
     estranho.fechar()
+    dono.fechar()
+  })
+
+  it("K-6: a link past its end leaves the database with the minute sweep, and a live one stays", async () => {
+    const { canal, idDono, dono, grupo } = await comunidade()
+    const { store, federation } = servidor.enclave
+    const links: string[] = []
+    for (let i = 0; i < 2; i++) {
+      const segredo = novoSegredo()
+      const convite = token(idDono, canal, segredo)
+      dono.enviar({ t: "link.put", channel: canal, token: convite, epoch: Number(epochOf(grupo)), card: await cartaoSelado(grupo, segredo, canal) })
+      expect(await resultado(dono)).toMatchObject({ ok: true })
+      links.push(convite.linkId)
+    }
+    const db = new DatabaseSync(servidor.baseDeDados)
+    db.prepare("UPDATE ligacoes_de_convite SET expira = 0 WHERE link_id = ?").run(links[0]!)
+    federation.sweep()
+    expect(db.prepare("SELECT link_id FROM ligacoes_de_convite WHERE channel = ?").all(canal)).toEqual([{ link_id: links[1] }])
+    db.close()
+    expect(store.ligacoes.viva(canal, links[1]!)).toBeDefined()
     dono.fechar()
   })
 

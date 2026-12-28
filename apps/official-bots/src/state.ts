@@ -4,8 +4,8 @@
  *
  * What is in it: the ids of items already posted (feeds, releases, issues), the
  * HTTP validators (ETag, Last-Modified), the last up or down of each check, and
- * for the welcome bot the addresses of members it already greeted and the id
- * of its rules message. No message text, no secret. Lose the file and the bots
+ * for the welcome bot the addresses of members it already greeted, and the id
+ * and a digest of its rules message. No message text, no secret. Lose the file and the bots
  * start again quietly: the first read of each source marks what is there as
  * seen and posts nothing.
  */

@@ -49,7 +49,7 @@ try {
     await page.getByRole("button", { name: "Publicar" }).click()
     const cartao = page.locator(".card.post").filter({ hasText: `Um toque no menu em ${motor}` }).first()
     await cartao.waitFor({ timeout: 60_000 })
-    const mais = cartao.getByRole("button", { name: "Mais ações", exact: true })
+    const mais = cartao.getByRole("button", { name: "Mais acções", exact: true })
 
     // Each event's target, at the capture phase, with a layout read.
     await page.evaluate(() => {

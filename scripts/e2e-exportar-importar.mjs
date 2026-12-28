@@ -30,7 +30,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, firefox, webkit } from "playwright"
-import { criarConta } from "./conta.mjs"
+import { criarConta, tenhoOFicheiro } from "./conta.mjs"
 import { aceitarConvite, convidar } from "./convite.mjs"
 import { abrirCanal, abrirDirecta, aceitarAmizade, ate, contasDoServidor, criarCanal, dentro, dizer, escutar, importarFicheiro, ouviu, pedirAmizade, separador, temCanal, verificador } from "./fase7-comum.mjs"
 import { abrirSecretaria } from "./secretaria.mjs"
@@ -93,14 +93,18 @@ async function exportar(aparelho, destino) {
   const botao = page.locator(".sheet").getByRole("button", { name: "Guardar o ficheiro", exact: true }).first()
   if (aparelho.tipo === "sec") {
     /*
-      In the installed app the `<a download>` opens the system save dialog, and the
-      user picks the folder. Here the main process receives the choice already made
-      (`setSavePath` in `will-download`), which is what the dialog would do.
+      The installed app writes the file where the person chooses (1.4.20, L-5). Here
+      the main process receives the choice already made. First a cancelled dialog:
+      nothing is written, and the interface does not say "saved".
     */
-    await aparelho.sec.app.evaluate(({ BrowserWindow }, caminho) => {
-      for (const janela of BrowserWindow.getAllWindows()) {
-        janela.webContents.session.once("will-download", (_evento, item) => item.setSavePath(caminho))
-      }
+    await aparelho.sec.app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" })
+    })
+    await botao.click()
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    check("secretária: cancelar o diálogo não diz que guardou", (await page.getByText("Ficheiro da conta guardado.").count()) === 0 && !existsSync(destino))
+    await aparelho.sec.app.evaluate(({ dialog }, caminho) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: caminho })
     }, destino)
     await botao.click()
     /*
@@ -121,6 +125,7 @@ async function exportar(aparelho, destino) {
   await botao.click()
   const d = await descarga
   await d.saveAs(destino)
+  await tenhoOFicheiro(page)
   return destino
 }
 
@@ -162,10 +167,8 @@ try {
       */
       await criarConta(anaOrigem.page, { nome: nomeDaAna, frase: FRASE, servidor: srv.NOME, ficheiro: false })
       const primeiro = join(pastaDosFicheiros, `primeiro-${origem}-${destino}.enclave`)
-      await anaOrigem.sec.app.evaluate(({ BrowserWindow }, caminho) => {
-        for (const janela of BrowserWindow.getAllWindows()) {
-          janela.webContents.session.once("will-download", (_evento, item) => item.setSavePath(caminho))
-        }
+      await anaOrigem.sec.app.evaluate(({ dialog }, caminho) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath: caminho })
       }, primeiro)
       const botao = anaOrigem.page.getByRole("button", { name: "Guardar o ficheiro" })
       await botao.and(anaOrigem.page.locator(":enabled")).waitFor({ timeout: 60_000 })

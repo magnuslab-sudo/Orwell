@@ -195,6 +195,20 @@ describe("NoncesVistos: o tecto de tamanho", () => {
     expect(nonces.consumir("c", 2001)).toBe(false)
   })
 
+  // R1-58: ten accounts at their route caps made every signed route refuse everybody.
+  it("ten accounts that fill the map do not shut out another one, and only the heaviest loses its oldest", () => {
+    const nonces = new NoncesVistos(1000, 100)
+    for (let i = 0; i < 100; i++) expect(nonces.consumir(`n${i}`, i, `@flood${i % 10}:x`)).toBe(true)
+    expect(nonces.consumir("n100", 100, "@flood0:x")).toBe(false)
+    for (let i = 0; i < 5; i++) expect(nonces.consumir(`mine${i}`, 100, "@ana:x")).toBe(true)
+    expect(nonces.tamanho).toBe(100)
+    // Hers are all still known, and the same text from another account is another request.
+    for (let i = 0; i < 5; i++) expect(nonces.livre(`mine${i}`, 200, "@ana:x")).toBe(false)
+    expect(nonces.livre("mine0", 200, "@rui:x")).toBe(true)
+    nonces.limpar(5_000)
+    expect(nonces.tamanho).toBe(0)
+  })
+
   it("verificarPedidoAssinado recusa como replayed com o mapa cheio, sem razão nova", () => {
     const { store, identidade } = preparar()
     const nonces = new NoncesVistos(undefined, 1)

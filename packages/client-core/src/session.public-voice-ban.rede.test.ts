@@ -71,7 +71,7 @@ describe("public voice room: a ban (1.4.7, G4)", () => {
     contas = await contasDeTeste(s, ["ana", "bruno"])
     const [ana, bruno] = contas as [ContaDeTeste, ContaDeTeste]
     await ate(() => ana.session.salaPublica.juntos && bruno.session.salaPublica.juntos, "both in the public room")
-    await ate(() => ana.session.suportaSfu && bruno.session.suportaSfu, "the server routes media")
+    await ate(() => ana.session.serverCapabilities.includes("sfu") && bruno.session.serverCapabilities.includes("sfu"), "the server routes media")
     const room = `voz-${Date.now().toString(36)}`
     await ana.session.upsertRoom(s.sala, { room, name: "Voz", kind: "voice", position: 100 })
     await ate(() => bruno.session.roomsOf(s.sala).some((sala) => sala.room === room), "Bruno sees the voice room")

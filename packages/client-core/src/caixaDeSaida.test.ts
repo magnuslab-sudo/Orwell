@@ -226,11 +226,11 @@ describe("CaixaDeSaida: delete, edit and react (R1-02)", () => {
     expect(enviados.map((e) => e.acto.t)).toEqual(["edit", "redact"])
   })
 
-  it("a replay stops at the first act with no path, so the order holds", async () => {
+  it("a replay of a channel stops at its first act with no path, so the order holds", async () => {
     let erro: Error | null = semLigacao()
     const { caixa, enviados } = bancada(() => erro)
     await caixa.agir(CANAL, { t: "edit", target: "m1", body: "um" })
-    await caixa.agir(CANAL, { t: "edit", target: "m1", body: "dois" })
+    await caixa.agir(CANAL, { t: "edit", target: "m2", body: "dois" })
     await caixa.repetirActos()
     expect(enviados).toEqual([])
     expect(caixa.actosPendentes()).toHaveLength(2)
@@ -323,5 +323,203 @@ describe("CaixaDeSaida: delete, edit and react (R1-02)", () => {
     erro = null
     await caixa.repetirActos()
     expect(enviados).toHaveLength(1)
+  })
+})
+
+describe("CaixaDeSaida: each channel is its own queue, and an old act never undoes a newer one (1.4.20)", () => {
+  const A = "!a:s"
+  const B = "!b:s"
+  const offline = (): Error => new Error("no connection to the server")
+
+  /** `errorOf`: the error of each try, or `null`. */
+  function bench(errorOf: (entry: ActoPendente) => Error | null, contents = conteudo(), registos = registosEmMemoria()) {
+    const sent: ActoPendente[] = []
+    const box = new CaixaDeSaida(porta(registos, contents))
+    box.ligarActos(async (entry) => {
+      const error = errorOf(entry)
+      if (error) throw error
+      sent.push(entry)
+    })
+    return { sent, box, registos, contents }
+  }
+  const stored = (contents: VaultContents, channel: string, entries: { seq: number; payload: Record<string, unknown> }[]): void => {
+    ;(contents as unknown as { estadoDoCanal: Record<string, unknown[]> }).estadoDoCanal = { [channel]: entries.map((e) => ({ sender: EU, at: 1, ...e })) }
+  }
+
+  it("A-1: a deaf channel holds only its own acts", async () => {
+    let online = false
+    const { box, sent } = bench((entry) => (!online ? offline() : entry.channel === A ? new Error("this device is not receiving this channel") : null))
+    await box.agir(A, { t: "redact", target: "m1" })
+    await box.agir(A, { t: "redact", target: "m2" })
+    await box.agir(B, { t: "redact", target: "m3" })
+    online = true
+    await box.repetirActos()
+    expect(sent.map((e) => e.acto.target)).toEqual(["m3"])
+    expect(box.actosPendentes().map((e) => e.acto.target)).toEqual(["m1", "m2", "m3"])
+  })
+
+  it("A-1: a channel whose send hangs does not hold the others, nor their next replay", async () => {
+    let release: () => void = () => {}
+    const sent: string[] = []
+    const box = new CaixaDeSaida(porta(registosEmMemoria()))
+    let online = false
+    box.ligarActos(async (entry) => {
+      if (!online) throw offline()
+      if (entry.channel === A) await new Promise<void>((resolve) => (release = resolve))
+      sent.push(entry.acto.target)
+    })
+    await box.agir(A, { t: "redact", target: "m1" })
+    online = true
+    const stuck = box.repetirActos()
+    online = false
+    await box.agir(B, { t: "redact", target: "m2" })
+    online = true
+    void box.repetirActos()
+    await vi.waitFor(() => expect(sent).toEqual(["m2"]))
+    release()
+    // The second replay asked for one more pass of A too; its act already left.
+    await stuck
+    expect(sent).toEqual(["m2", "m1"])
+  })
+
+  it("A-2: in the public room no connection, no answer and a rate refusal wait; another refusal does not", async () => {
+    const pub = (code: string, message = "the public room refused this send", more = {}): Error => new Error(message, { cause: { channel: A, code, ...more } })
+    let error: Error | null = null
+    const { box, registos } = bench(() => error)
+    for (const waiting of [pub("disconnected", "the server did not answer in time"), pub("timeout", "the server did not answer in time"), pub("pub-ritmo"), pub("disconnected", "the public room could not be read")]) {
+      error = waiting
+      expect(await box.agir(A, { t: "redact", target: crypto.randomUUID() })).toBe("espera")
+    }
+    expect(registos.mapa.size).toBe(4)
+    error = pub("pub-sem-poder")
+    await expect(box.agir(A, { t: "redact", target: "m9" })).rejects.toThrow("the public room refused this send")
+    expect(registos.mapa.size).toBe(4)
+    box.ligacaoCaiu()
+  })
+
+  it("A-2: an act refused by the rate goes out by itself when the room said, with no new connection", async () => {
+    vi.useFakeTimers()
+    try {
+      let error: Error | null = new Error("the public room refused this send", { cause: { channel: A, code: "pub-ritmo", retryAfterMs: 5_000 } })
+      const { box, sent } = bench(() => error)
+      expect(await box.agir(A, { t: "redact", target: "m1" })).toBe("espera")
+      error = null
+      await vi.advanceTimersByTimeAsync(4_900)
+      expect(sent).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(sent).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("A-3: a new edit replaces the one that waits; a delete takes it away; an edit that closes a poll stays", async () => {
+    let error: Error | null = offline()
+    const { box, sent, registos } = bench(() => error)
+    await box.agir(A, { t: "edit", target: "m1", body: "OLD" })
+    await box.agir(A, { t: "edit", target: "m2", body: "gone" })
+    await box.agir(A, { t: "edit", target: "m3", body: "?", closePoll: true })
+    error = null
+    await box.agir(A, { t: "edit", target: "m1", body: "NEW" })
+    await box.agir(A, { t: "redact", target: "m2" })
+    await box.agir(A, { t: "edit", target: "m3", body: "??" })
+    await box.repetirActos()
+    expect(sent.map(({ acto }) => (acto.t === "edit" ? acto.body : acto.t))).toEqual(["NEW", "redact", "??", "?"])
+    expect(registos.mapa.size).toBe(4)
+  })
+
+  it("A-3: an edit left on disk by an earlier start is replaced too, even before the first replay", async () => {
+    const before = bench(offline)
+    await before.box.agir(A, { t: "edit", target: "m1", body: "OLD" })
+    const after = bench(() => null, conteudo(), before.registos)
+    await after.box.agir(A, { t: "edit", target: "m1", body: "NEW" })
+    await after.box.repetirActos()
+    expect(after.sent.map(({ acto }) => (acto as { body: string }).body)).toEqual(["NEW"])
+  })
+
+  it("A-3: an edit being sent goes first, and the newer one after it", async () => {
+    let release: () => void = () => {}
+    const left: string[] = []
+    const box = new CaixaDeSaida(porta(registosEmMemoria()))
+    box.ligarActos(async ({ acto }) => {
+      const { body } = acto as { body: string }
+      if (body === "OLD") await new Promise<void>((resolve) => (release = resolve))
+      left.push(body)
+    })
+    const old = box.agir(A, { t: "edit", target: "m1", body: "OLD" })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const newer = box.agir(A, { t: "edit", target: "m1", body: "NEW" })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    release()
+    await Promise.all([old, newer])
+    expect(left).toEqual(["OLD", "NEW"])
+  })
+
+  it.each([
+    ["a newer edit", [{ seq: 9, payload: { t: "edit", id: "x", target: "m1", body: "PC", editedAt: Date.now() + 60_000 } }], 0],
+    ["its delete", [{ seq: 9, payload: { t: "redact", id: "x", target: "m1" } }], 0],
+    ["an older edit", [{ seq: 9, payload: { t: "edit", id: "x", target: "m1", body: "PC", editedAt: 5 } }], 1],
+    ["a newer edit the server never took", [{ seq: -1, payload: { t: "edit", id: "x", target: "m1", body: "PC", editedAt: Date.now() + 60_000 } }], 1],
+    ["a newer edit that closes the poll", [{ seq: 9, payload: { t: "edit", id: "x", target: "m1", body: "PC", editedAt: Date.now() + 60_000, closePoll: true } }], 1],
+  ])("A-3: another device made %s meanwhile: the waiting edit goes out %#", async (_name, entries, times) => {
+    let error: Error | null = offline()
+    const { box, sent, contents, registos } = bench(() => error)
+    await box.agir(A, { t: "edit", target: "m1", body: "PHONE" })
+    error = null
+    // The comparison waits for the channel to read what it missed.
+    box.ligarActos(async (entry) => void sent.push(entry), async (channel) => stored(contents, channel, entries))
+    await box.repetirActos()
+    expect(sent).toHaveLength(times)
+    expect(registos.mapa.size).toBe(times)
+  })
+
+  it("A-10: a reaction this account took back on another device does not come back", async () => {
+    let error: Error | null = offline()
+    const { box, sent, contents, registos } = bench(() => error)
+    ;(contents as unknown as { lastSeq: Record<string, number> }).lastSeq = { [A]: 20 }
+    await box.agir(A, { t: "reaction", target: "m1", emoji: "👍", remove: false })
+    await box.agir(A, { t: "reaction", target: "m1", emoji: "🎉", remove: false })
+    stored(contents, A, [
+      { seq: 12, payload: { t: "reaction", target: "m1", emoji: "🎉", remove: true } },
+      { seq: 22, payload: { t: "reaction", target: "m1", emoji: "👍", remove: true } },
+    ])
+    error = null
+    await box.repetirActos()
+    expect(sent.map(({ acto }) => (acto as { emoji: string }).emoji)).toEqual(["🎉"])
+    expect(registos.mapa.size).toBe(1)
+  })
+
+  it("a reaction taken back before the echo of the first one goes out, although the first is on the server", async () => {
+    let error: Error | null = null
+    const { box, sent, contents } = bench(() => error)
+    ;(contents as unknown as { lastSeq: Record<string, number> }).lastSeq = { [A]: 20 }
+    await box.agir(A, { t: "reaction", target: "m1", emoji: "👍", remove: false })
+    error = offline()
+    await box.agir(A, { t: "reaction", target: "m1", emoji: "👍", remove: true })
+    stored(contents, A, [{ seq: 21, payload: { t: "reaction", target: "m1", emoji: "👍", remove: false } }])
+    error = null
+    await box.repetirActos()
+    expect(sent.map(({ acto }) => (acto as { remove: boolean }).remove)).toEqual([false, true])
+  })
+
+  it("A-9: an act that waits off the disk is counted until it leaves; one on the disk is not", async () => {
+    let error: Error | null = offline()
+    const registos = registosEmMemoria()
+    const { box } = bench(() => error, conteudo(), registos)
+    const said: number[] = []
+    box.onUnsavedActs((count) => said.push(count))
+    await box.agir(A, { t: "redact", target: "m1" })
+    expect(said).toEqual([])
+    registos.gravar = async () => {
+      throw new Error("full")
+    }
+    await box.agir(A, { t: "redact", target: "m2" })
+    expect(said).toEqual([1])
+    error = null
+    await box.repetirActos()
+    expect(said).toEqual([1, 0])
+    // The frame may be lost with its connection: it waits again.
+    box.ligacaoCaiu()
+    expect(said).toEqual([1, 0, 1])
   })
 })

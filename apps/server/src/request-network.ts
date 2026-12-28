@@ -30,3 +30,14 @@ export function requestNetwork(ip: string | undefined): string {
     .map((group) => group.padStart(4, "0").toLowerCase())
     .join(":")}::/64`
 }
+
+/**
+ * The /56 and the /48 of an IPv6 address, narrow first; nothing for the rest.
+ *
+ * Many providers give one customer a /56 or a /48: 256 or 65 536 networks of a /64.
+ */
+export function widerNetworks(ip: string | undefined): string[] {
+  const match = /^((?:[0-9a-f]{4}:){3})([0-9a-f]{2})[0-9a-f]{2}::\/64$/.exec(requestNetwork(ip))
+  if (!match) return []
+  return [`${match[1]}${match[2]}00::/56`, `${match[1]}:/48`]
+}

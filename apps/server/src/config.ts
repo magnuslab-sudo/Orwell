@@ -15,6 +15,7 @@ import {
 } from "@enclave/protocol"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { isCampaignUrl } from "./apoio.js"
 import type { ConfigDaProva, LimitesDeContaNova } from "./anti-abuso.js"
 import { DENUNCIAS_DIAS } from "./denuncia.js"
 import { ORCAMENTO_DE_VIDEO_MBPS, RESERVA_DA_VOZ_MBPS } from "./orcamento-de-saida.js"
@@ -31,7 +32,11 @@ export interface ServerConfig {
   serverName: ServerName
   bindHost: string
   bindPort: number
+  /** Which peers may say who the caller is (`ENCLAVE_TRUSTED_PROXIES`). See `trustedProxies` in app.ts. */
+  trustedProxies?: string
   dataDir: string
+  /** Free space under which large writes are refused. Default: `MIN_FREE_DISK_BYTES`. 0 turns it off. */
+  minFreeDiskBytes?: number | undefined
   databasePath: string
   /**
    * The single port where the media engine listens, UDP and TCP with the same
@@ -194,7 +199,7 @@ export interface ServerConfig {
    * `ENCLAVE_BLOBS=off`; then `hello.ok` does not announce `CAPACIDADE_BLOB` and
    * clients keep the signal path. Caps: `ENCLAVE_BLOB_QUOTA_MIB` (512 per
    * account), `ENCLAVE_BLOB_DISCO_GIB` (20 for the server), `ENCLAVE_BLOB_HORAS`
-   * (24). Optional for the same reason as `sinal`: defaults are `TECTOS_DOS_BLOBS`.
+   * (24), `ENCLAVE_BLOB_DOWNLOAD_GIB_PER_HOUR` (2 per account). Optional for the same reason as `sinal`: defaults are `TECTOS_DOS_BLOBS`.
    */
   blobs?: { ligado: boolean; tectos: Partial<TectosDosBlobs> }
   /**
@@ -271,6 +276,12 @@ export interface ConfiguracaoDoPush {
 
 /** The push services of Chrome, Safari, Firefox and Edge. */
 export const SERVICOS_DE_PUSH = ["fcm.googleapis.com", "web.push.apple.com", "updates.push.services.mozilla.com", "*.notify.windows.com"]
+
+function readCampaign(raw: string | undefined): string {
+  const url = (raw ?? "").trim()
+  if (url !== "" && !isCampaignUrl(url)) throw new Error(`ENCLAVE_CAMPANHA_GOFUNDME must be an https address on gofundme.com, got ${JSON.stringify(url)}`)
+  return url
+}
 
 function readPush(env: NodeJS.ProcessEnv): ConfiguracaoDoPush | undefined {
   // Off unless the operator writes `on`: the push goes through Apple, Google, Mozilla or Microsoft.
@@ -589,7 +600,15 @@ export interface TectosDoCofre {
    * channels at the per-channel cap; a real channel uses a few MiB at most.
    */
   accountBudgetBytes: number
-  /** Live vault bytes on the whole server (G2). 4 GiB, sixteen accounts at their budget. */
+  /**
+   * The same budget for an account in its first week (K-4). A new account is free to make, and
+   * 26 of them at the full budget filled the server's. 32 MiB is two channels at their cap.
+   */
+  newAccountBudgetBytes: number
+  /**
+   * Live vault bytes on the whole server (G2). 4 GiB, sixteen accounts at their budget. The last
+   * quarter takes only what belongs to accounts older than a month (K-4).
+   */
   globalBudgetBytes: number
 }
 
@@ -602,6 +621,7 @@ export const TECTOS_DO_COFRE: Readonly<TectosDoCofre> = Object.freeze({
   leiturasPorMinuto: 60,
   recusasAteFechar: 30,
   accountBudgetBytes: 256 * 1024 * 1024,
+  newAccountBudgetBytes: 32 * 1024 * 1024,
   globalBudgetBytes: 4 * 1024 * 1024 * 1024,
 })
 
@@ -638,6 +658,7 @@ function readTectosDoCofre(env: NodeJS.ProcessEnv): TectosDoCofre {
       env.ENCLAVE_COFRE_ACCOUNT_BUDGET_BYTES,
       TECTOS_DO_COFRE.accountBudgetBytes,
     ),
+    newAccountBudgetBytes: TECTOS_DO_COFRE.newAccountBudgetBytes,
     globalBudgetBytes: readTectoDoSinal("ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES", env.ENCLAVE_COFRE_GLOBAL_BUDGET_BYTES, TECTOS_DO_COFRE.globalBudgetBytes),
   }
 }
@@ -664,9 +685,11 @@ function readBlobs(env: NodeJS.ProcessEnv): { ligado: boolean; tectos: Partial<T
   const quota = numero("ENCLAVE_BLOB_QUOTA_MIB", 1024 * 1024)
   const disco = numero("ENCLAVE_BLOB_DISCO_GIB", 1024 * 1024 * 1024)
   const horas = numero("ENCLAVE_BLOB_HORAS", 3_600_000)
+  const perHour = numero("ENCLAVE_BLOB_DOWNLOAD_GIB_PER_HOUR", 1024 * 1024 * 1024)
   if (quota !== undefined) tectos.quotaPorContaBytes = quota
   if (disco !== undefined) tectos.discoMaxBytes = disco
   if (horas !== undefined) tectos.ttlMs = horas
+  if (perHour !== undefined) tectos.downloadPerAccountPerHourBytes = perHour
   return { ligado, tectos }
 }
 
@@ -776,6 +799,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     bindHost: env.ENCLAVE_BIND_HOST ?? "127.0.0.1",
     bindPort: Number(env.ENCLAVE_BIND_PORT ?? 8448),
     dataDir,
+    ...(env.ENCLAVE_TRUSTED_PROXIES?.trim() ? { trustedProxies: env.ENCLAVE_TRUSTED_PROXIES } : {}),
+    ...(env.ENCLAVE_DISK_MIN_FREE_MIB ? { minFreeDiskBytes: readNumeroDoTravao("ENCLAVE_DISK_MIN_FREE_MIB", env.ENCLAVE_DISK_MIN_FREE_MIB, 0) * 1024 * 1024 } : {}),
     databasePath: env.ENCLAVE_DB_PATH ?? join(dataDir, "enclave.sqlite"),
     sfuPort: readSfuPort(env.ENCLAVE_SFU_PORT),
     sfuAnnouncedIp: (env.ENCLAVE_SFU_ANNOUNCED_IP ?? "").trim(),
@@ -819,7 +844,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
         ORCAMENTO_DE_VIDEO_REDUZIDO_MBPS,
       ),
     },
-    campanhaGofundme: (env.ENCLAVE_CAMPANHA_GOFUNDME ?? "").trim(),
+    campanhaGofundme: readCampaign(env.ENCLAVE_CAMPANHA_GOFUNDME),
     denunciasDias: readDenunciasDias(env.ENCLAVE_DENUNCIAS_DIAS),
     explorar: (env.ENCLAVE_EXPLORAR ?? "").trim() === "on",
     denunciaAtrasoHoras: readDenunciaAtrasoHoras(env.ENCLAVE_DENUNCIA_ATRASO_HORAS),

@@ -20,6 +20,14 @@
 /** The account the device always had, in the place where it always was. */
 export const CONTA_PRINCIPAL = "principal"
 
+/**
+ * A new account never goes over one that is on this device (M-1, 1.4.20). Said by
+ * `create`, `importVault` and the pairing of a device with no account, and by the
+ * backends for a write with `onlyIfEmpty`. The one path that replaces an account
+ * is `criarProvisorio`, which "Merge accounts" uses after the person confirms.
+ */
+export const VAULT_HOLDS_ACCOUNT = "this vault already holds an account"
+
 export interface ContaDoAparelho {
   id: string
   /** The profile name the last time this account was open. Can be "". */
@@ -204,10 +212,26 @@ export class ContasDoAparelho {
 
   /** The active account was deleted: it leaves the list, and another becomes active. */
   async esquecerActiva(): Promise<void> {
+    await this.esquecer(this.activa)
+  }
+
+  /**
+   * This account was deleted: it leaves the list. Asked by id and not "the active
+   * one" (1.4.20): a second delete of the same account finds nothing to do, and
+   * never takes the account that became active after the first.
+   */
+  async esquecer(id: string): Promise<void> {
     const lista = this.lista
-    if (lista.contas.length <= 1 && lista.activa === CONTA_PRINCIPAL) return
-    await this.#porta.largarConta?.(lista.activa)
-    this.#gravar(semConta(lista, lista.activa))
+    if (!lista.contas.some((conta) => conta.id === id)) return
+    if (lista.contas.length <= 1 && id === CONTA_PRINCIPAL) return
+    await this.#porta.largarConta?.(id)
+    /*
+      The last account of the device keeps its place, empty and with no name
+      (1.4.20). The page goes on without a reload, and what it makes next lands in
+      this place: with the list back on the main account, the browser wrote the
+      new vault where no screen could reach it.
+    */
+    this.#gravar(lista.contas.length === 1 ? { v: 1, activa: id, contas: [{ id, nome: "" }] } : semConta(lista, id))
   }
 
   #nomear(lista: ListaDeContas, nome: string | undefined): ListaDeContas {

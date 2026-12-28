@@ -87,6 +87,10 @@ export function eChaveDoCanal(valor: unknown): valor is ChaveDoCanal {
 /**
  * The logical name of the fact an item states, or null for an item the cofre does
  * not hold. One entry per fact: the newest item of a fact replaces the older.
+ *
+ * A ban and a timeout travel in a `role.assign`, and are facts of their own (1.4.20):
+ * `ban:` and `mute:`. An older reader works out another name for them and refuses the
+ * entry, as it refuses any entry it cannot place.
  */
 export function nomeDoFacto(item: { a: string; p: Record<string, unknown> }): string | null {
   const p = item.p
@@ -96,7 +100,7 @@ export function nomeDoFacto(item: { a: string; p: Record<string, unknown> }): st
     case "role.define":
       return typeof p["role"] === "string" ? `cargo:${p["role"]}` : null
     case "role.assign":
-      return typeof p["subject"] === "string" ? `atribuicao:${p["subject"]}` : null
+      return typeof p["subject"] === "string" ? `${p["ban"] !== undefined ? "ban" : p["mute"] !== undefined ? "mute" : "atribuicao"}:${p["subject"]}` : null
     case "channel.category":
       return typeof p["category"] === "string" ? `categoria:${p["category"]}` : null
     case "channel.meta":
@@ -112,6 +116,17 @@ export function nomeDoFacto(item: { a: string; p: Record<string, unknown> }): st
     default:
       return null
   }
+}
+
+/**
+ * Every fact an item states: its own, and the slow mode of a room, said inside the
+ * room and replaced on its own (`slow:`, 1.4.20). A later declaration of the room does
+ * not repeat it.
+ */
+export function factNames(item: { a: string; p: Record<string, unknown> }): string[] {
+  const own = nomeDoFacto(item)
+  if (own === null) return []
+  return item.p["t"] === "channel.meta" && item.p["slow"] !== undefined ? [own, `slow:${item.p["room"] as string}`] : [own]
 }
 
 /** The opaque entry name of a logical name: 16 bytes of HMAC-SHA256 under the key, base64url (22 characters). */

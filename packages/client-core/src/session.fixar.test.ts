@@ -116,7 +116,7 @@ class Rele {
             seq: evento.seq,
             kind: evento.kind,
             ciphertext: evento.ciphertext,
-            receivedAtMinute: 0,
+            receivedAtMinute: Math.floor(Date.now() / 60_000),
           })),
           more: pagina.length < visiveis.length,
         })
@@ -154,7 +154,7 @@ class Rele {
       seq: evento.seq,
       kind: evento.kind,
       ciphertext: evento.ciphertext,
-      receivedAtMinute: 0,
+      receivedAtMinute: Math.floor(Date.now() / 60_000),
       ...(evento.ref !== undefined ? { ref: evento.ref } : {}),
     }
   }

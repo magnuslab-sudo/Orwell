@@ -14,6 +14,8 @@ import { iconFromDataUrl } from "./sessao/explore.js"
 // Two valid 1x1 PNG files, different bytes.
 const PNG_A = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 const PNG_B = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgOiH3HwADwAHwzye1qAAAAABJRU5ErkJggg=="
+/** A third, for a test whose reader must fetch bytes no other test in this file rewrote on the shared server. */
+const PNG_C = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQMgn7DwAClAGcHVtGXwAAAABJRU5ErkJggg=="
 
 let servidor: ServidorDeTeste
 const abertas: ContaDeTeste[] = []
@@ -120,7 +122,7 @@ describe("Explore: the icon of a community", { timeout: 300_000 }, () => {
     expect(await ana!.session.explore().syncIcon(canal, "data:image/gif;base64,R0lGODlhAQABAAAAACw=")).toBe("none")
     expect(await iconeNoAnuncio(canal)).toBe(iconFromDataUrl(PNG_B)!.sha)
 
-    // Another administrator does not take the listing over for an icon: only the signer's app sends it.
+    // Another administrator does not take the listing over to change its icon: only the signer's app changes it.
     await ana!.session.assignRoles(canal, bruno!.address, ["admin"])
     await ate(() => bruno!.session.explore().canManage(canal), "Bruno may manage", 30_000)
     expect(await bruno!.session.explore().syncIcon(canal, PNG_A)).toBe("none")
@@ -134,6 +136,44 @@ describe("Explore: the icon of a community", { timeout: 300_000 }, () => {
     expect(await zé!.session.explore().join(lida)).toBe(canal)
     await ate(() => zé!.session.channels.includes(canal), "Zé joined by the listing", 60_000)
     expect((await zé!.session.explore().index()).listings.find((l) => l.canal === canal)!.iconUrl).toBeUndefined()
+  })
+
+  it("a listing without an icon gets it from another administrator's app when its signer's app has not sent one", async () => {
+    const [ana, bruno, zé] = await contasDeTeste(servidor, ["Ana", "Bruno", "Zé"], { salaComum: false })
+    abertas.push(ana!, bruno!, zé!)
+    const canal = await comunidade(ana!, [bruno!])
+    await ana!.session.assignRoles(canal, bruno!.address, ["admin"])
+    await ate(() => bruno!.session.explore().canManage(canal), "Bruno may manage", 30_000)
+    // As the app of 1.4.18 and before published it. Its signer does not open a newer app.
+    await ana!.session.explore().publish(canal, { description: "antiga" })
+    const antes = servidor.enclave.store.explorar.anuncioDe(canal)!
+    const ligacao = async (): Promise<string> => {
+      const lido = await verificarAnuncio(JSON.parse(servidor.enclave.store.explorar.anuncioDe(canal)!.anuncio))
+      return lido.ok ? lido.corpo.convite.token.linkId : ""
+    }
+    const ligacaoAntes = await ligacao()
+
+    expect(await bruno!.session.explore().syncIcon(canal, PNG_C)).toBe("updated")
+    expect(await iconeNoAnuncio(canal)).toBe(iconFromDataUrl(PNG_C)!.sha)
+    // The description, the first publication, the state and the invite link stay.
+    expect(servidor.enclave.store.explorar.anuncioDe(canal)).toMatchObject({ estado: "visivel", publicado_em: antes.publicado_em, signer: bruno!.address })
+    expect(await ligacao()).toBe(ligacaoAntes)
+    const lida = (await zé!.session.explore().index()).listings.find((l) => l.canal === canal)!
+    expect(lida.iconUrl).toBe(PNG_C)
+    expect(lida.descricao).toBe("antiga")
+
+    // The same icon from any administrator: nothing is sent.
+    const em = servidor.enclave.store.explorar.anuncioDe(canal)!.em
+    expect(await ana!.session.explore().syncIcon(canal, PNG_C)).toBe("same")
+    expect(await bruno!.session.explore().syncIcon(canal, PNG_C)).toBe("same")
+    // An administrator who is not the signer never replaces an icon the listing has: a device that
+    // has not yet read the community's new icon must not put the old one back.
+    expect(await ana!.session.explore().syncIcon(canal, PNG_B)).toBe("none")
+    expect(servidor.enclave.store.explorar.anuncioDe(canal)!.em).toBe(em)
+    expect(await iconeNoAnuncio(canal)).toBe(iconFromDataUrl(PNG_C)!.sha)
+    // Nor takes it off.
+    expect(await ana!.session.explore().syncIcon(canal, null)).toBe("none")
+    expect(await iconeNoAnuncio(canal)).toBe(iconFromDataUrl(PNG_C)!.sha)
   })
 
   it("a community that is not in Explore is not published by an icon change", async () => {

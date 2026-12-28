@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { strings } from "../../strings.js"
+import { CONTADOR_A_PARTIR_DE, MENSAGEM_MAX_CARACTERES } from "./Composer.js"
 
 /** A finger and no mouse: the phone's virtual keyboard. The same test as the input bar (`Composer`). */
 function comDedo(): boolean {
@@ -23,16 +24,26 @@ function comDedo(): boolean {
  * edit that fixes nothing would only put "(edited)" next to an unchanged
  * sentence), and an empty text asks to delete the message.
  *
+ * The limit of a message is the input bar's, with the same counter (C-4,
+ * 1.4.20): over it, saving says so and the text stays here. A message that was
+ * already longer can be saved up to the length it had.
+ *
  * No time window, by design, and with the edited mark always visible in the
  * conversation: what you gain from fixing a typo cannot be paid for with a
  * conversation that changes under someone who has already read it without noticing.
  */
 export function EditarMensagem({
   texto,
+  original = texto,
+  onMudar,
   onGuardar,
   onClose,
 }: {
   texto: string
+  /** What the message has now, when the box opens with something else (a draft). */
+  original?: string
+  /** Each change, for the caller to keep: this box can be drawn again (C-1), and what was written must come back with it. */
+  onMudar?: ((texto: string) => void) | undefined
   onGuardar: (texto: string) => void
   onClose: () => void
 }): React.JSX.Element {
@@ -57,7 +68,14 @@ export function EditarMensagem({
     el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`
   }, [valor])
 
-  const guardar = (): void => onGuardar(valor)
+  const limite = Math.max(MENSAGEM_MAX_CARACTERES, original.trim().length)
+  const passou = valor.trim().length > limite
+  /** Saving was refused for its length: say it until the text fits. */
+  const [recusada, setRecusada] = useState(false)
+  const guardar = (): void => {
+    setRecusada(passou)
+    if (!passou) onGuardar(valor)
+  }
   const dedo = comDedo()
 
   return (
@@ -75,7 +93,10 @@ export function EditarMensagem({
         value={valor}
         rows={1}
         autoComplete="off"
-        onChange={(event) => setValor(event.target.value)}
+        onChange={(event) => {
+          setValor(event.target.value)
+          onMudar?.(event.target.value)
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === "Escape") {
@@ -91,7 +112,20 @@ export function EditarMensagem({
           }
         }}
       />
+      {recusada && passou && (
+        <p className="message-edicao-dica" role="alert">
+          {strings.chat.messageTooLong(limite)}
+        </p>
+      )}
       <p className="message-edicao-dica">
+        {valor.length >= CONTADOR_A_PARTIR_DE && (
+          <>
+            <span className={passou ? "composer-contador passou" : "composer-contador"} aria-live="polite">
+              {limite - valor.trim().length}
+            </span>
+            {" · "}
+          </>
+        )}
         {!dedo && <>{strings.chat.messageEditHintEsc} </>}
         <button type="button" className="message-edicao-accao" onClick={onClose}>
           {strings.chat.messageEditCancel}

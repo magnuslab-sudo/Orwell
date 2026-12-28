@@ -5,7 +5,10 @@
 #   1. list a folder of /transferencias/ (a folder with no index.html answers 404);
 #   2. write the caller's address, forwarded address or browser in its log, also
 #      when a request fails;
-#   3. send a year of `immutable` caching with a 404 under /app/assets/.
+#   3. send a year of `immutable` caching with a 404 under /app/assets/;
+#   4. believe the X-Forwarded-For of a caller that is not the one proxy named in
+#      ENCLAVE_FRONT_PROXY (nobody, when it is not set);
+#   5. compress again a file that has its compressed copy next to it.
 #
 #   bash scripts/prove-caddy-privacy.sh                      # caddy from PATH
 #   CADDY=/path/to/caddy bash scripts/prove-caddy-privacy.sh
@@ -24,6 +27,9 @@ printf 'x' >"$TREE/transferencias/no-index/installer.exe"
 printf '<!doctype html><title>downloads</title>' >"$TREE/transferencias/index.html"
 printf '<!doctype html><title>app</title>' >"$TREE/app/index.html"
 printf 'console.log(1)' >"$TREE/app/assets/index-abc123.js"
+# The copy says something else on purpose: what comes back tells which file was served.
+head -c 4000 /dev/zero | tr '\0' 'a' >"$TREE/app/assets/big-abc123.js"
+printf 'from the gz copy' | gzip -c >"$TREE/app/assets/big-abc123.js.gz"
 
 ENCLAVE_SITE_ADDRESS=":$PORT" "$CADDY" validate --config "$ROOT/infra/Caddyfile" --adapter caddyfile >/dev/null 2>&1 || { echo "FAIL  infra/Caddyfile does not validate"; exit 1; }
 # The Caddyfile serves from /srv and proxies to the compose service `server`. Here
@@ -32,7 +38,8 @@ ENCLAVE_SITE_ADDRESS=":$PORT" "$CADDY" validate --config "$ROOT/infra/Caddyfile"
 sed -e "s|root \* /srv|root * $TREE|" -e "s|reverse_proxy server:8448|reverse_proxy 127.0.0.1:1|" -e "s|lb_try_duration 30s|lb_try_duration 1s|" "$ROOT/infra/Caddyfile" >"$WORK/Caddyfile"
 ENCLAVE_SITE_ADDRESS=":$PORT" "$CADDY" run --config "$WORK/Caddyfile" --adapter caddyfile >"$WORK/caddy.log" 2>&1 &
 PID=$!
-trap 'kill $PID 2>/dev/null || true; rm -rf "$WORK"' EXIT
+PID2=""; PID3=""
+trap 'kill $PID $PID2 $PID3 2>/dev/null || true; rm -rf "$WORK"' EXIT
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/app/" && break; sleep 0.2; done
 
 fails=0
@@ -62,6 +69,27 @@ check "the log has no forwarded address" 0 "$(grep -c -F '203.0.113.99' "$WORK/c
 check "the log has no browser" 0 "$(grep -c -E 'ProbeAgent|ProbeBrand|User-Agent' "$WORK/caddy.log" || true)"
 check "the log has no request headers at all" 0 "$(grep -c -F '"headers"' "$WORK/caddy.log" || true)"
 check "the failure itself is still logged, by path and status" 1 "$(grep -c -F '/_enclave/denuncia/caixa' "$WORK/caddy.log" || true)"
+
+check "a file with a compressed copy is served from the copy" "from the gz copy" "$(curl -s -H 'Accept-Encoding: gzip' "$B/app/assets/big-abc123.js" | gunzip)"
+check "with the type of the original" "text/javascript; charset=utf-8" "$(header Content-Type -H 'Accept-Encoding: gzip' "$B/app/assets/big-abc123.js")"
+check "and whole for who cannot read it" 4000 "$(curl -s "$B/app/assets/big-abc123.js" | wc -c | tr -d ' ')"
+
+# Who the server is told the caller is. An upstream that answers with the header it got,
+# and the same Caddyfile twice: nobody trusted (standalone) and the proxy trusted.
+kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+UP=18082
+node -e "require('http').createServer((q, r) => r.end(String(q.headers['x-forwarded-for']))).listen($UP, '127.0.0.1')" & PID3=$!
+sed -e "s|reverse_proxy 127.0.0.1:1|reverse_proxy 127.0.0.1:$UP|" "$WORK/Caddyfile" >"$WORK/Caddyfile2"
+seen() { # value of ENCLAVE_FRONT_PROXY, or "unset"
+  if [ "$1" = unset ]; then unset ENCLAVE_FRONT_PROXY; else export ENCLAVE_FRONT_PROXY="$1"; fi
+  ENCLAVE_SITE_ADDRESS=":$PORT" "$CADDY" run --config "$WORK/Caddyfile2" --adapter caddyfile >"$WORK/caddy2.log" 2>&1 & PID2=$!
+  for _ in $(seq 1 50); do curl -4 -s -o /dev/null "$B/app/" && break; sleep 0.2; done
+  curl -4 -s -H 'X-Forwarded-For: 203.0.113.99' "$B/_enclave/health"
+  kill $PID2; wait $PID2 2>/dev/null || true
+}
+check "with no proxy named, a forged address is thrown away" 127.0.0.1 "$(seen unset)"
+check "with another proxy named, it is thrown away too" 127.0.0.1 "$(seen 172.18.0.1/32)"
+check "with this proxy named, the address it gives gets through" 1 "$(seen 127.0.0.1/32 | grep -c '^203.0.113.99')"
 
 if [ "$fails" -gt 0 ]; then echo "$fails check(s) failed"; exit 1; fi
 echo "all checks passed"

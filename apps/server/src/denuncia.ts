@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
-import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { link, mkdir, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   AvisoDeSuspensao,
@@ -33,7 +34,8 @@ import { errorCode } from "./error-code.js"
  * side: `POST /_enclave/denuncia`.
  *
  * **Outside the database.** Each report is a file in `<dados>/denuncias/`, and
- * the backup leaving the VPS carries only the database and `server.key.json`.
+ * the nightly backup carries them in an archive of their own, never with the
+ * database (1.4.20; until then they were in no nightly backup).
  * The reporter hands us other people's text, decrypted: this is the exception
  * to "the server does not read", so it lives in a separate place, with a
  * deadline.
@@ -82,6 +84,21 @@ export const FOLGA_DA_COPIA_BYTES = 700_000
 export const REPORTS_IN_FOLDER_MAX = 2_000
 export const REPORTS_FOLDER_MAX_BYTES = 256 * 1024 * 1024
 /**
+ * The last part of the folder, in files and in bytes, is for reasons 1 and 2 (life and safety).
+ * Four accounts could fill the folder in an hour, and from there a report of a crime against
+ * a life was refused like any other (B-6).
+ */
+export const REPORTS_RESERVED_SHARE = 0.25
+/** From this share of the folder on, a report is stored without its evidence: who, what, why, and the reported message if it is short. */
+export const REPORTS_BRIEF_FROM_SHARE = 0.5
+/** The reported message goes with a brief report up to this size. */
+export const BRIEF_ITEM_MAX_BYTES = 8 * 1024
+/** Closed reports one new report may shrink at most. */
+export const CLOSED_SHRUNK_AT_ONCE = 50
+/** Open reports of one account. A person closes them; past this, the account waits. Reasons 1 and 2 have a few more. */
+export const OPEN_REPORTS_PER_ACCOUNT = 20
+export const OPEN_PRIORITY_REPORTS_PER_ACCOUNT = 30
+/**
  * Sealed copies one inbox holds at most, and their bytes. Copies arrive from any
  * account that reports in the founder's community; past the ceiling a new copy is
  * dropped (the report itself is stored all the same). Decisions are not counted
@@ -111,6 +128,8 @@ export interface DenunciaGuardada {
   estado: "aberta" | "fechada"
   fechada?: string
   decisao?: "suspensa" | "sem-accao" | "escondida"
+  /** Stored without its evidence because the folder was filling (`REPORTS_BRIEF_FROM_SHARE`). */
+  brief?: true
   verificacao: { geral: "verificada" | "nao-verificada"; itens: VeredictoDoItem[] }
   autoridades?: { informado: "PJ" | "MP" | "nao"; data: string; nota: string }
   /** No `copia`: that goes to the founder's inbox. No IP and no device. */
@@ -192,10 +211,34 @@ interface ReportSummary {
   estado: "aberta" | "fechada"
   recebida: string
   fechada?: string
+  denunciante: string
   denunciado: string
   motivo: Motivo
   prioridade: Prioridade
   art18: boolean
+  /** Stored without its evidence already. */
+  brief: boolean
+  /** Closed with nothing left that may need the evidence, by the report itself. See `#shrinkClosed`. */
+  shrinkable: boolean
+}
+
+/** Whether nothing in this report says its evidence may still be needed: no suspension came of it, and no authority was told. */
+const evidenceDone = (report: DenunciaGuardada): boolean => report.decisao !== "suspensa" && (report as { autoridades?: unknown }).autoridades === undefined
+
+/** The report with nothing but the reported message, and not even that when it is long. */
+function briefly(report: Omit<DenunciaGuardada, "numero">): Omit<DenunciaGuardada, "numero"> {
+  const at = report.corpo.denunciada
+  const item = at >= 0 ? report.corpo.itens[at] : undefined
+  const fits = item !== undefined && Buffer.byteLength(JSON.stringify(item), "utf8") <= BRIEF_ITEM_MAX_BYTES
+  return {
+    ...report,
+    brief: true,
+    verificacao: {
+      ...report.verificacao,
+      itens: fits ? report.verificacao.itens.filter((verdict) => verdict.indice === at).map((verdict) => ({ ...verdict, indice: 0 })) : [],
+    },
+    corpo: { ...report.corpo, itens: fits ? [item] : [], denunciada: fits ? 0 : -1 },
+  }
 }
 
 /**
@@ -213,6 +256,8 @@ interface ReportSummary {
 export class ArquivoDeDenuncias {
   #emSerie: Promise<unknown> = Promise.resolve()
   readonly #index = new Map<string, { mtimeMs: number; size: number; summary: ReportSummary | null }>()
+  readonly #log: (line: string) => void
+  #filling = false
   readonly #maxReports: number
   readonly #maxBytes: number
   /** Report files read and parsed since this object was made. For the tests and for whoever measures. */
@@ -221,7 +266,9 @@ export class ArquivoDeDenuncias {
   constructor(
     readonly pasta: string,
     ceilings: { maxReports?: number; maxBytes?: number } = {},
+    log: (line: string) => void = (line) => void process.stderr.write(`${line}\n`),
   ) {
+    this.#log = log
     this.#maxReports = ceilings.maxReports ?? REPORTS_IN_FOLDER_MAX
     this.#maxBytes = ceilings.maxBytes ?? REPORTS_FOLDER_MAX_BYTES
   }
@@ -248,7 +295,6 @@ export class ArquivoDeDenuncias {
         this.#index.delete(nome)
         continue
       }
-      files += 1
       bytes += size
       let entry = this.#index.get(nome)
       if (!entry || entry.size !== size || entry.mtimeMs !== mtimeMs) {
@@ -256,6 +302,8 @@ export class ArquivoDeDenuncias {
         this.#index.set(nome, entry)
       }
       if (entry.summary) summaries.push(entry.summary)
+      // A closed report without its evidence takes no place among the files, only its bytes.
+      if (entry.summary?.estado !== "fechada" || !entry.summary.brief) files += 1
     }
     return { summaries: summaries.sort((a, b) => a.numero - b.numero), files, bytes }
   }
@@ -270,23 +318,77 @@ export class ArquivoDeDenuncias {
       estado: denuncia.estado,
       recebida: denuncia.recebida,
       ...(denuncia.fechada !== undefined ? { fechada: denuncia.fechada } : {}),
+      denunciante: denuncia.denunciante,
       denunciado: denuncia.corpo.denunciado,
       motivo: denuncia.corpo.motivo as Motivo,
       prioridade: denuncia.prioridade,
       art18: denuncia.art18,
+      brief: denuncia.brief === true,
+      shrinkable: evidenceDone(denuncia),
     }
   }
 
   /**
    * `guardar`, unless the folder is at one of its ceilings: then `null`, and
-   * nothing is written. The route answers 507.
+   * nothing is written. The route answers 507. The last part of the folder takes only the
+   * priority reasons, and `"account-full"` is an account with too many open reports (429).
    */
-  guardarSeCouber(denuncia: Omit<DenunciaGuardada, "numero">): Promise<DenunciaGuardada | null> {
+  guardarSeCouber(denuncia: Omit<DenunciaGuardada, "numero">): Promise<DenunciaGuardada | null | "account-full"> {
     return this.#emFila(async () => {
-      const { files, bytes } = await this.#refresh()
-      if (files >= this.#maxReports || bytes >= this.#maxBytes) return null
-      return this.#guardar(denuncia)
+      let { summaries, files, bytes } = await this.#refresh()
+      if (this.#isFilling(files, bytes) && (await this.#shrinkClosed(summaries))) ({ summaries, files, bytes } = await this.#refresh())
+      const priority = denuncia.prioridade === "alta"
+      const open = summaries.filter((summary) => summary.estado === "aberta" && summary.denunciante === denuncia.denunciante).length
+      if (open >= (priority ? OPEN_PRIORITY_REPORTS_PER_ACCOUNT : OPEN_REPORTS_PER_ACCOUNT)) return "account-full"
+      const reserved = (max: number): number => (priority ? 0 : Math.floor(max * REPORTS_RESERVED_SHARE))
+      const filling = this.#isFilling(files, bytes)
+      // One line when it starts filling, one if it has room again: the operator has to look.
+      if (filling !== this.#filling) {
+        this.#filling = filling
+        const line = filling ? "is filling up, new reports are stored without their evidence" : "has room again"
+        this.#log(`enclave: the reports folder ${line}: ${files} files, ${Math.round(bytes / 1024 / 1024)} MiB`)
+      }
+      if (files >= this.#maxReports - reserved(this.#maxReports) || bytes >= this.#maxBytes - reserved(this.#maxBytes)) return null
+      return this.#guardar(filling ? briefly(denuncia) : denuncia)
     })
+  }
+
+  /**
+   * With the folder filling, closed reports keep the reported message and let go of the rest.
+   * Closing is how a person makes room, and until 1.4.20 it made none for 90 days (B-6). Whole
+   * while it can still be needed: a crime (art. 18), one the authorities were told of, or a
+   * suspension the person may contest. Here and not where a report is closed: the operator's
+   * script closes them by writing the file. Some at a time, so one request never pays for all.
+   */
+  async #shrinkClosed(summaries: ReportSummary[]): Promise<boolean> {
+    const now = Date.now()
+    const suspended = new Map<string, boolean>()
+    let shrunk = 0
+    for (const { numero, denunciado, estado, brief, art18, shrinkable } of summaries) {
+      if (shrunk >= CLOSED_SHRUNK_AT_ONCE) break
+      if (estado !== "fechada" || brief || art18 || !shrinkable) continue
+      if (!suspended.has(denunciado)) suspended.set(denunciado, await this.#suspensaoEmCurso(denunciado, now))
+      if (suspended.get(denunciado)) continue
+      const path = join(this.pasta, `${numero}.json`)
+      // Asked again of the file itself, and written in the same turn: the operator's script, another
+      // process, may have written since the summary, and what it wrote stays.
+      let report: DenunciaGuardada
+      try {
+        report = JSON.parse(readFileSync(path, "utf8")) as DenunciaGuardada
+      } catch {
+        continue
+      }
+      if (report.estado !== "fechada" || report.brief || report.art18 || !evidenceDone(report)) continue
+      const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`
+      writeFileSync(temporary, `${JSON.stringify({ ...briefly(report), numero }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })
+      renameSync(temporary, path)
+      shrunk += 1
+    }
+    return shrunk > 0
+  }
+
+  #isFilling(files: number, bytes: number): boolean {
+    return files > this.#maxReports * REPORTS_BRIEF_FROM_SHARE || bytes > this.#maxBytes * REPORTS_BRIEF_FROM_SHARE
   }
 
   #emFila<T>(tarefa: () => Promise<T>): Promise<T> {
@@ -556,8 +658,51 @@ export class ArquivoDeDenuncias {
           // Already gone, or cannot be deleted: left for the next sweep.
         }
       }
+      await this.#sweepReviewsAndNotices(agora, dias)
       return apagadas
     })
+  }
+
+  /**
+   * The review requests and the notices of suspensions that are over, after the same `dias`
+   * (R1-53): from the decision on a request, from the end of a suspension. While a suspension
+   * is in force its notice stays, and a request nobody decided yet stays with it.
+   */
+  async #sweepReviewsAndNotices(now: number, days: number): Promise<void> {
+    const old = (since: number): boolean => Number.isFinite(since) && now - since > days * DIA_MS
+    const files = async (name: string): Promise<string[]> => {
+      try {
+        return (await readdir(join(this.pasta, name))).filter((file) => file.endsWith(".json")).map((file) => join(this.pasta, name, file))
+      } catch {
+        return []
+      }
+    }
+    let pendingGone = false
+    for (const path of await files("revisoes")) {
+      try {
+        const review = JSON.parse(await readFile(path, "utf8")) as PedidoDeRevisaoGuardado
+        if (!old(Date.parse(review.decidida ?? review.recebido))) continue
+        if (review.decidida === undefined && (await this.#suspensaoEmCurso(review.endereco, now))) continue
+        await unlink(path)
+        pendingGone ||= review.decidida === undefined
+      } catch {
+        // Unreadable, or already gone: a person looks at it.
+      }
+    }
+    // The queue the operator's alert reads counts the pending ones.
+    if (pendingGone) await this.#reescreverFila()
+    for (const path of await files("suspensoes")) {
+      try {
+        const notice = AvisoDeSuspensao.parse(JSON.parse(await readFile(path, "utf8")))
+        if (await this.#suspensaoEmCurso(notice.endereco, now)) continue
+        // The notice has no day of the lift: the lift is what wrote the file last.
+        const lifted = notice.revisao.decisao === "levantada" ? (await stat(path)).mtimeMs : Infinity
+        const ended = notice.ate === null ? Infinity : Date.parse(`${notice.ate}T23:59:59Z`)
+        if (old(Math.min(lifted, ended))) await unlink(path)
+      } catch {
+        // As above.
+      }
+    }
   }
 
   /**
@@ -685,7 +830,13 @@ export class CaixaDeEntrega {
       }
     }
     const guardado: NaCaixa = { endereco, item: lido, entregarEm }
-    await escreverAtomico(join(pasta, `${lido.id}.json`), `${JSON.stringify(guardado)}\n`)
+    const write = (): Promise<void> => escreverAtomico(join(pasta, `${lido.id}.json`), `${JSON.stringify(guardado)}\n`)
+    await write().catch(async (erro: unknown) => {
+      if (!eCodigo(erro, "ENOENT")) throw erro
+      // The sweep removed the empty folder in between.
+      await mkdir(pasta, { recursive: true, mode: 0o700 })
+      await write()
+    })
     return true
   }
 
@@ -783,6 +934,8 @@ export class CaixaDeEntrega {
           // Already gone: left for the next sweep.
         }
       }
+      // The folder is named after the account (R1-53). Fails, and stays, while it holds anything.
+      await rmdir(pasta).catch(() => undefined)
     }
     return apagados
   }
@@ -877,6 +1030,7 @@ export function registarDenuncias(
         ...(anuncioParaDenuncia(deps.store, corpo) !== undefined ? { anuncio: anuncioParaDenuncia(deps.store, corpo) as string } : {}),
       })
       // The folder is at its ceiling (`REPORTS_IN_FOLDER_MAX`): nothing was stored, and the app says so.
+      if (guardada === "account-full") return reply.code(429).send({ error: "too-many-reports" })
       if (!guardada) return reply.code(507).send({ error: "report-queue-full" })
       // Copy to the founder, after the report is stored. The founder is the one the
       // server names, not the one in the body: a `fundador` that does not match, a

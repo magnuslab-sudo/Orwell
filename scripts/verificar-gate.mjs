@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { planoDoGate, porqueNaoVale } from "./gate-lib.mjs"
+import { planoDoGate, porqueNaoVale, redAttempts } from "./gate-lib.mjs"
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url))
 const PASTA = join(RAIZ, "docs/plans/gate")
@@ -40,6 +40,11 @@ try {
 const NOMES = planoDoGate().map((passo) => passo.nome)
 /** The files that say approved and do not hold up, with the reason: printed when the commit is refused. */
 const recusados = []
+/** Earlier red runs of each approved commit: the commit counts, and they are printed with it. */
+const redOf = new Map()
+const sayRed = (c) => {
+  for (const t of redOf.get(c) ?? []) console.log(`verificar-gate: note, an earlier run of ${t.inicio} was not approved (${t.porque}).`)
+}
 const aprovados = (existsSync(PASTA) ? readdirSync(PASTA) : [])
   .filter((nome) => nome.endsWith(".json"))
   .flatMap((nome) => {
@@ -47,7 +52,10 @@ const aprovados = (existsSync(PASTA) ? readdirSync(PASTA) : [])
       const r = JSON.parse(readFileSync(join(PASTA, nome), "utf8"))
       if (r.aprovado !== true) return []
       const porque = porqueNaoVale(r, NOMES)
-      if (porque === null) return [r.commit]
+      if (porque === null) {
+        redOf.set(r.commit, redAttempts(r))
+        return [r.commit]
+      }
       recusados.push(`${nome}: ${porque}`)
       return []
     } catch {
@@ -67,12 +75,14 @@ const eAntepassado = (c) => {
 for (const c of new Set(aprovados)) {
   if (c === alvo) {
     console.log(`verificar-gate: ${alvo} passed the gate.`)
+    sayRed(c)
     process.exit(0)
   }
   if (!eAntepassado(c)) continue
   const mudados = git("diff", "--name-only", `${c}..${alvo}`).split("\n").filter(Boolean)
   if (mudados.every((f) => f.startsWith("docs/plans/gate/"))) {
     console.log(`verificar-gate: ${alvo} passed the gate through ${c} (only gate files changed since).`)
+    sayRed(c)
     process.exit(0)
   }
 }

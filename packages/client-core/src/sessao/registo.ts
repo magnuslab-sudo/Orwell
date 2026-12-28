@@ -62,7 +62,7 @@ export class Registo {
     if (this.#p.eDirecta(channel) || this.#p.fundadorConhecido(channel) === null) return escondidas
     const pode = new Map<string, boolean>()
     for (const entrada of entradasDoCanal(this.#p.vault().contents, channel)) {
-      if (entrada.at < this.#p.escritasRevistasDesde() || !mensagemPrecisaDeEscrita(entrada.payload as Payload)) continue
+      if (entrada.at < this.#p.escritasRevistasDesde() || !mensagemPrecisaDeEscrita(entrada.payload as Payload, { address: entrada.sender, moderates: this.#p.mayModerate(channel, entrada.sender) })) continue
       const room = (entrada.payload as { room?: unknown }).room
       const sala = typeof room === "string" ? room : DEFAULT_ROOM.room
       const chave = `${entrada.sender}\u0000${sala}`

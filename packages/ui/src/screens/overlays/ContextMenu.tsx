@@ -338,11 +338,16 @@ export function ContextMenu({
   }, [onClose])
 
   // Keyboard reachability: focus lands on the first entry when the menu opens
-  // and returns to whatever had it when the menu goes away.
+  // and returns to whatever had it when the menu goes away. Not when the choice
+  // already gave it to another field (C-2, 1.4.20): "Edit" opens a box that takes
+  // the focus before this runs, and the menu took it back to the input bar.
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     menu.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
-    return () => opener?.focus()
+    return () => {
+      const now = document.activeElement
+      if (now === null || now === document.body || menu.current?.contains(now)) opener?.focus()
+    }
   }, [])
 
   // Cursors enter the arrow area like any entry. Inside it, left and right

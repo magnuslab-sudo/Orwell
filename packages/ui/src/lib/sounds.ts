@@ -192,6 +192,11 @@ export interface VoiceRoomEvent {
   connected: boolean
   /** Mute all is on for this device. */
   deafened: boolean
+  /**
+   * Which join the announcement is from (`voice.join`): the same in every
+   * repeat, new when the person joins again. Absent from old clients.
+   */
+  joinId?: string
 }
 
 export interface VoiceRoomWatcher {
@@ -238,10 +243,12 @@ export interface VoiceRoomWatcher {
  * - **Only in the room we are in.** If someone entered a different room, that is
  *   the sidebar's concern, not the ears of whoever is talking.
  * - **Only people who arrive after us.** See `ROSTER_SETTLE_MS`.
- * - **Only once per person.** An announcement repeats: when alone, someone who
+ * - **Only once per join.** An announcement repeats: when alone, someone who
  *   entered will re-announce every five seconds, and reply to each entry from
  *   people with a lower address. If they are already on the roster, they do not
- *   arrive again.
+ *   arrive again, unless the join itself is new (`joinId`, 1.4.20): the app
+ *   closed without a goodbye while another device of the account was online (or
+ *   the person was invisible), so nobody told us they left, and they came back.
  *
  * And a fifth rule, about what we do NOT hear: **the roster decides, not the
  * delay.** This paragraph used to say the opposite, that only explicit goodbye
@@ -277,6 +284,20 @@ export function createVoiceRoomWatcher(): VoiceRoomWatcher {
    * that stay and not the door.
    */
   const despedidos = new Set<string>()
+  /** Every join heard from each person in this room. A late repeat of an old one is not an entry. */
+  const entradas = new Map<string, Set<string>>()
+  /** Whether this is a join never heard, from someone whose earlier join we did hear. */
+  const voltouAEntrar = (who: string, joinId: string | undefined): boolean => {
+    if (joinId === undefined) return false
+    const ouvidas = entradas.get(who)
+    if (!ouvidas) {
+      entradas.set(who, new Set([joinId]))
+      return false
+    }
+    if (ouvidas.has(joinId)) return false
+    ouvidas.add(joinId)
+    return true
+  }
   /** Has our entry played in this room yet? Our own announcement repeats. */
   let euToquei = false
 
@@ -286,6 +307,7 @@ export function createVoiceRoomWatcher(): VoiceRoomWatcher {
       desde = now
       presentes.clear()
       despedidos.clear()
+      entradas.clear()
       // Moved: entry counts as already played, one event, one sound. Exit by gesture
       // then plays as always.
       euToquei = opcoes?.movido === true
@@ -316,6 +338,7 @@ export function createVoiceRoomWatcher(): VoiceRoomWatcher {
        * the start.
        */
       const conhecido = presentes.has(event.who) || event.connected
+      const outraEntrada = event.joined && voltouAEntrar(event.who, event.joinId)
 
       // The roster always updates, whether it played or not: it is what we know, not
       // what we heard. Without this, turning the call sound back on would play for
@@ -333,7 +356,7 @@ export function createVoiceRoomWatcher(): VoiceRoomWatcher {
       if (event.deafened) return null
 
       if (!event.joined) return conhecido ? "voice-leave" : null
-      if (conhecido) return null
+      if (conhecido && !outraEntrada) return null
       return now - desde < ROSTER_SETTLE_MS ? null : "voice-join"
     },
     vePresentes(quem, deafened) {

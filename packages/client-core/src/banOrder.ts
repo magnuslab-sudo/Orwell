@@ -2,6 +2,8 @@
   The ban list's ordering rule, out of `session.ts` (1.4.7, U4).
 */
 
+import { laterAct } from "./sessao/actStamps.js"
+
 /** One entry of the ban list, as the vault keeps it (`banimentos`). */
 export interface BanEntry {
   banned: boolean
@@ -10,6 +12,9 @@ export interface BanEntry {
   por: string
   /** The server's `seq` of the event (public room only, 1.4.7). Absent in MLS channels and in entries kept before. */
   seq?: number
+  /** MLS channels (1.4.20): what the stamp counts as, and the `seq` that breaks a tie. See `sessao/actStamps.ts`. */
+  ef?: number
+  order?: number
 }
 
 /**
@@ -21,8 +26,8 @@ export interface BanEntry {
  * an entry kept before 1.4.7 (no `seq`) gives way to one the server ordered. In
  * an MLS channel there is no server order for a ban: the newest stamp wins.
  */
-export function banEntryWins(held: BanEntry | undefined, incoming: { at: number; seq?: number }): boolean {
+export function banEntryWins(held: BanEntry | undefined, incoming: { at: number; seq?: number; ef?: number; order?: number }, now?: number): boolean {
   if (held === undefined) return true
   if (incoming.seq !== undefined) return held.seq === undefined || held.seq < incoming.seq
-  return held.at < incoming.at
+  return laterAct(held, incoming, now)
 }

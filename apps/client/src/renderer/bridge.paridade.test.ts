@@ -167,6 +167,8 @@ function capacidades(objecto: unknown, prefixo = "", nivel = 0): string[] {
  * be a choice, not an oversight.
  */
 const SO_NA_SECRETARIA: Record<string, string> = {
+  // L-5 (1.4.20): the system save dialog says whether the file was written. A browser download never does.
+  "vault.savesFile": "só o Electron escreve o ficheiro da conta onde a pessoa escolhe e sabe se ficou; o browser descarrega e a pessoa confirma",
   /*
     "Support Orwell on Ko-fi" (12/2026): the desktop opens its one fixed address
     from the main process, behind an allowlist. The browser has no such door: the

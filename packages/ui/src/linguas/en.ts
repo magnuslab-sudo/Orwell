@@ -258,6 +258,10 @@ export const en: Traducao = {
     faixa: "You have not saved the account file yet.",
     faixaGuardar: "Save",
     guardado: "Account file saved.",
+    /** After a browser download: the page cannot know if the file is there (L-5, 1.4.20). */
+    haveFileTitle: "Do you have the file?",
+    haveFileBody: (name: string): string => `The download started. Look for "${name}" in the downloads of this device.`,
+    haveFile: "I have the file",
     escolherFicheiro: "Choose file",
     arrastarOu: "Drag the file here or",
     escolheO: "choose it",
@@ -788,6 +792,16 @@ export const en: Traducao = {
     save: "Save",
     deleteLabel: "Delete",
     deleteTitle: (role: string): string => `Delete the ${role} role`,
+    /** The question before a role goes (L-8, 1.4.20). `n` is undefined when the member list is not here. */
+    deleteQuestion: (role: string): string => `Delete the ${role} role?`,
+    deleteBody: (n?: number): string =>
+      n === undefined
+        ? "The people who have it lose what it allows. You cannot undo this."
+        : n === 0
+          ? "No one has this role. You cannot undo this."
+          : n === 1
+            ? "1 person has this role and loses what it allows. You cannot undo this."
+            : `${n} people have this role and lose what it allows. You cannot undo this.`,
     deleteNote: "People with this role lose its powers. Nobody is expelled.",
     founderRow: "Founder",
     founderNameLabel: "Name of the Founder role",
@@ -1095,6 +1109,7 @@ export const en: Traducao = {
     connecting: "connecting…",
     naChamadaSemSom: "in the call, no sound yet",
     semSomHaMuito: "in the call, but no sound reaches here",
+    semAnuncio: "listening, not announced",
     semLigacao: "could not connect to this person",
     silenced: "muted by you",
     micOffOf: (name: string): string => `${name} muted their own microphone`,
@@ -1534,6 +1549,8 @@ export const en: Traducao = {
     historicoFicheirosPerdidos: (n: number): string =>
       n === 1 ? "1 file did not come: the main device could not send it." : `${n} files did not come: the main device could not send them.`,
     /* A page of history that failed three times (22/11/2026): its channel's rest is skipped, and the sync continues. */
+    /* The other device is before 1.4.20: it cannot say, nor send, what is past the newest 400 of a room. */
+    historyOlderUnknown: "Your other device may still have older messages. Update Orwell on it to bring them here.",
     historyNotReceived: (n: number): string =>
       n === 1 ? "1 message did not come. The sync continued without it." : `${n} messages did not come. The sync continued without them.`,
     /* A plan stopped because no other device of the account answered (23/11/2026). It resumes when one is online. */
@@ -1593,6 +1610,8 @@ export const en: Traducao = {
 
   avisosDoNucleo: {
     channelRemoved: (canal: string): string => `You are not in ${canal} now. You do not get its messages.`,
+    seatFromUnknown: (canal: string): string =>
+      `Someone this device does not know let it back into ${canal}. Check the members. If you do not know them, leave.`,
     welcomeDead: "This invitation does not work now. We asked for a new one.",
     channelDeleted: (canal: string): string =>
       `An administrator deleted ${canal}. The app of each member deletes the messages of the channel.`,
@@ -2102,6 +2121,22 @@ export const en: Traducao = {
     destroyConfirm: "Erase for ever",
     destroySteps:
       "Before it is deleted, the account leaves all channels.",
+    // Erasing one of several devices (M-3): the account goes on in the others.
+    destroyOneTitle: "Erase the account from this device?",
+    destroyOneBody: "The account stays on your other devices, with its communities and friends.",
+    destroyOneDetail: "This device loses the account, the messages and the files. What only this device has is lost.",
+    destroyOneListed: "This device stays on the list of devices until you remove it on another device.",
+    destroyBots: "The bots installed on this device leave their communities.",
+    destroyOneConfirm: "Erase from this device",
+    // The list of devices did not come: only what is true in both cases.
+    destroyUnknownBody: "This erases the account from this device only.",
+    destroyUnknownDetail:
+      "If this is the last device of the account, the account leaves all communities and is gone permanently.",
+    destroyEverywhereAction: "Erase the account from all devices",
+    destroyEverywhereTitle: "Erase the account from all devices?",
+    destroyEverywhereDetail:
+      "The account leaves all communities. Your other devices erase their copy when they next connect.",
+    destroyEverywhereConfirm: "Erase from all devices",
     destroyStepsJoin:
       "Joining erases this account from this device. First, the account tells its contacts and channels, ends its friendships and leaves every channel. If pairing fails, nothing is erased.",
     destroyRetry: "Try again",
@@ -2643,6 +2678,9 @@ export const en: Traducao = {
   confirmar: {
     cancelar: "Cancel",
     descartarCorpo: "Your changes will be lost.",
+    /** Leaving something written and not sent (L-7, L-11, 1.4.20). */
+    discardWritten: "Discard what you wrote?",
+    discardWrittenBody: "What you wrote here will be lost.",
     descartar: "Discard",
   },
 
@@ -3565,6 +3603,9 @@ export const en: Traducao = {
     signerExpelResign: (nome: string): string => `${nome} published this community in Explore. If you expel ${nome}, the community is published again under your account.`,
     signerExpelLimit: (nome: string): string =>
       `${nome} published this community in Explore. You already have 4 public communities. If you expel ${nome}, the community leaves Explore unless another administrator publishes it again.`,
+    signerBanResign: (nome: string): string => `${nome} published this community in Explore. If you ban ${nome}, the community is published again under your account.`,
+    signerBanLimit: (nome: string): string =>
+      `${nome} published this community in Explore. You already have 4 public communities. If you ban ${nome}, the community leaves Explore unless another administrator publishes it again.`,
     resigned: "The community stays in Explore under your account.",
     /* What a member who does not manage the community sees (1.4.11, T62). */
     publicNotice: "This community is public in Explore.",

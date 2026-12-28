@@ -669,6 +669,8 @@ describe("o ficheiro da conta, numa faixa dentro da app (21/11/2026)", () => {
     const guardar = await screen.findByRole("button", { name: strings.entrada.guardarFicheiro })
     await waitFor(() => expect((guardar as HTMLButtonElement).disabled).toBe(false))
     await user.click(guardar)
+    // A browser cannot tell that the file is there: the person says so, and the strip goes (L-5).
+    await user.click(await screen.findByRole("button", { name: strings.entrada.haveFile }))
     await waitFor(() => expect(screen.queryByText(strings.entrada.faixa)).toBeNull())
     cleanup()
     const outra = bancada({ exportar: true })

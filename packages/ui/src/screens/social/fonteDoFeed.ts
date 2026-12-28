@@ -47,7 +47,8 @@ export interface AccoesDoFeed {
   /** React to the post, or to one of its comments. See `usePostActions`. */
   reagir: (post: ChatMessage, emoji: string, comentario?: string) => void
   /** A comment, or a reply to the comment `parent`. */
-  comment: (post: ChatMessage, body: string, parent?: string) => void
+  /** `false`: it did not go out. See `usePostActions`. */
+  comment: (post: ChatMessage, body: string, parent?: string) => Promise<boolean>
   deleteComment: (post: ChatMessage, id: string) => void
   votar: (post: ChatMessage, opcao: number) => void
   /** Click on the author's name. */

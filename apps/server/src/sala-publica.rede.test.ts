@@ -1,4 +1,5 @@
 import {
+  CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
   CAPACIDADE_SALA_PUBLICA,
   assinarEventoPublico,
   STAMP_AHEAD_MAX_MS,
@@ -109,8 +110,8 @@ function outroAparelho(conta: AccountIdentity): Identity {
 }
 
 /** The founder: the first to claim the common room, as on a real server. */
-async function fundar(identidade: Identity): Promise<Cliente> {
-  const cliente = await ligar(identidade)
+async function fundar(identidade: Identity, capacidades = CAPACIDADES): Promise<Cliente> {
+  const cliente = await ligar(identidade, capacidades)
   cliente.enviar({ t: "channel.claim", channel: (servidor as ServidorDeTeste).sala })
   const resultado = await cliente.proximoDe("channel.claim.result")
   expect(resultado.mine).toBe(true)
@@ -701,4 +702,75 @@ describe("public room: 5,000 members", () => {
       `[sala-publica] ${TOTAL} members: state in ${paginasDeEstado} pages, one event to ${VIVOS} live in ${fanOutMs} ms, largest frame served ${metricas.maiorTramaBytes} bytes`,
     )
   }, 600_000)
+})
+
+describe("public room: leaving (B-12, R1-56, R1-57)", () => {
+  const MEMBERS = [...CAPACIDADES, CAPACIDADE_MEMBROS_DA_SALA_PUBLICA]
+
+  it("takes every device of the account out, and back in when it joins again", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const fundadora = generateIdentity(s.casa)
+    const f = await fundar(fundadora)
+    await entrar(f)
+    const bruno = generateIdentity(s.casa)
+    const phone = await ligar(bruno)
+    const brunoB = outroAparelho(bruno)
+    const computer = await ligar(brunoB)
+    await entrar(phone)
+    await entrar(computer)
+    phone.enviar({ t: "pub.leave", canal: s.sala })
+    await phone.proximoDe("pub.left")
+    expect(await computer.proximoDe("pub.left")).toMatchObject({ canal: s.sala })
+    expect(await enviar(computer, assinarEventoPublico(brunoB, corpo(brunoB, mensagem("still here?"))))).toMatchObject({ code: "pub-nao-membro" })
+    // The computer runs an app that does not read `pub.left`: it hears the room again without a new join.
+    await entrar(phone)
+    expect((await enviar(computer, assinarEventoPublico(brunoB, corpo(brunoB, mensagem("back"))))).t).toBe("pub.sent")
+  })
+
+  it("20 joins and leaves in a minute give at most 2 frames to the others", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const fundadora = generateIdentity(s.casa)
+    const f = await fundar(fundadora, MEMBERS)
+    await entrar(f)
+    const bruno = await ligar(generateIdentity(s.casa))
+    for (let i = 0; i < 20; i++) {
+      await entrar(bruno)
+      bruno.enviar({ t: "pub.leave", canal: s.sala })
+      await bruno.proximoDe("pub.left")
+    }
+    const frames = (await f.ateAoPong()).filter((frame) => frame.t === "pub.member")
+    expect(frames).toHaveLength(2)
+    expect(frames.at(-1)).toMatchObject({ entrou: false })
+  })
+
+  it("forgets the counter of a device once it is revoked, and only that one", async () => {
+    await subir()
+    const s = servidor as ServidorDeTeste
+    const ana = generateIdentity(s.casa)
+    const a = await fundar(ana)
+    await entrar(a)
+    const anaB = outroAparelho(ana)
+    const b = await ligar(anaB)
+    await entrar(b)
+    await enviar(a, assinarEventoPublico(ana, corpo(ana, mensagem("a"))))
+    await enviar(b, assinarEventoPublico(anaB, corpo(anaB, mensagem("b"))))
+    const keys = (): string[] => {
+      const db = new DatabaseSync(s.baseDeDados, { readOnly: true })
+      const rows = db.prepare("SELECT device_key FROM public_counters").all() as { device_key: string }[]
+      db.close()
+      return rows.map((row) => row.device_key).sort()
+    }
+    const [first, second] = [toBase64(ana.deviceSigningPublicKey), toBase64(anaB.deviceSigningPublicKey)]
+    expect(keys()).toEqual([first, second].sort())
+    const publish = async (version: number, devices: Identity[], revoke?: string[]): Promise<void> => {
+      const manifest = signDeviceManifest(ana.signingPrivateKey, { address: ana.address, version, devices: devices.map((device) => ({ deviceKey: device.deviceSigningPublicKey, addedAt: 1 })), signedAt: 1 })
+      a.enviar({ t: "manifest.publish", manifest, ...(revoke ? { revoke } : {}) })
+      await a.proximoDe("manifest.published")
+    }
+    await publish(1, [ana, anaB])
+    await publish(2, [ana], [second])
+    expect(keys()).toEqual([first])
+  })
 })

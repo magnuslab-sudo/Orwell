@@ -4,6 +4,9 @@ import { DM_CLOSED_KEY, readClosedDirects, writeClosedDirects, type ClosedDirect
 import { ligarPreferenciasDaConta } from "./preferenciasDaConta.js"
 import { ligarPrivacidadeDaConta } from "./privacidadeDaConta.js"
 import { esquecerLidasPorSala } from "./porLerPorSala.js"
+import { APRESENTADOS_KEY, COLLAPSED_KEY, ESPERAS_FEITAS_KEY, PREFS_KEY } from "../hooks/usePrefs.js"
+import { VOLUMES_KEY } from "../hooks/useVolumes.js"
+import { CHAVE_DAS_FIXADAS_ESCONDIDAS } from "./barraDasFixadas.js"
 
 /**
  * The account state the interface reads and writes: read marks, archived
@@ -410,11 +413,46 @@ async function migrar(estado: NonNullable<EnclaveBridge["estado"]>, canais: () =
   }
 }
 
+/** Lists of people and rooms seen on this device. One key for every account of it. */
+const LISTAS_DO_APARELHO: readonly string[] = [VOLUMES_KEY, COLLAPSED_KEY, APRESENTADOS_KEY, ESPERAS_FEITAS_KEY, CHAVE_DAS_FIXADAS_ESCONDIDAS]
+/** The preference that holds addresses: the people whose profile music is muted. */
+const PESSOAS_NAS_PREFERENCIAS = "musicasCaladas"
+
+/** The same value with no entry that names `endereco`. `undefined`: nothing is left of it. */
+function semEndereco(valor: unknown, endereco: string): unknown {
+  if (typeof valor === "string") return valor.includes(endereco) ? undefined : valor
+  if (Array.isArray(valor)) return valor.map((item) => semEndereco(item, endereco)).filter((item) => item !== undefined)
+  if (typeof valor !== "object" || valor === null) return valor
+  return Object.fromEntries(
+    Object.entries(valor)
+      .filter(([chave]) => !chave.includes(endereco))
+      .map(([chave, dentro]) => [chave, semEndereco(dentro, endereco)])
+      .filter(([, dentro]) => dentro !== undefined),
+  )
+}
+
+/** Rewrites one key with what `mudar` leaves. Text that is not JSON has no entries to keep: the key goes. */
+function reescrever(s: Storage, chave: string, mudar: (valor: unknown) => unknown): void {
+  let valor: unknown
+  try {
+    valor = mudar(JSON.parse(s.getItem(chave) ?? "null"))
+  } catch {
+    valor = undefined
+  }
+  if (valor === undefined || valor === null) apagar(s, chave)
+  else s.setItem(chave, JSON.stringify(valor))
+}
+
 /**
  * Forget this browser's marks. After "Delete account": they belong to the account
  * that just ended, and the next account in this browser can't inherit them.
+ *
+ * `ultima`: no other account is on this device. Then the lists of people and
+ * rooms go whole (R1-41): they name the contacts of the account that ended.
+ * With another account here, nothing says whose contact each entry is, and
+ * only the entries of the deleted address go (C-6, 1.4.20).
  */
-export function esquecerEstadoDoBrowser(endereco?: string | null): void {
+export function esquecerEstadoDoBrowser(endereco?: string | null, { ultima = false }: { ultima?: boolean } = {}): void {
   const s = armazem()
   if (!s) return
   apagar(s, LAST_READ_KEY)
@@ -426,16 +464,35 @@ export function esquecerEstadoDoBrowser(endereco?: string | null): void {
     communities, its feed marks and the like are kept by address, in plain
     text. After "Delete account" they stayed in the browser's profile, with the
     address and the list of communities. By the address, so the keys of
-    another account of this device stay.
+    another account of this device stay. A key that every account shares loses
+    only the entries of that address (C-6): deleting the whole key took the
+    preferences, "invisible" included, and the volumes of the accounts that stay.
   */
   if (endereco) {
     try {
       const chaves = Array.from({ length: s.length }, (_, indice) => s.key(indice)).filter((chave): chave is string => chave !== null)
       for (const chave of chaves) {
-        if (chave.includes(endereco) || (s.getItem(chave) ?? "").includes(endereco)) apagar(s, chave)
+        if (chave.includes(endereco)) apagar(s, chave)
+        else if (!(s.getItem(chave) ?? "").includes(endereco)) continue
+        else if (chave === PREFS_KEY || LISTAS_DO_APARELHO.includes(chave)) reescrever(s, chave, (valor) => semEndereco(valor, endereco))
+        else apagar(s, chave)
       }
     } catch {
       // Storage is blocked: nothing was written there either.
+    }
+  }
+  if (ultima) {
+    for (const chave of LISTAS_DO_APARELHO) apagar(s, chave)
+    try {
+      if (cru(PREFS_KEY) !== null) {
+        reescrever(s, PREFS_KEY, (valor) =>
+          typeof valor === "object" && valor !== null && !Array.isArray(valor)
+            ? Object.fromEntries(Object.entries(valor).filter(([chave]) => chave !== PESSOAS_NAS_PREFERENCIAS))
+            : valor,
+        )
+      }
+    } catch {
+      // Storage is blocked or full.
     }
   }
   doBrowser = null

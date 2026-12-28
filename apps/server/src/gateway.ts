@@ -14,6 +14,7 @@ import {
   type ServerName,
   CAPACIDADE_APARELHOS,
   CAPACIDADE_BUNDLE,
+  CAPACIDADE_ACCOUNT_DELETE,
   CAPACIDADE_BLOB,
   CAPACIDADE_COFRE_CIFRADO,
   type CodigoDeRecusaDoBlob,
@@ -44,6 +45,7 @@ import {
   CAPACIDADE_MEMBROS_DA_SALA_PUBLICA,
   CAPACIDADE_NOMES_DA_SALA_PUBLICA,
   CAPACIDADE_SELO_DO_CONVITE,
+  CAPABILITY_MEDIA_BY_SERVER,
   CAPACIDADE_SFU,
   CAPACIDADE_SFU_FOTOGRAMA_CHAVE,
   CAPACIDADE_SINAL_EFEMERO,
@@ -63,7 +65,8 @@ import {
 import type { PortasDasLigacoes } from "./ligacoes.js"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import type { WebSocket } from "ws"
-import { ehCommit, ehCommitExterno, lerCabecalhoMls } from "./cabecalho-mls.js"
+import { ehCommit, ehCommitExterno, ehMlsDoCanal, lerCabecalhoMls } from "./cabecalho-mls.js"
+import { DiskGuard } from "./disk-guard.js"
 import { ehSalaComum, eVersaoAntiga, tectosDoCofre, tectosDoSinal, type ServerConfig, type TectosDoCofre } from "./config.js"
 import type { PortaDaSalaPublica, SalaPublicaDoServidor } from "./sala-publica.js"
 import { currentMinute, type StoredEvent } from "./db.js"
@@ -75,7 +78,7 @@ import type { ServerKeypair } from "./config.js"
 import { ed25519 } from "@noble/curves/ed25519.js"
 import type { Federation } from "./federation.js"
 import { fetchLinkPreview } from "./link-preview.js"
-import { requestNetwork } from "./request-network.js"
+import { requestNetwork, widerNetworks } from "./request-network.js"
 import { turnCredentials } from "./turn-credentials.js"
 import { ContadoresDosLugares } from "./lugares.js"
 import { RecusaDeMedia, type MotorDeMedia } from "./media.js"
@@ -111,6 +114,7 @@ import {
   VigiaDaContaNova,
   type FaseDaContaNova,
   type RedeIdentificada,
+  prefixoDaRede,
 } from "./anti-abuso.js"
 
 /**
@@ -224,7 +228,11 @@ interface Connection {
    * that one day meets a channel with the separator inside and returns
    * something else.
    */
-  sfu: Map<string, { channel: string; scope: string }>
+  sfu: Map<string, { channel: string; scope: string; roster?: boolean }>
+  /** Call joins the engine is still answering. A leave marks them (J-8). See `sfu.scope.leave`. */
+  sfuJoins: Set<{ scope: string; left: boolean }>
+  /** Its `hello.ok` came while the media engine was down. See `#mediaVoltou`. */
+  helloSemSfu: boolean
   /**
    * Whether this connection said in `hello` that it applies its own commit
    * only after the echo (`commit-after-echo`). Without this we accept no
@@ -293,11 +301,11 @@ interface Connection {
    */
   deLoopback: boolean
   /**
-   * While the connection has not signed in: the key it is counted under in
-   * `#preAuth` ("" for loopback, counted only in the total). `null` once it signed
-   * in or left. A keyed hash of the network, never the address.
+   * While the connection has not signed in: the keys it is counted under in
+   * `#preAuth`, narrow network first (none for loopback, counted only in the total).
+   * `null` once it signed in or left. Keyed hashes of the networks, never the address.
    */
-  preAuthNetwork: string | null
+  preAuthNetworks: readonly string[] | null
   /** The connection announced `CAPACIDADE_PROVA_DE_TRABALHO`: it can solve the proof. */
   sabeProvaDeTrabalho: boolean
   /** The connection announced `CAPACIDADE_LIMITES_DE_CONTA_NOVA`: it understands the new-account refusals. */
@@ -324,6 +332,13 @@ interface Connection {
  * must move together.
  */
 export const MAX_FRAME_BYTES = 12 * 1024 * 1024
+
+/**
+ * Pieces one frame may come in (N-2). `ws` keeps an object per piece until the last one, and
+ * its own limit is 16 384. Browsers cut a large frame in pieces of 64 KiB or more: 12 MiB is
+ * under 200. An app never sends anywhere near this; a proxy that cuts smaller still fits.
+ */
+export const MAX_FRAME_FRAGMENTS = 2_048
 
 /**
  * The largest frame before `auth.ok` (1.4.7, U24).
@@ -414,8 +429,11 @@ export class Gateway {
   constructor(
     private readonly store: Store,
     private readonly config: ServerConfig,
+    disk: DiskGuard = new DiskGuard(config.dataDir, { minFree: config.minFreeDiskBytes }),
   ) {
+    this.#disk = disk
     this.lugares.medirAparelhosSemChaves = () => this.aparelhosLigadosSemChaves()
+    this.lugares.measureDevicesWithoutKeys = () => this.store.devicesWithoutKeys()
     if (config.provaDeTrabalho) {
       this.#provas = new EmissorDeProvas({
         ...config.provaDeTrabalho,
@@ -432,6 +450,9 @@ export class Gateway {
     }
   }
 
+  /** Large frames are refused while the disk is low (K-1). */
+  readonly #disk: DiskGuard
+
   /** The abuse brake, part 2 (1.3.26). Each piece is `null` when the operator turned it off. See `anti-abuso.ts`. */
   readonly #provas: EmissorDeProvas | null = null
   readonly #limiteDeRede: LimiteDeRede | null = null
@@ -442,7 +463,9 @@ export class Gateway {
   readonly #identificadorDeRede = new LimiteDeRede({ porHora: 0, porDia: 0 })
   /** Connections that have not signed in, per network key. Memory only. See `PRE_AUTH_PER_NETWORK`. */
   readonly #preAuth = new Map<string, number>()
-  #preAuthTotal = 0
+  #saidProxyHidesCallers = false
+  /** The same connections, oldest first. */
+  readonly #waitingToSignIn = new Set<Connection>()
   /** Drawn at start: the keys of `#preAuth` cannot be turned back into networks. */
   readonly #preAuthSalt = randomBytes(16)
   /** New accounts a community invite let past the network limit, per channel and per invite maker. */
@@ -528,6 +551,33 @@ export class Gateway {
   attachMedia(motor: MotorDeMedia): void {
     this.#motor = motor
     this.declararSfu(() => motor.estaDePe())
+    motor.quandoVoltar(() => this.#mediaVoltou())
+  }
+
+  /** Over how long the connections with no call are closed after the engine came back. See `#mediaVoltou`. */
+  static MEDIA_VOLTOU_ESPALHAR_MS = 10_000
+
+  /**
+   * The media worker died and a new one is up (D-6).
+   *
+   * The clients in a call hold transports of the dead worker, and no frame tells an app
+   * already installed to build them again. What every app does since 1.3.7 is rebuild the
+   * call when its connection comes back (`Call.ligacaoVoltou`), so the connections in a
+   * call are closed with 1012 ("service restart") and come back within seconds. It is
+   * done now and not when the worker died: a rebuild against a server with no engine is
+   * refused with `sem-sfu`, which ends the call.
+   *
+   * A connection whose `hello.ok` came while the engine was down believes this server has
+   * none and would join calls in mesh, where the others do not hear it. It is closed too,
+   * spread over `MEDIA_VOLTOU_ESPALHAR_MS`: after a long outage that is everybody.
+   */
+  #mediaVoltou(): void {
+    for (const connection of [...this.#connections]) {
+      if (connection.sfu.size > 0) connection.socket.close(1012, "media restarted")
+      else if (connection.helloSemSfu) {
+        setTimeout(() => connection.socket.close(1012, "media restarted"), Math.random() * Gateway.MEDIA_VOLTOU_ESPALHAR_MS).unref?.()
+      }
+    }
   }
 
   #push: PushDoGateway | undefined
@@ -778,11 +828,14 @@ export class Gateway {
       // And takes `push.away` from a page that sleeps with its socket open (1.4.8).
       ...(this.#push ? [CAPACIDADE_WEB_PUSH, CAPABILITY_WEB_PUSH_AWAY] : []),
       // Keeps sealed blobs over HTTP, behind a token from `blob.token` (A-058).
+      CAPACIDADE_ACCOUNT_DELETE,
       // See `CAPACIDADE_BLOB` and `blobs.ts`.
       ...(this.#blobs ? [CAPACIDADE_BLOB] : []),
       ...(this.config.communityMode ? ["community"] : []),
       // Plus the viewer's keyframe request, only while the SFU is up (Phase M2).
       ...(this.#sfuDePe() ? [CAPACIDADE_SFU, CAPACIDADE_SFU_FOTOGRAMA_CHAVE] : []),
+      // The operator runs a media engine, up or not: no call here goes peer to peer (1.4.20).
+      ...(this.config.sfuPort > 0 ? [CAPABILITY_MEDIA_BY_SERVER] : []),
     ]
   }
 
@@ -899,10 +952,19 @@ export class Gateway {
    * Connections that have not signed in yet, held at once: per network (an IPv4
    * address, or an IPv6 /64) and in total. Such a connection may wait 30 seconds
    * (`PRAZO_DO_LOGIN_MS`), longer inside a pairing box. With no cap, one /64 could
-   * hold every connection of the front proxy. The front proxy allows 12 connections
-   * per network; 24 leaves room for a proxy that counts differently.
+   * hold every connection of the front proxy. The front proxy allows 128 live
+   * connections per network (1.4.20: a school or a LAN party behind one address);
+   * this is the lower limit for the ones that have not signed in. A connection over
+   * it is told to come back, and does.
    */
   static readonly PRE_AUTH_PER_NETWORK = 24
+  /**
+   * The same for an IPv6 /56 and /48 (B-3): one customer may hold a whole /48, so 86 of its
+   * /64 used to fill the total and nobody else got in. A sign-in takes under a second, so a
+   * mobile operator with many people behind one /48 stays far below this.
+   */
+  static readonly PRE_AUTH_PER_56 = 64
+  static readonly PRE_AUTH_PER_48 = 192
   static readonly PRE_AUTH_IN_TOTAL = 1024
 
   /** One UTC day: account ages are signed to the day (`account.age.get`). */
@@ -916,8 +978,8 @@ export class Gateway {
   accept(socket: WebSocket, ip?: string): void {
     // Before anything is allocated for it: a connection over the cap is closed with
     // 1013 ("try again later") and the app reconnects with its usual back-off.
-    const preAuthNetwork = this.#enterPreAuth(ip)
-    if (preAuthNetwork === null) {
+    const preAuthNetworks = this.#enterPreAuth(ip)
+    if (preAuthNetworks === null) {
       socket.close(1013, "try again later")
       return
     }
@@ -944,6 +1006,8 @@ export class Gateway {
       lugaresTemporarios: new Map(),
       visible: true,
       sfu: new Map(),
+      sfuJoins: new Set(),
+      helloSemSfu: false,
       commitDepoisDoEco: false,
       sinalEfemero: false,
       envioRecusado: false,
@@ -960,7 +1024,7 @@ export class Gateway {
       membrosAoVivo: false,
       nomesDaSalaPublica: false,
       rede: null,
-      preAuthNetwork,
+      preAuthNetworks,
       deLoopback: ip !== undefined && ehLoopback(ip) && this.config.travaoEmLoopback !== true,
       sabeProvaDeTrabalho: false,
       sabeContaNova: false,
@@ -977,6 +1041,7 @@ export class Gateway {
       connection.rede = (this.#limiteDeRede ?? this.#identificadorDeRede).identificar(vista)
     }
     this.#connections.add(connection)
+    this.#waitingToSignIn.add(connection)
     this.#porId.set(connection.id, connection)
     this.#tectoDaTrama(connection, PRE_AUTH_MAX_FRAME_BYTES)
     this.#armarPrazoDoLogin(connection)
@@ -1044,34 +1109,64 @@ export class Gateway {
   }
 
   /**
-   * Counts one more connection that has not signed in. Returns the key it was
-   * counted under, or `null` when the network or the server is at its cap.
-   * Loopback (development, tests, tools on the same machine) is not counted per
-   * network, only in the total.
+   * Counts one more connection that has not signed in. Returns the keys it was
+   * counted under (its network, then the wider ones), or `null` when a network is at
+   * its cap. Loopback (development, tests, tools on the same machine) is not counted
+   * per network, only in the total. With the total full, the network that holds most
+   * gives up its oldest connection (B-3): refusing the new one closed the door on everybody.
    */
-  #enterPreAuth(ip: string | undefined): string | null {
-    const total = this.config.preAuthConnectionsInTotal ?? Gateway.PRE_AUTH_IN_TOTAL
-    if (this.#preAuthTotal >= total) return null
-    const key = ip === undefined || ehLoopback(ip) ? "" : createHash("sha256").update(this.#preAuthSalt).update(requestNetwork(ip)).digest("base64url").slice(0, 22)
-    if (key !== "") {
-      const held = this.#preAuth.get(key) ?? 0
-      if (held >= Gateway.PRE_AUTH_PER_NETWORK) return null
-      this.#preAuth.set(key, held + 1)
+  #enterPreAuth(ip: string | undefined): readonly string[] | null {
+    const networks = ip === undefined || ehLoopback(ip) ? [] : [requestNetwork(ip), ...widerNetworks(ip)]
+    // A private address is the proxy, not the caller (see `prefixoDaRede`): every caller has it, and
+    // 24 of them would shut everybody out. Counted only in the total, and the operator is told once (N-4).
+    if (networks.length > 0 && prefixoDaRede(ip) === null) {
+      networks.length = 0
+      if (!this.#saidProxyHidesCallers) {
+        this.#saidProxyHidesCallers = true
+        Gateway.registar("enclave: callers arrive with a private address: the proxy in front hides theirs, so the limits per network count nobody. See docs/DEPLOY-WEB.md")
+      }
     }
-    this.#preAuthTotal += 1
-    return key
+    const keys = networks.map((network) => createHash("sha256").update(this.#preAuthSalt).update(network).digest("base64url").slice(0, 22))
+    const caps = [Gateway.PRE_AUTH_PER_NETWORK, Gateway.PRE_AUTH_PER_56, Gateway.PRE_AUTH_PER_48]
+    if (keys.some((key, i) => (this.#preAuth.get(key) ?? 0) >= (caps[i] as number))) return null
+    const total = this.config.preAuthConnectionsInTotal ?? Gateway.PRE_AUTH_IN_TOTAL
+    if (this.#waitingToSignIn.size >= total && !this.#evictOneWaiting()) return null
+    for (const key of keys) this.#preAuth.set(key, (this.#preAuth.get(key) ?? 0) + 1)
+    return keys
+  }
+
+  /** Closes the oldest waiting connection of the widest network that holds most. A pairing box waits for a person and stays. */
+  #evictOneWaiting(): boolean {
+    const widest = (connection: Connection): string => connection.preAuthNetworks?.at(-1) ?? ""
+    const groups = new Map<string, { held: number; oldest: Connection }>()
+    // In the order they came, so the first of each network is its oldest.
+    for (const connection of this.#waitingToSignIn) {
+      if (this.#estaNumaCaixa(connection)) continue
+      const group = groups.get(widest(connection))
+      if (group) group.held += 1
+      else groups.set(widest(connection), { held: 1, oldest: connection })
+    }
+    let most: { held: number; oldest: Connection } | undefined
+    for (const group of groups.values()) if (most === undefined || group.held > most.held) most = group
+    if (most === undefined) return false
+    const { socket } = most.oldest
+    this.#leavePreAuth(most.oldest)
+    socket.close(1013, "try again later")
+    // Whoever does not answer the close does not keep the socket either.
+    setTimeout(() => socket.terminate(), 1_000).unref()
+    return true
   }
 
   /** The connection signed in or left: it stops counting. Safe to call twice. */
   #leavePreAuth(connection: Connection): void {
-    const key = connection.preAuthNetwork
-    if (key === null) return
-    connection.preAuthNetwork = null
-    this.#preAuthTotal -= 1
-    if (key === "") return
-    const held = (this.#preAuth.get(key) ?? 1) - 1
-    if (held <= 0) this.#preAuth.delete(key)
-    else this.#preAuth.set(key, held)
+    this.#waitingToSignIn.delete(connection)
+    const keys = connection.preAuthNetworks
+    connection.preAuthNetworks = null
+    for (const key of keys ?? []) {
+      const held = (this.#preAuth.get(key) ?? 1) - 1
+      if (held <= 0) this.#preAuth.delete(key)
+      else this.#preAuth.set(key, held)
+    }
   }
 
   #armarPrazoDoLogin(connection: Connection): void {
@@ -1089,6 +1184,12 @@ export class Gateway {
       connection.socket.close()
     }, Gateway.PRAZO_DO_LOGIN_MS)
     connection.prazoDoLogin.unref?.()
+  }
+
+  /** Whether some connection is signed in to this account now. */
+  isSignedIn(address: string): boolean {
+    for (const connection of this.#connections) if (connection.address === address) return true
+    return false
   }
 
   #estaNumaCaixa(connection: Connection): boolean {
@@ -1700,6 +1801,7 @@ export class Gateway {
         connection.nomesDaSalaPublica = frame.capabilities?.includes(CAPACIDADE_NOMES_DA_SALA_PUBLICA) ?? false
         connection.sabeProvaDeTrabalho = frame.capabilities?.includes(CAPACIDADE_PROVA_DE_TRABALHO) ?? false
         connection.sabeContaNova = frame.capabilities?.includes(CAPACIDADE_LIMITES_DE_CONTA_NOVA) ?? false
+        connection.helloSemSfu = this.#motor !== undefined && !this.#sfuDePe()
         connection.sabeLimiteDeCanais = frame.capabilities?.includes(CAPACIDADE_LIMITE_DE_CANAIS) ?? false
         this.#send(connection, {
           t: "hello.ok",
@@ -1831,9 +1933,11 @@ export class Gateway {
         for (const channel of frame.channels) {
           connection.channels.delete(channel)
           connection.presencaDada.delete(channel)
-          // The frame speaks for this device, not for the account (1.4.17.1).
-          this.store.unsubscribeDevice(channel, connection.address as string, connection.deviceKey)
         }
+        // The same cap as `channel.subscribe` before the database (B-4). An app sends one frame per channel it leaves.
+        if (!this.#dentroDoTecto("unsubscribes", connection.address as string, Gateway.RESUBSCRICOES_POR_MINUTO)) return
+        // The frame speaks for this device, not for the account (1.4.17.1).
+        this.store.unsubscribeDeviceFrom(frame.channels, connection.address as string, connection.deviceKey, frame.account === true)
         return
 
       case "channel.send": {
@@ -1865,14 +1969,27 @@ export class Gateway {
           a removed member kept reading until there was room.
         */
         // Large frames first, in their own byte budget (A-005): a refusal here spends nothing of the frame cap.
-        if (frame.kind === "application") {
-          const bytes = Math.floor((frame.ciphertext.length * 3) / 4)
-          if (bytes >= Gateway.ENVIO_GRANDE_BYTES) {
-            const espera = this.#gastarEnvioGrande(connection.address as string, bytes)
-            if (espera > 0) {
-              this.#recusarEnvioPorRitmo(connection, frame, "envios-grandes", Gateway.ENVIOS_GRANDES_POR_MINUTO, espera)
-              return
-            }
+        const bytes = Math.floor((frame.ciphertext.length * 3) / 4)
+        if (frame.kind !== "application" && bytes > Gateway.HANDSHAKE_MAX_BYTES) {
+          // Not `rate-limited`: it will never fit, and waiting would send it again for ever.
+          this.#send(connection, { t: "error", code: "bad-frame", message: `a ${frame.kind} has at most ${Gateway.HANDSHAKE_MAX_BYTES} bytes`, fatal: false })
+          return
+        }
+        const grande = bytes >= Gateway.ENVIO_GRANDE_BYTES
+        if (grande && this.#disk.low()) {
+          this.#recusarEnvioPorRitmo(connection, frame, "envios-grandes", Gateway.ENVIOS_GRANDES_POR_MINUTO, Gateway.DISK_LOW_RETRY_MS)
+          return
+        }
+        const esperaDoDia = this.#waitOfTheDay(connection, frame.kind, bytes)
+        if (esperaDoDia > 0) {
+          this.#recusarEnvioPorRitmo(connection, frame, "envios-grandes", Gateway.ENVIOS_GRANDES_POR_MINUTO, esperaDoDia)
+          return
+        }
+        if (grande) {
+          const espera = this.#gastarEnvioGrande(connection.address as string, bytes, frame.kind)
+          if (espera > 0) {
+            this.#recusarEnvioPorRitmo(connection, frame, "envios-grandes", Gateway.ENVIOS_GRANDES_POR_MINUTO, espera)
+            return
           }
         }
         const balde = frame.kind === "application" ? "envios" : "envios-handshake"
@@ -1881,6 +1998,7 @@ export class Gateway {
           this.#recusarEnvioPorRitmo(connection, frame, balde, tecto)
           return
         }
+        this.#spendOfTheDay(connection, frame.kind, bytes)
         await this.#relay(connection, frame)
         return
       }
@@ -2027,7 +2145,7 @@ export class Gateway {
         // Empty answers given for this account are no longer true (`#reclamacoesVazias`).
         lembrarComTecto(this.#publicouEm, quem, Date.now())
         // The seat requests held for want of keys (A-036) go out now, as if sent again.
-        if (connection.pedidosSemChaves.size > 0 && device !== null && this.store.availableKeyPackages(quem, device) > 0) {
+        if (connection.pedidosSemChaves.size > 0 && device !== null && this.store.availableKeyPackages(quem, device) > this.#keptForOwn(connection)) {
           const guardados = [...connection.pedidosSemChaves]
           connection.pedidosSemChaves.clear()
           for (const [channel, prova] of guardados) {
@@ -2049,6 +2167,8 @@ export class Gateway {
             address: frame.address,
             keyPackage: null,
             ...(frame.bundle ? { keyPackages: [], manifest: null } : {}),
+            // A wait, not an empty pool: the client tells them apart (1.4.20, A-7).
+            retryAfterMs: 60_000,
           })
           return
         }
@@ -2095,23 +2215,62 @@ export class Gateway {
           neither the common room nor a public voice room. Past a cap, the answer of an
           empty pool with `retryAfterMs`, and nothing spent. Only for accounts of this
           server: a remote pool is its own server's.
+
+          Near is not without limit either (1.4.20): a member could drain a device that was
+          offline, and it had no seat to come back to. Another account never takes a
+          device's last `KEY_PACKAGES_KEPT_FOR_OWN`, and has a cap an hour, far above what
+          an honest member uses.
         */
         const quem = connection.address as string
         const deCasa = this.#contaDeCasa(frame.address)
         // Loopback (development on this machine) is left alone, as by the other brakes.
-        const near = !deCasa || connection.deLoopback || this.#isNear(quem, frame.address)
-        if (!near && !this.#strangerClaims.take(quem, frame.address)) {
+        const free = !deCasa || connection.deLoopback || quem === frame.address
+        const near = free || this.#isNear(quem, frame.address)
+        const caps = free ? null : near ? this.#nearClaims : this.#strangerClaims
+        if (caps !== null && !caps.take(quem, frame.address)) {
           this.lugares.notar("keyClaimsHeld")
           this.#send(connection, {
             t: "keypackage.claimed",
             address: frame.address,
             keyPackage: null,
             ...(frame.bundle ? { keyPackages: [], manifest: null } : {}),
-            retryAfterMs: this.#strangerClaims.retryAfterMs(quem, frame.address),
+            retryAfterMs: caps.retryAfterMs(quem, frame.address),
           })
           return
         }
-        await this.#claimKeyPackage(connection, frame.address, frame.bundle, frame.devices, near ? 0 : Gateway.KEY_PACKAGES_KEPT_FOR_NEAR)
+        const keep = free ? 0 : near ? Gateway.KEY_PACKAGES_KEPT_FOR_OWN : Gateway.KEY_PACKAGES_KEPT_FOR_NEAR
+        /*
+          A repair names the devices to seat again. One that did not sign in for
+          `ABSENT_DEVICE_DAYS` cannot open a seat now, and each member's repair spent one of
+          its packages (1.4.20). It asks for its seats itself when it is back. Not for a
+          claim that names none: an invite to a person who is away still waits for them.
+        */
+        let devices = frame.devices
+        if (!free && frame.bundle && devices !== undefined && devices.length > 0) {
+          const today = Math.floor(Date.now() / 86_400_000)
+          const absent = new Set(
+            this.store
+              .lastSeenOf(frame.address)
+              .filter((d) => today - d.day >= Gateway.ABSENT_DEVICE_DAYS)
+              .map((d) => d.deviceKey),
+          )
+          const named = devices
+          devices = named.filter((d) => !absent.has(d))
+          if (devices.length === 0) {
+            this.lugares.notar("keyClaimsHeld")
+            this.#send(connection, {
+              t: "keypackage.claimed",
+              address: frame.address,
+              keyPackage: null,
+              keyPackages: [],
+              manifest: this.store.deviceManifestOf(frame.address),
+              semChaves: named,
+              retryAfterMs: Gateway.RECLAMACAO_VAZIA_MS,
+            })
+            return
+          }
+        }
+        await this.#claimKeyPackage(connection, frame.address, frame.bundle, devices, keep)
         return
       }
 
@@ -2628,6 +2787,7 @@ export class Gateway {
         // (ORW-134-01). `#finishAuth` checks again; this closes them now.
         if (resultado.ok && resultado.revogados.length > 0) {
           const revogados = new Set(resultado.revogados)
+          this.#salaPublica?.forgetRevokedDevices()
           for (const outra of this.#connections) {
             const pendente = outra.pending
             if (outra.address === null && pendente?.comCadeia && pendente.address === quem) {
@@ -2820,9 +2980,10 @@ export class Gateway {
             hears `keypackage.low` (under the usual brakes), and the request is held on this
             connection and passed on when it publishes: a device asks for its seats at
             login, before its top-up lands. Production, 24 h: 6,125 requests, 7 answered,
-            26 devices at 0.
+            26 devices at 0. The packages kept for its own account count as none here: no
+            other account's claim would get one (1.4.20).
           */
-          if (connection.deviceKey !== null && this.store.availableKeyPackages(connection.address as string, connection.deviceKey) === 0) {
+          if (connection.deviceKey !== null && this.store.availableKeyPackages(connection.address as string, connection.deviceKey) <= this.#keptForOwn(connection)) {
             connection.pedidosSemChaves.delete(frame.channel)
             connection.pedidosSemChaves.set(frame.channel, frame.prova)
             while (connection.pedidosSemChaves.size > Gateway.PEDIDOS_SEM_CHAVES_GUARDADOS) {
@@ -3015,6 +3176,15 @@ export class Gateway {
         this.#tokenDoBlob(connection, frame)
         return
 
+      case "account.delete": {
+        const address = connection.address as string
+        // Only a device of the account: not revoked, not in its pairing window.
+        if (connection.janela !== null || this.#recusarRevogado(connection)) return
+        if (!this.#dentroDoTecto("account-delete", address, 5)) return
+        this.#send(connection, { t: "account.deleting", days: this.store.markAccountDeleted(address) })
+        return
+      }
+
       case "ping":
         this.#send(connection, { t: "pong" })
         return
@@ -3132,7 +3302,8 @@ export class Gateway {
    *
    * A call ring is a stored `voice.join`, an application event like a
    * message, so it wakes the device by this same path. The beats of a call
-   * that go live-only (`channel.sinal`) never do.
+   * that go live-only (`channel.sinal`) never do, and from 1.4.20 neither do
+   * its stored frames that are not the ring: the client marks them `quiet`.
    *
    * Called after an `application` event is accepted, local (`#relay`) or
    * federated (`Federation.receive`). Never for a handshake or a Welcome. The
@@ -3693,14 +3864,30 @@ export class Gateway {
           this.#recusarSfu(connection, "noutro-aparelho", Gateway.FRASE_SFU_NOUTRO_APARELHO, ref)
           return
         }
-        const { rtpCapabilities, produtores } = await motor.entrar(chave, connection.id)
+        const joining = { scope: chave, left: false }
+        connection.sfuJoins.add(joining)
+        const { rtpCapabilities, produtores } = await motor.entrar(chave, connection.id).catch((error: unknown) => {
+          connection.sfuJoins.delete(joining)
+          throw error
+        })
+        // From here to `sfu.set` there is no `await`: an older join that was left sees this one, in one list or the other.
+        connection.sfuJoins.delete(joining)
+        // Left before the engine answered: without this the account stayed in the call, unseen by itself.
+        // A newer join of the same call keeps the seat.
+        if (joining.left && this.#connections.has(connection)) {
+          const again = connection.sfu.has(chave) || [...connection.sfuJoins].some((other) => other.scope === chave && !other.left)
+          if (!again) await motor.sairDoAmbito(connection.id, chave)
+          this.#recusarSfu(connection, "fora-da-chamada", Gateway.FRASE_SFU_FORA_DA_CHAMADA, ref)
+          return
+        }
         // The socket may have closed during the `await`, and `#drop` already ran:
         // nobody else will take this member out (ORW-134-07).
         if (!this.#connections.has(connection)) {
           await motor.sairDoAmbito(connection.id, chave)
           return
         }
-        connection.sfu.set(chave, { channel: frame.channel, scope: frame.scope })
+        const entrou = !connection.sfu.has(chave)
+        connection.sfu.set(chave, { channel: frame.channel, scope: frame.scope, roster: frame.roster === true })
         this.#largarMarca(connection)
         await this.#umaChamadaPorConta(connection, chave, motor)
         this.#send(connection, {
@@ -3717,14 +3904,18 @@ export class Gateway {
           }),
           ...(ref !== undefined ? { ref } : {}),
         })
+        // A repeated join is a resynchronisation: only who asked hears the list again.
+        this.#dizerQuemEsta(chave, entrou ? null : connection)
         return
       }
 
       case "sfu.scope.leave": {
         const chave = chaveDeAmbito(frame.channel, frame.scope)
+        for (const joining of connection.sfuJoins) if (joining.scope === chave) joining.left = true
         if (!connection.sfu.has(chave)) return
         const mortos = await motor.sairDoAmbito(connection.id, chave)
         connection.sfu.delete(chave)
+        this.#dizerQuemEsta(chave)
         for (const produtor of mortos) {
           this.#anunciarNoAmbito(chave, { t: "sfu.producer.closed", channel: frame.channel, scope: frame.scope, producer: produtor }, connection)
         }
@@ -3893,6 +4084,22 @@ export class Gateway {
     this.#send(connection, { t: "sfu.error", code, message, ...(ref !== undefined ? { ref } : {}) })
   }
 
+  /**
+   * Tell the connections in this call that asked for it which accounts are in it
+   * (`sfu.scope.roster`). The whole list each time: nothing to put together, and a
+   * frame that follows another replaces it.
+   *
+   * @param so only this connection, for a resynchronisation.
+   */
+  #dizerQuemEsta(chave: string, so: Connection | null = null): void {
+    const dentro = [...this.#connections].filter((cada) => cada.sfu.has(chave))
+    const addresses = [...new Set(dentro.map((cada) => cada.address).filter((cada): cada is string => typeof cada === "string"))]
+    for (const cada of so ? [so] : dentro) {
+      const par = cada.sfu.get(chave)
+      if (par?.roster) this.#send(cada, { t: "sfu.scope.roster", channel: par.channel, scope: par.scope, addresses })
+    }
+  }
+
   /** Tell the others who are in this call, and only those. */
   #anunciarNoAmbito(chave: string, frame: ServerFrame, excepto: Connection): void {
     for (const outra of this.#connections) {
@@ -3990,6 +4197,7 @@ export class Gateway {
       }
       for (const [chaveDaOutra, par] of ambitos) {
         outra.sfu.delete(chaveDaOutra)
+        this.#dizerQuemEsta(chaveDaOutra)
         const mortos = await motor.sairDoAmbito(outra.id, chaveDaOutra)
         for (const produtor of mortos) {
           this.#anunciarNoAmbito(chaveDaOutra, { t: "sfu.producer.closed", channel: par.channel, scope: par.scope, producer: produtor }, outra)
@@ -4020,6 +4228,7 @@ export class Gateway {
     if (!motor) return
     const ambitos = new Map(connection.sfu)
     connection.sfu.clear()
+    for (const chave of ambitos.keys()) this.#dizerQuemEsta(chave)
     // The last connection of the account went away: no device of it is in a call to lose.
     const address = connection.address
     if (address && ![...this.#connections].some((outra) => outra.address === address)) this.#chamadasTomadas.delete(address)
@@ -4048,6 +4257,7 @@ export class Gateway {
       for (const [chave, par] of [...ligacao.sfu]) {
         if (!canais.has(par.channel)) continue
         ligacao.sfu.delete(chave)
+        this.#dizerQuemEsta(chave)
         const mortos = await motor.sairDoAmbito(ligacao.id, chave)
         for (const produtor of mortos) {
           this.#anunciarNoAmbito(chave, { t: "sfu.producer.closed", channel: par.channel, scope: par.scope, producer: produtor }, ligacao)
@@ -4281,6 +4491,8 @@ export class Gateway {
       return
     }
     this.store.registerDevice(pending.address, pending.signingKey, connection.contaComoUso)
+    // Somebody still uses the account: it was deleted on another device only (M-4).
+    this.store.cancelAccountDeletion(pending.address)
 
     connection.address = pending.address
     this.#leavePreAuth(connection)
@@ -4315,6 +4527,7 @@ export class Gateway {
 
     // Per device: the pool that matters to this connection is its own. Counting
     // the whole account would tell a second device with zero that it has "twenty".
+    if (connection.deviceKey !== null && connection.janela === null) this.store.dropPackagesOfNoDevice(pending.address)
     const remaining = this.store.availableKeyPackages(pending.address, connection.deviceKey ?? undefined)
     if (remaining < 10) {
       this.#send(connection, { t: "keypackage.low", remaining })
@@ -4477,7 +4690,30 @@ export class Gateway {
    * can change and restore it.
    */
   static ENVIOS_GRANDES_BYTES_POR_MINUTO = 64 * 1024 * 1024
-  /** From this many ciphertext bytes, an application frame is large. See `ENVIOS_GRANDES_POR_MINUTO`. */
+  /**
+   * The largest commit or Welcome, in bytes (K-1): the same as a sealed entry card, which
+   * carries the same tree of members. A Welcome of the largest community seen (800 accounts)
+   * is about 200 KB.
+   */
+  static readonly HANDSHAKE_MAX_BYTES = 6 * 1024 * 1024
+  /**
+   * Bytes one account may have stored in a day, and an account in its first days (K-1).
+   *
+   * The budget per minute alone let one account fill 17 GB in three hours. Two budgets of this
+   * size: messages, and commits with Welcomes, so a day of videos never delays a removal. Past
+   * it only frames above `DAILY_FREE_FRAME_BYTES` wait: text still goes out. In memory only.
+   *
+   * Not `readonly` only so tests can lower and restore them.
+   */
+  static BYTES_PER_DAY = 2 * 1024 * 1024 * 1024
+  static BYTES_PER_DAY_NEW_ACCOUNT = 256 * 1024 * 1024
+  /** Frames up to this size are never refused by the day's budget: padded text, a small commit. */
+  static readonly DAILY_FREE_FRAME_BYTES = 4 * 1024
+  /** The longest wait the day's budget asks for: the app tries again, and learns if there is room. */
+  static readonly DAILY_RETRY_MAX_MS = 60 * 60_000
+  /** The wait asked for while the disk is low. */
+  static readonly DISK_LOW_RETRY_MS = 5 * 60_000
+  /** From this many ciphertext bytes, a frame is large. See `ENVIOS_GRANDES_POR_MINUTO`. */
   static readonly ENVIO_GRANDE_BYTES = 48 * 1024
 
   /**
@@ -4685,8 +4921,17 @@ export class Gateway {
   static readonly STRANGER_CLAIMS_PER_TARGET_PER_HOUR = 60
   /** A device's last packages, served only to accounts near it. */
   static readonly KEY_PACKAGES_KEPT_FOR_NEAR = 10
+  /** A device's last packages, served only to its own account. */
+  static readonly KEY_PACKAGES_KEPT_FOR_OWN = 5
+  /** Claims of one target's key packages by one account near it, and by all of them, per hour. */
+  static readonly NEAR_CLAIMS_PER_PAIR_PER_HOUR = 120
+  static readonly NEAR_CLAIMS_PER_TARGET_PER_HOUR = 600
+  /** Days without a sign-in after which another account's repair gets no package of a device. */
+  static readonly ABSENT_DEVICE_DAYS = 14
   /** Key package claims by accounts not near the target. See `keypackage.claim`. */
   readonly #strangerClaims = new ClaimsPerTarget(Gateway.STRANGER_CLAIMS_PER_PAIR_PER_HOUR, Gateway.STRANGER_CLAIMS_PER_TARGET_PER_HOUR)
+  /** The same, by accounts near the target. */
+  readonly #nearClaims = new ClaimsPerTarget(Gateway.NEAR_CLAIMS_PER_PAIR_PER_HOUR, Gateway.NEAR_CLAIMS_PER_TARGET_PER_HOUR)
   /** `invite.revoke` per account per minute. */
   static readonly INVITE_REVOKES_PER_MINUTE = 30
   /** `room.release` per account per minute. */
@@ -4767,6 +5012,43 @@ export class Gateway {
   static readonly KEYPACKAGES_EM_ESPERA = 500
 
   #tectos = new Map<string, number[]>()
+
+  /** Bytes sent by account and class since the first one of the day. See `BYTES_PER_DAY`. */
+  readonly #bytesOfTheDay = new Map<string, { since: number; bytes: number; warned: boolean }>()
+
+  static #classOfTheDay(kind: "application" | "handshake" | "welcome"): string {
+    return kind === "application" ? "messages" : "seats"
+  }
+
+  /** How long this frame waits for the account's budget of the day. 0: it fits. Spends nothing. */
+  #waitOfTheDay(connection: Connection, kind: "application" | "handshake" | "welcome", bytes: number): number {
+    if (bytes <= Gateway.DAILY_FREE_FRAME_BYTES) return 0
+    const quem = connection.address as string
+    const day = this.#bytesOfTheDay.get(`${Gateway.#classOfTheDay(kind)}|${quem}`)
+    const now = Date.now()
+    if (!day || now - day.since >= Gateway.DIA_MS) return 0
+    const max = this.#faseDe(connection) === null ? Gateway.BYTES_PER_DAY : Gateway.BYTES_PER_DAY_NEW_ACCOUNT
+    if (day.bytes + bytes <= max) return 0
+    if (!day.warned) {
+      day.warned = true
+      Gateway.registar(`enclave: account ${Gateway.#curta(quem)} sent ${day.bytes} bytes of ${Gateway.#classOfTheDay(kind)} in one day; larger frames wait`)
+    }
+    return Math.min(Gateway.DAILY_RETRY_MAX_MS, Math.max(1, day.since + Gateway.DIA_MS - now))
+  }
+
+  #spendOfTheDay(connection: Connection, kind: "application" | "handshake" | "welcome", bytes: number): void {
+    const key = `${Gateway.#classOfTheDay(kind)}|${connection.address as string}`
+    const now = Date.now()
+    const day = this.#bytesOfTheDay.get(key)
+    if (day && now - day.since < Gateway.DIA_MS) {
+      day.bytes += bytes
+      return
+    }
+    if (this.#bytesOfTheDay.size > 8192) {
+      for (const [other, old] of this.#bytesOfTheDay) if (now - old.since >= Gateway.DIA_MS) this.#bytesOfTheDay.delete(other)
+    }
+    this.#bytesOfTheDay.set(key, { since: now, bytes, warned: false })
+  }
 
   /** The A-006 counters per account: history bytes per hour, logins per ten minutes. */
   #janelasPorConta = new Map<string, { inicio: number; total: number; avisado: boolean }>()
@@ -4855,16 +5137,19 @@ export class Gateway {
    * byte budget, or say how long until both have room (ms). Zero means it was
    * spent. A refusal spends nothing. See `ENVIOS_GRANDES_POR_MINUTO`.
    */
-  #gastarEnvioGrande(quem: string, bytes: number): number {
+  #gastarEnvioGrande(quem: string, bytes: number, kind: "application" | "handshake" | "welcome"): number {
     const agora = Date.now()
+    // Commits and Welcomes have their own bytes, and no count: seating a new device in a hundred
+    // large channels is a hundred large Welcomes in a minute, and a video must not delay a removal.
+    const messages = kind === "application"
     const contagem = `envios-grandes|${quem}`
-    const orcamento = `envios-grandes-bytes|${quem}`
+    const orcamento = messages ? `envios-grandes-bytes|${quem}` : `handshakes-grandes-bytes|${quem}`
     const espera = Math.max(
-      this.#esperaDoBalde(contagem, 1, Gateway.ENVIOS_GRANDES_POR_MINUTO, agora),
+      messages ? this.#esperaDoBalde(contagem, 1, Gateway.ENVIOS_GRANDES_POR_MINUTO, agora) : 0,
       this.#esperaDoBalde(orcamento, bytes, Gateway.ENVIOS_GRANDES_BYTES_POR_MINUTO, agora),
     )
     if (espera > 0) return espera
-    this.#gastarDoBalde(contagem, 1, agora)
+    if (messages) this.#gastarDoBalde(contagem, 1, agora)
     this.#gastarDoBalde(orcamento, bytes, agora)
     return 0
   }
@@ -5077,16 +5362,35 @@ export class Gateway {
     return this.#mayReach(connection, channel)
   }
 
+  static readonly VAULT_NEW_ACCOUNT_DAYS = 7
+  static readonly VAULT_RESERVE_AGE_DAYS = 30
+  #vaultsNearlyFull = false
+
   /**
    * How many bytes a `cofre.put` may add (1.4.7, G2): what is left of the
    * global budget, and of the budget of the account the scope counts against
-   * (the channel's claimant, or the account of a `conta:` scope).
+   * (the channel's claimant, or the account of a `conta:` scope). Less for a new
+   * account, and the last quarter of the server is for old ones (K-4): 26 new
+   * accounts used to stop every community from saving. A channel nobody claimed is
+   * from before the claims, so it is old.
    */
   #folgaDoCofre(escopo: string, deConta: boolean, address: string, tectos: TectosDoCofre): number {
     const dono = deConta ? address : this.store.claimantOf(escopo.slice("canal:".length))
-    let folga = tectos.globalBudgetBytes - this.store.cofreBytesTotais()
-    if (dono !== undefined) folga = Math.min(folga, tectos.accountBudgetBytes - this.store.cofreBytesDoDono(dono))
-    return Math.max(0, folga)
+    const createdAt = dono === undefined ? null : this.store.criadaEmDe(dono)
+    const ageDays = createdAt === null ? Number.POSITIVE_INFINITY : (Date.now() - createdAt) / Gateway.DIA_MS
+    const total = this.store.cofreBytesTotais()
+    const nearlyFull = total >= tectos.globalBudgetBytes * 0.8
+    if (nearlyFull !== this.#vaultsNearlyFull) {
+      this.#vaultsNearlyFull = nearlyFull
+      const mib = (bytes: number): number => Math.round(bytes / 1024 / 1024)
+      Gateway.registar(`enclave: the vaults ${nearlyFull ? "passed" : "are back under"} 80 % of their budget: ${mib(total)} of ${mib(tectos.globalBudgetBytes)} MiB`)
+    }
+    let folga = tectos.globalBudgetBytes * (ageDays >= Gateway.VAULT_RESERVE_AGE_DAYS ? 1 : 0.75) - total
+    if (dono !== undefined) {
+      const budget = ageDays < Gateway.VAULT_NEW_ACCOUNT_DAYS ? Math.min(tectos.newAccountBudgetBytes, tectos.accountBudgetBytes) : tectos.accountBudgetBytes
+      folga = Math.min(folga, budget - this.store.cofreBytesDoDono(dono))
+    }
+    return Math.max(0, Math.floor(folga))
   }
 
   /**
@@ -5227,7 +5531,7 @@ export class Gateway {
 
   async #relay(
     connection: Connection,
-    frame: { channel: string; kind: "application" | "handshake" | "welcome"; ciphertext: string; recipient?: string | undefined; device?: string | undefined; ref?: string | undefined },
+    frame: { channel: string; kind: "application" | "handshake" | "welcome"; ciphertext: string; recipient?: string | undefined; device?: string | undefined; quiet?: true | undefined; ref?: string | undefined },
   ): Promise<void> {
     // Writing into a channel you were never admitted to is how three frames of
     // rubbish make every member declare it deaf, cascade into reseats, and take
@@ -5257,6 +5561,16 @@ export class Gateway {
         reason: pelaContaNova ? "conta-nova" : "no-seat",
         ...(pelaContaNova && frame.ref !== undefined ? { ref: frame.ref } : {}),
       })
+      return
+    }
+
+    /*
+      A "handshake" that is not an MLS message of this channel opens for nobody, and escaped the
+      one-commit-per-epoch rule: it was only a way to fill the disk (K-1). A loose proposal is
+      refused by the store, with the same answer (G-1).
+    */
+    if (frame.kind === "handshake" && !ehMlsDoCanal(ciphertext, frame.channel)) {
+      this.#send(connection, { t: "error", code: "bad-frame", message: "that handshake is not of this channel", fatal: false })
       return
     }
 
@@ -5313,6 +5627,10 @@ export class Gateway {
         message: "recipient is only for welcome",
         fatal: false,
       })
+      return
+    }
+    if (!guardado.ok && guardado.reason === "loose-proposal") {
+      this.#send(connection, { t: "error", code: "bad-frame", message: "a proposal travels inside its commit", fatal: false })
       return
     }
     if (!guardado.ok) {
@@ -5372,7 +5690,7 @@ export class Gateway {
       connection.channels.add(frame.channel)
       this.store.subscribe(frame.channel, connection.address as string, connection.deviceKey)
     }
-    if (frame.kind === "application" && !guardado.repetido) this.#metricasDoDisco.guardado(Date.now(), frame.channel, ciphertext.length)
+    if (!guardado.repetido) this.#metricasDoDisco.guardado(Date.now(), frame.channel, ciphertext.length)
 
     // A resend of a commit already accepted: the echo was lost when a socket
     // dropped. The author gets the echo it missed: the original event, with
@@ -5424,7 +5742,7 @@ export class Gateway {
     }
 
     // After the echo: a closed phone is woken only for a message the channel accepted.
-    if (frame.kind === "application" && frame.recipient === undefined) this.acordarAparelhos(frame.channel, connection.address)
+    if (frame.kind === "application" && frame.recipient === undefined && frame.quiet !== true) this.acordarAparelhos(frame.channel, connection.address)
 
     await this.#federation?.fanOut(frame.channel, {
       channel: frame.channel,
@@ -5541,6 +5859,11 @@ export class Gateway {
   #isNear(asker: string, target: string): boolean {
     if (asker === target) return true
     return this.store.sharedChannels(asker, target, 64).some((channel) => !this.#ehSalaComum(channel) && !this.#ehVozPublica(channel))
+  }
+
+  /** Of this connection's device, the packages no other account is served. None on loopback, as in `keypackage.claim`. */
+  #keptForOwn(connection: Connection): number {
+    return connection.deLoopback ? 0 : Gateway.KEY_PACKAGES_KEPT_FOR_OWN
   }
 
   async #claimKeyPackage(connection: Connection, address: string, bundle: boolean, devices: string[] | undefined, keep = 0): Promise<void> {

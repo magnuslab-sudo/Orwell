@@ -7,6 +7,7 @@ import type {
   OrdemDeCifra,
   RespostaDeCifra,
 } from "./media-sframe-worker.js"
+import { RESERVA_SFRAME } from "./reserva-sframe.js"
 import { VigiaDaDecifra, type AvisoDaDecifra } from "./vigia-da-decifra.js"
 
 /**
@@ -57,7 +58,8 @@ export interface FonteDeChaves {
    * person's first one. See `Session.mediaKey`.
    */
   mediaKey(channel: string, address: UserAddress, folha?: number): Promise<MaterialDeChave | null>
-  reservarContadorSframe(channel: string, keyId: number): Promise<number>
+  /** See `CallBridge.reservarContadorSframe`. `desde` continues the block of a live sender. */
+  reservarContadorSframe(channel: string, keyId: number, desde?: number): Promise<number>
   /**
    * How to build a worker for encryption, when the host knows how.
    *
@@ -266,6 +268,12 @@ export function cifraDeMediaEmFalta(criarWorkerDeCifra?: (() => Worker) | undefi
   return `sem createEncodedStreams: ${emFalta.join(", ")}; ${porqueNaoOWorker}`
 }
 
+/**
+ * The next block is asked for when this share of a block is left: about 25
+ * minutes before the end, in a call with voice, screen and screen sound.
+ */
+const AVISAR_ABAIXO_DE = 0.2
+
 /** Two media keys are the same key when the material is the same. */
 export function mesmoMaterial(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false
@@ -273,7 +281,33 @@ export function mesmoMaterial(a: Uint8Array, b: Uint8Array): boolean {
   return true
 }
 
+/** The sender in use, and what it takes to give it another block. */
+interface EmissorEmUso {
+  /** Names this sender to the worker: a block asked for one key never goes to another. */
+  serie: number
+  canal: string
+  chave: ChaveParaWorker
+  sender: SframeSender
+  /** Where its first block started: what the worker is told. */
+  inicio: number
+  /** A renewal is on its way. */
+  aRenovar: boolean
+  /** After a renewal that failed, not before this instant. */
+  naoAntesDe: number
+  /** "Out of counters" is already in the log for this sender. */
+  esgotado: boolean
+}
+
 export class CifraDeMedia {
+  /** How long the counter reserve has to reach the disk before it counts as failed. */
+  static PRAZO_DA_RESERVA_MS = 5_000
+  /** The waits between attempts after a failed reserve; the last one repeats. */
+  static ESPERAS_DA_RESERVA_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000]
+  /** Orders in a row with no answer before the worker counts as dead (J-9). */
+  static readonly ORDENS_MUDAS = 2
+  /** How many workers may be made in one minute. A file that never loads must not loop. */
+  static readonly WORKERS_POR_MINUTO = 6
+
   /**
    * The channel whose key is in use, or nothing outside a call.
    *
@@ -295,7 +329,13 @@ export class CifraDeMedia {
    * reuses the counter, which is what stops repeating a nonce; different key
    * starts fresh, which is what stops encrypting with the wrong key.
    */
-  #sframeSender: { chave: ChaveParaWorker; sender: SframeSender; inicio: number } | null = null
+  #sframeSender: EmissorEmUso | null = null
+  #serieDoEmissor = 0
+
+  /** The last `emissor()` found the key and could not reserve counters for it (D-9). */
+  #faltouReserva = false
+  #falhasDaReserva = 0
+  #relogioDaReserva: ReturnType<typeof setTimeout> | null = null
 
   /**
    * Per sender, the key in use and the previous one.
@@ -368,6 +408,7 @@ export class CifraDeMedia {
    */
   async emissor(): Promise<SframeSender | undefined> {
     return this.#emFila(async () => {
+      this.#faltouReserva = false
       const canal = this.canal
       if (!canal) return undefined
       const material = await this.fonte.mediaKey(canal, this.fonte.selfAddress)
@@ -399,19 +440,42 @@ export class CifraDeMedia {
        */
       let inicio: number
       try {
-        inicio = await this.fonte.reservarContadorSframe(canal, material.keyId)
+        inicio = await this.#reservar(canal, material.keyId)
       } catch (erro) {
         this.aoDiagnosticar("sframe-reserva-falhou", String((erro as Error)?.message ?? erro))
+        /*
+          The key changed and the old sender is still in the transforms (D-9). It
+          would keep encrypting with the previous epoch, and whoever just left the
+          channel holds that key. So it goes: nothing goes out until a reserve
+          works, and that is tried again by the clock.
+        */
+        if (actual) await this.#largarEmissor()
+        this.#faltouReserva = true
+        this.#repetirReserva(canal)
         return undefined
       }
+      this.#esquecerRepeticaoDaReserva()
 
       const chave: ChaveParaWorker = {
         keyId: material.keyId,
         senderId: material.senderId,
         material: material.material,
       }
-      const sender = new SframeSender(await importSframeKey(material.material, material.keyId, material.senderId), inicio)
-      this.#sframeSender = { chave, sender, inicio }
+      const sender = new SframeSender(
+        await importSframeKey(material.material, material.keyId, material.senderId),
+        inicio,
+        inicio + RESERVA_SFRAME.bloco,
+      )
+      this.#sframeSender = {
+        serie: ++this.#serieDoEmissor,
+        canal,
+        chave,
+        sender,
+        inicio,
+        aRenovar: false,
+        naoAntesDe: 0,
+        esgotado: false,
+      }
 
       /*
        * The new key goes to the worker in the SAME step it is born.
@@ -434,6 +498,92 @@ export class CifraDeMedia {
       if (this.#worker) void this.#pousarEmissor()
       return sender
     })
+  }
+
+  /** A block for this key, or a rejection. A disk that never answers is a rejection too. */
+  async #reservar(canal: string, keyId: number, desde?: number): Promise<number> {
+    let relogio: ReturnType<typeof setTimeout> | undefined
+    const prazo = new Promise<never>((_, rejeitar) => {
+      relogio = setTimeout(() => rejeitar(new Error("the counter reserve did not reach the disk in time")), CifraDeMedia.PRAZO_DA_RESERVA_MS)
+    })
+    try {
+      // `desde` only when there is one: a fresh sender must not look like a live one.
+      const reserva =
+        desde === undefined
+          ? this.fonte.reservarContadorSframe(canal, keyId)
+          : this.fonte.reservarContadorSframe(canal, keyId, desde)
+      return await Promise.race([reserva, prazo])
+    } finally {
+      clearTimeout(relogio)
+    }
+  }
+
+  /** Drop the sender here and in the worker. From here on nothing is encrypted, so nothing goes out. */
+  async #largarEmissor(): Promise<void> {
+    this.#sframeSender = null
+    const worker = this.#worker
+    if (!worker || (await this.#ordenar({ t: "largar-emissor" }))) return
+    // It did not say so, and it may still be encrypting with the old key: it ends.
+    this.#workerMorreu(worker, "largar-emissor")
+  }
+
+  /** Try the reserve again later, while the call is the same. */
+  #repetirReserva(canal: string): void {
+    if (this.#relogioDaReserva) return
+    const esperas = CifraDeMedia.ESPERAS_DA_RESERVA_MS
+    const espera = esperas[Math.min(this.#falhasDaReserva++, esperas.length - 1)] ?? 10_000
+    this.#relogioDaReserva = setTimeout(() => {
+      this.#relogioDaReserva = null
+      if (this.canal === canal) void this.emissor().catch(() => {})
+    }, espera)
+  }
+
+  #esquecerRepeticaoDaReserva(): void {
+    if (this.#relogioDaReserva) clearTimeout(this.#relogioDaReserva)
+    this.#relogioDaReserva = null
+    this.#falhasDaReserva = 0
+  }
+
+  /**
+   * Give the sender in use its next block before the current one ends (D-1).
+   *
+   * Outside the key queue: it changes no key, and a slow disk must not hold a
+   * rotation. Until the new block is on the disk the sender keeps to the old
+   * one, and with nothing left it goes quiet.
+   */
+  #renovarBloco(registo: EmissorEmUso): void {
+    if (registo !== this.#sframeSender || registo.aRenovar || Date.now() < registo.naoAntesDe) return
+    registo.aRenovar = true
+    void (async () => {
+      try {
+        const inicio = await this.#reservar(registo.canal, registo.chave.keyId, registo.sender.fim)
+        const fim = inicio + RESERVA_SFRAME.bloco
+        if (!registo.sender.alargar(inicio, fim)) throw new Error("the reserved block repeats counters")
+        registo.esgotado = false
+        if (this.#worker && registo === this.#sframeSender) {
+          await this.#ordenar({ t: "bloco", serie: registo.serie, inicio, fim })
+        }
+      } catch (erro) {
+        registo.naoAntesDe = Date.now() + (CifraDeMedia.ESPERAS_DA_RESERVA_MS[1] ?? 2_000)
+        this.aoDiagnosticar("sframe-bloco-nao-renovado", String((erro as Error)?.message ?? erro))
+      } finally {
+        registo.aRenovar = false
+      }
+    })()
+  }
+
+  /** The sender for the next frame, or nothing: with no key or no counter, the frame does not go out. */
+  #emissorParaOQuadro(): SframeSender | undefined {
+    const registo = this.#sframeSender
+    if (!registo) return undefined
+    const restantes = registo.sender.restantes
+    if (restantes <= RESERVA_SFRAME.bloco * AVISAR_ABAIXO_DE) this.#renovarBloco(registo)
+    if (restantes > 0) return registo.sender
+    if (!registo.esgotado) {
+      registo.esgotado = true
+      this.aoDiagnosticar("sframe-contadores-esgotados", `keyId ${registo.chave.keyId}`)
+    }
+    return undefined
   }
 
   /**
@@ -580,9 +730,12 @@ export class CifraDeMedia {
    * device has not yet set up returns `null` for everyone, and throwing the
    * call away because of that is worse than the failure. So the list from
    * outside comes empty in that case, not full.
+   *
+   * A key whose counters could not be reserved (D-9) is not that case: the
+   * channel is set up, and whoever left it must still be forgotten.
    */
   async rodar(roster: Iterable<UserAddress>): Promise<UserAddress[]> {
-    if (!(await this.emissor())) return []
+    if (!(await this.emissor()) && !this.#faltouReserva) return []
 
     /*
      * The roster AND every person we keep a key for (SEC-03, external audit at
@@ -715,13 +868,14 @@ export class CifraDeMedia {
           //, which is a change of who is in the channel, would not change a single
           // byte of what goes out. See `rodar`.
           transform: async (frame: EncodedFrame, controller) => {
-            const sframe = this.#sframeSender?.sender
-            // No key means nothing gets sent. A plaintext frame deciphers to noise on the
-            // other side, and noise is indistinguishable from failure for whoever listens.
-            if (!sframe) return
             const bytes = new Uint8Array(frame.data) as Uint8Array<ArrayBuffer>
             // DTX: the silence marker doesn't go out (see `quadroDeSilencio`).
             if (quadroDeSilencio(frame, bytes)) return
+            // No key, or no reserved counter, means nothing gets sent. A plaintext frame
+            // deciphers to noise on the other side, and noise is indistinguishable from
+            // failure for whoever listens. No `await` between this and `encrypt`.
+            const sframe = this.#emissorParaOQuadro()
+            if (!sframe) return
             frame.data = (await sframe.encrypt(bytes, bytesEmClaroDoFrame(frame, bytes))).buffer
             controller.enqueue(frame)
           },
@@ -880,17 +1034,82 @@ export class CifraDeMedia {
    */
   #worker: Worker | null = null
 
-  /** Orders waiting for a response, by the number they got. */
-  #aEsperaDeEco = new Map<number, (resposta: RespostaDeCifra) => void>()
+  /** Orders waiting for a response, by the number they got. `null`: the worker died. */
+  #aEsperaDeEco = new Map<number, (resposta: RespostaDeCifra | null) => void>()
   #proximoEco = 1
+  /** Orders in a row that expired. See `ORDENS_MUDAS`. */
+  #ordensMudas = 0
+  /** When the last workers were made. See `WORKERS_POR_MINUTO`. */
+  #nascimentosDoWorker: number[] = []
+  /** The endpoints with a transform, so a new worker can take them over. */
+  #pendurados: { ponta: WeakRef<RTCRtpSender | RTCRtpReceiver>; opcoes: OpcoesDaTransformacao; qual: "emissor" | "receptor" }[] = []
+
+  /**
+   * The worker failed: end it and give its work to a new one (J-9).
+   *
+   * Up to 1.4.19 nobody heard its errors, and every call until a page reload used
+   * the dead one. **Ended before anything else**, so it cannot encrypt another
+   * frame, and its sender is forgotten: the new one gets a NEW block of counters,
+   * because how far the old one got is not known.
+   *
+   * What a new worker loses is the replay window of each receiver. The frames a
+   * server could repeat there are the ones already heard in this call.
+   */
+  #workerMorreu(worker: Worker, motivo: string): void {
+    if (worker !== this.#worker) return
+    this.#worker = null
+    this.#ordensMudas = 0
+    try {
+      worker.terminate()
+    } catch {
+      // It was already gone.
+    }
+    this.aoDiagnosticar("sframe-worker-morreu", motivo)
+    this.#sframeSender = null
+    for (const responder of [...this.#aEsperaDeEco.values()]) responder(null)
+    this.#aEsperaDeEco.clear()
+    if (this.canal && this.#pendurados.some((cada) => cada.ponta.deref())) void this.#reerguerOWorker().catch(() => {})
+  }
+
+  /** A new worker with the keys of now, and the endpoints that were hung on the old one. */
+  async #reerguerOWorker(): Promise<void> {
+    const worker = this.#garantirWorker()
+    if (!worker) return
+    await this.emissor()
+    if (this.#sframeSender && !(await this.#pousarEmissor())) return
+    for (const address of [...this.#sframeReceivers.keys()]) await this.#pousarReceptor(address)
+    if (worker !== this.#worker) return
+    const pendurados = this.#pendurados
+    this.#pendurados = []
+    for (const { ponta, opcoes, qual } of pendurados) {
+      const viva = ponta.deref()
+      if (viva && viva.transport?.state !== "closed") this.#pendurar(viva, opcoes, worker, qual)
+    }
+    this.aoDiagnosticar("sframe-worker-recuperado", `${this.#pendurados.length} pontas`)
+  }
 
   #garantirWorker(): Worker | null {
     if (this.#worker) return this.#worker
     const criar = this.fonte.criarWorkerDeCifra
     if (!criar) return null
+    const agora = Date.now()
+    this.#nascimentosDoWorker = this.#nascimentosDoWorker.filter((quando) => agora - quando < 60_000)
+    if (this.#nascimentosDoWorker.length >= CifraDeMedia.WORKERS_POR_MINUTO) {
+      this.aoDiagnosticar("sframe-worker-em-ciclo")
+      return null
+    }
+    this.#nascimentosDoWorker.push(agora)
     try {
       const worker = criar.call(this.fonte)
+      // The file did not load, or it threw: whoever is waiting for it knows now, and the next need makes another.
+      worker.addEventListener("error", (evento: ErrorEvent) => {
+        evento.preventDefault?.()
+        this.#workerMorreu(worker, evento.message || "error")
+      })
+      worker.addEventListener("messageerror", () => this.#workerMorreu(worker, "messageerror"))
       worker.addEventListener("message", (evento: MessageEvent) => {
+        // What a replaced worker still had to say is about keys it no longer holds.
+        if (worker !== this.#worker) return
         const resposta = evento.data as RespostaDeCifra | undefined
         // The worker watchdog alerts don't respond to any order: they come on their
         // own when it sees frames failing.
@@ -902,7 +1121,18 @@ export class CifraDeMedia {
           this.aoVoltarOVideo?.(resposta.address)
           return
         }
+        if (resposta?.t === "pedir-bloco") {
+          const registo = this.#sframeSender
+          if (registo?.serie !== resposta.serie) return
+          if (resposta.restantes === 0 && !registo.esgotado) {
+            registo.esgotado = true
+            this.aoDiagnosticar("sframe-contadores-esgotados", `keyId ${registo.chave.keyId}`)
+          }
+          this.#renovarBloco(registo)
+          return
+        }
         if (!resposta || typeof resposta.eco !== "number") return
+        this.#ordensMudas = 0
         const aguardar = this.#aEsperaDeEco.get(resposta.eco)
         if (!aguardar) return
         this.#aEsperaDeEco.delete(resposta.eco)
@@ -930,15 +1160,20 @@ export class CifraDeMedia {
     const worker = this.#worker
     if (!worker) return false
     const eco = this.#proximoEco++
+    const partiu = Date.now()
     return new Promise<boolean>((resolve) => {
       const cronometro = setTimeout(() => {
         this.#aEsperaDeEco.delete(eco)
         this.aoDiagnosticar("sframe-worker-mudo", `${ordem.t}: sem resposta em ${segundos}s`)
         resolve(false)
+        // A page that was frozen wakes with this timer long overdue and the answer still in
+        // the queue behind it: that says nothing about the worker.
+        if (Date.now() - partiu > segundos * 1000 + 2_000) return
+        if (++this.#ordensMudas >= CifraDeMedia.ORDENS_MUDAS) this.#workerMorreu(worker, `${this.#ordensMudas} ordens sem resposta`)
       }, segundos * 1000)
-      this.#aEsperaDeEco.set(eco, () => {
+      this.#aEsperaDeEco.set(eco, (resposta) => {
         clearTimeout(cronometro)
-        resolve(true)
+        resolve(resposta !== null)
       })
       try {
         worker.postMessage({ ...ordem, eco } as OrdemDeCifra)
@@ -955,7 +1190,14 @@ export class CifraDeMedia {
   async #pousarEmissor(): Promise<boolean> {
     const actual = this.#sframeSender
     if (!actual) return false
-    return this.#ordenar({ t: "emissor", chave: actual.chave, contador: actual.inicio })
+    return this.#ordenar({
+      t: "emissor",
+      serie: actual.serie,
+      chave: actual.chave,
+      contador: actual.inicio,
+      fim: actual.sender.fim,
+      avisarAbaixoDe: RESERVA_SFRAME.bloco * AVISAR_ABAIXO_DE,
+    })
   }
 
   /** This person's key chain for the worker, the current one and the previous. */
@@ -980,6 +1222,11 @@ export class CifraDeMedia {
   ): boolean {
     try {
       ponta.transform = new RTCRtpScriptTransform(worker, opcoes)
+      this.#pendurados = this.#pendurados.filter((cada) => {
+        const viva = cada.ponta.deref()
+        return viva !== undefined && viva !== ponta
+      })
+      this.#pendurados.push({ ponta: new WeakRef(ponta), opcoes, qual })
       return true
     } catch (erro) {
       this.aoDiagnosticar("sframe-transform-recusada", `${qual}: ${String((erro as Error)?.message ?? erro)}`)
@@ -1006,7 +1253,7 @@ export class CifraDeMedia {
       }, 5000)
       this.#aEsperaDeEco.set(eco, (resposta) => {
         clearTimeout(cronometro)
-        resolve(resposta.t === "contagens" ? resposta.contagens : null)
+        resolve(resposta?.t === "contagens" ? resposta.contagens : null)
       })
       worker.postMessage({ t: "contar", eco } as OrdemDeCifra)
     })

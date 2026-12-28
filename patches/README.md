@@ -97,6 +97,22 @@ integer. A leaf just past the width still meets the root: external commits ask f
 Test: `packages/crypto/src/treemath.guarda.test.ts` (before the patch the calls never
 return: Node ran out of heap).
 
+## `ts-mls+1.6.2.patch`: no chain secret for a skipped generation (12/2026, 1.4.20)
+
+`secretTree.js` kept, for each message that had not arrived yet, the sender's CHAIN secret at
+that point (GHSA-27f2-8h9p-hrpr, no fix announced for the 1.6 line). From it every following
+key of that sender in the epoch can be derived. A device that lost one message, and whose
+vault was opened later, gave back messages that the person had deleted.
+
+The patch keeps `key || nonce` of that one message (44 bytes in our suite) where the secret (64
+bytes) was. The encoding of the state does not change, so vaults need no migration: the
+length tells the two apart, and an old entry becomes a key and a nonce the next time that
+sender's ratchet is read. A jump larger than the window (64) does not derive the keys the
+window would drop. A version without the patch that opens a vault written by this one cannot
+open the messages that were skipped at that moment; everything else is the same.
+
+Test: `packages/crypto/src/group.skipped-generations.test.ts`.
+
 ## Upgrading clients
 
 A patched client refuses a removal commit without a path, as the RFC requires.

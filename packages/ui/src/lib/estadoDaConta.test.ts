@@ -207,6 +207,33 @@ describe("a migração única do `localStorage` para a sessão", () => {
     expect(localStorage.getItem("enclave.lingua")).toBe("pt")
   })
 
+  describe("the keys that every account of the device shares (C-6, R1-41)", () => {
+    const GONE = "@k4x7m2pq8rtvw3yz5abc6def7ghj8kmn:orwell.pt"
+    const CONTACT = "@zz9y8x7w6v5u4t3s2r1q0ponmlkjihgf:orwell.pt"
+    const read = (key: string): unknown => JSON.parse(localStorage.getItem(key) ?? "null")
+    beforeEach(() => {
+      localStorage.setItem("enclave.prefs", JSON.stringify({ chosen: true, visibilidade: "invisivel", musicasCaladas: [GONE, CONTACT] }))
+      localStorage.setItem("enclave.volumes", JSON.stringify({ [GONE]: 40, [CONTACT]: 70 }))
+      localStorage.setItem("enclave.collapsed", JSON.stringify([`!a:orwell.pt ${GONE}`, "!b:orwell.pt"]))
+    })
+
+    it("another account stays: only the entries of the deleted address go", () => {
+      esquecerEstadoDoBrowser(GONE)
+      expect(read("enclave.prefs")).toEqual({ chosen: true, visibilidade: "invisivel", musicasCaladas: [CONTACT] })
+      expect(read("enclave.volumes")).toEqual({ [CONTACT]: 70 })
+      expect(read("enclave.collapsed")).toEqual(["!b:orwell.pt"])
+    })
+
+    it("the last account of the device: no address of a contact stays, and the preferences of the device do", () => {
+      esquecerEstadoDoBrowser(GONE, { ultima: true })
+      expect(read("enclave.prefs")).toEqual({ chosen: true, visibilidade: "invisivel" })
+      const all = Object.keys(localStorage).map((key) => `${key}=${localStorage.getItem(key)}`).join("\n")
+      expect(all).not.toContain(GONE)
+      expect(all).not.toContain(CONTACT)
+      expect(all).not.toContain("!b:orwell.pt")
+    })
+  })
+
   it("as lidas do modo local ficam no ecrã enquanto a sessão não responde", async () => {
     localStorage.setItem(LAST_READ_KEY, JSON.stringify({ "!a:s": 100 }))
     const sessao = sessaoFalsa()

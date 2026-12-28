@@ -35,6 +35,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "../../..")
 const NOMES = [
   "tecto",
   "limites",
+  "remendos",
   "limpar",
   "typecheck",
   "suite-protocol",
@@ -50,7 +51,6 @@ const NOMES = [
   "build",
   "pwa",
   "chunk-do-explorar",
-  "orcamento",
 ]
 
 describe("the gate plan", () => {
@@ -60,9 +60,9 @@ describe("the gate plan", () => {
     expect(SUITES).toHaveLength(10)
   })
 
-  it("only the budget is skipped: a check whose script is missing runs and fails, it does not drop out", () => {
+  it("no step is skipped: a check whose script is missing runs and fails, it does not drop out", () => {
     const plano = planoDoGate() as (Passo & { salto?: string; comando?: string[] })[]
-    expect(plano.filter((p) => p.salto).map((p) => p.nome)).toEqual(["orcamento"])
+    expect(plano.filter((p) => p.salto).map((p) => p.nome)).toEqual([])
     expect(plano.find((p) => p.nome === "chunk-do-explorar")?.comando).toEqual(["node", "scripts/verificar-chunk-do-explorar.mjs"])
   })
 
@@ -75,7 +75,7 @@ describe("the gate plan", () => {
     const so = planoDoGate({ only: "suite" }) as Passo[]
     expect(so.map((p) => p.nome)).toEqual(NOMES.filter((n) => n.startsWith("suite")))
     const desde = planoDoGate({ desde: "build" }) as Passo[]
-    expect(desde.map((p) => p.nome)).toEqual(["build", "pwa", "chunk-do-explorar", "orcamento"])
+    expect(desde.map((p) => p.nome)).toEqual(["build", "pwa", "chunk-do-explorar"])
     expect(() => planoDoGate({ desde: "nope" })).toThrow(/no step/)
     expect(() => planoDoGate({ only: "nope" })).toThrow(/no step/)
   })
@@ -84,9 +84,8 @@ describe("the gate plan", () => {
 describe("the gate verdict", () => {
   const todos = (estado: string): Passo[] => NOMES.map((nome) => ({ nome, estado }))
 
-  it("a full green run on a clean tree is approved; skipped steps do not fail it", () => {
-    const passos = todos("passed").map((p) => (p.nome === "orcamento" ? { ...p, estado: "skipped" } : p))
-    expect(aprovado({ passos, arvoreLimpa: true, parcial: false })).toBe(true)
+  it("a full green run on a clean tree is approved", () => {
+    expect(aprovado({ passos: todos("passed"), arvoreLimpa: true, parcial: false })).toBe(true)
   })
 
   it("one failed step makes the result not approved", () => {
@@ -108,13 +107,13 @@ describe("the gate verdict", () => {
     expect(aprovado({ passos: todos("passed"), arvoreLimpa: true, parcial: true })).toBe(false)
   })
 
-  it("a skipped step other than the budget is not approved", () => {
+  it("a skipped step is not approved", () => {
     const passos = todos("passed").map((p) => (p.nome === "chunk-do-explorar" ? { ...p, estado: "skipped" } : p))
     expect(aprovado({ passos, arvoreLimpa: true, parcial: false })).toBe(false)
   })
 
   it("a tree that changed during the run is not approved", () => {
-    const verde = todos("passed").map((p) => (p.nome === "orcamento" ? { ...p, estado: "skipped" } : p))
+    const verde = todos("passed")
     expect(aprovado({ passos: verde, arvoreLimpa: true, parcial: false, limpaNoFim: true })).toBe(true)
     expect(aprovado({ passos: verde, arvoreLimpa: true, parcial: false, limpaNoFim: false })).toBe(false)
   })
@@ -201,18 +200,17 @@ describe("the gate runner", () => {
   it("a failed suite does not stop the other suites", async () => {
     const { corridos, correr } = correrCom(["suite-crypto"])
     const passos = (await executarPlano(planoDoGate(), correr)) as Passo[]
-    expect(corridos).toEqual(NOMES.filter((n) => n !== "orcamento"))
+    expect(corridos).toEqual(NOMES)
     expect(passos.find((p) => p.nome === "suite-crypto")?.estado).toBe("failed")
     expect(passos.find((p) => p.nome === "suite-official-bots")?.estado).toBe("passed")
-    expect(passos.find((p) => p.nome === "orcamento")?.estado).toBe("skipped")
   })
 
   it("a red typecheck stops before the suites", async () => {
     const { corridos, correr } = correrCom(["typecheck"])
     const passos = (await executarPlano(planoDoGate(), correr)) as Passo[]
-    expect(corridos).toEqual(["tecto", "limites", "limpar", "typecheck"])
+    expect(corridos).toEqual(["tecto", "limites", "remendos", "limpar", "typecheck"])
     expect(passos.map((p) => p.nome)).toEqual(NOMES)
-    expect(passos.filter((p) => p.estado === "skipped").map((p) => p.nome)).toEqual(NOMES.slice(4))
+    expect(passos.filter((p) => p.estado === "skipped").map((p) => p.nome)).toEqual(NOMES.slice(5))
   })
 })
 
@@ -253,12 +251,24 @@ function verificar(sha?: string): { codigo: number | null; saida: string } {
 }
 
 const verdes = (): { nome: string; estado: string; ms: number; log: null }[] =>
-  NOMES.map((nome) => ({ nome, estado: nome === "orcamento" ? "skipped" : "passed", ms: 1, log: null }))
+  NOMES.map((nome) => ({ nome, estado: "passed", ms: 1, log: null }))
 
 const resultado = (commit: string, aprovadoOuNao: boolean, mudar: Record<string, unknown> = {}): string =>
   `${JSON.stringify({ commit, versao: "1.4.16", inicio: "2026-12-16T10:00:00.000Z", fim: "2026-12-16T10:15:00.000Z", aprovado: aprovadoOuNao, arvoreLimpa: true, passos: verdes(), ...mudar }, null, 2)}\n`
 
 describe("verificar-gate.mjs", () => {
+  it("says the earlier red runs of an approved commit, with what failed (1.4.20)", () => {
+    const { git } = repositorio()
+    const sha = git("rev-parse", "HEAD")
+    const vermelha = { inicio: "2026-12-16T09:00:00.000Z", fim: "2026-12-16T09:15:00.000Z", aprovado: false, parcial: false, passos: [{ nome: "suite-official-bots", estado: "failed" }] }
+    mkdirSync(join(repo, "docs/plans/gate"), { recursive: true })
+    writeFileSync(join(repo, `docs/plans/gate/${sha}.json`), resultado(sha, true, { tentativas: [vermelha, { inicio: "x", fim: "y", aprovado: true, passos: [] }] }))
+    const r = verificar(sha)
+    expect(r.codigo).toBe(0)
+    expect(r.saida).toContain("2026-12-16T09:00:00.000Z was not approved (failed: suite-official-bots)")
+    expect(r.saida.match(/note, an earlier run/g)).toHaveLength(1)
+  })
+
   it("refuses a commit with no gate file", () => {
     repositorio()
     expect(verificar().codigo).not.toBe(0)

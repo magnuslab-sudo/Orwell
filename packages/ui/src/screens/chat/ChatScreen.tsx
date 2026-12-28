@@ -45,6 +45,7 @@ import { AvisoDoModoLento } from "./AvisoDoModoLento.js"
 import { useAgora } from "../../hooks/useAgora.js"
 import { formatoDaHora } from "../overlays/SeccaoMembros.js"
 import { CaixaComQuemEscreve } from "./QuemEscreve.js"
+import type { AttachmentDrafts } from "../../lib/attachmentDrafts.js"
 import { EditarMensagem } from "./EditarMensagem.js"
 import { ultimaMensagemPropria } from "../../lib/ultimaMensagemPropria.js"
 import { useZonaDeLargar } from "../../hooks/useZonaDeLargar.js"
@@ -123,6 +124,7 @@ export function ChatScreen({
   onRetryEntry,
   onDiscardEntry,
   draft,
+  attachmentDrafts,
   onDraftChange,
   activeRoom = "",
   members,
@@ -302,6 +304,8 @@ export function ChatScreen({
   onDiscardEntry: (id: string) => void
   /** The root's draft for `active`: where the composer starts. */
   draft: string
+  /** The attachments waiting in each room. See `lib/attachmentDrafts.ts`. */
+  attachmentDrafts?: AttachmentDrafts | undefined
   /** The composer gives its text back on a channel change, on send and on unmount, never per key. */
   onDraftChange: (channel: string, text: string) => void
   /**
@@ -601,8 +605,13 @@ export function ChatScreen({
    * only the text, like Discord, and does not ask to delete the photos).
    */
   const [aEditar, setAEditar] = useState<{ id: string; texto: string; comAnexos: boolean } | null>(null)
+  /** What is written in the edit box now. Here and not in the box: a line drawn again opens the box again (C-1, 1.4.20). */
+  const textoDaEdicao = useRef("")
+  /** The edits that were refused, by conversation and message: the text comes back with the box (C-4, 1.4.20). */
+  const edicoesRecusadas = useRef(new Map<string, string>())
   const editarMensagem = useCallback((message: ChatMessage): boolean => {
     if (!message.payload.id) return false
+    textoDaEdicao.current = edicoesRecusadas.current.get(`${message.channel}\u0000${message.payload.id}`) ?? message.payload.body ?? ""
     setAEditar({ id: message.payload.id, texto: message.payload.body ?? "", comAnexos: (message.payload.attachments?.length ?? 0) > 0 })
     return true
   }, [])
@@ -621,16 +630,30 @@ export function ChatScreen({
     houveEdicao.current = false
     raiz.current?.querySelector<HTMLTextAreaElement>(".chat-composer textarea")?.focus()
   }, [aEditar])
-  const fecharEdicao = useCallback(() => setAEditar(null), [])
+  const fecharEdicao = useCallback(() => {
+    if (aEditar && active) edicoesRecusadas.current.delete(`${active}\u0000${aEditar.id}`)
+    setAEditar(null)
+  }, [aEditar, active])
+  /** Where the person is now, for an answer that comes later. */
+  const agora = useRef({ conversa: conversaActual, aEditar })
+  agora.current = { conversa: conversaActual, aEditar }
   /**
    * Save what the edit box holds. The same text closes and sends nothing. An
    * empty text asks to delete the message (the same question as the menu) and,
    * if the answer is no, the box stays open. With attachments an empty text is
    * an edit: the photos stay, without words.
+   *
+   * The box closes at once: with no connection the edit waits for it, and
+   * nothing says no until then. If it is refused, the box comes back with the
+   * text, unless the person is writing something else by now: then the text
+   * waits in the edit of that message.
    */
   const guardarEdicao = (alvo: { id: string; texto: string; comAnexos: boolean }, texto: string): void => {
     if (!active) return
     const canal = active
+    const chave = `${canal}\u0000${alvo.id}`
+    const conversa = conversaActual
+    edicoesRecusadas.current.delete(chave)
     if (texto === alvo.texto) {
       setAEditar(null)
       return
@@ -645,7 +668,15 @@ export function ChatScreen({
     setAEditar(null)
     void bridge.channels
       .editMessage?.(canal, alvo.id, texto)
-      .catch((error: Error) => toast(traduzirErro(error), "error"))
+      .catch((error: Error) => {
+        edicoesRecusadas.current.set(chave, texto)
+        toast(traduzirErro(error), "error")
+        const { conversa: aqui, aEditar: outra } = agora.current
+        const aEscrever = raiz.current?.querySelector<HTMLTextAreaElement>(".chat-composer textarea")?.value !== ""
+        if (aqui !== conversa || outra !== null || aEscrever) return
+        textoDaEdicao.current = texto
+        setAEditar(alvo)
+      })
   }
   /** The edit box, drawn by the `Timeline` in place of the line's text. */
   const edicao =
@@ -653,7 +684,16 @@ export function ChatScreen({
       ? {
           id: aEditar.id,
           elemento: (
-            <EditarMensagem key={aEditar.id} texto={aEditar.texto} onClose={fecharEdicao} onGuardar={(texto) => guardarEdicao(aEditar, texto)} />
+            <EditarMensagem
+              key={aEditar.id}
+              texto={textoDaEdicao.current}
+              original={aEditar.texto}
+              onMudar={(texto) => {
+                textoDaEdicao.current = texto
+              }}
+              onClose={fecharEdicao}
+              onGuardar={(texto) => guardarEdicao(aEditar, texto)}
+            />
           ),
         }
       : undefined
@@ -1586,6 +1626,7 @@ export function ChatScreen({
             nomeDe={nameFor}
             canal={active ?? ""}
             conversa={chaveDaConversa(active, activeRoom)}
+            attachmentDrafts={attachmentDrafts}
             rascunho={draft}
             onRascunho={onDraftChange}
             connection={connection}
@@ -1628,7 +1669,7 @@ export function ChatScreen({
                   },
                   /* The same condition that shows "Expel" in the member menu. */
                   onKick: async (alvo: string) => {
-                    if (!onExpulsar || !(bridge.channels.mayExpel?.(active) ?? false)) throw new Error("you cannot use this command")
+                    if (!onExpulsar || !(bridge.channels.mayExpel?.(active, alvo) ?? false)) throw new Error("you cannot use this command")
                     onExpulsar(alvo, active)
                   },
                   apelidoDe,

@@ -66,12 +66,14 @@
  *  D1. An account with one old and one new device: the new device writes its
  *      name in the account state; the old one keeps the unknown preference,
  *      is not deafened by it, and still writes in a channel. The new device
- *      shows the old one by the date it was added (no name).
+ *      shows the old one by the date it was added (no name), or by the name an
+ *      old core from 1.4.0 on gives itself.
  *  D2. A fifth device with an OLD sibling as the victim: the new host pairs a
  *      fifth device; the old device (the least recently used, the oldest)
  *      leaves by revocation in the same manifest, and cannot log in again.
- *  D3. A fifth device with an OLD host: the old host still refuses
- *      (`manifesto-cheio`, 717), and the manifest does not change.
+ *  D3. A fifth device with an OLD host: a host before 1.4.0 refuses
+ *      (`manifesto-cheio`, 717), and the manifest does not change; one from
+ *      1.4.0 on replaces its least recently used device.
  *
  * `--sala-publica` (1.4.0) runs another set of rounds instead, against old cores
  * 1.3.36 and 1.3.39 (`E2E_CORE_1336`, `E2E_CORE_1339`), on a server with the
@@ -849,6 +851,9 @@ async function deviceRounds(version) {
   const old = cores[version]
   const now = cores.current
   const tag = `${version} devices`
+  // From 1.4.0 an old core has device names and the replacement itself.
+  const [major, minor] = version.split(".").map(Number)
+  const namesDevices = major > 1 || (major === 1 && minor >= 4)
   console.log(`\n=== ${tag}: new host ${now.label}, old siblings ${old.label} ===`)
   srv = await levantarServidor({ ...PORTS, etiqueta: "mixed-devices", env: {} })
 
@@ -874,7 +879,9 @@ async function deviceRounds(version) {
   check(`${tag}: the old device still reads`, await until(() => hears(oldPhone, channel, `novo depois do nome ${tag}`), 90_000))
   const list = (await ana.session.aparelhosDaConta()) ?? []
   check(`${tag}: the new device names itself`, list.find((entry) => entry.esteAparelho)?.tipo === "mac")
-  check(`${tag}: the old device shows without a name (date fallback)`, list.some((entry) => !entry.esteAparelho && entry.tipo === undefined))
+  const oldOne = list.find((entry) => !entry.esteAparelho)
+  if (namesDevices) check(`${tag}: the old device shows with the name it gives itself`, oldOne?.tipo !== undefined, JSON.stringify(oldOne?.tipo))
+  else check(`${tag}: the old device shows without a name (date fallback)`, oldOne !== undefined && oldOne.tipo === undefined)
 
   // D2. Fill the account: two more phones on THIS core. Four devices.
   const p2 = await pairDevice(ana, now)
@@ -893,7 +900,8 @@ async function deviceRounds(version) {
   check(`${tag}: the old device cannot log in again (revoked)`, await until(() => revoked.length > 0, 20_000))
   check(`${tag}: and it gets the signed proof`, revoked[0]?.removido === true)
 
-  // D3. An OLD host with a full account still refuses (717), and nothing changes.
+  // D3. An OLD host with a full account: before 1.4.0 it refuses (717) and nothing changes; from
+  // 1.4.0 it replaces the least recently used device, as this core does.
   for (const s of open.splice(0)) s.disconnect()
   await srv.fechar()
   await wait(500)
@@ -902,9 +910,17 @@ async function deviceRounds(version) {
   for (let i = 0; i < 3; i++) await pairDevice(oldAna, now)
   const before = await deviceList(oldAna)
   check(`${tag}: the old host has four devices`, before.length === 4)
-  const refused = await hostFailure(oldAna, now)
-  check(`${tag}: the old host refuses the fifth device`, refused === "manifesto-cheio", refused ?? "it paired")
-  check(`${tag}: and the manifest did not change`, JSON.stringify(await deviceList(oldAna)) === JSON.stringify(before))
+  if (namesDevices) {
+    const newcomer = await pairDevice(oldAna, now)
+    const later = await deviceList(oldAna)
+    check(`${tag}: the old host lets the fifth device in`, later.includes(deviceKeyOf(newcomer)))
+    const gone = before.filter((key) => !later.includes(key))
+    check(`${tag}: and exactly one device left, not the host`, later.length === 4 && gone.length === 1 && gone[0] !== deviceKeyOf(oldAna), `${later.length} devices, ${gone.length} gone`)
+  } else {
+    const refused = await hostFailure(oldAna, now)
+    check(`${tag}: the old host refuses the fifth device`, refused === "manifesto-cheio", refused ?? "it paired")
+    check(`${tag}: and the manifest did not change`, JSON.stringify(await deviceList(oldAna)) === JSON.stringify(before))
+  }
 
   for (const s of open.splice(0)) s.disconnect()
   await srv.fechar()

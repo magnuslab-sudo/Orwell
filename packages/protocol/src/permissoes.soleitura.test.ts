@@ -7,6 +7,8 @@ import {
   type CargoDefinido,
   type EstadoDePermissoes,
   mensagemPrecisaDeEscrita,
+  nicknameSentence,
+  successionSentence,
   permissoesEm,
   PODERES_DE_TODOS_POR_OMISSAO,
   PODERES_POR_SALA_CUMPRIDOS,
@@ -126,11 +128,26 @@ describe("salas só de leitura", () => {
     expect(soLeituraDe(lido.perms)).toEqual({ soLeitura: true, quemEscreve: ["anuncios"] })
   })
 
+  it("a nickname field does not carry other text past the rule (P-5)", () => {
+    const act = { t: "message", id: "m1", sentAt: 1, body: nicknameSentence("C", null), attachments: [], links: [], mentions: [], room: "avisos", apelido: { subject: CARLA, nick: "C", at: 1 } }
+    const carla = { address: CARLA, moderates: false }
+    expect(mensagemPrecisaDeEscrita(act, carla)).toBe(false)
+    expect(mensagemPrecisaDeEscrita({ ...act, body: "buy at evil.example" }, carla)).toBe(true)
+    expect(mensagemPrecisaDeEscrita({ ...act, links: [{ url: "https://evil.example" }] }, carla)).toBe(true)
+    expect(mensagemPrecisaDeEscrita({ ...act, poll: { question: "?" } }, carla)).toBe(true)
+    // Someone else's nickname: an act only from who moderates, with one name on one line.
+    const other = { ...act, body: nicknameSentence("C", "Carla"), apelido: { subject: CARLA, nick: "C", at: 1 } }
+    expect(mensagemPrecisaDeEscrita(other, { address: ANA, moderates: true })).toBe(false)
+    expect(mensagemPrecisaDeEscrita(other, { address: ANA, moderates: false })).toBe(true)
+    expect(mensagemPrecisaDeEscrita({ ...other, body: nicknameSentence("C", "a\nb") }, { address: ANA, moderates: true })).toBe(true)
+    expect(mensagemPrecisaDeEscrita({ ...other, body: nicknameSentence("", "Carla"), apelido: { subject: CARLA, nick: "", at: 1 } }, { address: ANA, moderates: true })).toBe(false)
+  })
+
   it("só as mensagens comuns precisam de escrever; actos de sistema dentro de mensagens não", () => {
     const base = { t: "message", id: "m1", sentAt: 1, body: "olá", attachments: [], links: [], mentions: [] }
     expect(mensagemPrecisaDeEscrita(base)).toBe(true)
-    expect(mensagemPrecisaDeEscrita({ ...base, apelido: { subject: CARLA, nick: "C", at: 1 } })).toBe(false)
-    expect(mensagemPrecisaDeEscrita({ ...base, sucessora: { para: ANA, at: 1 } })).toBe(false)
+    expect(mensagemPrecisaDeEscrita({ ...base, body: nicknameSentence("C", null), apelido: { subject: CARLA, nick: "C", at: 1 } })).toBe(false)
+    expect(mensagemPrecisaDeEscrita({ ...base, body: successionSentence(ANA), sucessora: { para: ANA, at: 1 } })).toBe(false)
     expect(mensagemPrecisaDeEscrita({ t: "reaction", target: "m1", emoji: "👍", remove: false })).toBe(false)
     expect(mensagemPrecisaDeEscrita({ t: "edit", id: "e", target: "m1", editedAt: 1, body: "x" })).toBe(false)
   })

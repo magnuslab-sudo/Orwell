@@ -89,8 +89,8 @@ try {
     await ana.page.keyboard.type(texto)
     await ana.page.getByRole("button", { name: "Publicar" }).click()
     await cartao(ana.page, texto).waitFor({ timeout: 60_000 })
-    const mais = cartao(ana.page, texto).getByRole("button", { name: "Mais ações", exact: true })
-    check(`${motor}: o "…" diz Mais ações e abre um menu`, (await mais.getAttribute("aria-haspopup")) === "menu")
+    const mais = cartao(ana.page, texto).getByRole("button", { name: "Mais acções", exact: true })
+    check(`${motor}: o "…" diz Mais acções e abre um menu`, (await mais.getAttribute("aria-haspopup")) === "menu")
     // In front, as the tab a person uses: a page behind another draws no frame, and the defect below never shows there.
     await ana.page.bringToFront()
     await mais.focus()
@@ -140,8 +140,8 @@ try {
     // 5. 390 px: a 44 px target; the profile sheet has no red button.
     await ana.page.setViewportSize({ width: 390, height: 844 })
     await espera(500)
-    await ana.page.getByRole("button", { name: "Mais ações", exact: true }).first().waitFor({ timeout: 15_000 }).catch(() => {})
-    const caixa = await ana.page.getByRole("button", { name: "Mais ações", exact: true }).first().boundingBox()
+    await ana.page.getByRole("button", { name: "Mais acções", exact: true }).first().waitFor({ timeout: 15_000 }).catch(() => {})
+    const caixa = await ana.page.getByRole("button", { name: "Mais acções", exact: true }).first().boundingBox()
     check(`${motor} 390px: o "…" tem 44 px ou mais`, caixa !== null && caixa.width >= 44 && caixa.height >= 44, JSON.stringify(caixa))
     check(`${motor}: nenhum erro de página`, [...ana.erros, ...bruno.erros, ...carla.erros].length === 0, [...ana.erros, ...bruno.erros, ...carla.erros].slice(0, 3).join(" | "))
     for (const b of browsers.splice(0)) await b.close().catch(() => {})

@@ -157,6 +157,14 @@ describe("terminologia — o carril nomeia o sítio, o vocabulário nomeia a coi
     expect(comCanal, `"canal" no texto pt-PT. O grupo cifrado chama-se comunidade:\n${comCanal.join("\n")}`).toEqual([])
   })
 
+  it('one spelling in pt-PT, the one with the silent consonant: "acções", "activar", "actual" (C-9)', () => {
+    const outra = /(?<![\p{L}])(aç(ão|ões)|(des|re|in)?ativ[aeo]\p{L}*|atua(l|is|liz)\p{L}*|sele(ção|ções|cion)\p{L}*|direção|direções|dire(to|ta|tos|tas|tamente)|proje(to|tos)|objeto\p{L}*|coleç\p{L}*|proteç\p{L}*|corre(ção|ções)|exceç\p{L}*|receç\p{L}*|deteç\p{L}*)(?![\p{L}])/iu
+    const erradas = [...frasesComCaminho(pt), ...frasesComCaminho(errosPt, "erros")]
+      .filter(({ frase }) => outra.test(frase))
+      .map(({ caminho, frase }) => `${caminho}: ${frase.slice(0, 90)}`)
+    expect(erradas, erradas.join("\n")).toEqual([])
+  })
+
   it("e o que se cria, se larga e se elimina lá dentro é uma comunidade", () => {
     // The `+` lives in the "Comunidades" header and what it makes is a
     // community: the place and the thing now share the name.

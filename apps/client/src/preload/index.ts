@@ -71,8 +71,10 @@ contextBridge.exposeInMainWorld("enclaveHost", {
     definirPalavraPasse: (frase: string) => ipcRenderer.invoke("vault:definir-palavra-passe", frase),
     mudarPalavraPasse: (actual: string, nova: string) => ipcRenderer.invoke("vault:mudar-palavra-passe", actual, nova),
     changePasswordWithOpenVault: (nova: string) => ipcRenderer.invoke("vault:change-password-with-open-vault", nova),
-    destroy: () => ipcRenderer.invoke("vault:destroy"),
-    export: (passphrase?: string, opcoes?: { incluirImagens?: boolean }) => ipcRenderer.invoke("vault:export", passphrase, opcoes),
+    destroy: (scope?: "device" | "everywhere") => ipcRenderer.invoke("vault:destroy", scope),
+    /** `export` with `{ save: true }` writes the file where the person chooses, and says if it did (L-5, 1.4.20). */
+    savesFile: true,
+    export: (passphrase?: string, opcoes?: { incluirImagens?: boolean; save?: boolean }) => ipcRenderer.invoke("vault:export", passphrase, opcoes),
     /*
       The account file is chosen in the main process (Task 11b): the renderer
       never gives a path to open. `{ escolhido: true }` is the file the main
@@ -419,7 +421,7 @@ this channel.
       `mayExpel` was an `invoke` and became a read, a fix not a refactor: a promise
       is truthy, so the installed app let you expel anyone.
     */
-    mayExpel: (channel: string) => ler(LEITURAS_DE_CANAL.podeExpulsar, channel),
+    mayExpel: (channel: string, target?: string) => ler(LEITURAS_DE_CANAL.podeExpulsar, channel, ...(target === undefined ? [] : [target])),
     expel: (channel: string, address: string) => ipcRenderer.invoke("channel:expel", channel, address),
     mayBan: (channel: string, address: string) => ler(LEITURAS_DE_CANAL.podeBanir, channel, address),
     bans: (channel: string) => ler(LEITURAS_DE_CANAL.banimentos, channel),
@@ -598,8 +600,8 @@ this channel.
     signal: (channel: string, payload: unknown) => ipcRenderer.invoke("voice:signal", channel, payload),
     sinalEfemero: (channel: string, payload: unknown) => ipcRenderer.invoke("voice:sinal-efemero", channel, payload),
     key: (channel: string, address: string, folha?: number) => ipcRenderer.invoke("voice:key", channel, address, folha),
-    reservarContador: (channel: string, keyId: number) =>
-      ipcRenderer.invoke("voice:reservarContador", channel, keyId),
+    reservarContador: (channel: string, keyId: number, desde?: number) =>
+      ipcRenderer.invoke("voice:reservarContador", channel, keyId, desde),
     setActive: (active: boolean) => ipcRenderer.invoke("voice:active", active),
     ice: () => ipcRenderer.invoke("voice:ice"),
   },
@@ -698,6 +700,7 @@ this channel.
     typing: (handler: (payload: unknown) => void) => subscribe("event:typing", handler),
     recuperacao: (handler: (payload: unknown) => void) => subscribe("event:recuperacao", handler),
     surdez: (handler: (payload: unknown) => void) => subscribe("event:surdez", handler),
+    unsavedActs: (handler: (payload: unknown) => void) => subscribe("event:unsaved-acts", handler),
     eco: (handler: (payload: unknown) => void) => subscribe("event:eco", handler),
     buzz: (handler: (payload: unknown) => void) => subscribe("event:buzz", handler),
     voice: (handler: (payload: unknown) => void) => subscribe("event:voice", handler),

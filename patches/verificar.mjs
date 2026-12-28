@@ -13,9 +13,17 @@
  * fails when a patch does not apply; with no patches to apply, it still exits
  * successfully.
  *
- * Usage: `node patches/verificar.mjs`, from the repository root.
+ * It runs in the server image, in the gate, and before each desktop build
+ * (`build` of `apps/client`): an installer without the patches never starts to
+ * be built (N-11).
+ *
+ * Usage: `node patches/verificar.mjs [root]`. The root is this repository by default.
  */
 import { readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const RAIZ = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL("..", import.meta.url))
 
 const REMENDOS = [
   {
@@ -38,13 +46,20 @@ const REMENDOS = [
     remendado: "if (subtle !== undefined && (await temEd25519NativoOrwell(subtle))) {",
     original: "            if (subtle !== undefined) {\n",
   },
+  {
+    // A skipped generation keeps its key and nonce, never the chain secret (GHSA-27f2-8h9p-hrpr).
+    remendo: "patches/ts-mls+1.6.2.patch",
+    ficheiro: "node_modules/ts-mls/dist/src/secretTree.js",
+    remendado: "await skippedGeneration(result.secret, result.generation, cs)",
+    original: "[s.generation]: s.secret }",
+  },
 ]
 
 const falhas = []
 for (const { remendo, ficheiro, remendado, original } of REMENDOS) {
   let texto
   try {
-    texto = readFileSync(ficheiro, "utf8")
+    texto = readFileSync(join(RAIZ, ficheiro), "utf8")
   } catch (erro) {
     falhas.push(`${remendo}: não consegui ler ${ficheiro} (${erro.code ?? erro.message})`)
     continue

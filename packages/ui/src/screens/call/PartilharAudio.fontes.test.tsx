@@ -139,7 +139,7 @@ function leitorFalso(): LeitorDeMusica {
   })
 }
 
-function chamadaFalsa(opcoes: { afk?: boolean } = {}) {
+function chamadaFalsa(opcoes: { afk?: boolean; calado?: boolean } = {}) {
   let estado: EstadoDaMusica = null
   const ouvintes = new Set<(evento: { estado: EstadoDaMusica }) => void>()
   const emitir = (novo: EstadoDaMusica): void => {
@@ -149,6 +149,7 @@ function chamadaFalsa(opcoes: { afk?: boolean } = {}) {
   const registo: string[] = []
   const call = {
     emSalaAfk: opcoes.afk === true,
+    caladoAte: opcoes.calado === true ? Date.now() + 60_000 : null,
     get musica() {
       return estado
     },
@@ -187,7 +188,7 @@ function Arnes({ call, agente }: { call: EnclaveBridge["call"]; agente: string }
   )
 }
 
-function montar(opcoes: { afk?: boolean; agente?: string } = {}) {
+function montar(opcoes: { afk?: boolean; calado?: boolean; agente?: string } = {}) {
   const chamada = chamadaFalsa(opcoes)
   const leitor = leitorDaChamada(chamada.call, leitorFalso)
   render(<Arnes call={chamada.call} agente={opcoes.agente ?? CHROME_WINDOWS} />)
@@ -288,6 +289,14 @@ describe("as fontes capturadas, na folha", () => {
     await partilhar()
     expect(pedidos).toHaveLength(0)
     expect(screen.getByRole("alert").textContent).toContain("470")
+  })
+
+  it("timed out: the selector does not open either (Error 850)", async () => {
+    montar({ calado: true })
+    escolherFonte("separador")
+    await partilhar()
+    expect(pedidos).toHaveLength(0)
+    expect(screen.getByRole("alert").textContent).toContain("850")
   })
 
   it('uma emissão de cada vez: a captura tira os ficheiros do ar, e "Tocar" tira a captura', async () => {

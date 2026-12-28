@@ -30,7 +30,7 @@ function publicar(versao: string): { codigo: number | null; erro: string } {
     "instaladores.mjs",
     "gerar-novidades.mjs",
     "pagina-de-transferencias.mjs",
-    "alvo-ssh.mjs",
+    "alvo-ssh.mjs", "build-record.mjs",
   ]) {
     copyFileSync(join(SCRIPTS, nome), join(raiz, "scripts", nome))
   }

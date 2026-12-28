@@ -16,6 +16,7 @@ import {
   type Sobreposicao,
 } from "@enclave/protocol"
 import { venceCarimbo } from "../dobras.js"
+import { competingStamp } from "../sessao/actStamps.js"
 import type { StoredChatMessage } from "../vault.js"
 import { sobreposicoesDe } from "../sessao/grupoEFixadas.js"
 import type { PortaDasPermissoesDaSessao } from "../sessao/portas.js"
@@ -244,7 +245,7 @@ export class ProjeccaoDasPermissoes {
    *
    * The same `permissoesEm` as everything else, with one difference: it also
    * counts the room declarations and role assignments that arrived and still wait
-   * for the vault write (`#pendingRooms`, `#pendingAuthority`). A catch-up page
+   * for the vault write (`PendingWrites`). A catch-up page
    * applies many events before it writes. Without this, a role given in the same
    * page as the first message of whoever got it dropped that message, and a room
    * turned read-only in the same page as a forbidden message let it in.
@@ -262,15 +263,15 @@ export class ProjeccaoDasPermissoes {
   estadoComPendentes(channel: string, address: string, room: string): EstadoDePermissoes {
     const estado = this.estadoDePermissoes(channel)
     const guardada = this.#p.vault().contents.channelRooms[channel]?.[room]
-    let quandoSala = guardada?.at ?? -1
+    let quandoSala = guardada ? competingStamp(guardada) : -1
     let perms: readonly Sobreposicao[] | undefined = sobreposicoesDe(guardada?.payload)
     for (const pendente of this.#p.pendentesDeSalas()) {
-      if (pendente.channel !== channel || pendente.room !== room || pendente.at < quandoSala) continue
-      quandoSala = pendente.at
+      if (pendente.channel !== channel || pendente.room !== room || competingStamp(pendente) < quandoSala) continue
+      quandoSala = competingStamp(pendente)
       // The save rule (`sobreposicoesAGuardar`): absent keeps, without authority it does not count.
       perms = sobreposicoesAGuardar(perms, sobreposicoesDe(pendente.payload), pendente.podeSobrepor)
     }
-    let carimbo: { at: number; seq?: number | undefined } | undefined = this.#p.vault().contents.channelMemberRolesAt?.[channel]?.[address]
+    let carimbo: { at: number; seq?: number | undefined; ef?: number | undefined } | undefined = this.#p.vault().contents.channelMemberRolesAt?.[channel]?.[address]
     let cargos: readonly string[] | undefined
     for (const pendente of this.#p.pendentesDeAutoridade()) {
       if (pendente.kind !== "roles" || pendente.channel !== channel || pendente.address !== address) continue
@@ -332,7 +333,8 @@ export class ProjeccaoDasPermissoes {
     // A private room: an author who is not entitled is dropped at once (1.4.0), before any Remove commit;
     // with the community's state unknown, held (fail-closed) and judged when it arrives.
     if (!this.#p.aGravarCopia() && (this.#p.temSalasPrivadas() || this.#p.vault().contents.filhos?.[channel]) && this.#p.escritaRecusadaNoFilho(channel, sender, payload, seq)) return true
-    if (!mensagemPrecisaDeEscrita(payload) || this.#p.eDirecta(channel)) return false
+    if (payload.t !== "message" || this.#p.eDirecta(channel)) return false
+    if (!mensagemPrecisaDeEscrita(payload, { address: sender, moderates: this.permissoesEm(channel, sender).includes("moderar") })) return false
     const room = (payload as { room?: unknown }).room
     const sala = typeof room === "string" ? room : DEFAULT_ROOM.room
     if (this.podeEscreverNaSala(channel, sender, sala)) return false

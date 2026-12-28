@@ -541,6 +541,8 @@ export function podeAtribuir(
 ): boolean {
   if (mandaNosCargos(estado, actor)) return true
   if (estado.fundador === null || subject === estado.fundador) return false
+  // Also when nothing changes (P-6, 1.4.20): the record would still take the actor's name and date.
+  if (!permissoesEm(estado, actor).includes("gerircargos")) return false
   if (alturaDe(estado, subject) >= alturaDe(estado, actor)) return false
   const a = new Set(antes)
   const b = new Set(depois)
@@ -694,6 +696,61 @@ export function comSoLeitura(perms: readonly Sobreposicao[] | undefined, escolha
   return resultado
 }
 
+/*
+  The system acts that travel inside a `message`: the body says what happened, for
+  a client that does not know the field. The sentences are the wire, not interface
+  text: every version since phase 3 of 0.9 sends these words, and a receiver
+  compares them (`isPureAct`), so they never change.
+*/
+
+/** The body of a nickname change. `name`: whose nickname it is, or null for one's own. */
+export function nicknameSentence(nick: string, name: string | null): string {
+  if (name === null) return nick ? `Passou a usar o apelido "${nick}" nesta comunidade.` : "Deixou de usar apelido nesta comunidade."
+  return nick ? `Mudou o apelido de ${name} para "${nick}".` : `Tirou o apelido a ${name}.`
+}
+
+/** The body of an account succession. */
+export function successionSentence(principal: string): string {
+  return `Esta conta passou a ser ${principal}. Esta conta vai ser apagada.`
+}
+
+/** The longest name a nickname act may say: `displayName` accepts 64, an address up to 255. */
+const NAME_IN_ACT_MAX = 255
+const ACT_FIELDS: ReadonlySet<string> = new Set(["t", "id", "sentAt", "body", "room", "autoria", "apelido", "sucessora"])
+
+/** Whether `body` is the sentence for a change of someone else's nickname, with any one-line name in it. */
+function isNicknameSentenceOfAnother(body: string, nick: string): boolean {
+  const [before, after] = nicknameSentence(nick, "\u0000").split("\u0000") as [string, string]
+  const name = body.slice(before.length, body.length - after.length)
+  return body === `${before}${name}${after}` && name.length > 0 && name.length <= NAME_IN_ACT_MAX && !/[\r\n]/.test(name)
+}
+
+/**
+ * Whether this message is a system act and nothing else (P-5, 1.4.20): the field,
+ * the sentence every client writes for it, and no attachment, link, poll or other
+ * content. Until then the field alone was enough, and any text next to it passed
+ * a read-only room, a timeout and slow mode.
+ *
+ * `author`, when known: a change of someone else's nickname counts as an act only
+ * from who moderates.
+ */
+function isPureAct(payload: Readonly<Record<string, unknown>>, author?: { address: string; moderates: boolean }): boolean {
+  for (const [field, value] of Object.entries(payload)) {
+    if (ACT_FIELDS.has(field) || value === undefined || (Array.isArray(value) && value.length === 0)) continue
+    return false
+  }
+  const body = payload["body"]
+  const nickname = payload["apelido"] as { subject?: unknown; nick?: unknown } | undefined
+  const successor = payload["sucessora"] as { para?: unknown } | undefined
+  if (typeof body !== "string" || (nickname === undefined) === (successor === undefined)) return false
+  if (successor !== undefined) return typeof successor.para === "string" && body === successionSentence(successor.para)
+  if (typeof nickname?.nick !== "string") return false
+  const own = body === nicknameSentence(nickname.nick, null)
+  if (author === undefined) return own || isNicknameSentenceOfAnother(body, nickname.nick)
+  if (nickname.subject === author.address) return own
+  return author.moderates && isNicknameSentenceOfAnother(body, nickname.nick)
+}
+
 /**
  * Whether this payload is writing in the room, for the read-only check.
  *
@@ -701,9 +758,11 @@ export function comSoLeitura(perms: readonly Sobreposicao[] | undefined, escolha
  * or deletions of one's own messages, and not the system acts that travel inside
  * a message with their own authority check: a nickname change (`apelido`) and an
  * account succession (`sucessora`). Dropping those would break the nickname of
- * someone whose default room is read-only.
+ * someone whose default room is read-only. Only the pure act: see `isPureAct`.
  */
-export function mensagemPrecisaDeEscrita(payload: { t: string } & Readonly<Record<string, unknown>>): boolean {
-  if (payload.t !== "message") return false
-  return payload["apelido"] === undefined && payload["sucessora"] === undefined
+export function mensagemPrecisaDeEscrita(
+  payload: { t: string } & Readonly<Record<string, unknown>>,
+  author?: { address: string; moderates: boolean },
+): boolean {
+  return payload.t === "message" && !isPureAct(payload, author)
 }

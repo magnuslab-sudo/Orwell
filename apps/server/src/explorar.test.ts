@@ -8,6 +8,7 @@ import {
   lerLigacao,
   moradaDeSala,
   toBase64,
+  verificarProvaDeCargo,
   type CorpoDoAnuncio,
   type EloDeCargo,
   type Identity,
@@ -141,9 +142,20 @@ describe("Explore on the server", { timeout: 120_000 }, () => {
     await ana!.session.assignRoles(canal, bruno!.address, ["admin"])
     await ate(() => (bruno!.vault.contents.channelMemberRoles[canal]?.[bruno!.address] ?? []).includes("admin"), "Bruno is admin", 30_000)
     const b = bruno!.session.identity
-    const anuncio = assinarAnuncio(b, corpo(b, canal, link))
+    // The app of the one who lists makes a link of its own for the listing.
+    const own = await bruno!.session.inviteLinks().create(canal, { origin: ORIGEM })
+    const anuncio = assinarAnuncio(b, corpo(b, canal, own))
     expect((await pedir(b, ROTAS_DO_EXPLORAR.publicar, { anuncio, prova: [] })).json).toMatchObject({ ok: false, code: "explorar-sem-poder" })
     expect((await pedir(b, ROTAS_DO_EXPLORAR.publicar, { anuncio, prova: provaDe(bruno!, ana!.session.identity, canal) })).json).toEqual({ ok: true })
+    // R1-52: the public page names the one who listed it, not the founder; apps in use still accept it.
+    const item = (await indice()).anuncios.find((a) => a.anuncio.corpo === anuncio.corpo)!
+    expect(JSON.stringify(item)).not.toContain(ana!.address)
+    expect(item).toMatchObject({ fundador: b.address, prova: [] })
+    expect(verificarProvaDeCargo(canal, item.fundador, b.address, item.prova)).toBe(true)
+    // R1-13: a link of the proof with padding is refused.
+    const padded = provaDe(bruno!, ana!.session.identity, canal).map((link) => ({ ...link, payload: { ...link.payload, padding: "x".repeat(100_000) } }))
+    const newer = assinarAnuncio(b, corpo(b, canal, link, { em: Date.now() + 3 }))
+    expect((await pedir(b, ROTAS_DO_EXPLORAR.publicar, { anuncio: newer, prova: padded })).json).toMatchObject({ ok: false, code: "explorar-grande" })
     const c = carla!.session.identity
     const deCarla = assinarAnuncio(c, corpo(c, canal, link, { em: Date.now() + 5 }))
     expect((await pedir(c, ROTAS_DO_EXPLORAR.publicar, { anuncio: deCarla, prova: provaDe(bruno!, ana!.session.identity, canal) })).json).toMatchObject({ ok: false, code: "explorar-sem-poder" })
@@ -247,6 +259,19 @@ describe("Explore on the server", { timeout: 120_000 }, () => {
     expect(servidor.enclave.store.explorar.anuncioDe(canal)!.estado).toBe("contestado")
     expect((await indice()).anuncios.some((a) => a.anuncio.corpo.includes(canal))).toBe(false)
 
+    // R1-14: 8 days later the row of the listing is gone, and the old proof is still beaten.
+    const housekeeping = servidor.enclave.store.explorar
+    const saved = housekeeping.anuncioDe(canal)!
+    housekeeping.arrumar(Date.now() + 8 * 86_400_000, () => false, () => 1)
+    expect(housekeeping.anuncioDe(canal)).toBeUndefined()
+    const again = assinarAnuncio(b, corpo(b, canal, link, { em: Date.now() + 5 }))
+    expect((await pedir(b, ROTAS_DO_EXPLORAR.publicar, { anuncio: again, prova })).json).toMatchObject({ ok: false, code: "explorar-sem-poder" })
+    expect((await pedir(b, ROTAS_DO_EXPLORAR.retirar, { canal, prova })).json).toEqual({ ok: true })
+    housekeeping.guardar({ channel: canal, signer: saved.signer, anuncio: saved.anuncio, prova: saved.prova, em: saved.em }, primeiro)
+    // Nor may it withdraw what somebody else listed.
+    housekeeping.mudarEstado(canal, "contestado", null)
+    expect((await pedir(b, ROTAS_DO_EXPLORAR.retirar, { canal, prova })).json).toMatchObject({ ok: false, code: "explorar-sem-poder" })
+
     // The founder signs it again: visible, same first publication.
     const a = ana!.session.identity
     expect((await pedir(a, ROTAS_DO_EXPLORAR.publicar, { anuncio: assinarAnuncio(a, corpo(a, canal, link, { em: Date.now() + 10 })), prova: [] })).json).toEqual({ ok: true })
@@ -269,6 +294,16 @@ describe("Explore on the server", { timeout: 120_000 }, () => {
     const tabelas = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => t.name)
     expect(tabelas).toEqual(expect.arrayContaining(["explorar_anuncios", "explorar_bloqueios", "explorar_contagens", "explorar_icones", "velha"]))
     expect((db.prepare("SELECT x FROM velha").get() as { x: number }).x).toBe(7)
+    // R1-13, R1-14: an orphan icon goes, and a contest an older server left in the row is kept apart from it.
+    const chave = "A".repeat(43)
+    const contest = { por: "@ana:x", ck: chave, cert: "A".repeat(86), payload: { t: "role.assign", subject: "@rui:x", roles: [], assignedAt: 5 } }
+    db.prepare("INSERT INTO explorar_anuncios VALUES ('!c:x', '@rui:x', '{}', '[]', 1, 1, 'contestado', 1, ?)").run(JSON.stringify(contest))
+    db.prepare("INSERT INTO explorar_icones VALUES (?, 'image/png', x'00')").run(chave)
+    const opened = new AnunciosDoExplorar(db)
+    opened.arrumar(Date.now(), () => false, () => 1)
+    expect(opened.anuncioDe("!c:x")).toBeUndefined()
+    expect(opened.contestsAgainst("!c:x", [contest])).toEqual([contest])
+    expect(opened.icone(chave)).toBeUndefined()
   })
 
   it("T33: a report of a listing is stored with the listing's text, verified by its hash; a wrong hash is not verified", async () => {

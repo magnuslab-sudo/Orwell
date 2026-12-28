@@ -1,4 +1,5 @@
 import { useId, useState } from "react"
+import { nomeParaComparar } from "@enclave/client-core"
 import { Button } from "./Button.js"
 import { Field } from "./Field.js"
 import { Modal } from "./Modal.js"
@@ -15,14 +16,21 @@ import { strings, traduzirErro } from "../strings.js"
  * which is the same sheet without the field: the same card, Cancel on the left
  * and the verb in red on the right.
  *
- * The comparison is loose by design, without capitals and without spaces
- * around it: failing on an accented capital would be friction with no safety
- * gain.
+ * The comparison is loose by design, without capitals, without spaces around
+ * it, and on what the eye sees (`nomeParaComparar`, L-6): failing on an accented
+ * capital, or on a character nobody can see, would be friction with no safety
+ * gain. For a person's name use `palavraDaPessoa`, which never gives a word that
+ * cannot be typed.
  *
  * **The error stays on screen, not in a toast that vanishes.** When `do` fails,
  * nothing was destroyed, and that's the most important news the sheet has to
  * give. The word stays typed, and the button now says it will try again.
  */
+/** The word to type for an act on a person: the name, or the verb when the name has nothing to see. */
+export function palavraDaPessoa(nome: string, verbo: string): string {
+  return nomeParaComparar(nome) === "" ? verbo : nome
+}
+
 export function ConfirmarDestruicao({
   titulo,
   avisos,
@@ -49,7 +57,9 @@ export function ConfirmarDestruicao({
   const [escrito, setEscrito] = useState("")
   const [ocupado, setOcupado] = useState(false)
   const [falha, setFalha] = useState<string | null>(null)
-  const armado = escrito.trim().toLowerCase() === palavra.trim().toLowerCase()
+  const pedida = nomeParaComparar(palavra)
+  // Never armed by an empty box: a word that draws nothing arms nothing.
+  const armado = pedida !== "" && nomeParaComparar(escrito) === pedida
 
   const executar = (): void => {
     if (!armado || ocupado) return
@@ -112,6 +122,9 @@ export function ConfirmarDestruicao({
   )
 }
 
+/** `last`: the account ends here. `one-of-many`: it goes on elsewhere. `unknown`: the list did not come. */
+export type DeletionReach = "last" | "one-of-many" | "unknown" | "everywhere"
+
 /**
  * Delete account on this device: the same sheet on both paths that delete.
  *
@@ -122,22 +135,42 @@ export function ConfirmarDestruicao({
  */
 export function ApagarConta({
   porta,
+  devices = "last",
+  staysListed = false,
+  hasBots = false,
   fazer,
   onClose,
 }: {
+  /** What this erase reaches (M-3). `last`: the account's only device. */
+  devices?: DeletionReach
+  /** This device cannot take itself off the list (no account key, or an older server). */
+  staysListed?: boolean
+  /** Bots are installed on this device: they leave their communities too (M-2). */
+  hasBots?: boolean
   /** `juntar`: "Join to another account", in Devices (phase 8.2). */
   porta: "configuracoes" | "juntar"
   fazer: () => Promise<void> | void
   onClose: () => void
 }): React.JSX.Element {
   const canais = porta === "configuracoes" ? strings.settings.destroySteps : strings.settings.destroyStepsJoin
+  const s = strings.settings
+  const text = {
+    last: { title: s.destroyTitle, warnings: [s.destroyBody, s.destroyDetail, canais], verb: s.destroyConfirm },
+    "one-of-many": {
+      title: s.destroyOneTitle,
+      warnings: [s.destroyOneBody, s.destroyOneDetail, ...(staysListed ? [s.destroyOneListed] : [])],
+      verb: s.destroyOneConfirm,
+    },
+    unknown: { title: s.destroyOneTitle, warnings: [s.destroyUnknownBody, s.destroyOneDetail, s.destroyUnknownDetail], verb: s.destroyOneConfirm },
+    everywhere: { title: s.destroyEverywhereTitle, warnings: [s.destroyBody, s.destroyEverywhereDetail], verb: s.destroyEverywhereConfirm },
+  }[devices]
   return (
     <ConfirmarDestruicao
-      titulo={strings.settings.destroyTitle}
-      avisos={[strings.settings.destroyBody, strings.settings.destroyDetail, canais]}
+      titulo={text.title}
+      avisos={hasBots ? [...text.warnings, s.destroyBots] : text.warnings}
       rotuloDoCampo={strings.settings.destroyConfirmLabel}
       palavra={strings.settings.destroyConfirmWord}
-      verbo={strings.settings.destroyConfirm}
+      verbo={text.verb}
       fazer={fazer}
       onClose={onClose}
     />

@@ -1,9 +1,12 @@
 import { sha256 } from "@noble/hashes/sha2.js"
-import { fromBase64, toBase64 } from "@enclave/protocol"
+import { olderOffer, type OlderOffer } from "./olderPages.js"
+import { fromBase64, modoLentoValido, toBase64 } from "@enclave/protocol"
 import { registarApelido, type RegistoDeApelido } from "../apelidos.js"
 import { chavesDeOrdem, chaveDoEvento, venceCarimbo } from "../dobras.js"
 import { soInlineOuEvicted } from "../armazem/referencias.js"
 import { caracteresDaRef } from "../medidaDeMedia.js"
+import { effectiveStamp, laterAct } from "../sessao/actStamps.js"
+import { replacesRecord } from "../sessao/receiverAuthority.js"
 import { registarFicha, type FichaDoCanal } from "../tipoDoCanal.js"
 import { resumosDosVideos } from "../videos.js"
 import { peloEsquema } from "../sincronia/relato.js"
@@ -15,6 +18,7 @@ import {
   entryMediaBytes,
   faltaMediaDaEntrada,
   HISTORY_MAX_PER_CHANNEL,
+  isUnreadableMarker,
   tipoDoEstado,
   videoNoCofre,
   type EvictedMedia,
@@ -59,12 +63,16 @@ export interface CanalNoInventario {
    * is not known, and the notice does not give a number.
    */
   q?: ConversaNoIrmao
+  /** What the sibling holds past the vault cap (Q-4), only for a requester that said `ol`. */
+  o?: OlderOffer
 }
 
 
 export interface Inventario {
   v: 1
   canais: CanalNoInventario[]
+  /** This device tells what it holds past the vault cap (`CanalNoInventario.o`). Absent: a sibling before 1.4.20, so it is not known. */
+  ol?: 1
 }
 
 /** Channel records that are not entries: rooms and pinned, categories, roles, foundation, description, nicknames. */
@@ -73,11 +81,22 @@ export interface RegistosDoCanal {
   categorias?: Record<string, StoredPeerProfile>
   cargos?: Record<string, StoredPeerProfile>
   atribuicoes?: Record<string, string[]>
-  atribuicoesAt?: Record<string, { at: number; seq?: number; por?: string }>
+  atribuicoesAt?: Record<string, { at: number; seq?: number; por?: string; ef?: number }>
   fundador?: { address: string; seq: number; payload?: StoredPayload }
   admins?: string[]
   apresentacao?: StoredPeerProfile
   apelidos?: Record<string, RegistoDeApelido>
+  /** Bans, timeouts and slow mode (1.4.20). An older sibling does not send them, and ignores them. */
+  banimentos?: Moderation["banimentos"]
+  silenciados?: Moderation["silenciados"]
+  modoLento?: Moderation["modoLento"]
+}
+
+type OfChannel<T> = T extends Record<string, infer R> ? R : never
+interface Moderation {
+  banimentos: OfChannel<NonNullable<VaultContents["banimentos"]>>
+  silenciados: OfChannel<NonNullable<VaultContents["silenciados"]>>
+  modoLento: OfChannel<NonNullable<VaultContents["modoLento"]>>
 }
 
 /** A page of entries from a channel, by sort key, after `since`. */
@@ -160,6 +179,8 @@ export type { ConversaNoIrmao }
 export function resumoDoHistorico(contents: VaultContents, canal: string): string {
   const ids: string[] = []
   for (const entrada of entradasDoCanal(contents, canal)) {
+    // The marker of a message this version cannot read is not that message (A-8).
+    if (isUnreadableMarker(entrada)) continue
     if (entrada.seq >= 0) ids.push(`s${entrada.seq}`)
     else {
       const chave = chaveDoEvento(entrada)
@@ -233,7 +254,7 @@ export function faltamDaConversa(contents: VaultContents, canal: string, q: Conv
     return null
   }
   if (bits.length * 8 > TECTOS_DO_HISTORICO.conversaMaxSeqs) return null
-  const aqui = [...(contents.history[canal] ?? []), ...(contents.estadoDoCanal?.[canal] ?? [])]
+  const aqui = [...(contents.history[canal] ?? []), ...(contents.estadoDoCanal?.[canal] ?? [])].filter((e) => !isUnreadableMarker(e))
   const seqsAqui = new Set(aqui.filter((e) => e.seq >= 0).map((e) => e.seq))
   const chavesAqui = new Set(aqui.map(chaveDoEvento).filter((chave): chave is string => chave !== null))
   // This device's conversation, by `seq` (the sends without echo take the newest places).
@@ -271,7 +292,7 @@ export function faltamDaConversa(contents: VaultContents, canal: string, q: Conv
 }
 
 /** The inventory of this vault: channels with entries, newest conversation first. */
-export function inventarioDe(contents: VaultContents, contexto: ContextoDoIrmao, opcoes: { semConversa?: boolean } = {}): Inventario {
+export function inventarioDe(contents: VaultContents, contexto: ContextoDoIrmao, opcoes: { semConversa?: boolean; older?: boolean } = {}): Inventario {
   const canais: CanalNoInventario[] = []
   for (const c of canaisComEntradas(contents)) {
     if (c === contexto.canalDaConta) continue
@@ -283,6 +304,7 @@ export function inventarioDe(contents: VaultContents, contexto: ContextoDoIrmao,
     const arquivado = contents.canaisArquivados?.[c]
     const lugar = contexto.lugar(c)
     const q = opcoes.semConversa ? undefined : conversaDe(contents, c)
+    const older = opcoes.older ? olderOffer(contents, c) : undefined
     canais.push({
       c,
       n: entradas.length,
@@ -292,10 +314,11 @@ export function inventarioDe(contents: VaultContents, contexto: ContextoDoIrmao,
       ...(arquivado !== undefined && !contexto.temGrupo(c) ? { a: arquivado } : {}),
       ...(lugar !== undefined ? { l: lugar } : {}),
       ...(q ? { q } : {}),
+      ...(older ? { o: older } : {}),
     })
   }
   canais.sort((a, b) => b.u - a.u)
-  return { v: 1, canais }
+  return { v: 1, canais, ...(opcoes.older ? { ol: 1 as const } : {}) }
 }
 
 /**
@@ -419,6 +442,9 @@ function registosDe(contents: VaultContents, canal: string): RegistosDoCanal {
   const apelidos = (contents as VaultContents & { apelidosDoCanal?: Record<string, Record<string, RegistoDeApelido>> })
     .apelidosDoCanal?.[canal]
   if (apelidos && Object.keys(apelidos).length > 0) r.apelidos = apelidos
+  if (contents.banimentos?.[canal]) r.banimentos = contents.banimentos[canal]
+  if (contents.silenciados?.[canal]) r.silenciados = contents.silenciados[canal]
+  if (contents.modoLento?.[canal]) r.modoLento = contents.modoLento[canal]
   return r
 }
 
@@ -614,8 +640,19 @@ export function chaveDoItem(item: ItemDeMediaDoIrmao): string {
  * one follows its record rule (`venceCarimbo`, with the foundation first), as
  * if the events had arrived here. The sibling has already validated the records
  * (the sibling decides what goes where), and the sibling is the account itself.
+ *
+ * With the stamp rule and the authority mark of a live event (1.4.20): an older
+ * sibling may hold a far-future stamp, which only fills what this vault lacks.
  */
-export function fundirRegistosDoIrmao(contents: VaultContents, canal: string, r: RegistosDoCanal): void {
+export function fundirRegistosDoIrmao(contents: VaultContents, canal: string, r: RegistosDoCanal, agora: number = Date.now()): void {
+  const limitado = <T extends { at: number; ef?: number }>(registo: T): T => {
+    const copia = structuredClone(registo)
+    const ef = typeof copia.ef === "number" ? copia.ef : effectiveStamp(copia.at, undefined, agora)
+    if (ef !== undefined) copia.ef = ef
+    else delete copia.ef
+    return copia
+  }
+  const substitui = (guardado: StoredPeerProfile | undefined, vindo: StoredPeerProfile): boolean => replacesRecord(guardado, { ...vindo, aut: vindo.prov !== true }, agora)
   const porCarimbo = (
     guardados: Record<string, StoredPeerProfile> | undefined,
     vindos: Record<string, StoredPeerProfile> | undefined,
@@ -624,7 +661,8 @@ export function fundirRegistosDoIrmao(contents: VaultContents, canal: string, r:
     const juntos = { ...guardados }
     for (const [id, registo] of Object.entries(vindos)) {
       if (!registoValido(registo)) continue
-      if (venceCarimbo(juntos[id], registo)) juntos[id] = structuredClone(registo)
+      const vindo = limitado(registo)
+      if (substitui(juntos[id], vindo)) juntos[id] = vindo
     }
     return juntos
   }
@@ -637,11 +675,13 @@ export function fundirRegistosDoIrmao(contents: VaultContents, canal: string, r:
   for (const [address, roles] of Object.entries(r.atribuicoes ?? {})) {
     if (!Array.isArray(roles) || !roles.every((role) => typeof role === "string")) continue
     const carimbo = r.atribuicoesAt?.[address]
+    const at = typeof carimbo?.at === "number" ? carimbo.at : 0
     aplicarAtribuicao(contents, canal, address, roles, {
-      at: typeof carimbo?.at === "number" ? carimbo.at : 0,
+      at,
+      ef: typeof carimbo?.ef === "number" ? carimbo.ef : effectiveStamp(at, undefined, agora),
       seq: typeof carimbo?.seq === "number" ? carimbo.seq : -1,
       por: typeof carimbo?.por === "string" ? carimbo.por : "",
-    })
+    }, agora)
   }
   if (r.fundador && typeof r.fundador.address === "string" && !contents.channelFounder[canal]) {
     contents.channelFounder[canal] = structuredClone(r.fundador)
@@ -649,13 +689,30 @@ export function fundirRegistosDoIrmao(contents: VaultContents, canal: string, r:
   if (Array.isArray(r.admins) && !contents.channelAdmins[canal]) {
     contents.channelAdmins[canal] = r.admins.filter((admin) => typeof admin === "string")
   }
-  if (r.apresentacao && registoValido(r.apresentacao) && venceCarimbo(contents.spaceMeta[canal], r.apresentacao)) {
-    contents.spaceMeta[canal] = structuredClone(r.apresentacao)
+  if (r.apresentacao && registoValido(r.apresentacao) && substitui(contents.spaceMeta[canal], limitado(r.apresentacao))) {
+    contents.spaceMeta[canal] = limitado(r.apresentacao)
   }
   for (const [subject, apelido] of Object.entries(r.apelidos ?? {})) {
     if (typeof apelido?.valor !== "string" || typeof apelido.at !== "number") continue
-    registarApelido(contents, canal, subject, apelido)
+    registarApelido(contents, canal, subject, limitado(apelido), agora)
   }
+  const moderacao = <T extends { at: number; ef?: number; order?: number }>(guardados: Record<string, T> | undefined, vindos: Record<string, T> | undefined, valido: (vindo: T) => boolean): Record<string, T> | undefined => {
+    if (!vindos || typeof vindos !== "object") return guardados
+    const juntos = { ...guardados }
+    for (const [id, bruto] of Object.entries(vindos)) {
+      if (typeof bruto?.at !== "number" || !valido(bruto)) continue
+      const vindo = limitado(bruto)
+      const actual = juntos[id]
+      if (!actual || laterAct(actual, vindo, agora)) juntos[id] = vindo
+    }
+    return juntos
+  }
+  const bans = moderacao(contents.banimentos?.[canal], r.banimentos, (ban) => typeof ban.banned === "boolean" && typeof ban.por === "string")
+  if (bans) contents.banimentos = { ...contents.banimentos, [canal]: bans }
+  const silencios = moderacao(contents.silenciados?.[canal], r.silenciados, (silencio) => typeof silencio.ate === "number" && typeof silencio.por === "string")
+  if (silencios) contents.silenciados = { ...contents.silenciados, [canal]: silencios }
+  const lentos = moderacao(contents.modoLento?.[canal], r.modoLento, (lento) => modoLentoValido(lento.segundos) && typeof lento.por === "string")
+  if (lentos) contents.modoLento = { ...contents.modoLento, [canal]: lentos }
 }
 
 function registoValido(registo: unknown): registo is StoredPeerProfile {

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -79,9 +79,63 @@ describe("vez.mjs", () => {
   it("clears a lock with garbage in it", async () => {
     const lock = lockNovo()
     writeFileSync(lock, "{meio escrito")
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lock, old, old)
     const { codigo } = await correr(lock, ["--so-lock", "--", process.execPath, "-e", ""])
     expect(codigo).toBe(0)
   })
+
+  it("leaves an empty lock of this moment alone: a copy from before 1.4.20 is writing it", async () => {
+    const lock = lockNovo()
+    writeFileSync(lock, "")
+    const { codigo } = await correr(lock, ["--so-lock", "--max-espera=0.01", "--", process.execPath, "-e", ""])
+    expect(codigo).toBe(75)
+    expect(existsSync(lock)).toBe(true)
+  })
+
+  it("respects a live holder written by a copy from before 1.4.20 (no start time)", async () => {
+    const lock = lockNovo()
+    // A live process whose command line says vez.mjs, as the old script checks.
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)", "vez.mjs"], { stdio: "ignore" })
+    try {
+      writeFileSync(lock, JSON.stringify({ pid: holder.pid, comando: "npx vitest", cwd: "/", desde: "" }))
+      const { codigo } = await correr(lock, ["--so-lock", "--max-espera=0.01", "--", process.execPath, "-e", ""])
+      expect(codigo).toBe(75)
+      expect(JSON.parse(readFileSync(lock, "utf8")).pid).toBe(holder.pid)
+    } finally {
+      holder.kill()
+    }
+  })
+
+  it("clears a lock whose pid is now another vez.mjs, by the start time", async () => {
+    const lock = lockNovo()
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)", "vez.mjs"], { stdio: "ignore" })
+    try {
+      writeFileSync(lock, JSON.stringify({ pid: other.pid, start: "Thu Jan  1 00:00:00 1970", comando: "gone", desde: "" }))
+      const { codigo } = await correr(lock, ["--so-lock", "--", process.execPath, "-e", ""])
+      expect(codigo).toBe(0)
+    } finally {
+      other.kill()
+    }
+  })
+
+  it("serves the waiters in order of arrival, and forgets the ticket of one that died", async () => {
+    const lock = lockNovo()
+    const diario = join(pasta, "diario-fila")
+    writeFileSync(diario, "")
+    mkdirSync(`${lock}.queue`)
+    writeFileSync(join(`${lock}.queue`, `000000000000001-${2 ** 22 + 7}`), JSON.stringify({ pid: 2 ** 22 + 7, start: "x" }))
+    const corridas = [correr(lock, ["--so-lock", "--", ...trabalho(diario, "dono", 1_500)])]
+    while (!existsSync(lock)) await new Promise((r) => setTimeout(r, 20))
+    for (const [i, nome] of ["a", "b", "c"].entries()) {
+      corridas.push(correr(lock, ["--so-lock", "--", ...trabalho(diario, nome, 50)]))
+      while (readdirSync(`${lock}.queue`).filter((n) => !n.startsWith(".")).length < i + 1) await new Promise((r) => setTimeout(r, 20))
+    }
+    await Promise.all(corridas)
+    const starts = readFileSync(diario, "utf8").split("\n").filter((l) => l.startsWith("start"))
+    expect(starts).toEqual(["start dono", "start a", "start b", "start c"])
+    expect(readdirSync(`${lock}.queue`)).toEqual([])
+  }, 20_000)
 
   it("gives up with 75 after --max-espera while a live run holds the turn, and the holder keeps it", async () => {
     const lock = lockNovo()

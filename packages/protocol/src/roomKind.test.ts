@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { nicknameSentence, successionSentence } from "./permissoes.js"
 import { SALA_DA_PERGUNTA } from "./payload.js"
 import {
   ROOM_KINDS_SPLIT_SINCE_MINUTE,
@@ -37,8 +38,8 @@ describe("roomUseOf: what each payload needs", () => {
     expect(roomUseOf({ t: "edit", id: "e", target: "m1", editedAt: 1, body: "x" })).toBeNull()
     expect(roomUseOf({ t: "reaction", target: "m1", emoji: "👍", remove: false })).toBeNull()
     expect(roomUseOf({ t: "redact", id: "r", target: "m1", redactedAt: 1 })).toBeNull()
-    expect(roomUseOf({ ...message("voz"), apelido: { subject: "@a:x", nick: "A", at: 1 } })).toBeNull()
-    expect(roomUseOf({ ...message("voz"), sucessora: { para: "@a:x", at: 1 } })).toBeNull()
+    expect(roomUseOf({ ...message("voz"), body: nicknameSentence("A", null), apelido: { subject: "@a:x", nick: "A", at: 1 } })).toBeNull()
+    expect(roomUseOf({ ...message("voz"), body: successionSentence("@a:x"), sucessora: { para: "@a:x", at: 1 } })).toBeNull()
     expect(roomUseOf({ t: "voice.join", room: SALA_DA_PERGUNTA })).toBeNull()
     expect(roomUseOf({ t: "voice.move", subject: "@a:x", room: SALA_DA_PERGUNTA, desligar: true, at: 1 })).toBeNull()
     expect(roomUseOf({ t: "channel.meta", room: "voz", kind: "text" })).toBeNull()

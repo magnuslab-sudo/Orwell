@@ -72,6 +72,52 @@ describe("the welcome and rules bot", () => {
     await plugin.stop()
   })
 
+  it("changed rules go out again, and the reaction the new message asks for gives the role (K-7)", async () => {
+    const f = fakeCommunity(["bot", "ana", "rui"])
+    const first = testContext(ENTRY)
+    await startWelcome(first as never, f.community).stop()
+    // The person edits the bot: the same state, another emoji, then another text.
+    const start = async (settings: object) => {
+      const ctx = testContext({ ...ENTRY, settings: { ...ENTRY.settings, ...settings } })
+      Object.assign(ctx.data, first.data)
+      const plugin = startWelcome({ ...ctx, post: async (text: string, options: never) => (await ctx.post(text, options), [`id-new-${text.length}`]) } as never, f.community)
+      await settle()
+      return { ctx, stop: async () => (await plugin.stop(), Object.assign(first.data, ctx.data)) }
+    }
+    const emoji = await start({ acceptEmoji: "👍" })
+    expect(emoji.ctx.posted.map((p) => p.text)).toEqual(["Be kind.\n\nReact with 👍 to this message to accept the rules."])
+    const id = emoji.ctx.data["t/rules"] as string
+    f.react("ana", "id-1", "👍")
+    await settle()
+    expect(f.assigned).toEqual([])
+    f.react("ana", id, "👍")
+    await settle()
+    expect(f.assigned).toEqual([["ana", ["member"]]])
+    await emoji.stop()
+
+    const text = await start({ acceptEmoji: "👍", rulesText: "Be very kind." })
+    expect(text.ctx.posted).toHaveLength(1)
+    await text.stop()
+    // The same rules again: nothing.
+    const same = await start({ acceptEmoji: "👍", rulesText: "Be very kind.", welcomeText: "Hello {member}" })
+    expect(same.ctx.posted).toEqual([])
+    await same.stop()
+  })
+
+  it("a bot from 1.4.19, with its rules already out, does not post them again after the update (K-7)", async () => {
+    const f = fakeCommunity(["bot", "ana"])
+    const ctx = testContext(ENTRY)
+    ctx.data["t/rules"] = "old-id"
+    ctx.data["t/known"] = ["ana"]
+    const plugin = startWelcome(ctx as never, f.community)
+    await settle()
+    expect(ctx.posted).toEqual([])
+    f.react("ana", "old-id")
+    await settle()
+    expect(f.assigned).toEqual([["ana", ["member"]]])
+    await plugin.stop()
+  })
+
   it("without the power to give roles, logs once and keeps greeting", async () => {
     const f = fakeCommunity(["bot", "ana"])
     const ctx = testContext(ENTRY)

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
+import { CartaoNaoCarregou } from "../../components/EcraPreguicoso.js"
 import { strings } from "../../strings.js"
 
 /**
@@ -36,6 +37,8 @@ import { strings } from "../../strings.js"
  */
 export function NotasDeVersao() {
   const contentor = useRef<HTMLElement>(null)
+  const [falhou, setFalhou] = useState(false)
+  const [tentativa, setTentativa] = useState(0)
 
   useLayoutEffect(() => {
     const host = contentor.current
@@ -48,12 +51,23 @@ export function NotasDeVersao() {
       ({ NOVIDADES_HTML }) => {
         if (vivo) sombra.innerHTML = NOVIDADES_HTML
       },
-      () => {},
+      () => {
+        if (vivo) setFalhou(true)
+      },
     )
     return () => {
       vivo = false
     }
-  }, [])
+  }, [tentativa])
 
+  if (falhou)
+    return (
+      <CartaoNaoCarregou
+        onRetry={() => {
+          setFalhou(false)
+          setTentativa((n) => n + 1)
+        }}
+      />
+    )
   return <section ref={contentor} className="notas-de-versao" aria-label={strings.novidades.titulo} />
 }

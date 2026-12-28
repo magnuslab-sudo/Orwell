@@ -37,6 +37,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { alvoSshOuSai } from "./alvo-ssh.mjs"
+import { whyStale } from "./build-record.mjs"
 import {
   escolherInstaladores,
   manifestoDeActualizacaoWindows,
@@ -208,6 +209,20 @@ const marcaDePublicada = join(ORIGEM, `publicada-${versao}.json`)
     console.error(`A ${versao} já está publicada no GitHub com outros instaladores (${mudados.map((f) => f.nome).join(", ")}).`)
     console.error("Foram reconstruídos depois: as somas públicas já não lhes servem. Publica uma versão nova.")
     process.exit(6)
+  }
+}
+
+/*
+  The files are the ones built from this commit, not only files with this
+  version in the name (1.4.20). `build-record.mjs write --installers` says the
+  commit, a clean tree and the sums, right after electron-builder.
+*/
+{
+  const why = whyStale(RAIZ, { installers: true })
+  if (why !== null) {
+    console.error(`Os instaladores não estão provados para este commit: ${why}.`)
+    console.error("Constrói de novo e regista: node scripts/build-record.mjs write --installers. Nada foi publicado.")
+    process.exit(9)
   }
 }
 

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import Fastify from "fastify"
 import { describe, expect, it } from "vitest"
-import { PROXIES_DE_CONFIANCA } from "./app.js"
+import { PROXIES_DE_CONFIANCA, trustedProxies } from "./app.js"
 
 /**
  * The requester's IP (NET-01, 1.2.1). Production: host nginx > docker-proxy
@@ -41,9 +41,16 @@ describe("o IP de quem pede", () => {
     expect(await ipVisto("127.0.0.1")).toBe("127.0.0.1")
   })
 
-  it("o Caddy confia só na gateway da rede do compose", () => {
+  it("the operator may name the proxies, and a list that trusts everybody or cannot be read is refused at start (N-4)", () => {
+    expect(trustedProxies(undefined)).toBe(PROXIES_DE_CONFIANCA)
+    expect(trustedProxies("  ")).toBe(PROXIES_DE_CONFIANCA)
+    expect(trustedProxies(" 172.20.0.5 ,fd00:20::/64, loopback")).toBe("172.20.0.5, fd00:20::/64, loopback")
+    for (const bad of ["0.0.0.0/0", "::/0", "true", "10.0.0.0/33", "proxy.example", "10.0.0.1/"]) expect(() => trustedProxies(bad)).toThrow(/ENCLAVE_TRUSTED_PROXIES/)
+  })
+
+  it("o Caddy confia só no endereço de ENCLAVE_FRONT_PROXY, e em ninguém sem ele (N-4)", () => {
     const caddy = readFileSync(fileURLToPath(new URL("../../../infra/Caddyfile", import.meta.url)), "utf8")
-    expect(caddy).toMatch(/\{\n\tservers \{\n\t\ttrusted_proxies static 172\.18\.0\.1\/32\n\t\}\n/)
+    expect(caddy).toMatch(/\{\n\tservers \{\n\t\ttrusted_proxies static \{\$ENCLAVE_FRONT_PROXY:255\.255\.255\.255\/32\}\n\t\}\n/)
     expect(caddy).not.toMatch(/trusted_proxies static private_ranges/)
   })
 })

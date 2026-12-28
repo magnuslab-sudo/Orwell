@@ -27,7 +27,6 @@ import {
   podeSilenciarEm,
   silenciadoEm,
   silencioRecusa,
-  silencioVence,
   DEFAULT_ROOM,
   type EstadoDePermissoes,
   type Payload,
@@ -36,7 +35,9 @@ import {
 } from "@enclave/protocol"
 import { leavesOf, removeMembers, type GroupSession } from "@enclave/crypto"
 import { banEntryWins } from "../banOrder.js"
-import { entradasDoCanal, type Vault } from "../vault.js"
+import { entradasDoCanal, type StoredPayload, type Vault } from "../vault.js"
+import { competingStamp, FILL_ONLY_STAMP, laterAct } from "./actStamps.js"
+import { moderationFacts, moderationKind } from "./moderationRelay.js"
 import { umSoCommit } from "./pecasDosAparelhos.js"
 
 /** The keys `send` throws. Stable: the interface maps each one to an error code. */
@@ -74,6 +75,24 @@ export interface PortaDaModeracao {
   membrosMudaram(channel: string): void
   descartado(channel: string, detail: string, code: "muted-dropped" | "slow-mode-dropped"): void
   agora(): number
+  /** The best server time this device knows, for stored stamps (`actStamps.ts`). */
+  relogio(): number
+}
+
+/** How a ban, a timeout or slow mode arrived (1.4.20): its bound stamp, its `seq`, and the payload as its author signed it. */
+export interface ActoDeModeracao {
+  ef?: number
+  order?: number
+  signed?: Payload
+}
+
+/** What is stored of it. The signed payload is what a newcomer gets (H-3). */
+function doActo(acto: ActoDeModeracao): { ef?: number; order?: number; signed?: StoredPayload } {
+  return {
+    ...(acto.ef !== undefined ? { ef: acto.ef } : {}),
+    ...(acto.order !== undefined && acto.order >= 0 ? { order: acto.order } : {}),
+    ...(acto.signed !== undefined ? { signed: structuredClone(acto.signed) as unknown as StoredPayload } : {}),
+  }
 }
 
 /** One person timed out here, for the Moderation tab. */
@@ -101,20 +120,56 @@ export class Moderacao {
    * too) and it is newer than the one held. The author's own client removes the
    * subject's leaves (`banir`); every client refuses to admit a banned account
    * and removes it again when someone admits it anyway (`tirarBanidos`).
+   * Returns false when the author may not, as this device knows the roles now.
    */
-  aoBanimento(channel: string, por: string, subject: string, ban: { banned: boolean; at: number }): void {
-    if (!this.#p.vault().unlocked) return
-    if (!podeBanirEm(this.#p.estado(channel), por, subject)) return
-    this.guardarBanimento(channel, subject, ban, por)
+  aoBanimento(channel: string, por: string, subject: string, ban: { banned: boolean; at: number }, acto: ActoDeModeracao = {}): boolean {
+    if (!this.#p.vault().unlocked) return true
+    if (!podeBanirEm(this.#p.estado(channel), por, subject)) return false
+    this.guardarBanimento(channel, subject, { banned: ban.banned, at: ban.at, ...doActo(acto) }, por)
+    return true
+  }
+
+  /**
+   * Whether this account may do the moderation act this payload carries (`moderationKind`),
+   * as this device knows the roles now: the rules above, for what is passed on (H-3).
+   */
+  podeFazer(channel: string, address: string, payload: Readonly<Record<string, unknown>>): boolean {
+    const estado = this.#p.estado(channel)
+    const kind = moderationKind(payload)
+    if (kind === "slow") return estado.fundador !== null && this.#p.poderesEm(channel, address, String(payload["room"])).includes("gerirsalas")
+    const subject = String(payload["subject"])
+    return kind === "ban" ? podeBanirEm(estado, address, subject) : kind === "mute" && podeSilenciarEm(estado, address, subject)
+  }
+
+  /**
+   * The bans, timeouts and slow mode this device may say itself, for the join cascade
+   * (H-3): with the date they were made, so they never beat a later act.
+   */
+  paraRepublicar(channel: string): Payload[] {
+    return moderationFacts(this.#p.vault().contents, channel, (address) => this.#p.cargosDe(channel, address), this.#p.agora())
+      .filter((facto) => this.podeFazer(channel, this.#p.eu(), facto.payload))
+      .map(({ payload }) => {
+        const { autoria: _author, ...body } = payload as Record<string, unknown>
+        return structuredClone(body) as unknown as Payload
+      })
   }
 
   /** The record the ban list reads, in MLS channels and the public room alike. Order: `banEntryWins`. */
-  guardarBanimento(channel: string, subject: string, ban: { banned: boolean; at: number; seq?: number }, por: string): void {
+  guardarBanimento(channel: string, subject: string, ban: { banned: boolean; at: number; seq?: number; ef?: number; order?: number; signed?: StoredPayload }, por: string): void {
     const vault = this.#p.vault()
     if (!vault.unlocked) return
     const canal = (vault.contents.banimentos ??= {})[channel] ?? {}
-    if (!banEntryWins(canal[subject], ban)) return
-    canal[subject] = { banned: ban.banned, at: ban.at, por, ...(ban.seq !== undefined ? { seq: ban.seq } : {}) }
+    const actual = canal[subject]
+    if ((actual?.at === ban.at && actual.banned === ban.banned && ban.seq === undefined) || !banEntryWins(actual, ban, this.#p.relogio())) {
+      // Our own act coming back signed: kept, so a newcomer can get it.
+      if (actual && !actual.signed && ban.signed && actual.por === por && actual.at === ban.at && actual.banned === ban.banned) {
+        actual.signed = ban.signed
+        this.#p.gravar()
+      }
+      return
+    }
+    const { signed, ef, order } = ban
+    canal[subject] = { banned: ban.banned, at: ban.at, por, ...(ban.seq !== undefined ? { seq: ban.seq } : {}), ...(ef !== undefined ? { ef } : {}), ...(order !== undefined ? { order } : {}), ...(signed ? { signed } : {}) }
     vault.contents.banimentos[channel] = canal
     this.#p.gravar()
     this.#p.membrosMudaram(channel)
@@ -207,25 +262,43 @@ export class Moderacao {
    * than the one held. From then on this device drops what the subject writes
    * here while it holds (`recusaNaChegada`).
    */
-  aoSilencio(channel: string, por: string, subject: string, mute: { until: number; at: number }): void {
+  aoSilencio(channel: string, por: string, subject: string, mute: { until: number; at: number }, acto: ActoDeModeracao = {}): boolean {
     const vault = this.#p.vault()
-    if (!vault.unlocked || !this.#p.comunidade(channel)) return
-    if (!podeSilenciarEm(this.#p.estado(channel), por, subject)) return
+    if (!vault.unlocked || !this.#p.comunidade(channel)) return true
+    if (!podeSilenciarEm(this.#p.estado(channel), por, subject)) return false
     // A timeout longer than the limit is cut to it: a changed app cannot silence someone for ever.
-    const ate = Math.min(mute.until, mute.at + MUTE_MAX_MS)
+    // From when it counts, not from a date in the future (`actStamps.ts`).
+    const ate = Math.min(mute.until, (acto.ef ?? mute.at) + MUTE_MAX_MS)
     const canal = (vault.contents.silenciados ??= {})[channel] ?? {}
-    if (!silencioVence(canal[subject], mute)) return
-    canal[subject] = { ate, at: mute.at, por }
+    const actual = canal[subject]
+    if (actual && ((actual.at === mute.at && actual.ate === ate) || !laterAct(actual, { at: mute.at, ...acto }, this.#p.relogio()))) {
+      if (!actual.signed && acto.signed && actual.por === por && actual.at === mute.at && actual.ate === ate) {
+        actual.signed = structuredClone(acto.signed) as unknown as StoredPayload
+        this.#p.gravar()
+      }
+      return true
+    }
+    canal[subject] = { ate, at: mute.at, por, ...doActo(acto) }
     vault.contents.silenciados[channel] = canal
     this.#p.gravar()
     this.#p.membrosMudaram(channel)
+    return true
+  }
+
+  /**
+   * The timeout held for this account, if it holds. One stored before 1.4.20 with a
+   * date past the bound does not: it could never be lifted (P-3).
+   */
+  #silencio(channel: string, address: string): { ate: number; at: number; por: string } | undefined {
+    const silencio = this.#p.vault().contents.silenciados?.[channel]?.[address]
+    return silencio && competingStamp(silencio, this.#p.relogio()) === FILL_ONLY_STAMP ? undefined : silencio
   }
 
   /** Until when this account is timed out here, or null. */
   silenciadoAte(channel: string, address: string): number | null {
     const vault = this.#p.vault()
     if (!vault.unlocked) return null
-    const silencio = vault.contents.silenciados?.[channel]?.[address]
+    const silencio = this.#silencio(channel, address)
     return silenciadoEm(silencio, this.#p.agora()) ? (silencio?.ate ?? null) : null
   }
 
@@ -235,7 +308,7 @@ export class Moderacao {
     if (!vault.unlocked) return []
     const agora = this.#p.agora()
     return Object.entries(vault.contents.silenciados?.[channel] ?? {})
-      .filter(([, silencio]) => silenciadoEm(silencio, agora))
+      .filter(([address]) => silenciadoEm(this.#silencio(channel, address), agora))
       .map(([address, silencio]) => ({ address, ate: silencio.ate, por: silencio.por, at: silencio.at }))
       .sort((a, b) => a.ate - b.ate)
   }
@@ -272,18 +345,19 @@ export class Moderacao {
   // ----------------------------------------------------------------- slow mode
 
   /** Slow mode heard in a `channel.meta`: from someone with `gerirsalas` in the room, newest stamp wins. */
-  aoModoLento(channel: string, por: string, room: string, segundos: number, at: number): void {
+  aoModoLento(channel: string, por: string, room: string, segundos: number, at: number, acto: ActoDeModeracao = {}): boolean {
     const vault = this.#p.vault()
-    if (!vault.unlocked || !this.#p.comunidade(channel) || !modoLentoValido(segundos)) return
-    if (this.#p.estado(channel).fundador === null) return
-    if (!this.#p.poderesEm(channel, por, room).includes("gerirsalas")) return
+    if (!vault.unlocked || !this.#p.comunidade(channel) || !modoLentoValido(segundos)) return true
+    if (this.#p.estado(channel).fundador === null) return false
+    if (!this.#p.poderesEm(channel, por, room).includes("gerirsalas")) return false
     const canal = (vault.contents.modoLento ??= {})[channel] ?? {}
     const guardado = canal[room]
-    if (guardado !== undefined && guardado.at >= at) return
-    canal[room] = { segundos, at, por }
+    if (guardado !== undefined && ((guardado.at === at && guardado.segundos === segundos) || !laterAct(guardado, { at, ...acto }, this.#p.relogio()))) return true
+    canal[room] = { segundos, at, por, ...doActo(acto) }
     vault.contents.modoLento[channel] = canal
     this.#p.gravar()
     this.#p.membrosMudaram(channel)
+    return true
   }
 
   /** The seconds between two messages of one person in this room. 0: off. */
@@ -330,6 +404,11 @@ export class Moderacao {
 
   // ---------------------------------------------------------- the two hooks
 
+  /** The author, for the rule on system acts (`mensagemPrecisaDeEscrita`). */
+  #author(channel: string, address: string): { address: string; moderates: boolean } {
+    return { address, moderates: this.#p.poderesEm(channel, address, DEFAULT_ROOM.room).includes("moderar") }
+  }
+
   /**
    * Whether a received event breaks a timeout or slow mode, and so is dropped:
    * not stored, not shown. Judged once, at arrival, in server order, against
@@ -344,11 +423,12 @@ export class Moderacao {
     if (!this.#p.comunidade(channel)) return false
     const corpo = payload as { t: string } & Readonly<Record<string, unknown>>
     const agora = this.#p.agora()
-    if (silencioRecusa(corpo) && silenciadoEm(vault.contents.silenciados?.[channel]?.[autor], instanteDoSilencio(minuto, agora))) {
+    const author = this.#author(channel, autor)
+    if (silencioRecusa(corpo, author) && silenciadoEm(this.#silencio(channel, autor), instanteDoSilencio(minuto, agora))) {
       this.#p.descartado(channel, `${channel}: ${payload.t} de ${autor}, silenciado, descartado`, "muted-dropped")
       return true
     }
-    if (!mensagemPrecisaDeEscrita(corpo)) return false
+    if (!mensagemPrecisaDeEscrita(corpo, author)) return false
     const room = typeof corpo["room"] === "string" ? (corpo["room"] as string) : DEFAULT_ROOM.room
     const segundos = this.modoLento(channel, room)
     if (segundos <= 0 || this.#isentoDoModoLento(channel, autor, room)) return false

@@ -103,6 +103,13 @@ describe("the tape", () => {
     const [ana, bento] = await contas(["Ana", "Bento"])
     const c1 = await canalComTodos(servidor, ana!, [bento!])
     const c2 = await canalComTodos(servidor, ana!, [bento!])
+    // What Bento says once per channel when he arrives. On a loaded machine he was cut off before saying
+    // it in the second one, and said it inside the recorded window instead (1.4.20 release run).
+    await ate(
+      () => [c1, c2].every((c) => bento!.vault.contents.cofreAnunciado?.[c] !== undefined && bento!.vault.contents.reenviadoPara?.[c] !== undefined),
+      "Bento has announced himself in both",
+      30_000,
+    )
     bento!.session.disconnect()
     for (let i = 0; i < 150; i++) {
       await ana!.session.send(c1, mensagem(`c1 ${i}`))

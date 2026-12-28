@@ -83,7 +83,7 @@ export function FeedFoco({
                 total={envolvimento.reaccoes.reduce((n, f) => n + f.quem.length, 0)}
                 onEscolher={(emoji) => accoes.reagir(post, emoji)}
               />
-              <ResumoDeReaccoes reaccoes={envolvimento.reaccoes} />
+              <ResumoDeReaccoes reaccoes={envolvimento.reaccoes} aoLadoDoBotao={{ minha: envolvimento.minha }} />
               <span className="foco-comentarios">{strings.feed.comentarios(envolvimento.comments.length)}</span>
             </div>
           )}

@@ -732,7 +732,7 @@ describe("silenciar no menu do canal e da sala", () => {
     expect(alternar).toHaveBeenCalledTimes(1)
   })
 
-  it('no canal silenciado, a entrada passa a "Ativar notificações"', () => {
+  it('no canal silenciado, a entrada passa a "Activar notificações"', () => {
     expect(espaco({ silencio: { silenciado: true, alternar: () => {} } })).toContain(strings.silencio.ativar)
     expect(espaco({ silencio: { silenciado: true, alternar: () => {} } })).not.toContain(strings.silencio.silenciar)
   })

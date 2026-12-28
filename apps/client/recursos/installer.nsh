@@ -139,6 +139,11 @@ Var pid
 
 !macro customUnInstall
   DeleteRegKey HKCU "Software\Classes\orwell"
+  ; The copy of the installer that an all-users update left (D-10). Not during
+  ; an update: the installer that runs this uninstaller runs from there.
+  ${ifNot} ${isUpdated}
+    RMDir /r "$PROGRAMFILES64\Orwell Update"
+  ${endIf}
 !macroend
 
 !macro customRemoveFiles
@@ -419,6 +424,17 @@ Var pid
     WriteRegStr HKCU "Software\Classes\orwell" "" "URL:Orwell"
     WriteRegStr HKCU "Software\Classes\orwell" "URL Protocol" ""
     WriteRegStr HKCU "Software\Classes\orwell\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+    ; An all-users update runs from a copy under Program Files (`guiaoElevado`
+    ; in actualizacao-windows.ts), some 120 MB. A running program cannot delete
+    ; itself: Windows does it at the next restart (D-10). The flag is cleared,
+    ; so nobody is asked to restart for this.
+    StrLen $orwellCount "$PROGRAMFILES64\Orwell Update\"
+    StrCpy $orwellName $EXEDIR $orwellCount
+    ${if} $orwellName == "$PROGRAMFILES64\Orwell Update\"
+      Delete /REBOOTOK "$EXEPATH"
+      RMDir /REBOOTOK "$EXEDIR"
+      SetRebootFlag false
+    ${endIf}
   !macroend
 
   ; Replaces the stock result check (`handleUninstallResult`) with the same

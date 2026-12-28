@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, useSyncExternalStore } from "react"
 import {
   bytesQueAindaCabem,
   dobrarSalaDeFeed,
@@ -23,7 +23,8 @@ import { ImageIcon, LockIcon } from "../../icons.js"
 import { usePrefs } from "../../hooks/usePrefs.js"
 import { prepararImagem } from "../../lib/compressao/index.js"
 import { IMAGE_BUDGETS, orcamentoDaImagem, type ImageBudget } from "../../lib/images.js"
-import { textoSimples, vazio } from "../../lib/editorRico/modelo.js"
+import { textoSimples } from "../../lib/editorRico/modelo.js"
+import { emptyRoomPostDraft, RoomPostDrafts } from "../../lib/roomPostDrafts.js"
 import { copiarTexto } from "../../lib/copiar.js"
 import { ligacaoDaMensagem } from "../../lib/ligacaoDaMensagem.js"
 import { itensDoMenuDaPublicacao } from "../../lib/menuDaPublicacao.js"
@@ -86,6 +87,7 @@ export function SalaDeFeed({
   podePublicar,
   publica = false,
   carregarAntigas,
+  drafts,
 }: {
   channel: string
   room: string
@@ -100,22 +102,26 @@ export function SalaDeFeed({
   podePublicar: boolean
   publica?: boolean
   carregarAntigas?: () => void
+  /** The drafts of every feed room, held by the shell: a room change keeps each one in its place (L-2). */
+  drafts?: RoomPostDrafts
 }): React.JSX.Element {
   const bridge = useBridge()
   const toast = useToast()
   const confirmar = useConfirmar()
   const telemovel = useTelemovel()
   const [vista, setVista] = useState<VistaDoFeed>(() => lerVista(me))
-  const [doc, setDoc] = useState<RichDoc>(vazio())
-  const [aPublicar, setAPublicar] = useState(false)
-  /** The photos of the draft, compressed, as data URLs (the same path as the feed composer). */
-  const [imagens, setImagens] = useState<string[]>([])
+  const [ownDrafts] = useState(() => new RoomPostDrafts())
+  const store = drafts ?? ownDrafts
+  const draftKey = `${channel}\u0000${room}`
+  const { doc, images: imagens, title: titulo, publishing: aPublicar } = useSyncExternalStore(
+    store.subscribe,
+    () => store.get(draftKey),
+    () => store.get(draftKey),
+  )
   const [aPreparar, setAPreparar] = useState(false)
   const { prefs } = usePrefs()
   const [zoom, setZoom] = useState<MediaItem | null>(null)
   const [menu, setMenu] = useState<{ post: ChatMessage; at: { x: number; y: number } } | null>(null)
-  /** The title of the post being written (1.4.16, F20). */
-  const [titulo, setTitulo] = useState("")
 
   const entradas = messages as unknown as EntradaDaSala[]
   const estado = useMemo(() => dobrarSalaDeFeed(entradas, pode), [entradas, pode])
@@ -190,7 +196,7 @@ export function SalaDeFeed({
         gasto += imagem.dataUrl.length
         novas.push(imagem.dataUrl)
       }
-      if (novas.length > 0) setImagens((actuais) => [...actuais, ...novas].slice(0, IMAGENS_MAX_SALA))
+      if (novas.length > 0) store.change(draftKey, ({ images }) => ({ images: [...images, ...novas].slice(0, IMAGENS_MAX_SALA) }))
     } catch (erro) {
       toast(traduzirErro(erro), "error")
     } finally {
@@ -202,7 +208,7 @@ export function SalaDeFeed({
     const leitura = leituraParaEnviar(doc)
     const tituloLimpo = titulo.trim()
     if ((!leitura.caption && imagens.length === 0) || aPublicar || aPreparar || !bridge.channels.postNaSala) return
-    setAPublicar(true)
+    store.change(draftKey, () => ({ publishing: true }))
     const media = imagens.map((inline, indice) => ({ inline, name: `imagem-${indice + 1}`, mediaType: inline.slice(5, inline.indexOf(";")) || "image/*" }))
     void bridge.channels
       .postNaSala(channel, room, leitura.caption, extractTags(textoSimples(doc)), {
@@ -210,13 +216,11 @@ export function SalaDeFeed({
         ...(media.length > 0 ? { media } : {}),
         ...(tituloLimpo ? { title: tituloLimpo } : {}),
       })
-      .then(() => {
-        setDoc(vazio())
-        setImagens([])
-        setTitulo("")
+      .then(() => store.change(draftKey, () => emptyRoomPostDraft()))
+      .catch((erro: Error) => {
+        store.change(draftKey, () => ({ publishing: false }))
+        toast(traduzirErro(erro), "error")
       })
-      .catch((erro: Error) => toast(traduzirErro(erro), "error"))
-      .finally(() => setAPublicar(false))
   }
 
   const accaoDaEquipa = (post: ChatMessage, accao: Parameters<NonNullable<typeof bridge.channels.accaoNaSalaDeFeed>>[3]): void => {
@@ -278,10 +282,10 @@ export function SalaDeFeed({
         {podePublicar && bridge.channels.postNaSala && (
           <section className="card composer-card">
             {/* The title (1.4.16, F20): the same field as the personal feed's composer. */}
-            <CampoDoTitulo valor={titulo} onValor={setTitulo} desligado={aPublicar} />
+            <CampoDoTitulo valor={titulo} onValor={(title) => store.change(draftKey, () => ({ title }))} desligado={aPublicar} />
             <EditorRico
               doc={doc}
-              onDoc={setDoc}
+              onDoc={(proximo) => store.change(draftKey, () => ({ doc: proximo }))}
               rotulo={strings.feed.escreverNaSala(nome)}
               onKeyDown={(evento) => {
                 if (evento.key === "Enter" && (evento.ctrlKey || evento.metaKey)) {
@@ -297,7 +301,7 @@ export function SalaDeFeed({
                     <img src={src} alt="" />
                     <button
                       type="button"
-                      onClick={() => setImagens((actuais) => actuais.filter((_, i) => i !== indice))}
+                      onClick={() => store.change(draftKey, ({ images }) => ({ images: images.filter((_, i) => i !== indice) }))}
                       title={strings.common.remove}
                       aria-label={strings.common.remove}
                     >

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { Profile } from "../../bridge.js"
+import { ConfirmarProvider } from "../../hooks/useConfirmar.js"
 import { strings } from "../../strings.js"
 import { RoleEditor } from "./RoleEditor.js"
 
@@ -20,7 +21,11 @@ const noop = (): void => {}
  * the sheet reads them from the core (`rolesFor`) and saves them (`setRoles`).
  */
 function editor(overrides: Partial<React.ComponentProps<typeof RoleEditor>> = {}): React.JSX.Element {
-  return <RoleEditor roles={[]} onCreateRole={noop} onEditRole={noop} onDeleteRole={noop} {...overrides} />
+  return (
+    <ConfirmarProvider>
+      <RoleEditor roles={[]} onCreateRole={noop} onEditRole={noop} onDeleteRole={noop} {...overrides} />
+    </ConfirmarProvider>
+  )
 }
 
 const papeis = [
@@ -625,7 +630,25 @@ describe("RoleEditor — criar e apagar cargos", () => {
     render(editor({ roles: [{ role: "moderador", name: "Moderador", powers: ["expulsar"] }], onDeleteRole }))
 
     await user.click(screen.getByTitle(strings.roles.deleteTitle("Moderador")))
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: strings.roles.deleteLabel }))
     expect(onDeleteRole).toHaveBeenCalledWith("moderador")
+  })
+
+  it("deleting a role asks first, with how many people have it; Cancel deletes nothing (L-8)", async () => {
+    const user = userEvent.setup()
+    const onDeleteRole = vi.fn()
+    const membros = [
+      { address: "@a:s", name: "A", roles: ["moderador"] },
+      { address: "@b:s", name: "B", roles: ["moderador"] },
+      { address: "@c:s", name: "C", roles: [] },
+    ] as unknown as React.ComponentProps<typeof RoleEditor>["membros"]
+    render(editor({ roles: [{ role: "moderador", name: "Moderador", powers: ["expulsar"] }], onDeleteRole, membros }))
+    await user.click(screen.getByTitle(strings.roles.deleteTitle("Moderador")))
+    const question = await screen.findByRole("alertdialog", { name: strings.roles.deleteQuestion("Moderador") })
+    expect(question.textContent).toContain(strings.roles.deleteBody(2))
+    await user.click(within(question).getByRole("button", { name: strings.confirmar.cancelar }))
+    expect(onDeleteRole).not.toHaveBeenCalled()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
   })
 
   it("apaga-se também de dentro do cargo aberto, e a folha volta à lista", async () => {
@@ -635,6 +658,7 @@ describe("RoleEditor — criar e apagar cargos", () => {
 
     await user.click(screen.getByTitle(strings.roles.editTitle("Moderador")))
     await user.click(screen.getByTitle(strings.roles.deleteTitle("Moderador")))
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: strings.roles.deleteLabel }))
     expect(onDeleteRole).toHaveBeenCalledWith("moderador")
     expect(screen.queryAllByRole("tab")).toHaveLength(0)
   })

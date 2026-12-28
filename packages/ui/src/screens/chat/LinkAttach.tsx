@@ -70,32 +70,52 @@ const AUTO_DELAY_MS = 700
  * same, because the bytes still come out from inside here.
  */
 /**
- * What this session already asked for, and what came (1.4.17). In memory only,
- * never on disk, and bounded: the oldest go first. By video identifier or by
- * address, like the references they replace.
+ * What the sites of this session answered (1.4.17). In memory only, never on
+ * disk, and bounded: the oldest go first. By video identifier or by address,
+ * like the references they replace. An empty answer is an answer too: it is
+ * kept, and the card shows the button for a second try.
+ *
+ * A request that FAILED is not kept (C-3, 1.4.20): the network came back, or
+ * the server's limit passed, and the next card of the address asks again. One
+ * failure used to leave the address with no title until a reload.
  */
 const CARTOES_NA_SESSAO_MAX = 200
-const TENTADOS_NA_SESSAO = new Set<string>()
 const GUARDADOS_NA_SESSAO = new Map<string, PreviewFields>()
+/** The requests on their way: a card that mounts meanwhile waits for the same one. */
+const EM_VOO = new Map<string, Promise<PreviewFields>>()
 
-function lembrarTentado(chave: string): void {
-  TENTADOS_NA_SESSAO.add(chave)
-  while (TENTADOS_NA_SESSAO.size > CARTOES_NA_SESSAO_MAX) {
-    const primeira = TENTADOS_NA_SESSAO.values().next().value
-    if (primeira === undefined) break
-    TENTADOS_NA_SESSAO.delete(primeira)
-    GUARDADOS_NA_SESSAO.delete(primeira)
+/** Ask once: the request of this address already on its way, or a new one. */
+function pedirCartao(chave: string, pedir: () => Promise<PreviewFields>): Promise<PreviewFields> {
+  const emVoo = EM_VOO.get(chave)
+  if (emVoo) return emVoo
+  const pedido = pedir()
+  EM_VOO.set(chave, pedido)
+  // Forgotten meanwhile (`esquecerCartoesDaSessao`): the answer is of another account, and is not kept.
+  const chegou = (campos: PreviewFields | null): void => {
+    if (EM_VOO.get(chave) !== pedido) return
+    EM_VOO.delete(chave)
+    if (campos === null) return
+    GUARDADOS_NA_SESSAO.delete(chave)
+    GUARDADOS_NA_SESSAO.set(chave, campos)
+    while (GUARDADOS_NA_SESSAO.size > CARTOES_NA_SESSAO_MAX) {
+      const primeira = GUARDADOS_NA_SESSAO.keys().next().value
+      if (primeira === undefined) break
+      GUARDADOS_NA_SESSAO.delete(primeira)
+    }
   }
+  pedido.then(chegou, () => chegou(null))
+  return pedido
 }
 
-function lembrarGuardado(chave: string, campos: PreviewFields): void {
-  if (TENTADOS_NA_SESSAO.has(chave)) GUARDADOS_NA_SESSAO.set(chave, campos)
+/** How many addresses this session remembers. For the tests of the forgetting. */
+export function cartoesNaSessao(): number {
+  return GUARDADOS_NA_SESSAO.size + EM_VOO.size
 }
 
 /** Forget every card of the session: the account locked or changed, and the tests between cases. */
 export function esquecerCartoesDaSessao(): void {
-  TENTADOS_NA_SESSAO.clear()
   GUARDADOS_NA_SESSAO.clear()
+  EM_VOO.clear()
 }
 
 export function LinkAttach({
@@ -129,7 +149,7 @@ export function LinkAttach({
   const videoId = youtubeIdOf(url)
 
   /**
-   * Addresses already tried, and what came from them.
+   * What came from the addresses already asked for (`GUARDADOS_NA_SESSAO`).
    *
    * A video is saved by identifier, not address, because `?t=42` written next is
    * the same video: without this, each key after the identifier was another
@@ -142,8 +162,6 @@ export function LinkAttach({
    * address was asked for again in every message and in every room: the
    * homeserver (web) or the site (installed app) heard of it each time.
    */
-  const tentados = TENTADOS_NA_SESSAO
-  const guardados = GUARDADOS_NA_SESSAO
   /*
     The request in flight belongs to one address and to this mounted card. An
     answer that comes after the card was closed with "x", or after the address
@@ -167,26 +185,27 @@ export function LinkAttach({
     setSemNada(false)
   }, [url])
 
-  /** What `tentados` and `guardados` know this address by. */
+  /** The address whose request failed in THIS card: more letters after it do not ask again, the button does. */
+  const falhou = useRef<string | null>(null)
+  /** What the memory of the session knows this address by. */
   const chave = videoId ?? url
 
   const buscar = (automatico: boolean): void => {
-    lembrarTentado(chave)
     setBusy(true)
     setNote(null)
     const base: LinkCard = { url, kind: videoId ? "video" : "link" }
     const aindaEEste = (): boolean => montado.current && urlActual.current === url
     // A video goes through the box's shared previews, so Enter waits on this same request.
-    void (videoPreviews.of(url) ?? fetchPreviewViaHost(url, (alvo) => bridge.social.linkPreview(alvo)))
-      .then((preview) => {
-        const campos: PreviewFields = {
-          ...(preview.title ? { title: preview.title } : {}),
-          ...(preview.description ? { description: preview.description } : {}),
-          ...(preview.siteName ? { siteName: preview.siteName } : {}),
-          ...(preview.thumbnail ? { thumbnail: preview.thumbnail } : {}),
-        }
-        // What came is kept for the session even when nobody is looking: the next card of this address needs no request.
-        if (Object.keys(campos).length > 0) lembrarGuardado(chave, campos)
+    // What comes is kept for the session even when nobody is looking: the next card of this address needs no request.
+    void pedirCartao(chave, () =>
+      (videoPreviews.of(url) ?? fetchPreviewViaHost(url, (alvo) => bridge.social.linkPreview(alvo))).then((preview) => ({
+        ...(preview.title ? { title: preview.title } : {}),
+        ...(preview.description ? { description: preview.description } : {}),
+        ...(preview.siteName ? { siteName: preview.siteName } : {}),
+        ...(preview.thumbnail ? { thumbnail: preview.thumbnail } : {}),
+      })),
+    )
+      .then((campos) => {
         if (!aindaEEste()) return
         if (Object.keys(campos).length === 0) {
           // An automatic search that finds nothing doesn't interrupt the writer: the
@@ -201,6 +220,7 @@ export function LinkAttach({
         onChange({ ...base, ...campos })
       })
       .catch(() => {
+        if (montado.current) falhou.current = chave
         if (!aindaEEste()) return
         // A site that won't load even here, or a host that doesn't recognize the
         // request. There's nothing to fix on this end. What we have is the path at
@@ -229,9 +249,20 @@ export function LinkAttach({
     // A card with content, at this address, is the writer's choice: we don't override it.
     if (card && card.url === url && (card.title !== undefined || card.thumbnail !== undefined)) return
 
-    const guardado = guardados.get(chave)
+    const guardado = GUARDADOS_NA_SESSAO.get(chave)
     onChange({ url, kind: videoId ? "video" : "link", ...(guardado ?? {}) })
-    if (guardado || tentados.has(chave)) return
+    if (guardado) {
+      if (Object.keys(guardado).length === 0) setSemNada(true)
+      return
+    }
+    if (EM_VOO.has(chave)) {
+      buscar(true)
+      return
+    }
+    if (falhou.current === chave) {
+      setSemNada(true)
+      return
+    }
 
     const relogio = setTimeout(() => buscar(true), AUTO_DELAY_MS)
     return () => clearTimeout(relogio)

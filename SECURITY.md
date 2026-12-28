@@ -72,8 +72,9 @@ is wrong, I want to hear that argument.
   this project tries not to hold.
 - **The browser keeps the identity key in the page.** There is nowhere else to
   put it. The desktop app keeps it out of the renderer.
-- **Unsigned installers and no reproducible builds yet.** Both are known gaps,
-  listed in the README.
+- **Unsigned installers and no reproducible builds yet.** Both are known gaps.
+  The [downloads page](https://orwell.pt/transferencias/) says so, and shows how to
+  compare a file with the SHA-256 checksums of its GitHub release.
 
 ## Disclosure
 

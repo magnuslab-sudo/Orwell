@@ -249,7 +249,7 @@ const numero = (valor: unknown, alternativa: number): number => (typeof valor ==
  * Server order, with our sends (`seq` -1) at the end, by timestamp.
  * Final tiebreaker is the key, so order does not depend on anything local.
  */
-function porOrdem(a: StoredChatMessage, b: StoredChatMessage): number {
+export function porOrdem(a: StoredChatMessage, b: StoredChatMessage): number {
   const sa = chaveDeOrdem(a)
   const sb = chaveDeOrdem(b)
   if (sa !== sb) return sa < sb ? -1 : 1
@@ -324,6 +324,10 @@ export function itemDoPayload(autor: string, p: StoredPayload, canal = ""): Item
     }
     case "role.assign": {
       const sujeito = texto(p["subject"])
+      // A ban or a timeout (1.4.20) is not the assignment it travels in: with its key, the person's roles would count as already held.
+      for (const acto of ["ban", "mute"]) {
+        if (p[acto] !== undefined) return { tipo: "atribuicao", balde: sujeito, chave: `${acto}|${sujeito}|${numero((p[acto] as { at?: unknown }).at, 0)}` }
+      }
       const papeis = Array.isArray(p["roles"]) ? (p["roles"] as unknown[]).map(texto) : []
       return { tipo: "atribuicao", balde: sujeito, chave: `atribuicao|${sujeito}|${[...papeis].sort().join(",")}` }
     }
@@ -566,6 +570,23 @@ function hex(bytes: Uint8Array, quantos: number): string {
 }
 
 const codificador = new TextEncoder()
+
+/**
+ * The digest keys of the rooms, categories and name this device holds as provisional
+ * (`StoredPeerProfile.prov`, 1.4.20): held, but still to be said by someone who may.
+ * A report or a cofre entry with one of them is not "we already have it".
+ */
+export function provisionalKeys(contents: VaultContents, canal: string): string[] {
+  const chaves: string[] = []
+  const de = (tipo: string, registos: Record<string, StoredPeerProfile> | undefined): void => {
+    for (const [id, guardado] of Object.entries(registos ?? {})) if (guardado.prov) chaves.push(`${tipo}|${id}|-|${numero(guardado.payload["updatedAt"], guardado.at)}`)
+  }
+  de("sala", contents.channelRooms[canal])
+  de("categoria", contents.channelCategories?.[canal])
+  const letreiro = contents.spaceMeta[canal]
+  if (letreiro) de("letreiro", { [canal]: letreiro })
+  return chaves
+}
 
 /** The pair of a key set: deduplicates, sorts, and summarizes. */
 export function parDeChaves(chaves: Iterable<string>): ParDoResumo {

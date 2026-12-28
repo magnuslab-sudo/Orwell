@@ -52,7 +52,7 @@ describe("the timeout in a community (1.4.11)", () => {
     await ate(() => ana.session.moderacao.entrouEm(canal, dora.address) !== null, "the founder notes Dora")
     expect(ana.session.moderacao.entrouEm(canal, dora.address)?.antes).toBe(false)
     // The founder at the founding time, known from `room.created`; the others "before" Dora arrived.
-    expect(dora.session.moderacao.entrouEm(canal, ana.address)?.antes).toBe(false)
+    await ate(() => dora.session.moderacao.entrouEm(canal, ana.address)?.antes === false, "Dora reads the founding")
     expect(dora.session.moderacao.entrouEm(canal, bruno.address)?.antes).toBe(true)
     expect(dora.session.moderacao.entrouEm(canal, dora.address)?.antes).toBe(false)
     await ana.session.defineRole(canal, { role: "moderacao", name: "Moderação", powers: ["silenciar"], rank: 2 })

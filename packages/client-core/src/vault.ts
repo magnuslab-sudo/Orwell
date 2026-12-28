@@ -36,6 +36,7 @@ import { inflarRef } from "./armazem/referencias.js"
 import type { RegistosDaCaixa } from "./caixaDeSaida.js"
 import { ArmazemDeGrupos, canaisComGrupo, FORMA_COMPACTA, type GruposNoArmazem, type LoteDeGrupos, type RegistosDeGrupos } from "./grupos/armazemDeGrupos.js"
 import { estadoInteiro } from "@enclave/crypto"
+import { VAULT_HOLDS_ACCOUNT } from "./contasDoAparelho.js"
 import { abrirCofre, ERRO_DA_CHAVE_DO_COFRE, type AbridorDoCofre, type CofreBruto } from "./aberturaDoCofre.js"
 import {
   cabecaDoContentor,
@@ -194,7 +195,7 @@ export interface StoredPeerProfile {
    * (`pinnedProof`) and the Welcome snapshot can carry it. Absent in an older vault:
    * the room's own stamp counts for the list. See `fixadas.ts`.
    */
-  fixadas?: { at: number; seq?: number; por: string; payload?: StoredPayload }
+  fixadas?: { at: number; seq?: number; por: string; payload?: StoredPayload; ef?: number }
   /**
    * Role definitions only (I1 of the polls-somem review): the server `seq` of the
    * last event that changed the powers of this version with the SAME timestamp,
@@ -204,6 +205,27 @@ export interface StoredPeerProfile {
    * (`empateDepoisDe`). Leaves with the next version that has a later timestamp.
    */
   empateSeq?: number
+  /** The stamp this version competes with, when its own was past the bound on receipt (1.4.20). See `sessao/actStamps.ts`. */
+  ef?: number
+  /**
+   * Rooms, categories and the community name only (1.4.20): said by someone without
+   * the authority, to a device that held nothing. Any version with authority replaces
+   * it, whatever the stamps. See `sessao/receiverAuthority.ts`.
+   */
+  prov?: true
+}
+
+/**
+ * An act whose author had no authority here when it arrived, kept because the role
+ * may still arrive (1.4.20). `when`: the time it competes with. See
+ * `ReceiverAuthority.hold`.
+ */
+export interface HeldAct {
+  by: string
+  seq: number
+  when: number
+  minute?: number
+  payload: StoredPayload
 }
 
 /**
@@ -351,6 +373,11 @@ export interface VaultContents {
    */
   welcomesResolvidos?: string[]
   /**
+   * The highest epoch each channel is known to have reached while this device could not
+   * follow (1.4.20). What lets a Welcome replace a group we hold: see `welcomeGuard.ts`.
+   */
+  epochsSeen?: Record<string, number>
+  /**
    * Last repair attempt per "address|channel", epoch millis.
    *
    * The circle repair re-invites people who should be reading a feed but are
@@ -422,7 +449,7 @@ export interface VaultContents {
    * The stored value is the END of the reserved block, not the counter in use.
    * On startup we read it, jump to it, and immediately save the end of the next
    * block: a crash mid-call loses the whole block instead of repeating a single
-   * counter. See `RESERVA_SFRAME` in `call.ts`.
+   * counter. See `reserva-sframe.ts`.
    */
   sframeReservas?: Record<string, number>
   /**
@@ -524,19 +551,21 @@ export interface VaultContents {
    * `role.assign.ban` from someone with `banir` over the subject. A banned
    * account is not admitted here, and is removed again if someone admits it.
    */
-  banimentos?: Record<string, Record<string, { banned: boolean; at: number; por: string; seq?: number }>>
+  banimentos?: Record<string, Record<string, { banned: boolean; at: number; por: string; seq?: number; ef?: number; order?: number; signed?: StoredPayload }>>
   /**
    * Timeouts in MLS communities (1.4.11), by channel and account: the newest
    * `role.assign.mute` from someone with `silenciar` over the subject. While one
    * holds, this device drops what the subject writes there. See `sessao/moderacao.ts`.
    */
-  silenciados?: Record<string, Record<string, { ate: number; at: number; por: string }>>
+  silenciados?: Record<string, Record<string, { ate: number; at: number; por: string; ef?: number; order?: number; signed?: StoredPayload }>>
   /**
    * Slow mode (1.4.11), by channel and room: the newest `channel.meta.slow` from
    * someone with `gerirsalas` in the room. Kept apart from the room record, so a
    * republish without the field (a rename, an old client) does not turn it off.
    */
-  modoLento?: Record<string, Record<string, { segundos: number; at: number; por: string }>>
+  modoLento?: Record<string, Record<string, { segundos: number; at: number; por: string; ef?: number; order?: number; signed?: StoredPayload }>>
+  /** Acts waiting for the role of their author, by channel (1.4.20). See `HeldAct`. Absent in an older vault. */
+  heldActs?: Record<string, HeldAct[]>
   /**
    * When this device first saw each account in each community (1.4.11), for the
    * "Joined" date of the Members tab. `antes`: the account was already there
@@ -598,7 +627,8 @@ export interface VaultContents {
    */
   listasSeguidas?: number
   listaPorEnviar?: boolean
-  livroPorConfirmar?: Record<string, { channel: string; payload: StoredPayload; at: number }>
+  /** Also the tombstone of a channel this account ends (1.4.20). `landed`: the server has it, and the channel is still to be dropped here. */
+  livroPorConfirmar?: Record<string, { channel: string; payload: StoredPayload; at: number; landed?: true }>
   /**
    * Our messages sent outside the address book that went out and still have no echo `seq`,
    * by the SHA-256 hash of the encrypted bytes (S1, §7.2 of the plan).
@@ -981,7 +1011,7 @@ export interface VaultContents {
    * to a re-send of an old version. Absent in an older vault: the first assignment to arrive wins,
    * as before.
    */
-  channelMemberRolesAt?: Record<string, Record<string, { at: number; seq?: number; por?: string; autoria?: unknown; empateSeq?: number }>>
+  channelMemberRolesAt?: Record<string, Record<string, { at: number; seq?: number; por?: string; autoria?: unknown; empateSeq?: number; ef?: number }>>
   /**
    * The rooms of each channel, for the same reason as the name: they have to be on screen
    * before the connection opens. Foreign key is the channel, internal key is the room id.
@@ -1287,7 +1317,25 @@ export interface CanalNoPlano {
 export type PageFailureReason = "silent" | "hx" | "unreadable" | "merge-failed" | "no-progress" | "refused"
 
 /** A request of the history transfer that met only silence (23/11/2026). See `EstadoDoHistorico.plano.suspeita`. */
-export type PedidoCalado = { t: "pagina"; c: string; desde: number | null } | { t: "media"; chave: string } | { t: "media?" }
+export type PedidoCalado = { t: "pagina"; c: string; desde: number | null } | { t: "media"; chave: string } | { t: "media?" } | { t: "older"; c: string }
+
+/** The older conversation of one channel in the plan (Q-4). See `historico/olderPages.ts`. */
+export interface OlderInPlan {
+  total: number
+  feitas: number
+  cursor: string | null
+  /** The offer this came from (`OlderOffer.f`), remembered at the end. */
+  offer: string
+  failures?: number
+  notReceived?: number
+  fim?: true
+}
+
+/** Something a transfer ended without: asked again after `at`, each time later (Q-3). */
+export interface RetryLater {
+  n: number
+  at: number
+}
 
 /**
  * Why the history from a sibling stopped short (12/11/2026). Codes, never
@@ -1326,6 +1374,8 @@ export interface EstadoDoHistorico {
       porTrazer: ItemDeMediaDoIrmao[]
       tentativas?: Record<string, number>
       perdidas?: number
+      /** Which ones, so a later plan asks for them again (Q-3). */
+      lost?: ItemDeMediaDoIrmao[]
       /** Online time (ms) each item has led requests, by item key (25/11/2026). At `mediaItemWaitMs` it leaves as lost. */
       waited?: Record<string, number>
     }
@@ -1346,6 +1396,10 @@ export interface EstadoDoHistorico {
     suspeita?: PedidoCalado
     /** Real failures of the media list request (23/11/2026). At `tentativasPorItem` the plan goes on with no files. */
     mediaListFailures?: number
+    /** Per channel, the conversation past the vault cap (Q-4): after the text, before the files. */
+    older?: Record<string, OlderInPlan>
+    /** The sibling is too old to say whether it holds more, and a channel came at the vault cap: said at the end. */
+    olderUnknown?: true
   }
   /** A fresh device that found no sibling to ask, for the same deadline (no plan yet). */
   semIrmaoDesde?: number
@@ -1368,6 +1422,18 @@ export interface EstadoDoHistorico {
    * extra things.
    */
   trazidos?: Record<string, string>
+  /**
+   * Per channel, a transfer that ended without some of its entries (Q-3): not in
+   * `trazidos`, which would close it for good, and asked again after a while.
+   * `resumo`: the sibling's summary then; another one is asked at once.
+   */
+  retry?: Record<string, RetryLater & { resumo: string }>
+  /** The same for files. */
+  retryFiles?: RetryLater & { items: ItemDeMediaDoIrmao[] }
+  /** The app version that last asked for the messages an older one could not read (A-8). */
+  markersAskedBy?: string
+  /** Per channel, the older conversation already taken: the offer's `f` (Q-4). */
+  olderTaken?: Record<string, string>
   /**
    * Per channel, the first place in the ACCOUNT, as the sibling has it (the
    * marker "You joined here"). `null`: the account has had the channel from
@@ -2112,6 +2178,7 @@ function listaDe(contents: VaultContents, channel: string, entry: StoredChatMess
  * in view.
  */
 export function appendHistory(contents: VaultContents, channel: string, entry: StoredChatMessage, presente?: Presente): void {
+  dropMarkersFor(contents, channel, [entry])
   const peso: PesoDaCopia = { media: contents.media, presente }
   if (entry.seq >= 0) {
     const ocupada = entradaComSeq(contents, channel, entry.seq)
@@ -2346,6 +2413,25 @@ export function mergeOlderHistory(contents: VaultContents, channel: string, olde
   enforceHistoryLimits(contents, channel)
 }
 
+/** The local marker of a message this version could not read (`marcadorDeDesconhecido`). */
+export function isUnreadableMarker(entry: StoredChatMessage): boolean {
+  return entry.payload["porActualizar"] === true
+}
+
+/**
+ * A marker leaves for the real message (A-8): the app was updated and another device,
+ * or a member, sends what this one could not read then. The same place, sender and id,
+ * so nothing but that message takes its place. Without this the `seq` was taken, and
+ * the line said "a newer version sent this message" for ever.
+ */
+export function dropMarkersFor(contents: VaultContents, channel: string, entries: readonly StoredChatMessage[]): void {
+  const list = contents.history[channel]
+  if (!list?.some(isUnreadableMarker)) return
+  const real = new Set(entries.filter((entry) => entry.seq >= 0 && !isUnreadableMarker(entry)).map((entry) => `${entry.seq}|${entry.sender}|${String(entry.payload["id"])}`))
+  const left = list.filter((entry) => !isUnreadableMarker(entry) || !real.has(`${entry.seq}|${entry.sender}|${String(entry.payload["id"])}`))
+  if (left.length < list.length) contents.history[channel] = left
+}
+
 /**
  * Entries a SIBLING device had in a channel, for this one's vault (the history
  * between devices, 1.0 "Arca"). Returns how many got in.
@@ -2370,6 +2456,7 @@ export function mergeOlderHistory(contents: VaultContents, channel: string, olde
  * (`enforceHistoryLimits`): 400 messages per channel, the ledger caps.
  */
 export function fundirEntradasDoIrmao(contents: VaultContents, channel: string, entradas: readonly StoredChatMessage[]): number {
+  dropMarkersFor(contents, channel, entradas)
   contents.estadoDoCanal ??= {}
   const listas = { conversa: contents.history[channel] ?? [], estado: contents.estadoDoCanal[channel] ?? [] }
   const seqs = new Set([...listas.conversa, ...listas.estado].filter((entrada) => entrada.seq >= 0).map((entrada) => entrada.seq))
@@ -2757,11 +2844,12 @@ export function aplicarAtribuicao(
   channel: string,
   address: string,
   roles: readonly string[],
-  carimbo: { at: number; seq: number; por: string; autoria?: unknown },
+  carimbo: { at: number; seq: number; por: string; autoria?: unknown; ef?: number | undefined },
+  agora?: number,
 ): boolean {
   const carimbos = contents.channelMemberRolesAt?.[channel] ?? {}
   const guardado = carimbos[address]
-  if (!venceCarimbo(guardado, carimbo)) return false
+  if (!venceCarimbo(guardado, carimbo, agora)) return false
   const doCanal = contents.channelMemberRoles[channel] ?? {}
   const antes = new Set(doCanal[address] ?? [])
   const depois = new Set(roles)
@@ -2775,6 +2863,7 @@ export function aplicarAtribuicao(
     at: carimbo.at,
     ...(carimbo.seq >= 0 ? { seq: carimbo.seq } : {}),
     por: carimbo.por,
+    ...(carimbo.ef !== undefined ? { ef: carimbo.ef } : {}),
     ...(carimbo.autoria !== undefined ? { autoria: structuredClone(carimbo.autoria) } : {}),
     ...(empateSeq !== undefined ? { empateSeq } : {}),
   }
@@ -2990,8 +3079,12 @@ export interface VaultBackend {
    * (1.3.41, `grupos/armazemDeGrupos.ts`): the web in one transaction with the
    * vault; the desktop the records first, then the vault's atomic rename, then
    * the deletions. Only a backend with `grupos` is ever given one.
+   *
+   * `onlyIfEmpty` (1.4.20): the write of a NEW account. The backend refuses with
+   * `VAULT_HOLDS_ACCOUNT` when a vault is already there, checked together with
+   * the write (the web in the same transaction, the desktop in the same task).
    */
-  write(bytes: Uint8Array, lote?: LoteDeGrupos): Promise<void>
+  write(bytes: Uint8Array, lote?: LoteDeGrupos, onlyIfEmpty?: boolean): Promise<void>
   /** Where this platform keeps the group records. Absent: the groups stay inside the vault JSON. */
   readonly grupos?: RegistosDeGrupos
   /** Where this platform keeps the outbox records (1.3.42, `caixaDeSaida.ts`). Absent: the outbox stays in memory. */
@@ -3110,11 +3203,12 @@ function semArmazemDeGrupos(conteudo: VaultContents, inline: boolean): VaultCont
 }
 
 /**
- * The vault contents as they go into an account file: everything but
- * `lastOnlineAt`, which belongs to this device and never travels.
+ * The vault contents as they go into an account file: everything but what
+ * belongs to this device and never travels: `lastOnlineAt`, and the bots that
+ * run here (`localBots`, M-5), whose own vaults stay on this device.
  */
-function paraExportar(contents: VaultContents): Omit<VaultContents, "lastOnlineAt"> {
-  const { lastOnlineAt: _local, ...resto } = contents
+function paraExportar(contents: VaultContents): Omit<VaultContents, "lastOnlineAt" | "localBots"> {
+  const { lastOnlineAt: _local, localBots: _bots, ...resto } = contents
   return resto
 }
 
@@ -3524,6 +3618,7 @@ export function devolverComoAparelhoNovo(
   conteudo.lastSeq = {}
   conteudo.deadWelcomes = []
   delete conteudo.welcomesResolvidos
+  delete conteudo.epochsSeen
   conteudo.lugaresPorPedir = lugares
   // The file was in this person's hands: it counts as saved here (hotfix 1.3.26-2).
   conteudo.entrouPorFicheiro = true
@@ -3702,6 +3797,11 @@ export class Vault {
 
   async exists(): Promise<boolean> {
     return (await this.#backend.read()) !== null
+  }
+
+  /** Throws when a vault is on this device. The hosts ask before they drop a session for a new account. */
+  async assertNoAccount(): Promise<void> {
+    if (await this.exists()) throw new Error(VAULT_HOLDS_ACCOUNT)
   }
 
   /**
@@ -4030,6 +4130,10 @@ export class Vault {
 
   #porSelar = false
 
+  /** The open vault is a new account that never reached the disk: its first write refuses to go over another. */
+  #onlyIfEmpty = false
+  #firstWrite: Promise<void> | null = null
+
   /** Forget the remembered session. Does not lock or touch the vault. */
   async esquecerSessao(): Promise<void> {
     await this.#backend.memoria?.apagar()
@@ -4052,8 +4156,11 @@ export class Vault {
   }
 
   async create(passphrase: string | null, initial = newVaultContents()): Promise<void> {
+    // Before anything changes here: an open vault stays open and as it was.
+    await this.assertNoAccount()
     await this.#chaveNova(passphrase)
     this.#provisorio = false
+    this.#onlyIfEmpty = true
     // A snapshot that still carries media bytes (an old sibling, Ruling
     // R15): the migration moves them to the store, as in a version 2 vault.
     if (semBytes(initial).length > 0) initial.armazem = { ...initial.armazem, porMigrar: true }
@@ -4159,6 +4266,8 @@ export class Vault {
     })
     this.#contents = newVaultContents()
     this.#provisorio = true
+    // Pairing at the gate: this device has no account, and must still have none when this one is written.
+    this.#onlyIfEmpty = true
     this.#porSelar = true
     this.#abrirArmazem()
   }
@@ -4720,12 +4829,20 @@ export class Vault {
 
     const fileBytes = acabarSelo(selo, final)
     noteVaultFileSize(fileBytes.length)
-    if (lote && (lote.gravar.length > 0 || lote.apagar.length > 0)) {
-      await this.#backend.write(fileBytes, lote)
-      this.#grupos?.confirmar(lote)
-    } else {
-      await this.#backend.write(fileBytes)
-    }
+    const comRegistos = lote !== undefined && (lote.gravar.length > 0 || lote.apagar.length > 0) ? lote : undefined
+    // A write that starts while the first one of a new account is on its way waits for its answer: refused, both are.
+    if (this.#firstWrite) await this.#firstWrite
+    if (this.#onlyIfEmpty) {
+      this.#firstWrite = this.#backend.write(fileBytes, comRegistos, true)
+      try {
+        await this.#firstWrite
+      } finally {
+        this.#firstWrite = null
+      }
+    } else if (comRegistos) await this.#backend.write(fileBytes, comRegistos)
+    else await this.#backend.write(fileBytes)
+    this.#onlyIfEmpty = false
+    if (comRegistos) this.#grupos?.confirmar(comRegistos)
     this.#gravacoes++
   }
 
@@ -4855,9 +4972,9 @@ export class Vault {
     // Groups in the store go back inline, in the full ts-mls form: the account file keeps the version 3 shape.
     const comGrupos = this.#key !== null && this.#contents.gruposNoArmazem !== undefined
     let payload: VaultFile
-    if (file.protection === "passphrase" && this.#key && this.#protection === "passphrase" && (cards || comGrupos || this.#contents.lastOnlineAt !== undefined)) {
-      // The disk bytes carry this device's last moment online, which never travels
-      // (`lastOnlineAt`): re-sealed without it, under the same key and salt, with a new nonce.
+    if (file.protection === "passphrase" && this.#key && this.#protection === "passphrase" && (cards || comGrupos || this.#contents.lastOnlineAt !== undefined || this.#contents.localBots !== undefined)) {
+      // The disk bytes carry what never travels, this device's last moment online and
+      // its bots (`paraExportar`): re-sealed without it, under the same key and salt, with a new nonce.
       this.aoSerializar?.(this.#contents)
       const grupos = comGrupos ? await this.#gruposParaOFicheiro() : null
       const nonce = crypto.getRandomValues(new Uint8Array(24))
@@ -5011,6 +5128,14 @@ export class Vault {
       key.fill(0)
       throw new Error("wrong passphrase, or the vault is damaged")
     }
+    // Before the handover: a refused import takes no seat in the account. The write below checks again.
+    try {
+      await this.assertNoAccount()
+    } catch (erro) {
+      key.fill(0)
+      plaintext.fill(0)
+      throw erro
+    }
 
     /*
       A NEW device of the account, never a copy.
@@ -5109,6 +5234,8 @@ export class Vault {
       // An imported device is a new device to "You haven't signed in for X days",
       // even from a file of another build that still carried it.
       delete conteudo.lastOnlineAt
+      // Files up to 1.4.19 carry the bots of the device that exported, without their vaults: here they only failed at every start (M-5).
+      delete conteudo.localBots
       const nonce = crypto.getRandomValues(new Uint8Array(24))
       const cifrado = xchacha20poly1305(key, nonce).encrypt(new TextEncoder().encode(JSON.stringify(conteudo)))
       selado = { ...file, nonce: toBase64(nonce), ciphertext: bytesParaBase64(cifrado) }
@@ -5118,7 +5245,7 @@ export class Vault {
     }
 
     this.lock()
-    await this.#backend.write(comCabecalho(JSON.stringify(selado)))
+    await this.#backend.write(comCabecalho(JSON.stringify(selado)), undefined, true)
     // The vault holds the new key now: the next import draws a new one.
     if (pendingAddress !== null) await opcoes.pendingImportKeys?.remove(pendingAddress).catch(() => {})
     await this.#largarMemoria()
@@ -5175,6 +5302,7 @@ export class Vault {
     this.#contents = newVaultContents()
     this.#provisorio = false
     this.#porSelar = false
+    this.#onlyIfEmpty = false
     // The store forgets the inventory and the keys it had in memory; the blobs stay on disk, unreadable.
     this.#armazem?.trancar()
     this.#armazemAberto = null

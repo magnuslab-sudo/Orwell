@@ -43,17 +43,23 @@ jobs:
         run: npm ci
 
       - name: Build
-        run: npm run build
+        # The record ties this build to the commit: the nightly reuses it.
+        run: npm run build && node scripts/build-record.mjs write
 
       - name: Playwright browsers
         run: npx playwright install --with-deps chromium webkit
 
-      - name: Old cores for the mixed-version step (1.3.36, 1.3.39)
+      - name: Old cores for the mixed-version step
+        # By the tags of the public repository, which any fork can read: the release
+        # branches this step fetched before are not there, so every run stopped here.
+        env:
+          E2E_VERSOES: 1.3.39,1.4.16,1.4.19
         run: |
-          git fetch --no-tags origin release-1.3.36 release-1.3.39
-          for v in 1.3.36 1.3.39; do
+          echo "E2E_VERSOES=$E2E_VERSOES" >> "$GITHUB_ENV"
+          for v in ${E2E_VERSOES//,/ }; do
             d="$RUNNER_TEMP/core-${v//./}"
-            git worktree add --detach "$d" "origin/release-$v"
+            git fetch --no-tags --depth=1 https://github.com/magnuslab-sudo/orwell "refs/tags/v$v"
+            git worktree add --detach "$d" FETCH_HEAD
             (cd "$d" && npm ci && npx tsc -b packages/protocol packages/crypto packages/client-core)
             echo "E2E_CORE_${v//./}=$d" >> "$GITHUB_ENV"
           done

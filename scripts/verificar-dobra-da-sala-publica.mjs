@@ -49,8 +49,9 @@ const abrir = (seq, selado) => {
   return JSON.parse(Buffer.concat([decifra.update(bytes.subarray(28)), decifra.final()]).toString("utf8"))
 }
 const fundador = db.prepare("SELECT owner FROM channel_claims WHERE channel = ?").get(canal)?.owner ?? null
+// One event may hold several keys (from 1.4.20): read once, like the server does.
 const linhas = db
-  .prepare("SELECT chave, seq, corpo FROM public_state WHERE canal = ? AND chave NOT LIKE 'perfil:%' AND chave NOT LIKE 'ban:%' ORDER BY seq")
+  .prepare("SELECT seq, MIN(corpo) AS corpo FROM public_state WHERE canal = ? AND chave NOT LIKE 'perfil:%' AND chave NOT LIKE 'ban:%' GROUP BY seq ORDER BY seq")
   .all(canal)
 const eventos = linhas.map((linha) => abrir(linha.seq, linha.corpo))
 const bans = db.prepare("SELECT COUNT(*) AS n FROM public_bans WHERE canal = ?").get(canal).n

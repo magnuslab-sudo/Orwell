@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { CartaoNaoCarregou } from "./EcraPreguicoso.js"
 import { Modal } from "./Modal.js"
 import { EMOJI_CATEGORY_TABS } from "./emoji-categorias.js"
 import type { Emoji } from "./emoji.js"
@@ -161,6 +162,9 @@ export function EmojiPicker({
   const [catalog, setCatalog] = useState<Catalog | undefined>(loaded)
   /** The section titles are text: the list is made again when the language changes. */
   const lingua = useLingua()
+  /** The catalog did not load (R1-43): Error 910 in the list, and another try on request. */
+  const [falhou, setFalhou] = useState(false)
+  const [tentativa, setTentativa] = useState(0)
   const [query, setQuery] = useState("")
   const [tom, setTom] = useState(() => readPrefs().tomDePele)
   const [escolherTom, setEscolherTom] = useState(false)
@@ -177,13 +181,18 @@ export function EmojiPicker({
   useEffect(() => {
     if (catalog) return
     let alive = true
-    void loadEmojiCatalog().then((module) => {
-      if (alive) setCatalog(module)
-    })
+    loadEmojiCatalog().then(
+      (module) => {
+        if (alive) setCatalog(module)
+      },
+      () => {
+        if (alive) setFalhou(true)
+      },
+    )
     return () => {
       alive = false
     }
-  }, [catalog])
+  }, [catalog, tentativa])
 
   // The real height of the list, once it is on screen, and again if the card changes size.
   useLayoutEffect(() => {
@@ -511,6 +520,14 @@ export function EmojiPicker({
             )
           })}
         </div>
+        {falhou && (
+          <CartaoNaoCarregou
+            onRetry={() => {
+              setFalhou(false)
+              setTentativa((n) => n + 1)
+            }}
+          />
+        )}
         {catalog && todos.length === 0 && <p className="emoji-empty">{strings.emoji.noResults}</p>}
       </div>
 

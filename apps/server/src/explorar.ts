@@ -78,7 +78,51 @@ export class AnunciosDoExplorar {
       CREATE TABLE IF NOT EXISTS explorar_icones (sha TEXT PRIMARY KEY, tipo TEXT NOT NULL, bytes BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS explorar_contagens (channel TEXT NOT NULL, dia INTEGER NOT NULL, membros INTEGER NOT NULL, PRIMARY KEY (channel, dia));
       CREATE TABLE IF NOT EXISTS explorar_bloqueios (channel TEXT PRIMARY KEY, at_second INTEGER NOT NULL, motivo TEXT);
+      -- The contests that won, one per person who lost the admin role (1.4.20). They outlive the
+      -- listing: it is deleted 7 days after the contest, and the old proof was then good again.
+      CREATE TABLE IF NOT EXISTS explorar_contestacoes (channel TEXT NOT NULL, subject TEXT NOT NULL, em INTEGER NOT NULL, contestacao TEXT NOT NULL, PRIMARY KEY (channel, subject));
     `)
+    // The contests an older server left in the row of the listing. Run at each start; it changes nothing twice.
+    const rows = db.prepare("SELECT channel, motivo FROM explorar_anuncios WHERE motivo LIKE '{%'").all() as { channel: string; motivo: string }[]
+    for (const row of rows) {
+      const contest = contestacaoGuardada(row)
+      if (contest) this.keepContest(row.channel, contest)
+    }
+  }
+
+  /** Keeps a contest that beat a proof. Only the newest one of each person. */
+  keepContest(channel: string, contest: EloDeCargoT): void {
+    const { subject, assignedAt } = contest.payload
+    if (typeof subject !== "string" || typeof assignedAt !== "number") return
+    this.#db
+      .prepare(
+        `INSERT INTO explorar_contestacoes (channel, subject, em, contestacao) VALUES (?, ?, ?, ?)
+         ON CONFLICT (channel, subject) DO UPDATE SET em = excluded.em, contestacao = excluded.contestacao WHERE excluded.em > explorar_contestacoes.em`,
+      )
+      .run(channel, subject, assignedAt, JSON.stringify(contest))
+  }
+
+  /** The kept contests against the people this proof speaks of. */
+  contestsAgainst(channel: string, proof: readonly EloDeCargoT[]): EloDeCargoT[] {
+    const found: EloDeCargoT[] = []
+    for (const link of proof) {
+      const row = this.#db.prepare("SELECT contestacao AS motivo FROM explorar_contestacoes WHERE channel = ? AND subject = ?").get(channel, String(link.payload["subject"])) as
+        | { motivo: string }
+        | undefined
+      const contest = contestacaoGuardada(row)
+      if (contest) found.push(contest)
+    }
+    return found
+  }
+
+  /** Icons no listing names. A replaced icon goes at once; this is for the ones left before that (R1-13). */
+  sweepIcons(): number {
+    const used = new Set((this.#db.prepare("SELECT anuncio FROM explorar_anuncios").all() as { anuncio: string }[]).map((row) => iconeDoTexto(row.anuncio)))
+    let gone = 0
+    for (const { sha } of this.#db.prepare("SELECT sha FROM explorar_icones").all() as { sha: string }[]) {
+      if (!used.has(sha)) gone += Number(this.#db.prepare("DELETE FROM explorar_icones WHERE sha = ?").run(sha).changes)
+    }
+    return gone
   }
 
   /** Goes up with every write that can change the public page. Memory only: the page kept by the route is compared with it. */
@@ -216,6 +260,7 @@ export class AnunciosDoExplorar {
       } else if (linha.estado === "visivel" && suspensa(linha.signer)) this.mudarEstado(linha.channel, "contestado", null, agora)
       this.registarContagem(linha.channel, membrosDe(linha.channel), agora)
     }
+    this.sweepIcons()
   }
 }
 
@@ -249,6 +294,12 @@ export const ESCRITAS_DO_EXPLORAR_POR_HORA_POR_IP = 30
 export const CONTESTACOES_POR_HORA = 20
 export const ESTADOS_POR_HORA = 60
 export const LEITURAS_DO_INDICE_POR_MINUTO = 120
+/**
+ * One link of a role proof. The largest honest one (16 roles of 32 letters, the longest address, a
+ * signature) is under 2 KiB. With no cap, 128 KiB of it went to every reader of the page (R1-13).
+ */
+export const PROOF_LINK_MAX_BYTES = 4 * 1024
+const linkFits = (link: EloDeCargoT): boolean => Buffer.byteLength(JSON.stringify(link)) <= PROOF_LINK_MAX_BYTES
 
 /** The contest kept in `motivo` of a contested row (1.4.11); an operator's note is not one. */
 function contestacaoGuardada(linha: { motivo: string | null } | undefined): EloDeCargoT | null {
@@ -320,10 +371,11 @@ export function registarExplorar(
     return null
   }
 
-  /** Founder, or a valid proof whose every device is not revoked. */
+  /** Founder, or a valid proof whose every device is not revoked and that no kept contest beats (R1-14). */
   const temPoder = (canal: string, signer: string, prova: readonly EloDeCargoT[]): boolean => {
     const fundador = deps.store.claimantOf(canal)
     if (!fundador || !verificarProvaDeCargo(canal, fundador, signer, prova)) return false
+    if (anuncios.contestsAgainst(canal, prova).some((contest) => provaMaisRecente(canal, fundador, prova, contest))) return false
     return prova.every((elo) => {
       const ap = (elo.payload["autoria"] as { ap?: string } | undefined)?.ap
       return typeof ap === "string" && !deps.store.isDeviceRevoked(elo.por, ap)
@@ -340,7 +392,7 @@ export function registarExplorar(
     if (!v.coube) return { ok: false, code: "explorar-ritmo", retryAfterMs: 3_600_000 }
     if (deps.store.estaSuspensa(v.endereco)) return recusa("explorar-assinatura")
     const pedido = PedidoDePublicar.safeParse(v.corpo)
-    if (!pedido.success) return recusa("explorar-grande")
+    if (!pedido.success || !pedido.data.prova.every(linkFits)) return recusa("explorar-grande")
     const lido = await verificarAnuncio(pedido.data.anuncio)
     if (!lido.ok || lido.corpo.autor !== v.endereco) return recusa("explorar-assinatura")
     const corpo = lido.corpo
@@ -350,9 +402,6 @@ export function registarExplorar(
     if (!deps.store.isSubscribed(canal, v.endereco)) return recusa("explorar-sem-lugar")
     if (!temPoder(canal, v.endereco, pedido.data.prova)) return recusa("explorar-sem-poder")
     const antes = anuncios.anuncioDe(canal)
-    // A proof that a stored contest beats is old (1.4.11): the demoted signer cannot publish again with it.
-    const vencedora = contestacaoGuardada(antes)
-    if (vencedora && provaMaisRecente(canal, deps.store.claimantOf(canal)!, pedido.data.prova, vencedora)) return recusa("explorar-sem-poder")
     if (antes && corpo.em <= antes.em) return recusa("explorar-antigo")
     const viva = deps.store.ligacoes.viva(canal, corpo.convite.token.linkId)
     if (!viva || JSON.stringify(viva) !== JSON.stringify(corpo.convite.token)) return recusa("explorar-assinatura")
@@ -432,6 +481,7 @@ export function registarExplorar(
     if (!v.coube) return { ok: false, code: "explorar-ritmo", retryAfterMs: 3_600_000 }
     const corpo = CorpoDaContestacao.safeParse(v.corpo)
     if (!corpo.success || !deps.store.isSubscribed(corpo.data.canal, v.endereco)) return recusa("explorar-sem-lugar")
+    if ("contestacao" in corpo.data && !linkFits(corpo.data.contestacao)) return recusa("explorar-grande")
     const linha = anuncios.anuncioDe(corpo.data.canal)
     const fundador = deps.store.claimantOf(corpo.data.canal)
     if (!linha || !fundador || linha.estado !== "visivel") return { ok: true }
@@ -440,8 +490,11 @@ export function registarExplorar(
       return { ok: true }
     }
     const prova = JSON.parse(linha.prova) as EloDeCargoT[]
-    // The winning contest stays with the row: a later publish with a proof it beats is refused.
-    if (provaMaisRecente(corpo.data.canal, fundador, prova, corpo.data.contestacao)) anuncios.mudarEstado(corpo.data.canal, "contestado", JSON.stringify(corpo.data.contestacao), agora())
+    // The winning contest is kept: a later publish with a proof it beats is refused.
+    if (provaMaisRecente(corpo.data.canal, fundador, prova, corpo.data.contestacao)) {
+      anuncios.keepContest(corpo.data.canal, corpo.data.contestacao)
+      anuncios.mudarEstado(corpo.data.canal, "contestado", JSON.stringify(corpo.data.contestacao), agora())
+    }
     return { ok: true }
   })
 
@@ -464,13 +517,20 @@ export function registarExplorar(
     const instante = agora()
     const lista: AnuncioNoIndice[] = anuncios.visiveis(pagina).map((linha) => {
       const membros = deps.store.localSubscribers(linha.channel).length
+      /*
+        The page is public, and an administrator who lists a community speaks for themselves
+        only: the proof and `fundador` named the founder, who had agreed to nothing (R1-52).
+        This server checked the proof at the publish. A reader never could: it compared the
+        proof with the founder THIS server names. So the page names the signer alone, in the
+        shape of a founder's listing, which every app from 1.4.9 accepts.
+      */
       return {
         anuncio: JSON.parse(linha.anuncio) as AnuncioAssinado,
-        prova: JSON.parse(linha.prova) as EloDeCargoT[],
+        prova: [],
         membros,
         novos7d: anuncios.novos7d(linha.channel, membros, instante),
         publicadoEm: linha.publicado_em,
-        fundador: deps.store.claimantOf(linha.channel) ?? "",
+        fundador: linha.signer,
       }
     })
     const icone = pagina === 1 ? (deps.salaPublica?.icone?.() ?? null) : null

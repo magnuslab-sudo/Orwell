@@ -147,6 +147,26 @@ describe("o pedido ao GoFundMe", () => {
     expect(falso.pedidos).toHaveLength(1)
   })
 
+  // R1-60: a redirect may not send the server to another address, inside the network least of all.
+  it("follows a redirect only on GoFundMe, and the setting takes only its address", async () => {
+    const asked: string[] = []
+    const answering = (location: string) =>
+      (async (url: string) => {
+        asked.push(url)
+        return asked.length === 1 ? new Response(null, { status: 302, headers: { location } }) : new Response("page")
+      }) as unknown as typeof fetch
+    expect(await buscarPagina(URL_DA_CAMPANHA, answering("/f/new-name"))).toBe("page")
+    expect(asked).toEqual([URL_DA_CAMPANHA, "https://www.gofundme.com/f/new-name"])
+    for (const away of ["http://169.254.169.254/latest", "https://gofundme.com.evil.example/f/x", "http://www.gofundme.com/f/x"]) {
+      asked.length = 0
+      await expect(buscarPagina(URL_DA_CAMPANHA, answering(away))).rejects.toThrow(ErroDaCampanha)
+      expect(asked).toEqual([URL_DA_CAMPANHA])
+    }
+    for (const bad of ["http://127.0.0.1/f/x", "https://10.0.0.1/f/x", "https://www.gofundme.com:8443/f/x", "not a url"]) {
+      expect(() => loadConfig({ ENCLAVE_DATA_DIR: tmpdir(), ENCLAVE_CAMPANHA_GOFUNDME: bad })).toThrow(/ENCLAVE_CAMPANHA_GOFUNDME/)
+    }
+  })
+
   it("uma rede em baixo é um erro", async () => {
     const falha = (async () => {
       throw new TypeError("fetch failed")

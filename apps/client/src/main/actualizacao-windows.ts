@@ -91,9 +91,11 @@
  */
 import type { spawn } from "node:child_process"
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto"
+import { once } from "node:events"
 import { createReadStream, createWriteStream } from "node:fs"
 import { mkdir, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
+import type { Writable } from "node:stream"
 import { maisRecente } from "./actualizacao.js"
 
 /**
@@ -155,6 +157,16 @@ const MANIFESTO_MAX_BYTES = 16_384
  *  size above this is a mistake, and we reject it. */
 const INSTALADOR_MAX_BYTES = 512 * 1024 * 1024
 
+/**
+ * How many times the installer's size must be free on the disk before the
+ * download starts (D-3). The installer, its package and the unpacked app exist
+ * at the same time (about 120, 120 and 430 MB), and one more copy of the
+ * installer in an all-users installation. The installer removes the old
+ * version before it copies the new one: a disk that fills up between the two
+ * leaves no Orwell at all.
+ */
+export const FOLGA_DE_DISCO = 8
+
 const VERSAO = /^\d+\.\d+\.\d+$/
 const SHA512 = /^[0-9a-f]{128}$/
 /** A simple filename: no slashes, no `..`, no spaces. That's what
@@ -196,6 +208,8 @@ export type CodigoDaActualizacao =
   | "uac-recusado"
   | "instalador-falhou"
   | "arranque-falhou"
+  /** Not enough free disk for the installer and what it unpacks: nothing was downloaded (D-3). */
+  | "sem-espaco"
   | "a-instalar"
   /** "Ask first", and the person said "Later": nothing was downloaded. */
   | "adiada"
@@ -335,6 +349,10 @@ export interface PortasDoArranque {
    * this record is refused. Missing, nothing is recorded and nothing is refused.
    */
   maisAlta?: { ler: () => Promise<string | null>; gravar: (versao: string) => Promise<void> }
+  /** Free bytes where the installer downloads and unpacks. Missing, or if it throws, the check is skipped. */
+  espacoLivre?: () => Promise<number>
+  /** Opens the file the download is written to. Only tests pass one: a disk that fails on demand. */
+  abrirEscrita?: (caminho: string) => Writable
 }
 
 /** This device saw this manifest (`hash`, SHA-256 of its bytes) on GitHub at `vistoEm`. */
@@ -597,6 +615,10 @@ type Descarga = { ok: true; caminho: string } | { ok: false; codigo: "descarga-f
  * SHA-512 is calculated AS we write, not re-read from disk after: same result
  * without reading 100 MB twice. The file is only marked good after it closes,
  * with size and checksum verified.
+ *
+ * Every wait here ends (D-3): on the event, on a write error, or on the abort
+ * that the two deadlines and the write error raise. A full disk never says
+ * "drain".
  */
 async function descarregar(
   portas: PortasDoArranque,
@@ -605,11 +627,13 @@ async function descarregar(
   prazos: Prazos,
 ): Promise<Descarga> {
   const agora = portas.agora ?? Date.now
+  const caminho = join(portas.pasta, manifesto.ficheiro)
+  // Left by a start where the person refused the UAC: the signed file is used, not downloaded again (D-8).
+  if (await eOAssinado(caminho, manifesto)) return { ok: true, caminho }
   // Deleted and recreated: a leftover from a previous download is never
   // confused with this one, and the disk doesn't accumulate installers.
   await rm(portas.pasta, { recursive: true, force: true })
   await mkdir(portas.pasta, { recursive: true })
-  const caminho = join(portas.pasta, manifesto.ficheiro)
 
   const controlo = new AbortController()
   const inicio = agora()
@@ -627,13 +651,9 @@ async function descarregar(
 
   const soma = createHash("sha512")
   let recebidos = 0
-  const escrita = createWriteStream(caminho, { flags: "wx" })
-  // A write error (full disk) arrives as an event; we save it for the end.
-  let erroDeEscrita: Error | null = null
-  escrita.on("error", (erro) => {
-    erroDeEscrita = erro
-    controlo.abort()
-  })
+  const escrita: Writable = portas.abrirEscrita?.(caminho) ?? createWriteStream(caminho, { flags: "wx" })
+  // A write error (full disk) arrives as an event, and the abort ends every wait below.
+  escrita.on("error", () => controlo.abort())
 
   try {
     const url = PASTA_DAS_DESCARGAS + encodeURIComponent(manifesto.ficheiro)
@@ -656,14 +676,12 @@ async function descarregar(
         return { ok: false, codigo: "tamanho-errado" }
       }
       soma.update(value)
-      if (!escrita.write(value)) await new Promise<void>((pronto) => escrita.once("drain", pronto))
+      if (!escrita.write(value)) await once(escrita, "drain", { signal: controlo.signal })
       portas.mostrar({ fase: "a-descarregar", versao: manifesto.versao, recebidos, total: manifesto.bytes })
     }
-    await new Promise<void>((fechado, falhou) => {
-      escrita.once("error", falhou)
-      escrita.end(() => fechado())
-    })
-    if (erroDeEscrita) return { ok: false, codigo: "descarga-falhou" }
+    const fechada = once(escrita, "close", { signal: controlo.signal })
+    escrita.end()
+    await fechada
 
     // Verified on disk too: what runs is the file, not memory.
     const noDisco = (await stat(caminho)).size
@@ -674,8 +692,32 @@ async function descarregar(
     return { ok: false, codigo: porque }
   } finally {
     clearInterval(vigia)
-    if (!escrita.closed) escrita.destroy()
+    if (!escrita.closed) {
+      // Closed before the caller deletes the folder: Windows does not delete an open file.
+      const fechada = once(escrita, "close", { signal: AbortSignal.timeout(2_000) }).catch(() => {})
+      escrita.destroy()
+      await fechada
+    }
   }
+}
+
+/** Is the file at `caminho` the installer of this manifest, byte for byte? Never throws. */
+async function eOAssinado(caminho: string, manifesto: ManifestoWindows): Promise<boolean> {
+  try {
+    return (await stat(caminho)).size === manifesto.bytes && (await sha512DoFicheiro(caminho)) === manifesto.sha512
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Does the download folder stay for the next start (D-8)? Yes after an outcome
+ * where the same installer may be asked for again. Whoever reuses the file
+ * computes its SHA-512 again (`eOAssinado`), so an old or changed file is only
+ * a new download.
+ */
+export function descargaFica(codigo: CodigoDaActualizacao): boolean {
+  return ["uac-recusado", "instalador-falhou", "sem-rede", "adiada", "transparencia-inacessivel"].includes(codigo)
 }
 
 /** The SHA-512 of a file on disk, read in a stream. */
@@ -740,6 +782,10 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
       return { accao: "entrar", codigo: aindaPublico.codigo, versao }
     }
 
+    // Room for the download and for the installer's own work, before any question (D-3). The next start looks again.
+    const livre = await portas.espacoLivre?.().catch(() => undefined)
+    if (livre !== undefined && livre < manifesto.bytes * FOLGA_DE_DISCO) return { accao: "entrar", codigo: "sem-espaco", versao }
+
     // Ask first (the default): only now, after the manifest, the signature and
     // the version have passed. "Later" downloads nothing.
     if ((portas.modo ?? MODO_POR_OMISSAO) === "perguntar") {
@@ -779,7 +825,7 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
         if (!(await aindaOMesmo())) return { accao: "entrar", codigo: "soma-errada", versao: manifesto.versao }
         const resposta = await portas.instalarComAdministrador(descarga.caminho, manifesto.sha512)
         // Said "No": they enter with the version they have. We ask again on the
-        // next startup, because the new version is still there.
+        // next startup, with the file already downloaded (`descargaFica`).
         if (resposta === "recusado") return { accao: "entrar", codigo: "uac-recusado", versao: manifesto.versao }
         // Changed while the UAC window waited (R1-29): the elevated part ran nothing.
         if (resposta === "soma-errada") {
@@ -833,6 +879,7 @@ const CODIGOS: ReadonlySet<string> = new Set<CodigoDaActualizacao>([
   "uac-recusado",
   "instalador-falhou",
   "arranque-falhou",
+  "sem-espaco",
   "a-instalar",
   "adiada",
   "transparencia-inacessivel",
@@ -981,7 +1028,7 @@ const SOMA_SEGURA = /^[0-9a-f]{128}$/
  * the person says "Yes": a program of the same user, with no rights, could
  * swap it while the UAC window waited, and its code ran as administrator.
  *
- * Now what is elevated is the system PowerShell, and it runs this:
+ * Now the system PowerShell runs elevated (`guiaoDeElevacao`), and it runs this:
  *
  *  1. copy the installer into a new folder under `Program Files`, where only
  *     administrators write (the folder is asked from the system, not read
@@ -996,7 +1043,10 @@ const SOMA_SEGURA = /^[0-9a-f]{128}$/
  * Nothing from outside enters the text as code: the path travels as base64 of
  * UTF-16 and is decoded inside; the file name passes `NOME`, the sum passes
  * `SOMA_SEGURA`, the arguments pass `ARGUMENTO_SEGURO`. The elevated process
- * does not inherit this app's environment, so nothing travels by environment.
+ * does not inherit this app's environment, so nothing travels by environment;
+ * what the user's own environment could change is cleared (`AMBIENTE_A_LIMPAR`).
+ * The first line keeps PowerShell to its own commands: by default it looks for
+ * the modules that hold them in the Documents of the user first (D-7).
  *
  * Copies of older updates are removed first, when nothing holds them.
  */
@@ -1009,6 +1059,7 @@ export function guiaoElevado(instalador: { caminho: string; sha512: string }, ar
   if (!NOME.test(nome)) throw new Error("nome recusado", { cause: nome })
   const caminho = Buffer.from(instalador.caminho, "utf16le").toString("base64")
   return [
+    "$env:PSModulePath = $PSHOME + '\\Modules'",
     "$ErrorActionPreference = 'Stop'",
     "try {",
     `  $src = [System.Text.Encoding]::Unicode.GetString([System.Convert]::FromBase64String('${caminho}'))`,
@@ -1038,6 +1089,25 @@ export function guiaoElevado(instalador: { caminho: string; sha512: string }, ar
 }
 
 /**
+ * The variables that make a .NET Framework program load code or a runtime of
+ * somebody's choice, and the one that says where PowerShell finds its modules.
+ */
+const AMBIENTE_A_LIMPAR: readonly string[] = [
+  "COR_ENABLE_PROFILING",
+  "COR_PROFILER",
+  "COR_PROFILER_PATH",
+  "COR_PROFILER_PATH_32",
+  "COR_PROFILER_PATH_64",
+  "COMPLUS_Version",
+  "COMPLUS_InstallRoot",
+  "COMPLUS_ApplicationMigrationRuntimeActivationConfigPath",
+  "APPDOMAIN_MANAGER_ASM",
+  "APPDOMAIN_MANAGER_TYPE",
+  "DEVPATH",
+  "PSModulePath",
+]
+
+/**
  * The PowerShell snippet that asks for UAC, for the system PowerShell running
  * `elevado` (see `guiaoElevado`), waits for it and passes its answer on.
  *
@@ -1047,20 +1117,26 @@ export function guiaoElevado(instalador: { caminho: string; sha512: string }, ar
  * with only the translated message, and the 1223 gets lost. Here the `Win32Exception`
  * arrives whole, inside the PowerShell exception.
  *
- * What is elevated is `powershell.exe` by its full path, which reaches this
- * part through the environment variable `ORWELL_POWERSHELL`: no quotes to
- * escape, no path that becomes code. The UAC window names Windows PowerShell,
- * signed by Microsoft; the message on the start-up screen says it is Orwell
- * that asks. The elevated part goes in `-EncodedCommand`, whose base64 has no
- * character that closes the quote.
+ * What is elevated is the system's `cmd.exe`, which clears `AMBIENTE_A_LIMPAR`
+ * and then runs `powershell.exe` by its full path, which reaches this part
+ * through the environment variable `ORWELL_POWERSHELL` (D-7, 1.4.20). Windows
+ * builds the environment of an elevated process from the registry of the user
+ * too, and any program of the user writes there; a .NET program, as PowerShell
+ * is, loads the DLL those variables name. `cmd.exe` is not .NET, and with `/d`
+ * it runs nothing the registry of the user asks for. It exits with the code of
+ * PowerShell. The UAC window names Windows Command Processor, signed by
+ * Microsoft; the message on the start-up screen says it is Orwell that asks.
+ * The elevated part goes in `-EncodedCommand`, whose base64 has no character
+ * that closes a quote or means something to `cmd.exe`.
  */
 export function guiaoDeElevacao(elevado: string): string {
   const pedido = Buffer.from(elevado, "utf16le").toString("base64")
+  const limpar = AMBIENTE_A_LIMPAR.map((nome) => `set "${nome}="&`).join("")
   return [
     "$ErrorActionPreference = 'Stop'",
     "$p = New-Object System.Diagnostics.ProcessStartInfo",
-    "$p.FileName = $env:ORWELL_POWERSHELL",
-    `$p.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${pedido}'`,
+    "$p.FileName = [System.Environment]::SystemDirectory + '\\cmd.exe'",
+    `$p.Arguments = '/d /s /c "${limpar}"' + $env:ORWELL_POWERSHELL + '" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${pedido}"'`,
     "$p.UseShellExecute = $true",
     "$p.Verb = 'runas'",
     "$p.WindowStyle = 'Hidden'",

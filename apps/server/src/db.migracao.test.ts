@@ -82,14 +82,13 @@ describe("a coluna key_packages.device numa base de antes", () => {
     db.close()
   })
 
-  it("um pacote antigo sem aparelho conta para a piscina de qualquer aparelho, e um claim por aparelho não o serve", () => {
+  it("um pacote antigo sem aparelho não conta para a piscina de um aparelho, e um claim por aparelho não o serve (B-7)", () => {
     const db = openDatabase(caminho)
     const store = new Store(db)
     const aparelho = new Uint8Array(32).fill(7)
-    // For the `keypackage.low` warning to a client connecting with a chain:
-    // the old pool belongs to it, even without a device on record.
-    expect(store.availableKeyPackages(ANA, aparelho)).toBe(3)
-    // But a claim PER device does not know whose they are, and leaves them alone.
+    // Counted for a device, they made one with nothing look stocked, and nobody asked it for more.
+    expect(store.availableKeyPackages(ANA, aparelho)).toBe(0)
+    // A claim PER device does not know whose they are, and leaves them alone.
     expect(store.claimKeyPackage(ANA, aparelho)).toBeUndefined()
     expect(store.availableKeyPackages(ANA)).toBe(3)
     db.close()

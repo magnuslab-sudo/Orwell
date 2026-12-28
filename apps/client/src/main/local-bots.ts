@@ -45,7 +45,7 @@ function readOffIds(session: Session): string[] {
   }
 }
 
-export function localBotsOfTheMainProcess(vault: Vault, session: Session, appVersion: string, folder: () => string): { manager: LocalBotsManager; port: LocalBotsPort } {
+export function localBotsOfTheMainProcess(vault: Vault, session: Session, appVersion: string, folder: () => string): { manager: LocalBotsManager; port: LocalBotsPort; deleteFolder: () => void } {
   const manager = new LocalBotsManager({
     readRecords: () => (vault.unlocked ? ((vault.contents.localBots ?? []) as LocalBotRecord[]) : []),
     writeRecords: (records) => vault.update((contents) => void (contents.localBots = records)),
@@ -60,5 +60,15 @@ export function localBotsOfTheMainProcess(vault: Vault, session: Session, appVer
     // The person's session seats the bot at once (12/2026): no link, no wait for a member.
     seat: seatFromPerson(session),
   })
-  return { manager, port: localBotsPort(manager, () => vault.unlocked) }
+  // The account left this device: no bot vault of it stays, not even one whose record was lost (M-2).
+  // On Windows an antivirus can hold a file for a moment. What stays after the retries is encrypted, and its
+  // passwords went with the vault of the person: it must not stop the deletion of the account half way.
+  const deleteFolder = (): void => {
+    try {
+      rmSync(folder(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    } catch (error) {
+      console.error(`the bots folder was not deleted: ${(error as NodeJS.ErrnoException).code ?? "unknown"}`)
+    }
+  }
+  return { manager, port: localBotsPort(manager, () => vault.unlocked), deleteFolder }
 }

@@ -181,6 +181,10 @@ function sessaoFalsa(): SessaoDeCanais & { rebentar: boolean } {
       feito.push(`mayDeleteChannel:${channel}`)
       return true
     },
+    mayExpel(channel, target) {
+      feito.push(`mayExpel:${channel}:${target ?? ""}`)
+      return true
+    },
     may(channel, power) {
       feito.push(`may:${channel}:${power}`)
       return true
@@ -444,7 +448,8 @@ describe("cada leitura chama o método certo, com os argumentos por ordem", () =
     [LEITURAS_DE_CANAL.podeAtender, [CANAL], `may:${CANAL}:atender`, true],
     [LEITURAS_DE_CANAL.podeMover, [CANAL], `may:${CANAL}:mover`, true],
     [LEITURAS_DE_CANAL.podeConvidar, [CANAL], `may:${CANAL}:convidar`, true],
-    [LEITURAS_DE_CANAL.podeExpulsar, [CANAL], `may:${CANAL}:expulsar`, true],
+    [LEITURAS_DE_CANAL.podeExpulsar, [CANAL], `mayExpel:${CANAL}:`, true],
+    [LEITURAS_DE_CANAL.podeExpulsar, [CANAL, "@bruno:casa.pt"], `mayExpel:${CANAL}:@bruno:casa.pt`, true],
     [LEITURAS_DE_CANAL.podeBanir, [CANAL, "@bruno:servidor"], `mayBan:${CANAL}:@bruno:servidor`, true],
     [LEITURAS_DE_CANAL.podeBanir, [CANAL, "@fundador:servidor"], `mayBan:${CANAL}:@fundador:servidor`, false],
     [LEITURAS_DE_CANAL.banimentos, [CANAL], `bansOf:${CANAL}`, [{ address: "@bruno:servidor", at: 5, by: "@ana:servidor" }]],

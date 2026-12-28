@@ -52,6 +52,22 @@ export function keepCategoryAuthority(next: Payload, stored: unknown, mayManage:
   next["removed"] = before.removed === true
 }
 
+const ROOM_BODY = ["name", "topic", "category", "kind", "layout", "position", "closed", "removed"] as const
+const BODY_DEFAULTS: Payload = { topic: "", category: "", kind: "text", layout: "", position: 0, closed: false, removed: false }
+
+/**
+ * Whether a declaration repeats the room as it is stored, pins aside (1.4.20). A
+ * moderator with `fixar` alone republishes the whole room to pin a message: it is
+ * then the same room with a newer stamp, taken as every version takes it. With any
+ * other field changed, only its pins count.
+ */
+export function sameRoomBody(stored: unknown, incoming: unknown, categoryNow: string): boolean {
+  const before: Payload = { ...(stored as Payload), category: categoryNow }
+  const after = incoming as Payload
+  const read = (body: Payload, field: string): unknown => body[field] ?? BODY_DEFAULTS[field]
+  return ROOM_BODY.every((field) => read(before, field) === read(after, field)) && JSON.stringify(before["afk"]) === JSON.stringify(after["afk"])
+}
+
 /** A category tombstone counts only from someone who may manage rooms in that category. */
 export function categoryTombstoneCounts(entry: { payload: unknown; por?: string | undefined } | undefined, mayManage: (author: string) => boolean): boolean {
   const raw = entry?.payload as { t?: unknown; removed?: unknown } | undefined
@@ -65,7 +81,7 @@ export function categoryTombstoneCounts(entry: { payload: unknown; por?: string 
  * tombstone heard before the roles (a member joining by the card) counts once
  * the roles arrive.
  */
-export function roomTombstoneCounts(entry: { payload: unknown; por?: string | undefined }, mayManage: (author: string) => boolean): boolean {
+export function roomTombstoneCounts(entry: { payload: unknown; por?: string | undefined; prov?: true | undefined }, mayManage: (author: string) => boolean): boolean {
   const raw = entry.payload as { t?: unknown; removed?: unknown } | undefined
-  return raw?.t === "channel.meta" && raw.removed === true && entry.por !== undefined && mayManage(entry.por)
+  return entry.prov !== true && raw?.t === "channel.meta" && raw.removed === true && entry.por !== undefined && mayManage(entry.por)
 }

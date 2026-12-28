@@ -10,6 +10,7 @@
  * Steps, in order (the plan is `planoDoGate` in `scripts/gate-lib.mjs`):
  *   tecto               scripts/tecto-da-sessao.mjs
  *   limites             scripts/verificar-limites-dos-testes.mjs
+ *   remendos            patches/verificar.mjs
  *   limpar              deletes packages/*\/dist and packages/*\/tsconfig.tsbuildinfo
  *   typecheck           npm run typecheck (red: every later step is skipped)
  *   suite-<package>     the ten suites, in the order of `npm test`; a red
@@ -17,7 +18,6 @@
  *   build               npm run build
  *   pwa                 scripts/verificar-pwa.mjs --sem-construir
  *   chunk-do-explorar   scripts/verificar-chunk-do-explorar.mjs
- *   orcamento           skipped: it arrives in 1.4.17 (the only step that may be skipped)
  *
  * Each step that starts a process has a time limit (`limiteMin` in the plan):
  * past it the step is stopped and counts as failed.

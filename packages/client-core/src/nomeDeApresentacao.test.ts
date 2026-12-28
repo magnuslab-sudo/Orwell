@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { contarGrafemas, cortarNome, NOME_MAX, nomeVisivel, nomeValido } from "./nomeDeApresentacao.js"
+import { contarGrafemas, cortarNome, NOME_MAX, nomeParaComparar, nomeVisivel, nomeValido, semInvisiveis } from "./nomeDeApresentacao.js"
 
 describe("display name: 12 graphemes on write, cut with an ellipsis on read", () => {
   it("12 passes and 13 fails", () => {
@@ -52,5 +52,21 @@ describe("display name: 12 graphemes on write, cut with an ellipsis on read", ()
 
   it("the ellipsis does not sit after a space", () => {
     expect(nomeVisivel("Maria Edu    ardo Sousa")).toBe("Maria Edu…")
+  })
+})
+
+describe("a name with characters that draw nothing (L-6)", () => {
+  it("is read without them, and emojis, flags and joined letters stay whole", () => {
+    expect(semInvisiveis("An\u200ba")).toBe("Ana")
+    expect(semInvisiveis("\u202eana\u202c")).toBe("ana")
+    for (const whole of ["👨‍👩‍👧‍👦", "❤️", "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", "می\u200cخواهم", "Ana  Sá"]) expect(semInvisiveis(whole)).toBe(whole)
+  })
+
+  it("a name of only those is no name: empty on read, refused on write", () => {
+    for (const nothing of ["\u200b", "\u3164", "\u2800", " \u200d ", "\u00ad\ufe0f"]) {
+      expect(semInvisiveis(nothing)).toBe("")
+      expect(nomeParaComparar(nothing)).toBe("")
+      expect(nomeValido(nothing)).toBe(false)
+    }
   })
 })

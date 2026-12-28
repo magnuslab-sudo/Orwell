@@ -4,6 +4,7 @@ import { useState } from "react"
 import type { EnclaveBridge } from "../../bridge.js"
 import { BridgeContext } from "../../App.js"
 import { strings } from "../../strings.js"
+import { AttachmentDrafts } from "../../lib/attachmentDrafts.js"
 import { esquecerCartoesDaSessao } from "./LinkAttach.js"
 import { Composer } from "./Composer.js"
 
@@ -120,11 +121,52 @@ describe("Composer: attachments stay in the room where they were added (R1-25)",
     await waitFor(() => expect(screen.getByText("notas.txt")).toBeTruthy())
 
     rerender(<Harness onSend={onSend} conversa={"!b:s\u0000"} />)
-    await waitFor(() => expect(screen.queryByText("notas.txt")).toBeNull())
+    // Never drawn in the next room, not even for a frame.
+    expect(screen.queryByText("notas.txt")).toBeNull()
     escrever("só texto")
     enviar()
     expect(onSend).toHaveBeenCalledTimes(1)
     expect((onSend.mock.calls[0]?.[1] as { files?: unknown } | undefined)?.files).toBeUndefined()
+  })
+
+  const attach = (name: string): void => {
+    const input = document.querySelectorAll<HTMLInputElement>('input[type="file"]')[1]!
+    fireEvent.change(input, { target: { files: [new File(["x"], name, { type: "text/plain" })] } })
+  }
+
+  it("the file is still there on the way back, and goes from there; the next room stays empty (C-7)", async () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<Harness onSend={onSend} />)
+    attach("notas.txt")
+    await waitFor(() => expect(screen.getByText("notas.txt")).toBeTruthy())
+    rerender(<Harness onSend={onSend} conversa={"!b:s\u0000"} />)
+    rerender(<Harness onSend={onSend} />)
+    expect(screen.getByText("notas.txt")).toBeTruthy()
+    enviar()
+    expect((onSend.mock.calls[0]?.[1] as { files: { name: string }[] }).files.map((file) => file.name)).toEqual(["notas.txt"])
+    // Sent: it does not come back.
+    rerender(<Harness onSend={onSend} conversa={"!b:s\u0000"} />)
+    rerender(<Harness onSend={onSend} />)
+    expect(screen.queryByText("notas.txt")).toBeNull()
+  })
+
+  it("a file still being read when the room changes waits in its room, also with the whole box off the screen (C-7)", async () => {
+    const drafts = new AttachmentDrafts()
+    const at = (conversa: string): React.JSX.Element => (
+      <BridgeContext.Provider value={bridge}>
+        <Composer connection="online" value="" onChange={() => {}} onSend={vi.fn()} conversa={conversa} attachmentDrafts={drafts} />
+      </BridgeContext.Provider>
+    )
+    const { rerender, unmount } = render(at("a"))
+    attach("um.txt")
+    rerender(at("b"))
+    await waitFor(() => expect(drafts.get("a").files).toHaveLength(1))
+    expect(screen.queryByText("um.txt")).toBeNull()
+    attach("dois.txt")
+    unmount()
+    await waitFor(() => expect(drafts.get("b").files.map((file) => file.name)).toEqual(["dois.txt"]))
+    render(at("a"))
+    expect(screen.getByText("um.txt")).toBeTruthy()
   })
 
   it("a card dismissed in one room is offered again in the next, and a card does not cross", async () => {

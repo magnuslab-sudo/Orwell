@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { bytesQueAindaCabem, caracteresDeDataUrl, FICHEIRO_MAX_BYTES } from "@enclave/client-core"
+import { AttachmentDrafts } from "../../lib/attachmentDrafts.js"
 import { prepararImagem } from "../../lib/compressao/index.js"
 import { readPrefs } from "../../hooks/usePrefs.js"
 import type { ConnectionState, LinkCard, Profile } from "../../bridge.js"
@@ -89,7 +90,7 @@ export const VIDEO_PREVIEW_WAIT_MS = 5000
 
 /** The key of a held message whose send failed (1.3.26 review, note 9). Error 370. */
 export const ERRO_ENVIO_RETIDO = "the message could not be sent"
-const CONTADOR_A_PARTIR_DE = 1800
+export const CONTADOR_A_PARTIR_DE = 1800
 
 const IMAGENS_MAX = 4
 
@@ -166,6 +167,7 @@ export function Composer({
   onChange,
   onSend,
   conversa,
+  attachmentDrafts,
   onTyping,
   mentionable = [],
   podeMencionarTodos = false,
@@ -199,8 +201,10 @@ export function Composer({
   value: string
   onChange: (text: string) => void
   onSend: (body: string, extras?: MessageExtras) => void
-  /** The channel and the room this box writes to, as one key. When it changes, the attachments and the card go (1.4.17). */
+  /** The channel and the room this box writes to, as one key. The attachments belong to it, and the card's dismissal (1.4.17). */
   conversa?: string | undefined
+  /** Where the attachments of each room wait, held by the shell: they stay when the whole conversation leaves the screen (C-7). */
+  attachmentDrafts?: AttachmentDrafts | undefined
   /**
    * A key was pressed. The signal rate is decided in `useTyping`, not here:
    * this box calls this for each keystroke and the vast majority of calls send
@@ -399,18 +403,38 @@ export function Composer({
     made them (1.4.17). The box is not remounted when the room changes, so a
     photo or a file added in one room was still in the box in the next, and
     Enter sent it there. The text is the caller's (the per-channel draft).
-    What is still being read when the room changes is dropped when it lands.
+    They come back with their room (C-7, 1.4.20), and what is still being read
+    when the room changes goes to the room where it was added.
   */
+  const [ownDrafts] = useState(() => new AttachmentDrafts())
+  const drafts = attachmentDrafts ?? ownDrafts
+  /** On screen: what is read later still goes to the box, and not only to the drafts. */
+  const montado = useRef(true)
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
+    }
+  }, [])
+  const anexos = useRef({ images, files })
+  anexos.current = { images, files }
   const conversaActual = useRef(conversa)
   conversaActual.current = conversa
   const primeiraConversa = useRef(true)
+  /* Before the paint: the photos of the room that was left are never drawn in the next one. */
+  useLayoutEffect(() => {
+    const aqui = conversa ? drafts.get(conversa) : { images: [], files: [] }
+    setImages(aqui.images)
+    setFiles(aqui.files)
+    return () => {
+      if (conversa) drafts.set(conversa, anexos.current)
+    }
+  }, [conversa, drafts])
   useEffect(() => {
     if (primeiraConversa.current) {
       primeiraConversa.current = false
       return
     }
-    setImages([])
-    setFiles([])
     // The card follows the address in the text, which the caller owns: only its dismissal is of the old room.
     setDispensado(null)
     setReducao(null)
@@ -812,7 +836,12 @@ export function Composer({
       .then((resultados) => {
         const novas = resultados.map((resultado) => resultado.novaImagem)
         // The person went to another room while these were read: they are not for that room (1.4.17).
-        if (conversaActual.current !== conversaDoPedido) return
+        if (conversaActual.current !== conversaDoPedido || !montado.current) {
+          if (!conversaDoPedido) return
+          const la = drafts.get(conversaDoPedido)
+          drafts.set(conversaDoPedido, { ...la, images: [...la.images, ...novas].slice(0, IMAGENS_MAX) })
+          return
+        }
         setImages((atuais) => [...atuais, ...novas].slice(0, IMAGENS_MAX))
         setReducao(resumoDaReducao(escolhidas, novas))
         setAvisoDoGif(resultados.find((resultado) => resultado.aviso)?.aviso ?? null)
@@ -945,7 +974,12 @@ export function Composer({
         novos.push({ dataUrl, name: file.name, mediaType, bytes: file.size })
       }
       // The person went to another room while these were read: they are not for that room (1.4.17).
-      if (novos.length > 0 && conversaActual.current === conversaDoPedido) setFiles((atuais) => [...atuais, ...novos].slice(0, FICHEIROS_MAX))
+      if (novos.length === 0) return
+      if (conversaActual.current === conversaDoPedido && montado.current) setFiles((atuais) => [...atuais, ...novos].slice(0, FICHEIROS_MAX))
+      else if (conversaDoPedido) {
+        const la = drafts.get(conversaDoPedido)
+        drafts.set(conversaDoPedido, { ...la, files: [...la.files, ...novos].slice(0, FICHEIROS_MAX) })
+      }
     } catch {
       setAviso(strings.chat.fileUnreadable)
     } finally {

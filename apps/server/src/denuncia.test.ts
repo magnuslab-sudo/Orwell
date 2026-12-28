@@ -12,6 +12,7 @@ import {
   ATRASO_DA_RESPOSTA_MS,
   DENUNCIA_MAX_BYTES,
   DENUNCIAS_POR_HORA,
+  OPEN_REPORTS_PER_ACCOUNT,
   DENUNCIAS_POR_HORA_POR_IP,
   lerCorpoDaDenuncia,
   nomeDoFicheiroDaConta,
@@ -197,22 +198,24 @@ describe("POST /_enclave/denuncia", () => {
     }
   })
 
-  it("cinquenta denúncias da mesma conta não suspendem ninguém", async () => {
+  it("reports up to the open cap of one account suspend nobody, and the next one waits for a person", async () => {
     const ana = conta()
     const bruno = conta()
     const ip = ipNovo()
     const antes = ficheirosDeDenuncia().length
     let aceites = 0
-    for (let hora = 0; aceites < 50; hora++) {
+    for (let hora = 0; aceites < OPEN_REPORTS_PER_ACCOUNT; hora++) {
       // More than an hour simulated: the per-address cap is hourly.
       vi.setSystemTime(Date.now() + HORA_MS + 1)
-      for (let i = 0; i < DENUNCIAS_POR_HORA && aceites < 50; i++) {
+      for (let i = 0; i < DENUNCIAS_POR_HORA && aceites < OPEN_REPORTS_PER_ACCOUNT; i++) {
         const resposta = await denunciar(ana, corpoValido(bruno.address), ip)
         expect(resposta.statusCode).toBe(200)
         aceites += 1
       }
     }
-    expect(ficheirosDeDenuncia().length - antes).toBe(50)
+    vi.setSystemTime(Date.now() + HORA_MS + 1)
+    expect((await denunciar(ana, corpoValido(bruno.address), ip)).statusCode).toBe(429)
+    expect(ficheirosDeDenuncia().length - antes).toBe(OPEN_REPORTS_PER_ACCOUNT)
     // No count triggers a suspension: only a person, through the VPS script, writes here.
     expect(enclave.store.estaSuspensa(bruno.address)).toBe(false)
     const base = new DatabaseSync(join(dataDir, "test.sqlite"), { readOnly: true })

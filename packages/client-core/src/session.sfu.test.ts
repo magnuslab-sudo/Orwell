@@ -159,6 +159,17 @@ describe("o portão da capacidade sfu", () => {
     session.disconnect()
   }, 60_000)
 
+  it("stays open while the engine of a server that has one is down (J-1)", async () => {
+    FakeSocket.capacidades = ["mls", "presence", "media-by-server"]
+    const session = await sessao()
+    // Before the first `hello.ok` nobody knows, and not knowing never means peer to peer.
+    expect(session.suportaSfu).toBe(true)
+    await session.connect()
+    await assentar()
+    expect(session.suportaSfu).toBe(true)
+    session.disconnect()
+  }, 60_000)
+
   it("e uma reversão do servidor volta a fechá-lo, sem ninguém lhe mexer", async () => {
     FakeSocket.capacidades = ["mls", "presence", "sfu"]
     const session = await sessao()

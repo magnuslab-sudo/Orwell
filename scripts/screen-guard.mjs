@@ -41,6 +41,11 @@ const GRACE_MS = Number(process.env.E2E_SCREEN_GRACE_MS ?? 4_000)
   `packages/ui/src/screens/gate/abertura-viva.ts`, with the CSS deadline moved
   with them. Inside the opening the guard allows that, plus a second; an
   opening that stays longer is still a finding.
+
+  Each load of a page has its own opening. A script that reloads the moment the
+  app shows leaves less than one sample between two openings, and they counted
+  as one of 9 s (1.4.20): an opening counts from its own load. Any other bad
+  state goes on counting across a reload.
 */
 const OPENING_GRACE_MS = Number(process.env.E2E_SCREEN_OPENING_GRACE_MS ?? 3_000 + 5_000 + 1_000)
 const VEILS = [".overlay", ".people-scrim", ".members-scrim", ".drawer-scrim", ".context-veu", "[class*='-scrim']", "[class*='veu']"]
@@ -73,7 +78,8 @@ async function centre(page) {
       if (crash) return { bad: "crash card", what: describe(el) }
       if (!el || el === document.documentElement || el === document.body || el === root) return { bad: "background", what: describe(el) }
       const opening = Boolean(el.closest(".abertura"))
-      if (!root?.contains(el) && !el.closest("[data-faixa]")) return { bad: "outside the app", what: describe(el), opening }
+      const load = performance.timeOrigin
+      if (!root?.contains(el) && !el.closest("[data-faixa]")) return { bad: "outside the app", what: describe(el), opening, load }
       if (veils.some((s) => el.matches(s))) return { bad: "veil", what: describe(el) }
       return { ok: true }
     },
@@ -86,6 +92,7 @@ export function guardPage(page, label = "page") {
   if (watched.has(page)) return
   watched.add(page)
   let badSince = 0
+  let openingLoad = 0
   let reported = false
   let busy = false
   const timer = setInterval(async () => {
@@ -97,10 +104,18 @@ export function guardPage(page, label = "page") {
       samples += 1
       if (seen.ok) {
         badSince = 0
+        openingLoad = 0
         reported = false
         return
       }
       const now = Date.now()
+      if (seen.opening) {
+        if (openingLoad && openingLoad !== seen.load) {
+          badSince = 0
+          reported = false
+        }
+        openingLoad = seen.load
+      } else openingLoad = 0
       if (!badSince) badSince = now
       if (!reported && now - badSince >= (seen.opening ? OPENING_GRACE_MS : GRACE_MS)) {
         reported = true

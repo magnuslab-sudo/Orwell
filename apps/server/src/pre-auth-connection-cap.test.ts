@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 import { generateIdentity } from "@enclave/protocol"
 import { Cliente, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
@@ -59,13 +59,59 @@ describe("connections that have not signed in", () => {
     expect((await connect(server.url, "2001:db8:77:1:abcd::1")).closed).toBeNull()
   })
 
+  // B-3: a customer with a whole /48 filled the total from 86 of its /64, and nobody else got in.
+  it("one IPv6 /56 and one /48 have a cap of their own", async () => {
+    server = await levantarServidor()
+    const at = (third: string, i: number): string => `2001:db8:${third}${(i % 256).toString(16).padStart(2, "0")}::${(i + 1).toString(16)}`
+    const inOne56 = await Promise.all(Array.from({ length: Gateway.PRE_AUTH_PER_56 }, (_, i) => connect(server!.url, at("88:1a", i))))
+    expect(inOne56.filter((c) => c.closed === null)).toHaveLength(Gateway.PRE_AUTH_PER_56)
+    expect((await connect(server.url, "2001:db8:88:1aff::1")).closed).toBe(1013)
+
+    const rest = Gateway.PRE_AUTH_PER_48 - Gateway.PRE_AUTH_PER_56
+    const inThe48 = await Promise.all(Array.from({ length: rest }, (_, i) => connect(server!.url, `2001:db8:88:${(0x2000 + i * 8).toString(16)}::1`)))
+    expect(inThe48.filter((c) => c.closed === null)).toHaveLength(rest)
+    expect((await connect(server.url, "2001:db8:88:ff00::1")).closed).toBe(1013)
+    expect((await connect(server.url, "2001:db8:89:ff00::1")).closed).toBeNull()
+  }, 30_000)
+
+  // N-4: a proxy that hides its callers gave them all one address, and 24 waiting ones shut everybody out.
+  it("a private address is the proxy and has no cap of its own, and the operator is told once", async () => {
+    const lines: string[] = []
+    const log = vi.spyOn(Gateway, "registar").mockImplementation((line) => void lines.push(line))
+    try {
+      server = await levantarServidor()
+      const many = await Promise.all(Array.from({ length: Gateway.PRE_AUTH_PER_NETWORK + 6 }, () => connect(server!.url, "172.20.0.1")))
+      expect(many.filter((c) => c.closed !== null)).toHaveLength(0)
+      expect(lines.filter((line) => line.includes("the proxy in front hides"))).toHaveLength(1)
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it("with the total full, the network that holds most gives up its oldest connection", async () => {
+    server = await levantarServidor({ preAuthConnectionsInTotal: 5 })
+    const crowd: Awaited<ReturnType<typeof connect>>[] = []
+    for (let i = 0; i < 4; i++) crowd.push(await connect(server.url, `2001:db8:90:${i + 1}::1`))
+    const alone = await connect(server.url, "203.0.113.9")
+    const gone = new Promise<number>((resolve) => crowd[0]!.socket.once("close", resolve))
+    const newcomer = await connect(server.url, "203.0.113.10")
+    expect(newcomer.closed).toBeNull()
+    expect(await gone).toBe(1013)
+    expect([alone, ...crowd.slice(1)].map((c) => c.socket.readyState)).toEqual(Array(4).fill(WebSocket.OPEN))
+    // The newcomer can sign in; the count did not drift.
+    await Cliente.ligar(server.url, generateIdentity(server.casa))
+  }, 30_000)
+
   it("the server holds at most the total cap, from any number of networks", async () => {
     server = await levantarServidor({ preAuthConnectionsInTotal: 5 })
     const five = await Promise.all(Array.from({ length: 5 }, (_, i) => connect(server!.url, `198.51.100.${i + 1}`)))
     expect(five.filter((c) => c.closed === null)).toHaveLength(5)
-    expect((await connect(server.url, "198.51.100.200")).closed).toBe(1013)
+    const held = (): number => open.filter((socket) => socket.readyState === WebSocket.OPEN).length
+    expect((await connect(server.url, "198.51.100.200")).closed).toBeNull()
+    expect(held()).toBe(5)
     // Loopback (no header) counts in the total too.
-    expect((await connect(server.url)).closed).toBe(1013)
+    expect((await connect(server.url)).closed).toBeNull()
+    expect(held()).toBe(5)
   })
 
   it("a connection that leaves no longer counts", async () => {
@@ -85,7 +131,10 @@ describe("connections that have not signed in", () => {
     // Three sign-ins, one after the other, each still connected: more than the cap of 2.
     for (let i = 0; i < 3; i++) await Cliente.ligar(server.url, generateIdentity(server.casa))
     expect((await connect(server.url, "198.51.100.1")).closed).toBeNull()
-    expect((await connect(server.url, "198.51.100.2")).closed).toBeNull()
-    expect((await connect(server.url, "198.51.100.3")).closed).toBe(1013)
+    const second = await connect(server.url, "198.51.100.2")
+    expect([second.closed, open[0]!.readyState]).toEqual([null, WebSocket.OPEN])
+    // Only now is the total full: the oldest that waits makes room.
+    expect((await connect(server.url, "198.51.100.3")).closed).toBeNull()
+    expect(open[0]!.readyState).toBe(WebSocket.CLOSED)
   }, 30_000)
 })

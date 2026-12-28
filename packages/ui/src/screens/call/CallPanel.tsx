@@ -566,6 +566,7 @@ export function CallPanel({
                     connected: participant.connected,
                     caminho,
                     esperaMs: esperaDe(participant.address),
+                    semAnuncio: participant.semAnuncio,
                   })}
                   /* The voice coming from this person: it's the green ring on the card that
                      answers "who is speaking". */
@@ -730,6 +731,7 @@ export function CallPanel({
               connected: participant.connected,
               caminho,
               esperaMs: esperaDe(participant.address),
+              semAnuncio: participant.semAnuncio,
             })}
             volume={volumeDe(participant.address) * volumeDeSaida}
             silenciadoPorMim={volumeDe(participant.address) === 0}

@@ -139,3 +139,16 @@ export function quemEstaNaSala(
   if (eu !== null) quem.delete(eu)
   return [...quem]
 }
+
+/**
+ * Of who is in the room, those who announced themselves: for the SOUNDS only (1.4.20).
+ *
+ * Someone the server has in the call and nobody heard announce (`semAnuncio`) is
+ * always DRAWN: a listener nobody sees is the worst thing this app could hide, so
+ * the screen reads `quemEstaNaSala` whole. The sound watcher waits for their first
+ * word, or their entry, when it came, would find them already known and be silent.
+ */
+export function quemSeAnunciou(naSala: readonly string[], pares: readonly (ParDaChamada & { semAnuncio?: boolean })[]): string[] {
+  const calados = new Set(pares.filter((par) => par.semAnuncio).map((par) => par.address))
+  return naSala.filter((quem) => !calados.has(quem))
+}

@@ -374,6 +374,10 @@ export const pt = {
     faixa: "Ainda não guardaste o ficheiro da conta.",
     faixaGuardar: "Guardar",
     guardado: "Ficheiro da conta guardado.",
+    /** After a browser download: the page cannot know if the file is there (L-5, 1.4.20). */
+    haveFileTitle: "Já tens o ficheiro?",
+    haveFileBody: (name: string): string => `A transferência começou. Procura "${name}" nas transferências deste aparelho.`,
+    haveFile: "Tenho o ficheiro",
     escolherFicheiro: "Escolher ficheiro",
     /** On a computer the file can also be dragged into the box: "Arrasta o ficheiro para aqui ou escolhe-o". */
     arrastarOu: "Arrasta o ficheiro para aqui ou",
@@ -1418,6 +1422,16 @@ export const pt = {
        says "Apagar" does not say what will disappear. */
     deleteLabel: "Apagar",
     deleteTitle: (role: string): string => `Apagar o cargo ${role}`,
+    /** The question before a role goes (L-8, 1.4.20). `n` is undefined when the member list is not here. */
+    deleteQuestion: (role: string): string => `Apagar o cargo ${role}?`,
+    deleteBody: (n?: number): string =>
+      n === undefined
+        ? "As pessoas que o têm perdem o que ele permite. Não podes voltar atrás."
+        : n === 0
+          ? "Ninguém tem este cargo. Não podes voltar atrás."
+          : n === 1
+            ? "1 pessoa tem este cargo e perde o que ele permite. Não podes voltar atrás."
+            : `${n} pessoas têm este cargo e perdem o que ele permite. Não podes voltar atrás.`,
     deleteNote: "Quem tinha este cargo perde os poderes dele. Ninguém é expulso.",
     founderRow: "Fundador",
     founderNameLabel: "Nome do cargo de Fundador",
@@ -1950,6 +1964,8 @@ export const pt = {
       What is seen is this.
     */
     semSomHaMuito: "na chamada, mas o som não chega aqui",
+    /** In the call for the server, and it never said so to the others (1.4.20). */
+    semAnuncio: "a ouvir, sem se anunciar",
     /** Mesh, past the deadline: here the connection really existed, and was not made. */
     semLigacao: "não foi possível ligar a esta pessoa",
     silenced: "silenciado por ti",
@@ -2233,7 +2249,7 @@ export const pt = {
     imageGo: (n: number): string => `Ver a fotografia ${n}`,
     copyAuthor: "Copiar endereço",
     authorCopied: "endereço copiado",
-    postMenu: "Mais ações",
+    postMenu: "Mais acções",
     copyLink: "Copiar link",
     edit: "Editar",
     editingChip: "A editar a publicação: só a legenda muda.",
@@ -2703,6 +2719,8 @@ export const pt = {
     historicoFicheirosPerdidos: (n: number): string =>
       n === 1 ? "1 ficheiro não chegou: o aparelho principal não o conseguiu enviar." : `${n} ficheiros não chegaram: o aparelho principal não os conseguiu enviar.`,
     /* A page of history that failed three times (22/11/2026): its channel's rest is skipped, and the sync continues. */
+    /* The other device is before 1.4.20: it cannot say, nor send, what is past the newest 400 of a room. */
+    historyOlderUnknown: "O teu outro aparelho pode ter mensagens mais antigas. Actualiza o Orwell nele para as trazer para aqui.",
     historyNotReceived: (n: number): string =>
       n === 1 ? "1 mensagem não chegou. A sincronização continuou sem ela." : `${n} mensagens não chegaram. A sincronização continuou sem elas.`,
     /* A plan stopped because no other device of the account answered (23/11/2026). It resumes when one is online. */
@@ -2773,6 +2791,8 @@ export const pt = {
    */
   avisosDoNucleo: {
     channelRemoved: (canal: string): string => `Já não estás em ${canal}. Não recebes as mensagens dela.`,
+    seatFromUnknown: (canal: string): string =>
+      `Alguém que este aparelho não conhece deu-lhe de novo entrada em ${canal}. Vê os membros. Se não os conheces, sai.`,
     welcomeDead: "Este convite já não funciona. Pedimos outro.",
     channelDeleted: (canal: string): string =>
       `Um administrador eliminou ${canal}. A app de cada membro apaga as mensagens da comunidade.`,
@@ -3554,6 +3574,22 @@ export const pt = {
        enters (core 1j): if it fails, nothing was deleted. */
     /* «Juntar a outra conta» (phase 8.2): with the vault open, the account warns
        and leaves everything before it is deleted. */
+    // Erasing one of several devices (M-3): the account goes on in the others.
+    destroyOneTitle: "Apagar a conta deste aparelho?",
+    destroyOneBody: "A conta continua nos teus outros aparelhos, com as comunidades e os amigos.",
+    destroyOneDetail: "Este aparelho perde a conta, as mensagens e os ficheiros. O que só existe neste aparelho perde-se.",
+    destroyOneListed: "Este aparelho continua na lista de aparelhos até o tirares noutro aparelho.",
+    destroyBots: "Os bots instalados neste aparelho saem das comunidades.",
+    destroyOneConfirm: "Apagar deste aparelho",
+    // The list of devices did not come: only what is true in both cases.
+    destroyUnknownBody: "Isto apaga a conta só deste aparelho.",
+    destroyUnknownDetail:
+      "Se este for o último aparelho da conta, a conta sai de todas as comunidades e desaparece para sempre.",
+    destroyEverywhereAction: "Apagar a conta de todos os aparelhos",
+    destroyEverywhereTitle: "Apagar a conta de todos os aparelhos?",
+    destroyEverywhereDetail:
+      "A conta sai de todas as comunidades. Os teus outros aparelhos apagam a cópia deles na próxima ligação.",
+    destroyEverywhereConfirm: "Apagar de todos os aparelhos",
     destroyStepsJoin:
       "Juntar apaga esta conta deste aparelho. Antes, a conta avisa os contactos e as comunidades, desfaz as amizades e sai de todas as comunidades. Se o emparelhamento falhar, nada é apagado.",
     /**
@@ -4274,6 +4310,9 @@ export const pt = {
   confirmar: {
     cancelar: "Cancelar",
     descartarCorpo: "As tuas alterações perdem-se.",
+    /** Leaving something written and not sent (L-7, L-11, 1.4.20). */
+    discardWritten: "Descartar o que escreveste?",
+    discardWrittenBody: "O que escreveste aqui perde-se.",
     descartar: "Descartar",
   },
 
@@ -5170,7 +5209,7 @@ export const pt = {
    */
   silencio: {
     silenciar: "Silenciar notificações",
-    ativar: "Ativar notificações",
+    ativar: "Activar notificações",
     /** The struck-through bell next to the name, said to whoever cannot see it. */
     marca: "Notificações silenciadas",
   },
@@ -5569,6 +5608,9 @@ export const pt = {
     signerExpelResign: (nome: string): string => `${nome} publicou esta comunidade no Explorar. Se expulsares ${nome}, a comunidade é publicada de novo com a tua conta.`,
     signerExpelLimit: (nome: string): string =>
       `${nome} publicou esta comunidade no Explorar. Já tens 4 comunidades públicas. Se expulsares ${nome}, a comunidade sai do Explorar, a não ser que outro administrador a publique de novo.`,
+    signerBanResign: (nome: string): string => `${nome} publicou esta comunidade no Explorar. Se banires ${nome}, a comunidade é publicada de novo com a tua conta.`,
+    signerBanLimit: (nome: string): string =>
+      `${nome} publicou esta comunidade no Explorar. Já tens 4 comunidades públicas. Se banires ${nome}, a comunidade sai do Explorar, a não ser que outro administrador a publique de novo.`,
     resigned: "A comunidade continua no Explorar com a tua conta.",
     /* What a member who does not manage the community sees (1.4.11, T62). */
     publicNotice: "Esta comunidade é pública no Explorar.",

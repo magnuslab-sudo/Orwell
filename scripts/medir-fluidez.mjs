@@ -708,6 +708,16 @@ async function medir() {
     resultado.heapMB = await page.evaluate(() => Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1048576))
     gravar()
     console.log("== total", JSON.stringify(resultado.total))
+    // An empty measure is a failure, not a zero (1.4.17 to 1.4.19 had two, and nobody saw them).
+    const vazias = [
+      ...(resultado.fases?.canais?.trocas ?? []).filter((t) => t.ms === null).map((t) => `switch to "${t.canal}": nothing changed on the screen in 5 s`),
+      ...(resultado.fases?.entrada?.entrou === false ? ["the new member did not join the common room in 90 s"] : []),
+    ]
+    if (vazias.length > 0) {
+      resultado.erro = `empty measures: ${vazias.join("; ")}`
+      gravar()
+      console.error(`NOT A MEASURE: ${vazias.join("; ")}`)
+    }
   } catch (erro) {
     if (!erro?.fim) {
       console.error("O guião caiu:", erro?.stack ?? erro)

@@ -50,12 +50,28 @@ function Esqueleto(): React.JSX.Element {
   )
 }
 
-function NaoCarregou(): React.JSX.Element {
+/**
+ * Error 910 with Reload, for a part of a screen that did not load (R1-43).
+ * `onRetry` asks for the piece again without a reload: what the person wrote
+ * and did not send stays.
+ */
+export function CartaoNaoCarregou({ onRetry }: { onRetry?: (() => void) | undefined }): React.JSX.Element {
   const [codigo, ...frase] = translateError("could not load this screen").split("\n")
+  return (
+    <EmptyState
+      title={codigo ?? ""}
+      body={frase.join(" ")}
+      action={{ label: strings.errors.reload, onClick: () => reloadPage("lazy-screen") }}
+      segunda={onRetry && { label: strings.common.retry, onClick: onRetry }}
+    />
+  )
+}
+
+function NaoCarregou(): React.JSX.Element {
   return (
     <main className="main marketplace-main">
       <div className="marketplace">
-        <EmptyState title={codigo ?? ""} body={frase.join(" ")} action={{ label: strings.errors.reload, onClick: () => reloadPage("lazy-screen") }} />
+        <CartaoNaoCarregou />
       </div>
     </main>
   )

@@ -1,6 +1,6 @@
 import { PRESENCA_REAFIRMADA_MS } from "@enclave/client-core"
 import { describe, expect, it } from "vitest"
-import { PRESENCA_VALIDA_MS, presencasVivas, quemEstaNaSala, semAPessoa } from "./presenca.js"
+import { PRESENCA_VALIDA_MS, presencasVivas, quemEstaNaSala, quemSeAnunciou, semAPessoa } from "./presenca.js"
 
 const AGORA = 1_800_000_000_000
 
@@ -126,5 +126,15 @@ describe("quemEstaNaSala", () => {
     quemEstaNaSala([], anunciados, EU, AGORA)
 
     expect(anunciados.has(ANA)).toBe(true)
+  })
+})
+
+describe("someone in the call who never announced themselves (1.4.20)", () => {
+  const pares = [{ address: "@ana:s" }, { address: "@mudo:s", semAnuncio: true }]
+
+  it("is always drawn, and only the sounds wait for their first word", () => {
+    const naSala = quemEstaNaSala(pares, undefined, "@eu:s", AGORA)
+    expect(naSala).toEqual(["@ana:s", "@mudo:s"])
+    expect(quemSeAnunciou(naSala, pares)).toEqual(["@ana:s"])
   })
 })

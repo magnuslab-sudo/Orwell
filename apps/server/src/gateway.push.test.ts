@@ -11,11 +11,13 @@ import {
   type ClientFrame,
   type Identity,
 } from "@enclave/protocol"
+import { createChannel, rotateEpoch } from "@enclave/crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { currentMinute } from "./db.js"
 import { SERVICOS_DE_PUSH } from "./config.js"
+import { pushServiceOf } from "./push.js"
 import { Cliente, COMMIT_DEPOIS_DO_ECO, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
 import { ServicoDePushFalso, type AparelhoDoPush } from "../testes/servico-de-push-falso.js"
 
@@ -83,9 +85,10 @@ function sentar(canal: string, ...contas: Identity[]): void {
 }
 
 /** Send one application message and wait for its echo, then for the push queue. */
-async function mensagem(cliente: Cliente, canal: string, kind: "application" | "handshake" = "application"): Promise<void> {
+/** With `commit`, that goes as a handshake in its place. */
+async function mensagem(cliente: Cliente, canal: string, commit?: Uint8Array, quiet = false): Promise<void> {
   cliente.enviar({ t: "channel.subscribe", channels: [canal] })
-  cliente.enviar({ t: "channel.send", channel: canal, kind, ciphertext: toBase64(crypto.getRandomValues(new Uint8Array(40))) })
+  cliente.enviar({ t: "channel.send", channel: canal, kind: commit ? "handshake" : "application", ciphertext: toBase64(commit ?? crypto.getRandomValues(new Uint8Array(40))), ...(quiet ? { quiet: true as const } : {}) })
   await cliente.proximoDe("channel.event")
   await servidor.enclave.push?.carteiro.ocioso()
 }
@@ -219,8 +222,8 @@ describe("quem acorda", () => {
     const canal = canalNovo()
     sentar(canal, ia, b)
     const doTelemovel = await telemovelFechado(b, { privados: [canal] })
-    // A handshake that is not a commit is stored like any other frame.
-    await mensagem(a, canal, "handshake").catch(() => {})
+    const { commits } = await rotateEpoch(await createChannel(ia, canal))
+    await mensagem(a, canal, commits[0] as Uint8Array)
     expect(servico.quantos(doTelemovel)).toBe(0)
     a.fechar()
   })
@@ -362,6 +365,20 @@ describe("private conversations only", () => {
     a.fechar()
   })
 
+  it("a call frame marked quiet is stored and wakes nobody, and does not spend the window of the next message (D-4)", async () => {
+    const ia = generateIdentity(servidor.casa)
+    const a = await entrar(ia)
+    const b = generateIdentity(servidor.casa)
+    const canal = canalNovo()
+    sentar(canal, ia, b)
+    const doTelemovel = await telemovelFechado(b, { privados: [canal] })
+    for (let i = 0; i < 6; i++) await mensagem(a, canal, undefined, true)
+    expect(servico.quantos(doTelemovel)).toBe(0)
+    await mensagem(a, canal)
+    expect(servico.quantos(doTelemovel)).toBe(1)
+    a.fechar()
+  })
+
   it("the live-only signal (channel.sinal) never wakes anyone", async () => {
     const ia = generateIdentity(servidor.casa)
     const a = await entrar(ia)
@@ -497,12 +514,12 @@ describe("an iPhone app on the Home Screen, sent to the background (iOS push, 1.
 describe("subscrições por serviço (o registo do operador)", () => {
   it("conta as linhas pelo anfitrião do endpoint, sem endereços nem caminhos", () => {
     const store = servidor.enclave.store
-    const antes = store.contarPushPorServico()
+    const antes = store.contarPushPorServico((endpoint) => pushServiceOf(endpoint, SERVICOS_DE_PUSH))
     const base = { p256dh: servico.novoAparelho().p256dh, auth: new Uint8Array(16), lingua: "pt" as const, privados: [], silenciados: [], calarAteMinute: 0, expiresMinute: null }
     const [x, y] = [0, 1].map(() => generateIdentity(servidor.casa)) as [Identity, Identity]
     store.putPushSubscription({ ...base, address: x.address, deviceKey: x.deviceSigningPublicKey, endpoint: "https://web.push.apple.com/QH1-contar" })
     store.putPushSubscription({ ...base, address: y.address, deviceKey: y.deviceSigningPublicKey, endpoint: "https://web.push.apple.com/QH2-contar" })
-    const depois = store.contarPushPorServico()
+    const depois = store.contarPushPorServico((endpoint) => pushServiceOf(endpoint, SERVICOS_DE_PUSH))
     expect((depois["web.push.apple.com"] ?? 0) - (antes["web.push.apple.com"] ?? 0)).toBe(2)
     expect(JSON.stringify(depois)).not.toContain("QH1")
     store.deletePushSubscription(x.address, x.deviceSigningPublicKey)

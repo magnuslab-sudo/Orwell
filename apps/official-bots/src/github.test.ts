@@ -55,6 +55,23 @@ describe("the GitHub bot", () => {
     expect(ctx.posted.map((p) => p.text)).toEqual(["owner/app: Issue #2 opened: New bug\nhttps://github.com/owner/app/issues/2"])
   })
 
+  it("more new events than it posts: the rest are counted in one line, never lost in silence (K-8)", async () => {
+    const issues = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ number: to - i, title: `Bug ${to - i}`, html_url: `https://github.com/owner/app/issues/${to - i}` }))
+    let list = issues(1, 1)
+    const ctx = testContext(ENTRY, (async () => response(JSON.stringify(list))) as unknown as typeof fetch)
+    const adapter = githubAdapter(ctx.fetch, Date.now)
+    await readRepo(ctx as never, adapter, "owner/app", "issues", "k")
+    list = issues(1, 10)
+    await readRepo(ctx as never, adapter, "owner/app", "issues", "k")
+    expect(ctx.posted.map((p) => p.text.split("\n")[0])).toEqual([
+      "owner/app: 4 more new issues. See https://github.com/owner/app/issues",
+      ...[6, 7, 8, 9, 10].map((n) => `owner/app: Issue #${n} opened: Bug ${n}`),
+    ])
+    list = issues(1, 16)
+    await readRepo(ctx as never, adapter, "owner/app", "issues", "k")
+    expect(ctx.posted[6]!.text).toBe("owner/app: 1 more new issue. See https://github.com/owner/app/issues")
+  })
+
   it("a link that is not https does not reach the message", () => {
     expect(eventText({ key: "x", repo: "o/r", kind: "releases", action: "published", title: "v1", url: "javascript:alert(1)" })).toBe("o/r: Release published: v1")
   })

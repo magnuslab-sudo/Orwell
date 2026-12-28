@@ -1,6 +1,7 @@
 import websocket from "@fastify/websocket"
 import { FEDERATION_PATH, FederationEnvelope, PeerClaim, toBase64, type PeerClaimReply } from "@enclave/protocol"
 import Fastify, { type FastifyInstance } from "fastify"
+import { isIP } from "node:net"
 import { join } from "node:path"
 import { CACHE_DO_JSON_S, VigiaDaCampanha } from "./apoio.js"
 import { medir, type RelogioDoArranque } from "./arranque.js"
@@ -8,8 +9,9 @@ import { currentSecond, openDatabase } from "./db.js"
 import { ehSalaComum, loadOrCreatePushKey, loadOrCreateServerKey, type ServerConfig } from "./config.js"
 import { ArmazemDeBlobs, registarBlobs, VARRER_BLOBS_MS } from "./blobs.js"
 import { Federation, type LigacaoAosPares } from "./federation.js"
-import { Gateway, MAX_FRAME_BYTES, type PushDoGateway } from "./gateway.js"
-import { CarteiroDoPush, linhaDoPush } from "./push.js"
+import { DiskGuard } from "./disk-guard.js"
+import { Gateway, MAX_FRAME_BYTES, MAX_FRAME_FRAGMENTS, type PushDoGateway } from "./gateway.js"
+import { CarteiroDoPush, linhaDoPush, pushServiceOf } from "./push.js"
 import { MotorDeMedia } from "./media.js"
 import { ORCAMENTO_DE_VIDEO_MBPS, linhaDaSaida } from "./orcamento-de-saida.js"
 import { VigiaDaQuota } from "./quota-mensal.js"
@@ -52,6 +54,23 @@ export interface Enclave {
  */
 export const PROXIES_DE_CONFIANCA = "loopback, linklocal, uniquelocal"
 
+/**
+ * The operator's own list (`ENCLAVE_TRUSTED_PROXIES`, N-4), or the default. Whoever is on it
+ * chooses the address the limits per network count, so a list that names every address is
+ * refused at start, and so is one that Fastify cannot read.
+ */
+export function trustedProxies(raw: string | undefined): string {
+  const list = (raw ?? "").split(",").map((part) => part.trim()).filter((part) => part !== "")
+  if (list.length === 0) return PROXIES_DE_CONFIANCA
+  for (const part of list) {
+    const [address = "", bits] = part.split("/")
+    const known = ["loopback", "linklocal", "uniquelocal"].includes(part)
+    const range = isIP(address) !== 0 && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) >= 1 && Number(bits) <= (isIP(address) === 4 ? 32 : 128)))
+    if (!known && !range) throw new Error(`ENCLAVE_TRUSTED_PROXIES: not an address, a range or a known name: ${JSON.stringify(part)}`)
+  }
+  return list.join(", ")
+}
+
 /** What `buildServer` takes besides the config. */
 export interface OpcoesDoServidor {
   /** Writes one timing line per startup phase (1.3.26). `main.ts` passes one; tests do not. */
@@ -73,7 +92,8 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
   medir(relogio, "epochs", () => store.inicializarEpochs((canal) => !ehSalaComum(config, canal)))
   const key = medir(relogio, "chave-do-servidor", () => loadOrCreateServerKey(config.dataDir))
 
-  const gateway = new Gateway(store, config)
+  const disk = new DiskGuard(config.dataDir, { minFree: config.minFreeDiskBytes })
+  const gateway = new Gateway(store, config, disk)
   gateway.attachChaveDoServidor(key)
   const federation = new Federation(store, config, key, gateway, opcoes.federacao)
   gateway.attachFederation(federation)
@@ -104,6 +124,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
         chave,
         contacto: config.push.contacto || `https://${config.serverName}`,
         transporte: config.push.transporte,
+        servicos: config.push.servicos,
         aoExpirar: (endpoint) => store.deletePushEndpoint(endpoint),
       }),
       chavePublica: chave.publicKey,
@@ -120,8 +141,9 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
    * matter of time, not a hypothesis. A server that refused to start because of that
    * would take with it the text, the history, and federation, everything that
    * works without media, for a feature that doesn't even have a client yet.
-   * So: log it loudly, don't advertise the capability, and everyone keeps using
-   * the mesh, which is exactly the previous behaviour.
+   * So: log it loudly and advertise only that calls go through this server
+   * (`CAPABILITY_MEDIA_BY_SERVER`). A call then fails and says so. It does not
+   * fall back to peer to peer, which would show each member the others' IP address.
    *
    * `attachMedia` is what declares the capability, and it declares it from the
    * engine's STATE. Without this line, `#sfuDePe` keeps returning false and
@@ -135,6 +157,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
       media = await MotorDeMedia.arrancar({
         porto: config.sfuPort,
         anunciarIp: config.sfuAnnouncedIp,
+        insistir: true,
         escutarEm: config.bindHost === "127.0.0.1" ? "127.0.0.1" : "0.0.0.0",
         ...(config.orcamentoDeSaida
           ? {
@@ -150,7 +173,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     } catch (erro) {
       process.stderr.write(
         `enclave: o motor de media não arrancou no porto ${config.sfuPort} (${String(erro)}).\n` +
-          "         O servidor continua; as chamadas ficam em malha, como antes.\n",
+          "         O servidor continua; as chamadas não funcionam até o motor arrancar.\n",
       )
     }
   }
@@ -161,7 +184,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     // activity record; on a privacy server that is a liability, not telemetry.
     // Set ENCLAVE_LOG=debug when you are actively debugging, not in production.
     logger: process.env.ENCLAVE_LOG === "debug",
-    trustProxy: PROXIES_DE_CONFIANCA,
+    trustProxy: trustedProxies(config.trustedProxies),
   })
 
   // 12 MB: a post may carry up to four 3 MB images, and each arrives here as
@@ -170,7 +193,9 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
   // must move together. The gateway's own ceiling is the same constant now,
   // and not a second number written down twice: they drifted once, and the
   // cost was every post with a photo in it vanishing between two people.
-  await app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } })
+  // Named apart: `maxFragments` is in `ws` 8.23 and not yet in its published types.
+  const limits = { maxPayload: MAX_FRAME_BYTES, maxFragments: MAX_FRAME_FRAGMENTS }
+  await app.register(websocket, { options: limits })
   relogio?.registar("http", performance.now() - inicioDoHttp)
 
   // `request.ip` is the requester behind the trusted proxies (`PROXIES_DE_CONFIANCA`). The gateway
@@ -297,7 +322,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     On by default; `ENCLAVE_BLOBS=off` keeps the capability out of `hello.ok`,
     and clients keep the signal path. See `blobs.ts`.
   */
-  const blobs = (config.blobs?.ligado ?? true) ? new ArmazemDeBlobs(db, join(config.dataDir, "blobs"), config.blobs?.tectos) : undefined
+  const blobs = (config.blobs?.ligado ?? true) ? new ArmazemDeBlobs(db, join(config.dataDir, "blobs"), config.blobs?.tectos, undefined, disk) : undefined
   if (blobs) {
     gateway.attachBlobs(blobs)
     await registarBlobs(app, blobs)
@@ -323,6 +348,14 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
   medir(relogio, "welcomes", () => store.pruneSupersededWelcomes())
   const welcomeSweep = setInterval(() => store.pruneSupersededWelcomes(), 3_600_000)
   welcomeSweep.unref()
+
+  // Key packages nobody will use, and accounts that only a silent device keeps in a channel. Hourly.
+  const deviceSweep = setInterval(() => {
+    store.sweepKeyPackages()
+    store.settleLeavers()
+    store.sweepDeletedAccounts((address) => gateway.isSignedIn(address))
+  }, 3_600_000)
+  deviceSweep.unref()
 
   // Sweep of the vaults of channels with no subscribers (decision D7). 90 days
   // by default since 1.3.25; ENCLAVE_COFRE_GC_DIAS=0 turns it off. Hourly, like
@@ -364,7 +397,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
   const pushTimer = push
     ? setInterval(() => {
         const minuto = push.carteiro.lerMinuto()
-        const linha = linhaDoPush(store.contarPushPorServico(), minuto, push.carteiro.motivos())
+        const linha = linhaDoPush(store.contarPushPorServico((endpoint) => pushServiceOf(endpoint, config.push?.servicos)), minuto, push.carteiro.motivos())
         if (linha === linhaDoPushAnterior && Object.keys(minuto).length === 0) return
         linhaDoPushAnterior = linha
         process.stderr.write(`enclave: push: ${linha}\n`)
@@ -409,6 +442,7 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
     close: async () => {
       if (blobSweep) clearInterval(blobSweep)
       push?.carteiro.parar()
+      clearInterval(deviceSweep)
       clearInterval(outboxTimer)
       clearInterval(suspensasTimer)
       gateway.stopCardWatches()

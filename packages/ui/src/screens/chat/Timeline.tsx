@@ -1467,13 +1467,25 @@ function TimelineInteira({
     conversa: conversaActual,
     chave: chaveDoInicio(messages, null),
   }))
+  /*
+    The line being edited is always drawn (C-1, 1.4.20): the box is in it, and a
+    line that leaves the window takes the box, the focus and the cursor with it.
+    The window opens up to it here, before the draw, and does not close or slide
+    past it while the edit is open.
+  */
+  const linhaEmEdicao = edicao ? messages.findIndex((m) => m.payload.id === edicao.id) : -1
   if (janela.conversa !== conversaActual) {
     // New conversation: the last lines, or the window it had when we left it reading further up.
     const guardada = positions.current.get(conversaActual)
     setJanela({ conversa: conversaActual, chave: chaveDoInicio(messages, guardada && !guardada.noFundo ? guardada.chave : null) })
-  } else if (janela.chave === null && messages.length > JANELA && !janelaAberta.current.has(conversaActual)) {
+  } else if (linhaEmEdicao < 0 && janela.chave === null && messages.length > JANELA && !janelaAberta.current.has(conversaActual)) {
     // The list arrived after the switch (read from the vault): close the window on its last lines.
     setJanela({ conversa: conversaActual, chave: chaveDoInicio(messages, null) })
+  } else if (linhaEmEdicao >= 0 && messages.length > JANELA && (janela.chave === null || linhaEmEdicao < inicioDa(messages, janela.chave))) {
+    // A few lines before it, as for the line a search jumps to. A window "from the first line" keeps that
+    // line by its key: when the edit ends, it does not close under someone who scrolled up.
+    const primeira = messages[janela.chave === null ? 0 : Math.max(0, linhaEmEdicao - 5)] as ChatMessage
+    setJanela({ conversa: conversaActual, chave: chaveDe(primeira) })
   }
   const inicio = janela.conversa === conversaActual ? inicioDa(messages, janela.chave) : Math.max(0, messages.length - JANELA)
   const inicioRef = useRef(inicio)
@@ -1717,12 +1729,12 @@ function TimelineInteira({
       good, and a window left minimized came back with hundreds to lay out.
     */
     const manter = linhasAManter(container.current, messages.length - inicioRef.current)
-    if (janela.conversa === conversaActual && messages.length - inicioRef.current > manter + PASSO) {
+    if (linhaEmEdicao < 0 && janela.conversa === conversaActual && messages.length - inicioRef.current > manter + PASSO) {
       janelaAberta.current.delete(conversaActual)
       aparada.current = true
       setJanela({ conversa: conversaActual, chave: chaveDe(messages[messages.length - manter] as ChatMessage) })
     }
-  }, [conversaActual, itemCount, lastKey, colarAoFundo, janela.conversa, messages])
+  }, [conversaActual, itemCount, lastKey, colarAoFundo, janela.conversa, messages, linhaEmEdicao])
   /** The window just slid at the bottom: stay glued to the bottom of what is left. */
   const aparada = useRef(false)
   useLayoutEffect(() => {

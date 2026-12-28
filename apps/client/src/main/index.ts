@@ -56,7 +56,7 @@ import {
 import { spawn } from "node:child_process"
 import { monitorEventLoopDelay } from "node:perf_hooks"
 import { constants as fsConstants, readFileSync, rmSync } from "node:fs"
-import { access, readFile, rm, writeFile } from "node:fs/promises"
+import { access, readFile, rm, statfs, writeFile } from "node:fs/promises"
 import { release } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { abridorNoWorker, decifradorNoWorker, seladorNoWorker } from "@enclave/client-core/selo-worker"
@@ -69,6 +69,7 @@ import {
   arranqueComDiagnostico,
   chavePublicaDe,
   dentroDosProgramas,
+  descargaFica,
   lancarComAdministrador,
   lerMaisAlta,
   escreverMaisAlta,
@@ -113,18 +114,20 @@ import {
   type EscolhaDeEcra,
   type EstadoDaPermissao,
 } from "./ecra.js"
+import { PageAccount, type DeletionReach } from "./page-account.js"
 import { CANAIS_DA_PERMISSAO_DE_MEDIA, criarPermissaoDeMedia } from "./permissao-de-media.js"
 import { preVisualizarLink } from "./link-preview.js"
 import { correioDeOrwell, enderecoParaAbrirFora } from "./links-externos.js"
 import { ligarOverlayDeJogo } from "./overlay-janela.js"
 import { ligarSfu, type RegistarPedido } from "./sfu.js"
 import { DesktopVaultBackend, escreverInteiro } from "./vault-backend.js"
-import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes } from "./ficheiro-de-conta.js"
+import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes, umaParte } from "./ficheiro-de-conta.js"
 import { ArmazemDaContaActiva } from "./armazem-backend.js"
 import { miniaturistaDaSecretaria } from "./miniaturista.js"
 import { CANAIS_DA_MINIATURA, PedidosDeMiniatura } from "./miniaturas-pela-janela.js"
-import { permissaoConcedida } from "./permissoes.js"
+import { mediaPermitida, permissaoConcedida } from "./permissoes.js"
 import { quitAfterDrain } from "./quit-after-drain.js"
+import { leaveBeforeDeletingTheAccount } from "@enclave/official-bots"
 import { localBotsOfTheMainProcess } from "./local-bots.js"
 import { openSupport } from "./support.js"
 import { criarCaixaDeLigacoes, ESQUEMA_DA_APP, ligacaoNosArgumentos } from "./ligacao-do-sistema.js"
@@ -531,6 +534,10 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
         pasta: PASTA_DA_ACTUALIZACAO,
         mostrar,
         semAdministrador: instaladaPorUtilizador,
+        espacoLivre: async () => {
+          const disco = await statfs(app.getPath("temp"))
+          return disco.bavail * disco.bsize
+        },
         modo: modoDeActualizacao,
         // When this device first saw the manifest public on GitHub: the wait counts from there.
         vista: {
@@ -605,8 +612,8 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
 
   process.stderr.write(`[actualizacao-windows] ${resultado.codigo}${resultado.versao ? ` ${resultado.versao}` : ""}\n`)
   if (resultado.accao === "sair") return { sair: true, ecra }
-  // The installer from a previous update, already run. Not needed.
-  await rm(PASTA_DA_ACTUALIZACAO, { recursive: true, force: true }).catch(() => {})
+  // The installer from a previous update, already run. Not needed. One that waits for the person's "Yes" stays (D-8).
+  if (!descargaFica(resultado.codigo)) await rm(PASTA_DA_ACTUALIZACAO, { recursive: true, force: true }).catch(() => {})
   return { sair: false, ecra }
 }
 
@@ -841,9 +848,9 @@ function hardenSession(): void {
    */
   // Rules are in `permissoes.ts`: media only during calls; clipboard write always (Copy buttons); everything else never.
   partition.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(permissaoConcedida(permission, callInProgress))
+    callback(permissaoConcedida(permission, mediaOpen()))
   })
-  partition.setPermissionCheckHandler((_contents, permission) => permissaoConcedida(permission, callInProgress))
+  partition.setPermissionCheckHandler((_contents, permission) => permissaoConcedida(permission, mediaOpen()))
 
   /**
    * Who handles the renderer's `getDisplayMedia`.
@@ -864,7 +871,7 @@ function hardenSession(): void {
    * might change behavior between versions.
    */
   partition.setDisplayMediaRequestHandler((_pedido, callback) => {
-    if (!callInProgress || !janelaPrincipal) {
+    if (!mediaOpen() || !janelaPrincipal) {
       // `{}` not an exception: an object with no `video` is how to deny without leaving the request hanging on the Chromium side.
       callback({})
       return
@@ -980,8 +987,10 @@ function hardenSession(): void {
   })
 }
 
-/** Gates the media permission handlers above. */
+/** Gates the media permission handlers above. The interface says it, for a call and for the microphone test in Settings. */
 let callInProgress = false
+/** The interface's word is not enough: behind the lock screen the microphone, the camera and the screen stay closed (R1-50). */
+const mediaOpen = (): boolean => mediaPermitida(callInProgress, vault.unlocked)
 
 /**
  * The window, for `setDisplayMediaRequestHandler` to reach.
@@ -1177,6 +1186,8 @@ function registerIpc(window: BrowserWindow): void {
   const nomeDaContaAberta = (): string | undefined =>
     vault.unlocked && !vault.provisorio ? vault.contents.profile.displayName : undefined
   let mudancaDeContaPendente = false
+  // The page belongs to one account until it reloads: see `page-account.ts`.
+  const pageAccount = new PageAccount({ active: () => contas.activa, destroy: (reach) => destroyActiveAccount(reach) })
   /*
     The swap in progress (waiting for the store queue). Whoever asks for the
     gate during the swap waits for it, and never opens the vault of the account
@@ -1204,7 +1215,9 @@ function registerIpc(window: BrowserWindow): void {
     return trocaEmCurso
   }
   window.webContents.on("did-start-navigation", (detalhes) => {
-    if (detalhes.isMainFrame && !detalhes.isSameDocument) void aplicarMudancaDeConta()
+    if (!detalhes.isMainFrame || detalhes.isSameDocument) return
+    pageAccount.reloaded()
+    void aplicarMudancaDeConta()
   })
 
   // Header only: a beta vault is never decrypted. See `Vault.estado`.
@@ -1215,6 +1228,7 @@ function registerIpc(window: BrowserWindow): void {
 
   tratar("vault:create", async (_event, passphrase: string | null) => {
     await aplicarMudancaDeConta()
+    pageAccount.assertHere()
     await vault.create(passphrase)
     return { ok: true }
   })
@@ -1429,17 +1443,24 @@ function registerIpc(window: BrowserWindow): void {
     return { ok: true }
   })
 
-  tratar("vault:export", async (_event, passphrase?: string, opcoes?: { incluirImagens?: boolean }) => {
-    // Without the checkbox, the usual file, as text, for the interface to download.
-    if (opcoes?.incluirImagens !== true) return { data: new TextDecoder().decode(await vault.exportVault(passphrase)) }
+  tratar("vault:export", async (_event, passphrase?: string, opcoes?: { incluirImagens?: boolean; save?: boolean }) => {
+    const comImagens = opcoes?.incluirImagens === true
+    // Neither the images nor a place to save it: the usual file, as text.
+    if (!comImagens && opcoes?.save !== true) return { data: new TextDecoder().decode(await vault.exportVault(passphrase)) }
     /*
       With the images (Task 11b), the container can be hundreds of MB: it is
       written here, in parts, where the person chooses, and never crosses the
       IPC. The envelope is built BEFORE the prompt: a missing passphrase throws
       now, and the interface asks for it as always.
+
+      The usual file takes the same path since 1.4.20 (L-5): as a download of
+      the page, a cancelled system dialog still said "saved".
     */
-    await drenarArmazem()
-    const partes = await vault.exportarComImagens(passphrase, session.armazem)
+    let partes: AsyncIterable<Uint8Array>
+    if (comImagens) {
+      await drenarArmazem()
+      partes = await vault.exportarComImagens(passphrase, session.armazem)
+    } else partes = umaParte(await vault.exportVault(passphrase))
     const janela = janelaPrincipal && !janelaPrincipal.isDestroyed() ? janelaPrincipal : null
     const opcoesDoDialogo = { defaultPath: join(app.getPath("downloads"), "conta.enclave") }
     const escolha = janela ? await dialog.showSaveDialog(janela, opcoesDoDialogo) : await dialog.showSaveDialog(opcoesDoDialogo)
@@ -1489,6 +1510,9 @@ function registerIpc(window: BrowserWindow): void {
       throw new Error("this is not an enclave account file")
     }
     try {
+      // Before the session goes: a device with an account keeps it, connected. See `VAULT_HOLDS_ACCOUNT`.
+      pageAccount.assertHere()
+      await vault.assertNoAccount()
       session.disconnect()
       session.reset()
       let resultado
@@ -1515,16 +1539,18 @@ function registerIpc(window: BrowserWindow): void {
     }
   })
 
-  tratar("vault:destroy", async () => {
+  const destroyActiveAccount = async (reach: DeletionReach): Promise<void> => {
     // Exit channels BEFORE disconnecting, the only possible order: exit is an
     // encrypted message that must reach the server. If it fails, nothing
     // below runs and the account stays up, that's the decision, and it's
     // written in `Session.prepareAccountDeletion`.
-    await session.prepareAccountDeletion()
+    // The bots of this device leave first: they live in this process, and no window reload stops them (M-2).
+    await leaveBeforeDeletingTheAccount(session, localBots.manager, reach)
     session.disconnect()
     session.reset()
     // Also deletes the account's `media/` (`Vault.destroy` calls the store).
     await vault.destroy()
+    localBots.deleteFolder()
     // With more than one account on the device, the deleted one leaves the list and
     // the vault passes to whichever account stays active. With just one, nothing changes.
     await contas.esquecerActiva()
@@ -1532,6 +1558,9 @@ function registerIpc(window: BrowserWindow): void {
     await drenarArmazem()
     armazemDoCofre.usarConta(contas.activa)
     armazemDeMedia.usarConta(contas.activa)
+  }
+  tratar("vault:destroy", async (_event, reach?: unknown) => {
+    await pageAccount.delete(reach === "everywhere" ? "everywhere" : "device")
     return { ok: true }
   })
 
@@ -2304,8 +2333,13 @@ function registerIpc(window: BrowserWindow): void {
   })
 
   // The reserve lives in the vault, and the vault lives here: the renderer never touches it.
-  tratar("voice:reservarContador", async (_event, channel: string, keyId: number) =>
-    session.reservarContadorSframe(channel, keyId),
+  // `desde` comes from the renderer, like `folha` above: only a counter passes. It can only raise the start.
+  tratar("voice:reservarContador", async (_event, channel: string, keyId: number, desde?: unknown) =>
+    session.reservarContadorSframe(
+      channel,
+      keyId,
+      typeof desde === "number" && Number.isSafeInteger(desde) && desde >= 0 ? desde : undefined,
+    ),
   )
 
   tratar("voice:ice", async () => session.iceServers())
@@ -2444,11 +2478,11 @@ function registerIpc(window: BrowserWindow): void {
     return { ok: true }
   })
 
-  tratar("voice:active", (_event, active: boolean) => {
-    callInProgress = active
+  tratar("voice:active", (_event, active: unknown) => {
+    callInProgress = active === true
     // A call ending with an open picker left a pending request hanging on a call
     // that no longer exists. See `PedidosDeEcra.fecharTodos`.
-    if (!active) pedidosDeEcra.fecharTodos()
+    if (!callInProgress) pedidosDeEcra.fecharTodos()
     return { ok: true }
   })
 
@@ -2464,7 +2498,7 @@ function registerIpc(window: BrowserWindow): void {
    * capture only starts when the handler's `callback` receives a source.
    */
   tratar("ecra:fontes", async (_event, semNome: string) => {
-    if (!callInProgress) return []
+    if (!mediaOpen()) return []
     const cruas = await desktopCapturer.getSources({
       types: ["screen", "window"],
       // Small thumbnails on purpose: they're to recognize the window, and a grid of
@@ -2582,6 +2616,7 @@ function registerIpc(window: BrowserWindow): void {
   session.on("typing", (event) => window.webContents.send("event:typing", event))
   session.on("recuperacao", (event) => window.webContents.send("event:recuperacao", event))
   session.on("surdez", (event) => window.webContents.send("event:surdez", { canais: [...event.canais] }))
+  caixa.onUnsavedActs((count) => window.webContents.send("event:unsaved-acts", { count }))
   session.on("eco", (event) => window.webContents.send("event:eco", event))
   session.on("buzz", (event) => window.webContents.send("event:buzz", event))
   session.on("video", (event) => window.webContents.send("event:video", { ...event }))

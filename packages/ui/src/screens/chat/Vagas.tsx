@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react"
+import { CartaoNaoCarregou } from "../../components/EcraPreguicoso.js"
 import {
   AccessibilityIcon,
   BookIcon,
@@ -196,21 +197,33 @@ export function PaginaDeVagas({ vagas }: { vagas: DadosDasVagas }): React.JSX.El
 /** The room view: the region, at once, and the page when its chunk arrives. */
 export function Vagas(): React.JSX.Element {
   const [vagas, setVagas] = useState<DadosDasVagas | null>(null)
+  const [falhou, setFalhou] = useState(false)
+  const [tentativa, setTentativa] = useState(0)
   useEffect(() => {
     let vivo = true
     void import("../../vagas/vagas.gen.js").then(
       ({ VAGAS }) => {
         if (vivo) setVagas(VAGAS)
       },
-      () => {},
+      () => {
+        if (vivo) setFalhou(true)
+      },
     )
     return () => {
       vivo = false
     }
-  }, [])
+  }, [tentativa])
   return (
     <section className="vagas" aria-label={strings.vagas.titulo}>
       {vagas && <PaginaDeVagas vagas={vagas} />}
+      {falhou && (
+        <CartaoNaoCarregou
+          onRetry={() => {
+            setFalhou(false)
+            setTentativa((n) => n + 1)
+          }}
+        />
+      )}
     </section>
   )
 }

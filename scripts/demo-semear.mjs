@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
-import { criarConta } from "./conta.mjs"
+import { criarConta, tenhoOFicheiro } from "./conta.mjs"
 import { aceitarConvite, convidar } from "./convite.mjs"
 import { deflateSync } from "node:zlib"
 
@@ -103,6 +103,7 @@ try {
     await c.page.locator(".sheet").getByRole("button", { name: "Guardar o ficheiro", exact: true }).first().click()
     const destino = join(PASTA, `${c.nome.toLowerCase()}.json`)
     await (await d).saveAs(destino)
+    await tenhoOFicheiro(c.page)
     console.log(`${c.nome}: ${c.addr}  ->  ${destino}`)
   }
 } finally {

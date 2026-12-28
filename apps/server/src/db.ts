@@ -213,6 +213,13 @@ function criarEsquema(db: DatabaseSync): void {
     -- O que ensina ao operador: quantas vezes cada aparelho foi importado.
     -- A marca é a da importação que assumiu esta geração: a mesma cópia a
     -- pedir outra vez (duas ligações ao mesmo tempo) não sobe a geração.
+    -- Accounts the person deleted, and the day (1.4.20). The rows of the account go
+    -- 30 days later; a login before that cancels it. See Store.sweepDeletedAccounts.
+    CREATE TABLE IF NOT EXISTS account_deletions (
+      address TEXT PRIMARY KEY,
+      at_day  INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS device_posse (
       address    TEXT NOT NULL,
       device_key TEXT NOT NULL,
@@ -672,6 +679,8 @@ function migrarDispositivoDoWelcome(db: DatabaseSync): void {
 function criarIndicesParciaisDeEvents(db: DatabaseSync): void {
   db.exec("CREATE INDEX IF NOT EXISTS events_welcomes_v2 ON events (recipient, channel, device, seq) WHERE kind = 'welcome'")
   db.exec("DROP INDEX IF EXISTS events_welcomes")
+  // For the member list: who was invited to this channel lately (B-10). Without it every event of the channel was read.
+  db.exec("CREATE INDEX IF NOT EXISTS events_welcomes_by_channel ON events (channel, received_minute, recipient) WHERE kind = 'welcome'")
   db.exec("CREATE INDEX IF NOT EXISTS events_handshakes ON events (channel, seq) WHERE kind = 'handshake'")
 }
 

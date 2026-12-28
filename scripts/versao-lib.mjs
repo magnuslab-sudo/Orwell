@@ -76,6 +76,14 @@ export function acrescentarNovidade(texto, { versao, nome, data }) {
   return escreverComoEstava(texto, novidades)
 }
 
+/** The first line of the README: the version and the release name. */
+export const tituloDoReadme = (versao, nome) => `# Orwell ${versao} "${nome}"`
+
+/** `README.md` with that first line. A README that starts another way is left as it is. */
+export function mudarReadme(texto, versao, nome) {
+  return texto.replace(/^# Orwell \d+(?:\.\d+)+ "[^"\n]*"/, () => tituloDoReadme(versao, nome))
+}
+
 /** Today as "YYYY-MM-DD", in local time (the release-notes date). */
 export function hoje(agora = new Date()) {
   const dois = (n) => String(n).padStart(2, "0")

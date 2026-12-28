@@ -440,6 +440,8 @@ export interface HistoricoDosIrmaos {
   ficheirosPerdidos?: number
   /** Messages this device gave up on after a page failed three times (22/11/2026). See `EventoDoHistorico.notReceived` in the core. */
   notReceived?: number
+  /** At the end: the other device is too old to say whether it holds older messages. See `EventoDoHistorico.olderUnknown`. */
+  olderUnknown?: true
   /** When the history last moved here, part by part (1.3.27). See `EventoDoHistorico.progressAt` in the core. */
   progressAt?: number
   /** Once per real failure of a page, for the diagnostic log. See `EventoDoHistorico.pageFailure` in the core. */
@@ -590,8 +592,12 @@ export interface EnclaveBridge {
      * list for everyone, and the keys the account had would still work to read
      * what comes next. When exit fails due to network, the account stays up on
      * purpose, so it can be tried again.
+     *
+     * With other devices in the account, `device` (the default) leaves nothing:
+     * only this device leaves the account's list. `everywhere` ends the account
+     * on all of them (M-3, `client-core/src/conta/accountDeletion.ts`).
      */
-    destroy: () => Promise<{ ok: boolean }>
+    destroy: (scope?: "device" | "everywhere") => Promise<{ ok: boolean }>
     /** The encrypted vault as a portable file. Never plaintext. OS-protected
      * vaults must supply a passphrase to re-seal under.
      *
@@ -599,8 +605,11 @@ export interface EnclaveBridge {
      * carries the store blobs, in a container that can be hundreds of MB: the
      * web returns it as a `Blob` (`ficheiro`), and the desktop writes it itself
      * where the person chooses (`gravado`, false if the person cancelled).
-     * Without the checkbox, the usual file, as text (`data`). */
-    export: (passphrase?: string, opcoes?: { incluirImagens?: boolean }) => Promise<FicheiroDeContaExportado>
+     * Without the checkbox, the usual file, as text (`data`), unless the host
+     * has `savesFile` and `{ save: true }` goes: then it writes that one too. */
+    export: (passphrase?: string, opcoes?: { incluirImagens?: boolean; save?: boolean }) => Promise<FicheiroDeContaExportado>
+    /** Desktop: `export` with `{ save: true }` asks where, writes the file and answers `gravado` (L-5, 1.4.20). */
+    savesFile?: boolean
     /** Adopt an exported account, replacing the local vault. The passphrase
      * is proven against the file before anything is written.
      *
@@ -1432,7 +1441,7 @@ export interface EnclaveBridge {
     /** Whether this account has the power to invite people to this channel. */
     mayInvite?: (channel: string) => boolean
     /** Whether this account has the power to remove people from this channel. */
-    mayExpel?: (channel: string) => boolean
+    mayExpel?: (channel: string, target?: string) => boolean
     /**
      * Remove someone from the channel, for real.
      *
@@ -2076,6 +2085,11 @@ export interface EnclaveBridge {
      */
     surdez?: (handler: (event: { canais: string[] }) => void) => () => void
     /**
+     * How many deletes, edits and reactions wait in memory only (1.4.20): the disk
+     * did not take them, so closing the app loses them. Optional: an older host lacks it.
+     */
+    unsavedActs?: (handler: (event: { count: number }) => void) => () => void
+    /**
      * The echo of our message brought its server `seq` (ordem-resposta, 20/11/2026).
      * The line takes it and moves to its server place. Optional: an older host lacks it.
      */
@@ -2096,6 +2110,8 @@ export interface EnclaveBridge {
         joined: boolean
         room: string
         transmite?: "ecra" | "musica" | "ecra+musica"
+        /** Which join the announcement is from. The same in every repeat; new when the person joins again. */
+        joinId?: string
         /** The signal came from another device of this account (1.4.0): which one, named. */
         aparelho?: { deviceKey: string; tipo?: string; cliente?: string; nome?: string }
       }) => void,
@@ -2448,8 +2464,9 @@ export interface ExploreBridge {
   publish: (channel: string, choice: { description: string; icon?: string }) => Promise<{ ok: boolean }>
   /**
    * Make the listing's icon the community's icon (1.4.18): `icon` is a prepared data URL, or
-   * `null` when the community has none. Only the account that signed a visible listing sends
-   * anything. "same": already that icon. "none": not this account's listing. Absent on an older host.
+   * `null` when the community has none. Only for a visible listing: its signer changes the icon,
+   * and another administrator only fills a listing that has none (1.4.20). "same": already that
+   * icon. "none": nothing this account may send now. Absent on an older host.
    */
   syncIcon?: (channel: string, icon: string | null) => Promise<"updated" | "same" | "none">
   withdraw: (channel: string) => Promise<{ ok: boolean }>

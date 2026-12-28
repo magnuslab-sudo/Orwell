@@ -125,6 +125,11 @@ interface Pedido {
 }
 
 
+/** What the outbox needs to know of a refusal: its code, and for the rate when to try again (`waitOf`). */
+function refusalCause(channel: string, refused: Extract<ServerFrame, { t: "pub.rejected" }>): { channel: string; code: CodigoDeRecusaDaSalaPublica; retryAfterMs?: number } {
+  return { channel, code: refused.code, ...(refused.retryAfterMs !== undefined ? { retryAfterMs: refused.retryAfterMs } : {}) }
+}
+
 /** How many rate refusals a voice move waits out before it gives up. */
 const ESPERAS_DO_MOVER = 3
 
@@ -585,9 +590,10 @@ export class SalaPublica {
           continue
         }
         if (resposta.code === "pub-banido") this.#banido(canal)
-        throw new Error(ERRO_SALA_PUBLICA_RECUSOU, { cause: { channel: canal, code: resposta.code satisfies CodigoDeRecusaDaSalaPublica } })
+        throw new Error(ERRO_SALA_PUBLICA_RECUSOU, { cause: refusalCause(canal, resposta) })
       }
-      throw new Error("the server did not answer in time", { cause: { channel: canal } })
+      // `code`: no connection, or no answer in time. The outbox reads it (`waitOf`).
+      throw new Error("the server did not answer in time", { cause: { channel: canal, code: resposta.t === "error" ? resposta.code : resposta.t } })
     }
     throw new Error(ERRO_SALA_PUBLICA_RECUSOU, { cause: { channel: canal, code: "pub-repetido" } })
   }
@@ -690,6 +696,10 @@ export class SalaPublica {
       this.#porta.membros(frame.canal)
     } else if (frame.t === "pub.banned" && this.cobre(frame.canal)) {
       this.#banido(frame.canal)
+    } else if (frame.t === "pub.left" && this.cobre(frame.canal)) {
+      // Another device of this account left the room (1.4.20): the next `entrar` joins again.
+      this.#juntos = false
+      this.#entrada = null
     }
     return true
   }

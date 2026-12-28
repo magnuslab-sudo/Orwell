@@ -1,6 +1,6 @@
 {
   "name": "@enclave/client",
-  "version": "1.4.19",
+  "version": "1.4.20",
   "private": true,
   "description": "End-to-end encrypted group chat. The server reads nothing.",
   "author": "Duarte Bivar",
@@ -9,7 +9,7 @@
   "main": "./out/main/index.cjs",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "node ../../patches/verificar.mjs && electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit"
   },
@@ -22,7 +22,7 @@
     "@noble/ciphers": "2.1.1",
     "@noble/hashes": "^2.0.1",
     "mediasoup-client": "^3.22.0",
-    "ws": "^8.18.3"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",

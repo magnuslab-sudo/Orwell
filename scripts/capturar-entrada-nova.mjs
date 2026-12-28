@@ -10,7 +10,7 @@
 import { mkdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { chromium } from "playwright"
-import { criarConta, passarOFicheiroDaConta } from "./conta.mjs"
+import { criarConta, passarOFicheiroDaConta, tenhoOFicheiro } from "./conta.mjs"
 import { dentro, espera } from "./fase7-comum.mjs"
 import { abrirJuntarUmAparelho, colarCodigo } from "./juntar-aparelho.mjs"
 import { levantarServidor, RAIZ } from "./servidor-descartavel.mjs"
@@ -119,6 +119,7 @@ async function umaVolta(tema, largura) {
     ])
     const ficheiro = join(PASTA, `.conta-${tema}-${largura}.enclave`)
     await descarga.saveAs(ficheiro)
+    await tenhoOFicheiro(a)
 
     // Another device: the code, the words on both, "Estás dentro".
     const { folha, link } = await abrirJuntarUmAparelho(a)

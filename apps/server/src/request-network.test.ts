@@ -8,7 +8,7 @@ import { buildServer, type Enclave } from "./app.js"
 import { BUGS_POR_DIA_POR_IP } from "./bugs.js"
 import type { ServerConfig } from "./config.js"
 import { RELATOS_POR_HORA_POR_IP } from "./relato.js"
-import { requestNetwork } from "./request-network.js"
+import { requestNetwork, widerNetworks } from "./request-network.js"
 
 /**
  * The key of the per-address caps: an IPv4 address counts alone, an IPv6 address
@@ -35,6 +35,11 @@ describe("requestNetwork", () => {
 
   it("separates two /64 of the same /56", () => {
     expect(requestNetwork("2001:db8:12:3401::1")).not.toBe(requestNetwork("2001:db8:12:3400::1"))
+  })
+
+  it("names the /56 and the /48 of an IPv6 address, and nothing for the rest", () => {
+    expect(widerNetworks("2001:DB8:12:34ab::1")).toEqual(["2001:0db8:0012:3400::/56", "2001:0db8:0012::/48"])
+    for (const other of ["203.0.113.7", "::ffff:203.0.113.7", "not an address", undefined]) expect(widerNetworks(other)).toEqual([])
   })
 
   it("never returns an empty key: text that is not an address counts as itself", () => {

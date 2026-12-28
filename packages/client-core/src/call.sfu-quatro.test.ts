@@ -1156,7 +1156,11 @@ describe("uma chamada de voz a quatro, pelo SFU", () => {
       await sala.assentar()
       expect(ultimoAnuncio(bruno).aVer).toEqual([ana.address])
 
+      // Both halves of a closed tab: the presence alert, and the server releasing her
+      // media. The alert alone is "invisible" chosen in the call, and she stays (D-11).
       bruno.call.desligouSeDoServidor(ana.address)
+      sala.central.largar(ana.address)
+      await sala.assentar()
       bruno.enviados.length = 0
       bruno.call.setMuted(true)
       await sala.assentar()

@@ -188,3 +188,12 @@ describe("avisoDaChamada — o que o registo dizia e o ecrã calava", () => {
     }
   })
 })
+
+describe("somebody who listens and did not announce themselves (J-5)", () => {
+  it("is said at once, and never as a connection on its way", () => {
+    for (const esperaMs of [0, PACIENCIA_MS]) {
+      const estado = estadoDaPessoa({ connected: false, caminho: "sfu", esperaMs, semAnuncio: true })
+      expect(estado).toEqual({ texto: strings.call.semAnuncio, tom: "parado" })
+    }
+  })
+})

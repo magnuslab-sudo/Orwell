@@ -1,5 +1,5 @@
 import { type Ticket, type TicketLine } from "@enclave/client-core"
-import { useMemo, useState } from "react"
+import { useMemo, useReducer, useState } from "react"
 import { Button } from "../../components/Button.js"
 import { EmptyState } from "../../components/EmptyState.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
@@ -43,6 +43,7 @@ export function TicketsScreen({
   onLargar,
   mayModerate = false,
   onEliminar,
+  replies,
 }: {
   tickets: Ticket[]
   /** The messages of the open ticket. Empty when the board is in view. */
@@ -64,13 +65,29 @@ export function TicketsScreen({
   mayModerate?: boolean | undefined
   /** The tombstone of a closed ticket. Absent, the button does not appear. */
   onEliminar?: ((ticket: string) => Promise<void>) | undefined
+  /** The replies written and not sent, by ticket. Absent: they last as long as this screen. */
+  replies?: Map<string, string> | undefined
 }): React.JSX.Element {
   const confirmar = useConfirmar()
   const [filtro, setFiltro] = useState<"all" | "open" | "working" | "closed">("all")
   const [assunto, setAssunto] = useState("")
   const [aEscrever, setAEscrever] = useState(false)
-  const [resposta, setResposta] = useState("")
-  const [erro, setErro] = useState<string | null>(null)
+  /*
+    One reply per ticket (L-9, 1.4.20). With a single one, the text written for
+    a person's ticket was in the box of the next person's. The shell holds them,
+    so they also outlive a look at another screen.
+  */
+  const [proprias] = useState(() => new Map<string, string>())
+  const respostas = replies ?? proprias
+  const [, redesenhar] = useReducer((n: number) => n + 1, 0)
+  const escreverResposta = (ticket: string, texto: string): void => {
+    if (texto === "") respostas.delete(ticket)
+    else respostas.set(ticket, texto)
+    redesenhar()
+  }
+  /** The last error, and the ticket where it happened (null: the board). It shows only there (L-9). */
+  const [falha, setFalha] = useState<{ onde: string | null; texto: string } | null>(null)
+  const erro = falha !== null && falha.onde === aberto ? falha.texto : null
   const [ocupado, setOcupado] = useState(false)
 
   const visiveis = useMemo(
@@ -83,14 +100,16 @@ export function TicketsScreen({
   const fazer = (acto: () => Promise<void>): void => {
     if (ocupado) return
     setOcupado(true)
-    setErro(null)
+    setFalha(null)
+    const onde = aberto
     void acto()
-      .catch((causa: Error) => setErro(traduzirErro(causa)))
+      .catch((causa: Error) => setFalha({ onde, texto: traduzirErro(causa) }))
       .finally(() => setOcupado(false))
   }
 
   if (emFoco) {
     const ticket = emFoco
+    const resposta = respostas.get(ticket.id) ?? ""
     const podeDecidir = mayDecide(ticket.id)
     const meuTurno = ticket.assignee === me
     return (
@@ -192,13 +211,14 @@ export function TicketsScreen({
             if (!limpo) return
             fazer(async () => {
               await onResponder(ticket.id, limpo)
-              setResposta("")
+              // Only what went out: the person may have written more meanwhile.
+              if ((respostas.get(ticket.id) ?? "") === resposta) escreverResposta(ticket.id, "")
             })
           }}
         >
           <input
             value={resposta}
-            onChange={(evento) => setResposta(evento.target.value)}
+            onChange={(evento) => escreverResposta(ticket.id, evento.target.value)}
             maxLength={4000}
             placeholder={strings.tickets.replyPlaceholder}
             aria-label={strings.tickets.replyPlaceholder}
@@ -230,7 +250,7 @@ export function TicketsScreen({
             evento.preventDefault()
             const limpo = assunto.trim()
             if (!limpo) {
-              setErro(strings.tickets.subjectRequired)
+              setFalha({ onde: null, texto: strings.tickets.subjectRequired })
               return
             }
             fazer(async () => {

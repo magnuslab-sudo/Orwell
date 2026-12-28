@@ -1,4 +1,4 @@
-import type { Payload } from "@enclave/protocol"
+import { toBase64, type Payload } from "@enclave/protocol"
 import { DatabaseSync } from "node:sqlite"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import {
@@ -6,6 +6,7 @@ import {
   canalComTodos,
   contasDeTeste,
   desligarContas,
+  emparelharAparelho,
   divergencias,
   levantarServidor,
   type ContaDeTeste,
@@ -91,6 +92,43 @@ describe("invite link with nobody online (L4)", { timeout: 240_000 }, () => {
     await expect(carla!.session.inviteLinks().join(url)).rejects.toThrow("the invite link is no longer valid")
     expect(carla!.session.channels.includes(canal)).toBe(false)
     expect(ana!.session.membersOf(canal).map(String)).not.toContain(carla!.address)
+  })
+
+  it("L-T20b: a link made by a device that then left the account is revoked with it, and opens nothing (G-3)", async () => {
+    const [ana, bruno, carla] = (await contasDeTeste(servidor, ["Ana", "Bruno", "Carla"], { salaComum: false })) as [ContaDeTeste, ContaDeTeste, ContaDeTeste]
+    abertas.push(ana, bruno, carla)
+    const canal = await canalComTodos(servidor, ana, [bruno])
+    const phone = await emparelharAparelho(ana)
+    await ate(() => phone.session.channels.includes(canal), "the phone is in the community", 30_000)
+    // The seat comes first, and the account's rights in the channel right after it.
+    await ate(() => phone.session.may(canal, "convidar"), "the phone may invite", 30_000)
+    const url = await phone.session.inviteLinks().create(canal, { origin: ORIGEM })
+    const of = (who: ContaDeTeste) => who.session.inviteLinks().linksOf(canal)
+    await ate(() => of(ana).length === 1 && of(bruno).length === 1, "everybody knows the link", 30_000)
+
+    await ana.session.revokeDevice(toBase64(phone.session.identity.deviceSigningPublicKey))
+    phone.session.disconnect()
+    await expect(carla.session.inviteLinks().join(url)).rejects.toThrow("the invite link is no longer valid")
+    await ate(() => of(ana)[0]!.revogada && of(bruno)[0]!.revogada, "shown as revoked", 30_000)
+    expect(carla.session.channels.includes(canal)).toBe(false)
+    expect(ana.session.inviteLinks().intrudersOf(canal)).toEqual([])
+  })
+
+  it("L-T20c: the server alone refuses the link of a removed device, when no client revoked it (G-3)", async () => {
+    const [ana, carla] = (await contasDeTeste(servidor, ["Ana", "Carla"], { salaComum: false })) as [ContaDeTeste, ContaDeTeste]
+    abertas.push(ana, carla)
+    const canal = await canalComTodos(servidor, ana, [])
+    const phone = await emparelharAparelho(ana)
+    await ate(() => phone.session.channels.includes(canal), "the phone is in the community", 30_000)
+    // The seat comes first, and the account's rights in the channel right after it.
+    await ate(() => phone.session.may(canal, "convidar"), "the phone may invite", 30_000)
+    const url = await phone.session.inviteLinks().create(canal, { origin: ORIGEM })
+    // A client up to 1.4.19 revokes the device and says nothing about its links.
+    ana.session.inviteLinks().revokeLinksOfRemovedDevices = async () => {}
+    await ana.session.revokeDevice(toBase64(phone.session.identity.deviceSigningPublicKey))
+    phone.session.disconnect()
+    await expect(carla.session.inviteLinks().join(url)).rejects.toThrow("the invite link is no longer valid")
+    expect(carla.session.channels.includes(canal)).toBe(false)
   })
 
   it("L-T26: the chosen lifetime is signed into the link, and the list gives the same URL back to copy (1.4.15)", async () => {

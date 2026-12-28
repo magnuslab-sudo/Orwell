@@ -1,3 +1,4 @@
+import { successionSentence } from "@enclave/protocol"
 import type { VaultContents } from "./vault.js"
 
 /**
@@ -168,5 +169,5 @@ export function comContaJuntada(preferencias: Readonly<Record<string, string>>, 
 
 /** The body text of the message, for those who do not know the field (0.9.4 and earlier). */
 export function corpoDaSucessao(principal: string): string {
-  return `Esta conta passou a ser ${principal}. Esta conta vai ser apagada.`
+  return successionSentence(principal)
 }

@@ -152,6 +152,10 @@ export function startGithub(
   }
 }
 
+/** The events of one read that go out one by one. */
+const MAX_EVENTS_PER_READ = 5
+const KIND_NAME: Record<GithubEvent, string> = { releases: "release", issues: "issue", pulls: "pull request" }
+
 export async function readRepo(ctx: PluginContext<GithubEntry>, adapter: ForgeAdapter, repo: string, kind: GithubEvent, key: string): Promise<void> {
   const previous = ctx.state.get<{ seen: string[]; etag?: string }>(key)
   const match = await adapter.list(repo, kind, previous?.etag)
@@ -163,9 +167,13 @@ export async function readRepo(ctx: PluginContext<GithubEntry>, adapter: ForgeAd
     return
   }
   const seen = new Set(previous.seen)
-  const added = match.events.filter((event) => !seen.has(event.key)).reverse().slice(-5)
+  const added = match.events.filter((event) => !seen.has(event.key)).reverse()
+  const toPost = added.slice(-MAX_EVENTS_PER_READ)
+  const toCount = added.length - toPost.length
   ctx.state.set(key, { seen: mergeSeen(previous.seen, keys), ...etag })
-  for (const event of added) await ctx.post(eventText(event))
+  // The older ones in one line, as the RSS bot does: marked as seen, they never come again (K-8).
+  if (toCount > 0) await ctx.post(`${repo}: ${toCount} more new ${KIND_NAME[kind]}${toCount === 1 ? "" : "s"}. See https://github.com/${repo}/${kind}`)
+  for (const event of toPost) await ctx.post(eventText(event))
 }
 
 /** Posts one delivered event, once: the dedupe of the webhook path. */

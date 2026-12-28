@@ -411,8 +411,13 @@ export function useOutbox(
     "Leave site?" on top. Handled at event time, not state, because the
     `reload()` comes right after stopping, with no render in between.
   */
+  // A delete, an edit or a reaction that waits and is not on the disk (A-9): the host counts them.
+  const [unsavedActs, setUnsavedActs] = useState(0)
+  useEffect(() => bridge.on?.unsavedActs?.(({ count }) => setUnsavedActs(count)), [bridge])
+
   // A durable outbox (1.3.42) keeps them across the close: then there is nothing to ask.
-  const porSair = haPorSair(entries) && !parada() && (!duravel || entries.some((entry) => entry.state !== "failed" && foraDoDisco.has(entry.id)))
+  const messagesAtRisk = haPorSair(entries) && (!duravel || entries.some((entry) => entry.state !== "failed" && foraDoDisco.has(entry.id)))
+  const porSair = !parada() && (messagesAtRisk || unsavedActs > 0)
   useEffect(() => {
     if (!porSair) return
     const aoSair = (event: BeforeUnloadEvent): void => {

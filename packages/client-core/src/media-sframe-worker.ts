@@ -72,7 +72,20 @@ export interface ChaveParaWorker {
  * observing that in practice nothing went out.
  */
 export type OrdemDeCifra =
-  | { t: "emissor"; eco: number; chave: ChaveParaWorker; contador: number }
+  /** `contador` to `fim` is the reserved block. The worker asks for the next one below `avisarAbaixoDe`. */
+  | {
+      t: "emissor"
+      eco: number
+      serie: number
+      chave: ChaveParaWorker
+      contador: number
+      fim: number
+      avisarAbaixoDe: number
+    }
+  /** The next block for the sender with this `serie`, already written to the vault (D-1). */
+  | { t: "bloco"; eco: number; serie: number; inicio: number; fim: number }
+  /** Stop encrypting: the key changed and there is no safe counter for the new one (D-9). */
+  | { t: "largar-emissor"; eco: number }
   | { t: "receptor"; eco: number; address: UserAddress; chaves: readonly ChaveParaWorker[] }
   | { t: "esquecer"; eco: number; address: UserAddress }
   | { t: "contar"; eco: number }
@@ -92,6 +105,8 @@ export type RespostaDeCifra =
    * failing (Phase M2). See `CifraDeMedia.aoVoltarOVideo`.
    */
   | { t: "video-voltou"; address: UserAddress }
+  /** No `eco` either: the sender with this `serie` has few counters left, and needs another block. */
+  | { t: "pedir-bloco"; serie: number; restantes: number }
 
 /**
  * What passed through the cipher, for anyone measuring.
@@ -138,7 +153,11 @@ export function servirCifraDeMedia(escopo: EscopoDoWorker): void {
    * is a promise about another file, and this is the line where the damage would happen.
    * It's compared here.
    */
-  let emissor: { material: Uint8Array; sender: SframeSender } | null = null
+  let emissor: { serie: number; material: Uint8Array; sender: SframeSender; avisarAbaixoDe: number } | null = null
+  /** When the next block was last asked for. The main thread may have failed to write it. */
+  let blocoPedidoEm = 0
+  /** The main thread already knows this sender has nothing left: it is what writes the log. */
+  let esgotadoDito = false
 
   /**
    * Per person, the key in use and the previous one.
@@ -173,15 +192,33 @@ export function servirCifraDeMedia(escopo: EscopoDoWorker): void {
 
   const aplicar = async (ordem: OrdemDeCifra): Promise<void> => {
     if (ordem.t === "emissor") {
-      if (!emissor || !mesmoMaterial(emissor.material, ordem.chave.material)) {
+      /*
+        A new `serie` with the same key is a sender the main thread rebuilt, and it
+        comes with a block of its own. Only taken when that block starts after
+        everything this sender holds: the counter never goes back.
+      */
+      const mesma = emissor !== null && mesmoMaterial(emissor.material, ordem.chave.material)
+      if (!mesma || (emissor && emissor.serie !== ordem.serie && ordem.contador >= emissor.sender.fim)) {
         emissor = {
+          serie: ordem.serie,
           material: ordem.chave.material,
           sender: new SframeSender(
             await importSframeKey(ordem.chave.material, ordem.chave.keyId, ordem.chave.senderId),
             ordem.contador,
+            ordem.fim,
           ),
+          avisarAbaixoDe: ordem.avisarAbaixoDe,
         }
+        blocoPedidoEm = 0
+        esgotadoDito = false
       }
+    } else if (ordem.t === "bloco") {
+      if (emissor?.serie === ordem.serie && emissor.sender.alargar(ordem.inicio, ordem.fim)) {
+        blocoPedidoEm = 0
+        esgotadoDito = false
+      }
+    } else if (ordem.t === "largar-emissor") {
+      emissor = null
     } else if (ordem.t === "receptor") {
       const cadeia = receptores.get(ordem.address) ?? []
       const nova: { keyId: number; senderId: number; material: Uint8Array; receiver: SframeReceiver }[] = []
@@ -216,14 +253,23 @@ export function servirCifraDeMedia(escopo: EscopoDoWorker): void {
     // The sender is read at each frame, not pinned when the transform was born:
     // an epoch rotation has to change what goes out without unmounting anything.
     // It's the same reason as the note in `CifraDeMedia.protegerEmissor`.
-    const sender = emissor?.sender
-    if (!sender) return
+    if (!emissor) return
+    const { sender, serie, avisarAbaixoDe } = emissor
     const bytes = new Uint8Array(frame.data) as Uint8Array<ArrayBuffer>
     // DTX: the silence marker doesn't go out (see `quadroDeSilencio`).
     if (quadroDeSilencio(frame, bytes)) {
       contagens.silencios++
       return
     }
+    const restantes = sender.restantes
+    const acabou = restantes === 0 && !esgotadoDito
+    if (acabou || (restantes <= avisarAbaixoDe && Date.now() - blocoPedidoEm >= 1_000)) {
+      blocoPedidoEm = Date.now()
+      esgotadoDito = restantes === 0
+      escopo.postMessage({ t: "pedir-bloco", serie, restantes })
+    }
+    // Out of reserved counters: the frame does not go out. No `await` between this and `encrypt`.
+    if (restantes === 0) return
     frame.data = (await sender.encrypt(bytes, bytesEmClaroDoFrame(frame, bytes))).buffer
     contagens.cifrados++
     controlador.enqueue(frame)

@@ -41,10 +41,11 @@ import {
 } from "@enclave/protocol"
 import { aoFalharUmOuvinte, ehIos, guardChannelReads, recordDiagnostic, type DefinicoesDoPush, type EnclaveBridge, type ExploreBridge, type Profile } from "@enclave/ui"
 import { BrowserVaultBackend, type MotivoDaPerda } from "./vault-backend.js"
-import { cacheTabKey, clearAllTabKeys, clearTabKey, readTabKey, stampTabKeys, unstampTabKeys } from "./tab-key.js"
+import { beatTabKey, cacheTabKey, clearAllTabKeys, clearTabKey, readTabKey, stampTabKeys, TAB_KEY_BEAT_MS, unstampTabKeys, type OwnStamps } from "./tab-key.js"
 import { BrowserArmazemBackend } from "./armazem-backend.js"
 import { miniaturistaDaWeb } from "./miniaturista.js"
 import { derivarNoWorker } from "./kdf.js"
+import { leaveBeforeDeletingTheAccount } from "@enclave/official-bots"
 import { localBotsOfThePage } from "./local-bots.js"
 import {
   ambienteDoBrowser,
@@ -211,6 +212,15 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     estadoDaConta: (id: string): Promise<{ temCofre: boolean; memorizada: boolean }> => backend.estadoDaConta(id),
   })
   const conta: string = contas.activa
+  /*
+    The list can lose this tab's account while the page is still here (it was
+    deleted, and the reload has not come). A vault written then would sit in a
+    place no screen reaches (M-1, 1.4.20).
+  */
+  const accountListed = (): boolean => contas.lista.contas.some(({ id }) => id === conta)
+  const assertAccountListed = (): void => {
+    if (!accountListed()) throw new Error("there is no such account on this device")
+  }
   const chaveDoSeparador = chaveDoSeparadorDa(conta)
   const backend: BrowserVaultBackend =
     opcoes.backend ??
@@ -306,13 +316,22 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
   /*
     The tab key is good for a short time once the page goes away (R1-23): a reload
     opens, a tab restored later asks for the passphrase. A page that is shown
-    again (back-forward cache, an app switch on a phone) has no end again.
+    again (back-forward cache, an app switch on a phone) has no end again: it
+    takes off the stamps it put, never the one of the page before it.
   */
-  window.addEventListener("pagehide", () => stampTabKeys(SESSION_KEY))
-  window.addEventListener("pageshow", () => unstampTabKeys(SESSION_KEY))
+  const ownStamps: OwnStamps = new Map()
+  window.addEventListener("pagehide", () => stampTabKeys(SESSION_KEY, ownStamps))
+  window.addEventListener("pageshow", () => unstampTabKeys(SESSION_KEY, ownStamps))
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") unstampTabKeys(SESSION_KEY)
+    if (document.visibilityState !== "visible") return
+    unstampTabKeys(SESSION_KEY, ownStamps)
+    alive()
   })
+  // A page that ends without `pagehide` leaves only this behind: when it was last here.
+  const alive = (): void => {
+    if (vault.unlocked) beatTabKey(chaveDoSeparador)
+  }
+  setInterval(alive, TAB_KEY_BEAT_MS)
   window.addEventListener("pagehide", () => {
     // Stopped is stopped: the vault is now another tab's, or this tab is stale.
     if (escritaParada) return
@@ -400,8 +419,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
     sendEphemeralSignal: (channel: string, payload: Payload) => session.sinalizarVoz(channel, payload),
     mediaKey: (channel: string, address: UserAddress, folha?: number): Promise<MediaKeyMaterial | null> =>
       session.mediaKey(channel, address, folha),
-    reservarContadorSframe: (channel: string, keyId: number): Promise<number> =>
-      session.reservarContadorSframe(channel, keyId),
+    reservarContadorSframe: (channel: string, keyId: number, desde?: number): Promise<number> =>
+      session.reservarContadorSframe(channel, keyId, desde),
     // The AFK room (2/11/2026). See `salaAfk` in `CallBridge`.
     salaAfk: (channel: string, room: string): boolean => session.salaAfk(channel)?.room === room,
     // Screen sharing is a role power (12/11/2026). See `podeTransmitir` in `CallBridge`.
@@ -568,7 +587,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
 
   // Call signalling never reaches the timeline; it is routed straight through.
   const activityHandlers = new Set<
-    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao; aparelho?: IrmaoNaChamada }) => void
+    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao; joinId?: string; aparelho?: IrmaoNaChamada }) => void
   >()
 
   session.on("voice", (event) => {
@@ -600,8 +619,10 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // What transmits (screen, music), read from the announcement: it lights the signal
       // in rooms where we are not (phase 1i).
       const transmite = transmissaoDoAnuncio(event.payload)
+      // Which join this is: a new one from someone still on the list is a new entry (1.4.20).
+      const joinId = event.payload.t === "voice.join" ? event.payload.joinId : undefined
       for (const handler of activityHandlers) {
-        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}), ...(event.aparelho ? { aparelho: event.aparelho } : {}) })
+        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}), ...(joinId ? { joinId } : {}), ...(event.aparelho ? { aparelho: event.aparelho } : {}) })
       }
     }
   })
@@ -734,6 +755,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       // Header only: a beta vault is never decrypted. See `Vault.estado`.
       status: () => vault.estado(),
       create: async (passphrase) => {
+        assertAccountListed()
         await vault.create(passphrase)
         await cacheSessionKey()
         pedirPersistencia()
@@ -826,12 +848,14 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         if (opcoes.canalDaConta) avisarBloqueio(opcoes.canalDaConta)
         return { ok: true }
       },
-      destroy: async () => {
+      destroy: async (scope) => {
+        // This page already deleted its account, and another one is active: nothing of ours is left to delete.
+        if (!accountListed()) return { ok: true }
         // Leave channels BEFORE disconnecting, the only possible order: leaving is
         // an encrypted message that must reach the server. If we throw, nothing below
         // runs and the account stays up. That is the decision, written in
-        // `Session.prepareAccountDeletion`.
-        await session.prepareAccountDeletion()
+        // `Session.prepareAccountDeletion`. The bots of this browser leave first (M-2).
+        await leaveBeforeDeletingTheAccount(session, localBots.manager, scope)
         /*
           The push subscription goes with the account, or the server keeps
           waking this browser for an account that no longer exists. The server
@@ -849,7 +873,8 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         await backend.tabKey?.erase().catch(() => {})
         // With more accounts in the browser, the deleted one leaves the list and the
         // active one becomes another; the caller reloads. With only one, nothing changes.
-        await contas.esquecerActiva()
+        // By its id: a second call must not take the account that is active now.
+        await contas.esquecer(conta)
         return { ok: true }
       },
       export: async (passphrase, opcoes) => {
@@ -870,6 +895,9 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // The `{ escolhido }` mark belongs to the desktop (the main-process dialog): there is no file chosen that way here.
         if (typeof ficheiro !== "string" && !(ficheiro instanceof Blob)) throw new Error("this is not an enclave account file")
         const dados = typeof ficheiro === "string" ? new TextEncoder().encode(ficheiro) : fonteDeBlob(ficheiro)
+        // Before the session goes: a browser with an account keeps it, connected. See `VAULT_HOLDS_ACCOUNT`.
+        assertAccountListed()
+        await vault.assertNoAccount()
         largarPreferenciasDeVoz()
         session.disconnect()
         session.reset()
@@ -991,6 +1019,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         // The provisional goes to disk BEFORE `done`: if it does not write, we throw,
         // and the computer does not publish a device that did not stick here.
         if (vault.provisorio) {
+          assertAccountListed()
           await vault.confirmarProvisorio()
           await cacheSessionKey()
         }
@@ -1382,7 +1411,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         return { ok: true }
       },
       mayManageRoles: (channel) => session.mayManageRoles(channel),
-      mayExpel: (channel) => session.may(channel, "expulsar"),
+      mayExpel: (channel, target) => session.mayExpel(channel, target),
       // The Orwell channel (public common room, 1.4.0): ban and lift the ban.
       mayBan: (channel, address) => session.mayBan(channel, address),
       bans: (channel) => session.bansOf(channel),
@@ -1724,6 +1753,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
       typing: (handler) => session.on("typing", handler),
       recuperacao: (handler) => session.on("recuperacao", handler),
       surdez: (handler) => session.on("surdez", handler),
+      unsavedActs: (handler) => caixa.onUnsavedActs((count) => handler({ count })),
       eco: (handler) => session.on("eco", handler),
       buzz: (handler) => session.on("buzz", handler),
       callActivity: (handler) => {

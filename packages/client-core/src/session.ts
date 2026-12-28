@@ -1,6 +1,6 @@
 import { corpoDaAberturaDoTicket, corpoDaRespostaAoConvite, corpoDoActoDoTicket } from "./actosEmTexto.js"
 import { marcarArranque, medirRecuperacao, setRetainedLiveSource } from "./marcasDeArranque.js"
-import { addCatchUpCost, catchUpCostSink, costNow } from "./catchUpCost.js"
+import { addCatchUpCost, costNow } from "./catchUpCost.js"
 import { lugaresDoHistorico, proximoPedidoDeLugar } from "./lugaresDoAparelhoNovo.js"
 import {
   esquecerSaida,
@@ -13,9 +13,9 @@ import {
   welcomeAntesDaSaida,
 } from "./canaisSaidos.js"
 import { fazerPassagem, type PedidoDePassagem, type ResultadoDaPassagem } from "./passagem.js"
-import { venceAPalavraPasse } from "./palavraPasseDaConta.js"
+import { forgetTransfersOf } from "./historico/olderPages.js"
 import { PedidosDeLugar, REGRAS_DOS_PEDIDOS, SURDEZ_AVISADA_MS, surdezAvisada, type RegrasDosPedidos } from "./surdez.js"
-import { confirmarPagina, lerPagina, selarPaginas, type PaginaEmCurso } from "./armazem/conversaArquivada.js"
+import { confirmarPagina, lerPagina, sealOlderPage, selarPaginas, type PaginaEmCurso } from "./armazem/conversaArquivada.js"
 import {
   addMembers,
   addressAtLeaf,
@@ -28,6 +28,7 @@ import {
   decodeKeyPackage,
   deviceKeyAtLeaf,
   encryptPayload,
+  epochReached,
   epochOf,
   exportKeyPackage,
   exportSession,
@@ -35,7 +36,6 @@ import {
   importKeyPackage,
   importSession,
   joinChannelComExtensoes,
-  joinChannelExternally,
   leafDeclares,
   leafIndexOf,
   leavesOf,
@@ -49,7 +49,6 @@ import {
   deriveSframeKeyMaterial,
   type AddMembersResult,
   type EntradaPorWelcome,
-  type GeneratedKeyPackage,
   type GroupSession,
   type StoredKeyPackage,
 } from "@enclave/crypto"
@@ -58,16 +57,14 @@ import { RecusaDoSfu } from "./call-sfu.js"
 import { desempateDaDirecta, type DesempateDaDirecta } from "./desempateDaDirecta.js"
 import { credentialAtLeaf, derivarChaveDoSinal, type ChaveDoSinal } from "@enclave/crypto"
 import {
-  CAPACIDADE_HISTORICO_RECUSADO,
   CAPACIDADE_ESTREIA_DA_DIRECTA,
-  CAPACIDADE_DONO_DO_CANAL,
   CAPACIDADE_FIM_DO_RESYNC,
   CAPACIDADE_LIGACOES_CURTAS,
   CAPACIDADE_SINAL_EFEMERO,
+  CAPACIDADE_ACCOUNT_DELETE,
   CAPACIDADE_BLOB,
   CAPACIDADE_SINAL_PARA,
   CARTAO_MAX_CARACTERES,
-  eCodigoCurto,
   EXTENSAO_PERFIS_A_PEDIDO,
   lerRetrato,
   verifyDeviceChain,
@@ -75,7 +72,7 @@ import {
   CAPACIDADE_NOMES_DA_SALA_PUBLICA,
   CAPACIDADE_FEED_DA_SALA_PUBLICA,
   ambitoDaChamada,
-  podeBanirEm,
+  podeExpulsarEm,
 } from "@enclave/protocol"
 import {
   AntiEntropia,
@@ -103,6 +100,7 @@ import {
   type ItemDaCaixaLido,
 } from "./denuncia.js"
 import { origemDoServidorDe } from "./relato.js"
+import { inicioDoBloco, RESERVA_SFRAME } from "./reserva-sframe.js"
 import { enviarBug } from "./bugs.js"
 import type { DadosDoPush } from "./push.js"
 import { escolherFundador, inflarPerfisQueCabem, montarRetrato, ordemDeAplicacao, perfisParaRelatar, type RetratoMontado } from "./retrato.js"
@@ -113,13 +111,13 @@ import {
   itemApagado,
   itemDoPayload,
   itensDoCanal,
+  provisionalKeys,
   lapidesDoCanal,
   type CofreDaSincronia,
   type ItemDoResumo,
   type ResumoNivel0,
 } from "./sincronia/resumo.js"
 import { comAnexo, type SincroniaDoCanal } from "./sincronia/instantaneo.js"
-import type { Folha } from "./sincronia/eleicao.js"
 import {
   accountIdFromSigningKey,
   EXTENSAO_SALAS_PRIVADAS,
@@ -158,9 +156,7 @@ import {
   type InviteTie,
   type Attachment,
   type Identity,
-  type LinkCard,
   Payload,
-  type Poll,
   type ClientFrame,
   type ServerFrame,
   type UserAddress,
@@ -169,20 +165,19 @@ import {
   CARGO_TODOS,
   PODERES_DE_TODOS_POR_OMISSAO,
   alturaDe,
-  compararCargos,
   fundirCargoAntigo,
   PODERES_DO_ADMIN_NO_FIO,
   MAX_PODERES_NO_FIO,
   votacaoPedePoder,
   PODER_DAS_VOTACOES_DESDE_MINUTO,
   POLLS_ONLY_IN_POLLS_ROOMS_SINCE_MINUTE,
-  mandaNosCargos,
   permissoesEm as permissoesNoModelo,
   MENCAO_TODOS,
   cargoDaMencao,
   mencoesDeCargoConferidas,
   mencoesConferidas,
   mensagemPrecisaDeEscrita,
+  nicknameSentence,
   podeAtribuir,
   podeGerirCargo,
   podeSobrepor,
@@ -208,25 +203,17 @@ import {
   CAPACIDADE_WEB_PUSH,
   CAPABILITY_WEB_PUSH_AWAY,
   CAPACIDADE_EMPARELHAMENTO,
-  CAPABILITY_PAIRING_PAKE,
-  normalizePairingCode,
-  type AccountIdentity,
-  CAPACIDADE_REVOGACAO,
+  CAPABILITY_MEDIA_BY_SERVER,
   CAPACIDADE_SFU,
   CAPACIDADE_SFU_FOTOGRAMA_CHAVE,
   CAPACIDADE_MEMBROS_DO_CANAL,
   APARELHOS_POR_CONTA,
-  PAIR_SECRET_BYTES,
-  aparelhosDoManifestoSeguinte,
-  aparelhosComSubstituicao,
   type TipoDeAparelho,
   identityFromDeviceCert,
   temChaveDeConta,
-  signDeviceManifest,
   verifyDeviceManifest,
   type DeviceManifest,
   type DeviceManifestWire,
-  type PalavraPasseDaConta,
   type FonteDeMedia,
   PROTOCOL_VERSION,
   TICKET_STATES,
@@ -269,23 +256,25 @@ import {
 } from "@enclave/protocol"
 // The probe of a new account says when the server refuses this app's version (21/11/2026).
 import { CODIGO_VERSAO_ANTIGA, nextStamp, ROLE_RANK_MAX } from "@enclave/protocol"
-import { banEntryWins } from "./banOrder.js"
 import { planRoleRanks } from "./roleRanks.js"
 import { isServerAccepted, markServerAccepted } from "./sessao/serverAccepted.js"
+import { markOf, PROVISIONAL_ROOMS_MAX, ReceiverAuthority, replacesRecord, type ActOrigin, type Arrival } from "./sessao/receiverAuthority.js"
+import { competingStamp } from "./sessao/actStamps.js"
+import { moderationKind } from "./sessao/moderationRelay.js"
 import { PushAway } from "./sessao/pushAway.js"
 import { eDirectaAEspera, guardarDirectaAEspera, reterNaDirectaAEspera } from "./sessao/directaAEspera.js"
 import { comMarcador, openedWithoutSchema } from "./sessao/desconhecido.js"
 import { esquecerEcosDeReaccao, lembrarEcoDaReaccao, tirarEcoDaReaccao } from "./sessao/ecosDeReaccao.js"
+import { ToqueDaChamada } from "./sessao/toqueDaChamada.js"
 import { irmaosPorRepor } from "./sessao/irmaosPorRepor.js"
 import { RecuoDosLugares } from "./sessao/recuoDoLugar.js"
-import { categoryTombstoneCounts, keepCategoryAuthority, keepRoomCategory, roomCategoryMove, roomTombstoneCounts } from "./sessao/categoryAuthority.js"
+import { categoryTombstoneCounts, keepCategoryAuthority, keepRoomCategory, roomCategoryMove, roomTombstoneCounts, sameRoomBody } from "./sessao/categoryAuthority.js"
 import { loadOlderResultOf, oldestHeldLine } from "./sessao/publicRoomOlder.js"
 import { camposDoPerfilParaOFio, camposDoPerfilQueChega } from "./sessao/perfilSobre.js"
 // The abuse brake, part 2 (1.3.26). A separate import, so it does not clash with another branch.
 import {
   CAPABILITY_ROOM_LIMIT,
   CAPACIDADE_LIMITE_DE_CANAIS,
-  CAPACIDADE_MANIFESTO_AO_VIVO,
   CODIGO_PROVA_EM_FALTA,
   CODIGO_PROVA_INVALIDA,
   CODIGO_REDE_COM_MUITAS_CONTAS,
@@ -322,8 +311,7 @@ import {
   semApagadas,
   type PropostaDeFixadas,
 } from "./fixadas.js"
-import { AnfitriaoDeEmparelhamento, ConvidadoDeEmparelhamento, type CofreDeAparelho, type PairEvento } from "./emparelhar.js"
-import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, SALA_COMUM_FORA, querSalaComum } from "./salaComum.js"
+import { PREFERENCIA_SALA_COMUM, SALA_COMUM_ENTRAR, querSalaComum } from "./salaComum.js"
 import { AVISO_SALA_PUBLICA_BANIDO, ERRO_SALA_PUBLICA_RECUSOU, SalaPublica } from "./salaPublica.js"
 import {
   ERRO_FUNDADOR_DA_SALA_PUBLICA,
@@ -337,29 +325,16 @@ import {
 import { NomesDaSalaPublica } from "./nomesPublicos.js"
 import { ePerguntaDePresenca, VozPublica } from "./vozPublica.js"
 import {
-  comContaJuntada,
   contasJuntadas,
-  corpoDaSucessao,
-  marcarSucessaoFeita,
-  PREFERENCIA_CONTAS_JUNTADAS,
   registarSucessao,
-  sucessoesDoCofre,
   sucessoraDaMensagem,
-  type RegistoDeSucessao,
   type SucessaoRecebida,
 } from "./sucessao.js"
 import {
-  canaisAvisados,
-  canaisComFalha,
-  esquecerRevogado,
   estaRevogado,
   provaDeRemocao,
   lerRevogacao,
-  notarAvisado,
   notarRevogado,
-  revogarAparelho,
-  SEM_RESPOSTA,
-  type SessaoParaRevogar,
 } from "./revogacao.js"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bootstrapPeersFor } from "./bootstrap.js"
@@ -367,22 +342,16 @@ import { SalasPrivadas } from "./salasPrivadas.js"
 import { Moderacao } from "./sessao/moderacao.js"
 import { postAuthor, requireMayDeletePost, postTombstone, mayDeletePostHere } from "./sessao/deletePost.js"
 import { limitarMarcaDeLido, limitarMarcasDeLido } from "./sessao/readMarkCap.js"
-import { AparelhosDaConta, substituidoEm, type AparelhoComNome, type IrmaoNaChamada, type PropostaDeSubstituicao } from "./conta/aparelhos.js"
+import { AparelhosDaConta, substituidoEm } from "./conta/aparelhos.js"
 import { Emitter } from "./emitter.js"
 import {
-  apagadoNoArquivo,
-  edicaoNoArquivo,
-  aplicarEstadoDeConta,
   fundirNomesLeves,
   fundirPerfisDeOutros,
   perfilQueViaja,
   perfisParaOsIrmaos,
   adoptarPerfil,
   recoverOwnPortrait,
-  type PerfilQueChega,
-  aplicarAtribuicao,
   empateDepoisDe,
-  seqDoEmpate,
   chaveConfirmada,
   mensagemConfirmada,
   appendHistory,
@@ -407,7 +376,6 @@ import {
   noteDeviceManifest,
   noteTransmitter,
   upsertDirectory,
-  upsertSpaceMeta,
   semBytes,
   type DenunciaRecebida,
   type StoredChatMessage,
@@ -422,8 +390,6 @@ import {
   type ProfileSendReason,
   bytesParaBase64,
   guardarVideo,
-  apagarVideo,
-  videoNoCofre,
   cederAVez,
 } from "./vault.js"
 import { ArmazemDeMedia, TECTOS_DO_ARMAZEM, type ArmazemBackend, type EstadoDoArmazem, type Miniaturista } from "./armazem/armazem.js"
@@ -441,7 +407,6 @@ import {
   recolher,
   retomarPorGuardar,
   semReferencias,
-  paraOEcra,
   shasDoPayload,
   shasDosRetratos,
   soInlineOuEvicted,
@@ -455,7 +420,6 @@ import {
   videoEmUso,
   VideosDaSessao,
   type EstadoDoVideo,
-  type EventoDoVideo,
   type VideoAPublicar,
   shaDoVideoDoAnexo,
   tipoDoVideo,
@@ -465,9 +429,9 @@ import { RoomKindRule } from "./roomKindRule.js"
 import { ROOM_KINDS_SPLIT_SINCE_MINUTE } from "@enclave/protocol"
 import type { RichDoc, RoomKind } from "@enclave/protocol"
 import { accaoDaEquipa, type AccaoDaEquipa } from "./salaDeFeed.js"
-import { isLoopbackHost, INVITE_PATH, formatInviteLink, parseInviteLink, SHORT_INVITE_PATH, CODIGO_DO_CONVITE_CARACTERES, eCodigoDoConvite, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, PAIR_PATH, formatPairLink, formatPairCodeLink, parsePairCode, parsePairLink, FRIEND_PATH, friendLink, parseFriendLink, sameHomeserver } from "./ligacoes.js"
+import { formatInviteLink, parseInviteLink, novoCodigoDoConvite, formatShortInviteLink, parseShortInviteLink, sameHomeserver } from "./ligacoes.js"
 import type { PortaDaCascata, PortaDaGuarda, PortaDaLeitura, PortaDasPermissoesDaSessao, PortaDoGravador } from "./sessao/portas.js"
-import type { ReceivedMessage, ConnectionState, StatusRoute, StatusCode, SessionEvents, EventoDeMedia, SfuAviso } from "./sessao/eventos.js"
+import type { ConnectionState, StatusCode, SessionEvents } from "./sessao/eventos.js"
 import { Gravador } from "./sessao/gravador.js"
 import { PausaDaLigacao } from "./pausaDaLigacao.js"
 import { CofreDoCanal, REGRAS_DO_COFRE } from "./cofreDoCanal.js"
@@ -476,30 +440,44 @@ import { GuardaDosGrupos } from "./grupos/guardaDosGrupos.js"
 import { canaisComGrupo } from "./grupos/armazemDeGrupos.js"
 import { esquecerGrupo } from "./grupos/gruposNoCofre.js"
 import { igualProfundo, mesmoEstado } from "./sessao/igualdade.js"
-import { VOZ_REPETE_ATE_MS, MOVER_RECENTE_MS, VOZ_RETIDA_ATE_MS, repeteSeRecusado, eOrdemDeVoz, ERRO_ORDEM_DE_VOZ_SEM_LUGAR, EnvioRecusadoPorRitmo, EpocaVelhaNoServidor, type BaldeDeEnvio, type Enviado, type Reenviavel, type VezDeEnvio, VEZ_LIVRE, type BarreiraDoLote, type EmVoo } from "./sessao/tiposDoEnvio.js"
+import { MOVER_RECENTE_MS, VOZ_RETIDA_ATE_MS, repeteSeRecusado, eOrdemDeVoz, ERRO_ORDEM_DE_VOZ_SEM_LUGAR, EnvioRecusadoPorRitmo, EpocaVelhaNoServidor, type BaldeDeEnvio, type Enviado, type Reenviavel, type VezDeEnvio, VEZ_LIVRE, type BarreiraDoLote, type EmVoo } from "./sessao/tiposDoEnvio.js"
 import { Numeracao } from "./sessao/numeracao.js"
 import { AtualizacaoExigida, BuracoDeEpoca, CommitRecusado, marcarWelcomeResolvido, semChavesDoOutroLado, welcomesASaltar } from "./sessao/welcomesAndErrors.js"
+import { noteStillHere } from "./sessao/welcomeGuard.js"
 import { tirarDaFila } from "./sessao/filaDaRecuperacao.js"
 import { lacunasAMostrar, lacunasSaradas } from "./sessao/lacunas.js"
-import { DEAF_FAILURES, DEAF_WINDOW_MS, surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
-import { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, sobreposicoesDe, type MembrosVistos } from "./sessao/grupoEFixadas.js"
+import { DEAF_FAILURES, surdezConfirmada, type FalhasSeguidas } from "./sessao/falhasSeguidas.js"
+import { anteriorAoNossoLugar, chegouAlguemNovo, estaRemovido, fixadasDe, seenMembers, sobreposicoesDe, someoneJoined, type MembrosVistos } from "./sessao/grupoEFixadas.js"
 import { contasSemPerfil, folhasDaArvore, guardarListaMostrada, perfilPorReenviar, payloadDaPublicacao, resumoDoLivro, richParaEnviar, vezDeResponder, type CommentExtras, type InvitePolicy, type PostExtras, type StoredInvite } from "./sessao/puros.js"
-import { homeserverOf, CAPACIDADE_UM_COMMIT_POR_EPOCA, soltar, type CommitNosso, type EstadoDaRecuperacao } from "./sessao/pecas.js"
+import { homeserverOf, soltar, type CommitNosso, type EstadoDaRecuperacao } from "./sessao/pecas.js"
 import type { PortaDaSalaComumMls } from "./sessao/portas.js"
 import { SalaComumMls } from "./salaComum/mls.js"
 import type { InviteLinks } from "./sessao/inviteLinks.js"
 import { notePoolIsCurrent, poolIsFromAnOlderClient } from "./sessao/leafRenewal.js"
 import type { Explore } from "./sessao/explore.js"
+import { SeatLost } from "./sessao/seatLost.js"
+import { PendingWrites, type PerfilProprioQueChega } from "./sessao/pendingWrites.js"
+import { afkRoomIn, bannerIn, categoriesIn, closedRoomsIn, rolesIn, roomsIn } from "./sessao/channelReads.js"
+import { WelcomeDoor } from "./sessao/welcomeDoor.js"
+import { ChannelEnd } from "./sessao/channelEnd.js"
+import { RoomCopies } from "./sessao/roomCopies.js"
+import { AccountExit } from "./sessao/accountExit.js"
+import { videosPort } from "./sessao/videosPort.js"
+import { ServerResets } from "./sessao/serverResets.js"
+import { Blocks } from "./sessao/blocks.js"
+import { friendEventsIn, inviteEventsIn } from "./sessao/storedEvents.js"
 import { umSoCommit, AparelhoSemChaves, folhaDoAparelho, gatewayUrlDe, temFolha, type PacotesReclamados } from "./sessao/pecasDosAparelhos.js"
 import { contarPorAbrir, marcarVistos } from "./sessao/caixaDasDenuncias.js"
 import type { PortaDosAparelhosDaSessao } from "./sessao/portas.js"
 import { AparelhosDaSessao } from "./conta/aparelhosDaSessao.js"
+import { copyKey, wholeHistory } from "./sessao/roomHistory.js"
+import { type DeletionScope } from "./conta/accountDeletion.js"
 import { ceder, comSeq, refDoIcone } from "./sessao/pecasPequenas.js"
-import { gravarAutoridade, gravarAutoriasDosPerfis, gravarCargos, type AutoridadePendente, type AutoriaDoPerfilPendente, type CargoPendente } from "./sessao/gravarAutoridade.js"
+import { gravarAutoridade, gravarAutoriasDosPerfis, gravarCargos } from "./sessao/gravarAutoridade.js"
 import { aparenciaDoFundador, CARGO_FUNDADOR, ERRO_SO_O_FUNDADOR_MUDA_O_CARGO, fundadorAceita, registoDoFundador, type AparenciaDoFundador } from "./sessao/cargoDoFundador.js"
 import { candidatosAoEstilo, eIdDeEstilo, estiloAceite, estiloParaEnviar, estilosDoCanal, estilosParaRepublicar, idDoEstilo, registoDoEstilo, type EstiloDoCargo } from "./sessao/estiloDoCargo.js"
 import { Registo } from "./sessao/registo.js"
-import { ADMIN_ROLE, TIPOS_DA_CASCATA, quandoOcioso, type OpcoesDaCascata } from "./sessao/tipos.js"
+import { ADMIN_ROLE, type OpcoesDaCascata } from "./sessao/tipos.js"
 import { Cascata } from "./comunidade/cascata.js"
 import { ProjeccaoDasPermissoes } from "./projeccoes/permissoes.js"
 export { ADMIN_ROLE } from "./sessao/tipos.js"
@@ -590,9 +568,6 @@ function semEnderecos(texto: string): string {
   return texto.replace(/@([a-z0-9]{1,6})[a-z0-9-]*:[a-z0-9.-]+(?::\d+)?/gi, "@$1…")
 }
 
-/** Our own profile heard from another device of the account. `semBytesDoRetrato`: it had a portrait whose bytes did not come. */
-type PerfilProprioQueChega = PerfilQueChega & { semBytesDoRetrato?: true }
-
 /**
  * The rejection of the three admin doors in a one-to-one conversation.
  *
@@ -673,16 +648,6 @@ const VOTOS_REPUBLICADOS = 20
  *    The bug: names appearing as addresses in a three-way call.
  */
 const RONDA_DE_REPARACAO = 2
-
-/**
- * How many SFrame counters to reserve at a time. See `reservarContadorSframe`.
- *
- * One million gives, at fifty frames per second, nearly six hours of speech per
- * app launch. The header cap is 2^48 counters, so there is still room for two
- * hundred eighty million blocks with the same key, and the key changes on each
- * epoch change, which is long before that.
- */
-const RESERVA_SFRAME = 1_000_000
 
 /**
  * Did someone arrive who has not yet seen our profile?
@@ -781,6 +746,8 @@ export class Session extends Emitter<SessionEvents> {
   #identity: Identity | null = null
   #socket: WebSocket | null = null
   #serverCapabilities: string[] = []
+  /** Whether any `hello.ok` arrived yet: an empty list before that says nothing. See `suportaSfu`. */
+  #helloReceived = false
   /** Who may create an account on the server, from `hello.ok` (1.3.25); `undefined` before a connection, or on an older server. */
   #registoDoServidor: ModoDeRegisto | undefined
   /** The registration invite code for a new account, sent in `auth.finish`. See `definirConviteDeRegisto`. */
@@ -960,6 +927,9 @@ export class Session extends Emitter<SessionEvents> {
    * permanent thumbnails (design §3); null, only images that are already small
    * get a thumbnail.
    */
+  /** Which of our call frames wake the closed devices of a direct conversation (1.4.20, D-4). */
+  readonly #toque = new ToqueDaChamada()
+
   constructor(
     private readonly vault: Vault,
     opcoes: {
@@ -1014,6 +984,12 @@ export class Session extends Emitter<SessionEvents> {
     vault.ligarArmazem(this.#armazem)
     // A membership change in a community or in a private room may move who is entitled (1.4.0).
     // The engine is made only when this device holds a private room (or already made one).
+    this.on("voice", ({ channel, from, payload }) => {
+      if (from !== this.#identity?.address) this.#toque.ouvi(channel, from, payload)
+    })
+    this.on("presence", ({ address, online }) => {
+      if (!online) this.#toque.desligou(address)
+    })
     this.on("epoch", ({ channel }) => {
       if (this.#salasPrivadas || (this.vault.unlocked && this.vault.contents.filhos !== undefined)) this.salasPrivadas.epocaMudou(channel)
     })
@@ -1516,6 +1492,18 @@ export class Session extends Emitter<SessionEvents> {
   }
 
   /**
+   * Resolves when this channel has read what it missed while the device was
+   * away, with the bounds of a person's send. For the outbox: an act sent again
+   * is compared first with what this account did on its other devices. With no
+   * connection it does not wait: the send that follows says so.
+   */
+  async channelCaughtUp(channel: string): Promise<void> {
+    if (this.#salaPublica.cobre(channel)) return this.#salaPublica.entrar()
+    await this.#esperarPelaAutenticacao()
+    await this.#esperarPelaRecuperacao(channel, { t: "redact", id: "", target: "", redactedAt: 0 }, true)
+  }
+
+  /**
    * The channels of this account, for the interface.
    *
    * Without the account channel: that is not a conversation, it is the pipeline
@@ -1570,7 +1558,7 @@ export class Session extends Emitter<SessionEvents> {
       contents.deviceSigningPrivateKey = toBase64(identity.deviceSigningPrivateKey)
       contents.homeserver = homeserver
       // Birth date of the identity, so the server can declare a cut and everything
-      // before it becomes stale on its own. See `#reconcileAccountsReset`.
+      // before it becomes stale on its own. See `ServerResets.accounts`.
       contents.identityCreatedAtMinute = Math.floor(Date.now() / 60_000)
     })
     this.#identity = identity
@@ -1679,8 +1667,12 @@ export class Session extends Emitter<SessionEvents> {
 
   static ESPERA_PELA_AUTENTICACAO_MS = 30_000
 
+  /** Counts `disconnect()` and `reset()`: a `connect()` that was waiting reads it again (1.4.20, H-6). */
+  #stops = 0
+
   async connect(): Promise<void> {
     const identity = this.identity
+    const stops = this.#stops
     // A stopped channel doesn't reconnect (see `pararDeEscrever`): connecting means
     // receiving frames, and receiving frames means writing to the vault.
     if (!this.#escreve) throw new Error("this tab no longer writes")
@@ -1715,6 +1707,9 @@ export class Session extends Emitter<SessionEvents> {
     } catch {
       // A vault that can't be read now gets retried in the handshake, which reports it.
     }
+    // Stopped while the groups were read: another tab owns the account, or the person left.
+    if (!this.#escreve) throw new Error("this tab no longer writes")
+    if (stops !== this.#stops) throw new Error("the connection was replaced")
 
     // Two connects can race — StrictMode mounting twice, a manual retry while
     // a reconnect timer is in flight. The newer call wins: the old socket is
@@ -1914,6 +1909,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#recusaDoRegisto = null
     if (hello.t === "hello.ok") {
       this.#serverCapabilities = hello.capabilities
+      this.#helloReceived = true
       this.#registoDoServidor = hello.registo ?? "aberto"
       this.#salaComumMls.explorar.startRenewal() // renews Explore listings' links before they end (1.4.11); once per session
       // Ages and the pinned key are per connection: a server that rotated its key,
@@ -1930,10 +1926,10 @@ export class Session extends Emitter<SessionEvents> {
       this.#salaComumMls.cartaoPublicadoNaEpoca = null
       // Before proving who we are: no point authenticating an account the server no
       // longer recognizes.
-      if (await this.#reconcileAccountsReset(hello.accountsResetAtMinute)) {
+      if (await this.#resets.accounts(hello.accountsResetAtMinute)) {
         throw new Error("this account is no longer valid on this server")
       }
-      await this.#reconcileServerReset(hello.resetAtMinute)
+      await this.#resets.server(hello.resetAtMinute)
     }
 
     // Prove possession of the key. Nothing secret crosses the wire: we sign a
@@ -2145,6 +2141,7 @@ export class Session extends Emitter<SessionEvents> {
     // Before subscribing them: a stuck request from before 30/11/2026 is not heard again.
     this.#limparLugaresPresos()
     this.#subscribeSeatsToAsk()
+    this.#ending.resume()
 
     if (restored.length > 0) {
       /**
@@ -2432,7 +2429,10 @@ export class Session extends Emitter<SessionEvents> {
     this.#expirarLivroPorConfirmar()
     this.#pedirLugares(null)
     void this.#assentarAparelhosEmFalta().catch(() => {})
-    void this.inviteLinks().renewOwnLeaves().catch(() => {})
+    void this.inviteLinks()
+      .renewOwnLeaves()
+      .then(() => this.inviteLinks().revokeLinksOfRemovedDevices())
+      .catch(() => {})
     // Account state (phase 5): the account channel, this device's announcement, and
     // what remains unsent while there is no connection.
     this.#accountPasswordSent = false
@@ -2648,6 +2648,7 @@ export class Session extends Emitter<SessionEvents> {
   }
 
   disconnect(): void {
+    this.#stops += 1
     // A pause ends here (A-046): what it held is fetched again by the next connection.
     this.#pausa.acabar()
     this.#deliberateClose = true
@@ -2743,6 +2744,8 @@ export class Session extends Emitter<SessionEvents> {
    * from the vault via `restore()`.
    */
   reset(): void {
+    this.#stops += 1
+    this.#exit.leftThisDevice = false
     this.#cofre.desligar()
     // The next unlock reads the last moment online again (see `previousOnlineAt`).
     this.#previousOnlineAt = undefined
@@ -2817,6 +2820,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#ownRefs.clear()
     this.#ecos.clear()
     esquecerEcosDeReaccao(this)
+    this.#toque.esquecer()
     // Rate-limited retries (S6) belong to this account: none escapes to the next.
     // `vida` rises first, so whoever is already waiting for it wakes and stops.
     this.#vida += 1
@@ -2868,6 +2872,7 @@ export class Session extends Emitter<SessionEvents> {
     */
     this.#undecryptable.clear()
     this.#pedidosDeLugar.limpar()
+    this.#door.clear()
     this.#limparAvisosDeSurdez()
     this.#buracos.clear()
     this.#buracoAnunciado.clear()
@@ -2895,24 +2900,24 @@ export class Session extends Emitter<SessionEvents> {
     this.#cascata.crescidosNaRecuperacao.clear()
     this.#f10NoFimDaRecuperacao.clear()
     this.#salaComumMls.entradaExternaPorConfirmar.clear()
-    this.#pendingAuthority = []
-    this.#pendingRooms = []
-    this.#pendingCategories = []
-    this.#orfaos.clear()
-    this.#pendingHistory = []
-    this.#pendingDirectory = []
-    this.#pendingAutoriasDosPerfis = []
-    this.#pendingSpaceMeta = []
+    this.#queued.authority = []
+    this.#queued.rooms = []
+    this.#queued.categories = []
+    this.#seatLost.reset()
+    this.#queued.history = []
+    this.#queued.directory = []
+    this.#queued.profileAuthorships = []
+    this.#queued.spaceMeta = []
     // These two were missing from the list, and are the worst to forget:
     // `#drainRecords` runs on the FIRST save of the next vault, which is already
     // the new account's. Records declared in another identity stayed written in it,
     // proof that someone transmitted on a channel this account never saw, the
     // guard that `repairInvite` depends on to decide to touch another person's tree.
-    this.#pendingRoleDefs = []
-    this.#pendingTransmitters = []
+    this.#queued.roleDefs = []
+    this.#queued.transmitters = []
     // And account successions to save (phase 8.2), for the same reason: what
     // another identity received does not get saved in the next account's vault.
-    this.#pendingSucessoes = []
+    this.#queued.successions = []
     // And gaps to save, for the same reason as the two lines above: the
     // `#drainRecords` on the next save already runs against the new account's vault,
     // and a `seq` from another identity tells us nothing about this channel.
@@ -3553,7 +3558,7 @@ export class Session extends Emitter<SessionEvents> {
   async #largarGrupo(channel: string, apagarHistorico: boolean): Promise<void> {
     /*
       To archive, first save what is still waiting for the flush (N4 from the
-      review): messages from the last `FLUSH_MS` are in `#pendingHistory`, and
+      review): messages from the last `FLUSH_MS` are in `#queued.history`, and
       the lines below discard them. Saving the history and losing its end would
       be saving half of it.
     */
@@ -3561,7 +3566,7 @@ export class Session extends Emitter<SessionEvents> {
     this.#guarda.tirarDoMapa(channel)
     this.#dirty.delete(channel)
     if (this.#commitsPorConfirmar.delete(channel)) this.#commitsPorConfirmarSujos = true
-    this.#pendingHistory = this.#pendingHistory.filter((item) => item.channel !== channel)
+    this.#queued.history = this.#queued.history.filter((item) => item.channel !== channel)
     this.#lacunasPorGravar = this.#lacunasPorGravar.filter((item) => item.channel !== channel)
     this.#saltadosNaLigacao.delete(channel)
     this.#vivoNaEpoca.delete(channel)
@@ -3592,7 +3597,7 @@ What was left behind:
         showing as broken.
       - `#buracos` describes the event where reading stopped, by sequence number
         from an earlier life of this channel.
-      - `#orfaos` silences the "you have no place here" warning on new entry.
+      - `#seatLost` silences the "you have no place here" warning on new entry.
       - `#memberCounts` makes `#noteMembership` decide the channel did not grow,
         and it's growth that orders re-publishing authority, rooms, and the feed
         to whoever enters, without it, arrivals have no owner and no rooms.
@@ -3600,6 +3605,8 @@ What was left behind:
         it speaks of is no longer this one.
     */
     this.#undecryptable.delete(channel)
+    this.#door.forget(channel)
+    if (this.vault.unlocked && this.vault.contents.epochsSeen) delete this.vault.contents.epochsSeen[channel]
     this.#pedidosDeLugar.parar(channel)
     this.#avisarSurdez()
     this.#buracos.delete(channel)
@@ -3612,7 +3619,8 @@ What was left behind:
     this.#salaComumMls.epocaFuturaVista.delete(channel)
     this.#recuperacoesPorFazer.delete(channel)
     this.#salaComumMls.entradaExternaPorConfirmar.delete(channel)
-    this.#orfaos.delete(channel)
+    this.#seatLost.forget(channel)
+    this.#leftElsewhere.delete(channel)
     this.#memberCounts.delete(channel)
     // The server roster and the sweep brake describe this life of the channel only (P7).
     this.#rosters.delete(channel)
@@ -3629,7 +3637,7 @@ What was left behind:
     }
 
     try {
-      this.#send({ t: "channel.unsubscribe", channels: [channel] })
+      this.#send({ t: "channel.unsubscribe", channels: [channel], ...(this.#exit.isLeaving(channel) ? { account: true } : {}) })
     } catch {
       // Offline. The group state is about to be erased, so any event the
       // server still queues for us will simply be undecryptable noise.
@@ -3651,6 +3659,7 @@ What was left behind:
           // And the history that came from a sibling: a forgotten channel does not come back by it.
           if (contents.historico?.plano) delete contents.historico.plano.canais[channel]
           if (contents.historico?.trazidos) delete contents.historico.trazidos[channel]
+          if (contents.historico) forgetTransfersOf(contents.historico, channel)
           if (contents.historico?.lugares) delete contents.historico.lugares[channel]
           if (contents.canaisArquivados) delete contents.canaisArquivados[channel]
         } else {
@@ -3727,81 +3736,50 @@ What was left behind:
     if (!this.#guarda.temGrupo(channel)) throw new Error("not a member of this channel", { cause: { channel } })
     const ref = await this.#sendPayload(channel, { t: "member.left", leftAt: Date.now() })
     await this.#confirmado(ref, channel)
-    await this.forgetChannel(channel)
+    await this.#exit.forget(channel)
     // Gone on purpose: no old Welcome, and no sibling, asks a seat here again (fix of 30/11/2026).
     await this.#marcarSaidaDaConta(channel).catch(() => {})
   }
 
-  /**
-   * Leave ALL channels, and say which ones you could not leave.
-   *
-   * This is the step missing from account deletion. `Vault.destroy()` cleared
-   * the local vault and nothing else: the leaf stayed in the tree of each channel,
-   * the person stayed in the member list for everyone, and, what is worse than
-   * the visible symptom, **the epoch did not advance**, so the future secrecy
-   * that a departure should guarantee never happened. It was reported like this:
-   * "I deleted an account and it stays visible in the channel".
-   *
-   * Does not throw: returns the list of what was left unsaid, because the caller
-   * must be able to decide. And the caller always decides the same way, by default
-   *, see `prepareAccountDeletion`, but the decision is theirs, not this
-   * function's.
-   *
-   * One channel at a time, on purpose: each exit waits for the server receipt,
-   * and the wait is by `ref`. In parallel, what fails stops being traceable to a
-   * channel, and the returned list is precisely the list of channels.
-   *
-   * Idempotent by construction: what leaves is dropped, so a second attempt only
-   * retries what failed.
-   *
-   * **The list comes from both vault and memory, and the vault part is essential.**
-   * Groups only enter `#groups` in `restore()`, and `restore()` runs inside
-   * `connect()`. A session that opened without network, which is precisely the
-   * situation where exit cannot exit, has empty memory and a full vault, and
-   * asking memory alone answered "there are no channels to leave". That let you
-   * delete the account with all leaves in the tree: the original defect again,
-   * by another door. A channel that exists only in the vault cannot be dropped
-   * (there is no group to encrypt the request with), so it counts as stuck, which
-   * is the right answer, because you did not leave it.
-   *
-   * @returns channels you could NOT leave. Empty is the good outcome.
-   */
-  async leaveAllChannels(): Promise<string[]> {
-    const presos: string[] = []
-    const guardados = this.vault.unlocked ? canaisComGrupo(this.vault.contents) : []
-    for (const canal of new Set([...this.#guarda.canaisDosGrupos(), ...guardados])) {
-      try {
-        await this.#sairDoCanal(canal)
-      } catch {
-        presos.push(canal)
-      }
-    }
-    return presos
+  /** The account goes from this device, or from all. See `sessao/accountExit.ts`. */
+  readonly #exit = new AccountExit({
+    open: () => this.#identity !== null && this.vault.unlocked,
+    storedChannels: () => (this.vault.unlocked ? canaisComGrupo(this.vault.contents) : []),
+    openChannels: () => this.#guarda.canaisDosGrupos(),
+    leaveChannel: (channel) => this.#sairDoCanal(channel),
+    forgetChannel: (channel) => this.forgetChannel(channel),
+    host: () => this.#aparelhosDaSessao.deletionHost(),
+    askServerToForget: () => this.#askServerToForget(),
+  })
+
+  /** Leave all channels; returns the ones you could NOT leave. See `AccountExit`. */
+  leaveAllChannels(): Promise<string[]> {
+    return this.#exit.leaveAllChannels()
+  }
+
+  /** What must run well BEFORE the vault is destroyed: leave first, and do not destroy if you cannot. See `AccountExit`. */
+  prepareAccountDeletion(scope: DeletionScope = "device"): Promise<void> {
+    return this.#exit.prepare(scope)
+  }
+
+  /** Throws what would refuse `prepareAccountDeletion`, and changes nothing: for whoever has work to do before it. */
+  checkAccountDeletion(scope: DeletionScope = "device"): Promise<void> {
+    return this.#exit.check(scope)
   }
 
   /**
-   * What must run well BEFORE the vault is destroyed.
-   *
-   * **The decision that was pending, and the one that was made: leave first, and
-   * do not destroy if you cannot leave.** Both answers cost something. Destroying
-   * anyway costs the worst: the person hits delete, the vault vanishes, and their
-   * leaf stays in the tree of each channel forever, because the only device in
-   * the world that could ask to leave just threw away the keys it would ask with.
-   * It stays visible in the list, with the epoch frozen, and no one removes it
-   * except by hand by a member with the power to expel. Refusal costs far less:
-   * the account still exists and the person hits it again when they have network.
-   *
-   * That is why refusal is the default behavior. It is a deliberate trade-off,
-   * to be changed only knowing what is traded.
-   *
-   * @throws if any channel is left unsaid, with the reason in Portuguese to read.
+   * The server forgets the account 30 days later, unless another device signs in (1.4.20).
+   * Best effort: an older server does not know it, and the deletion here never waits long for it.
    */
-  async prepareAccountDeletion(): Promise<void> {
-    const presos = await this.leaveAllChannels()
-    if (presos.length === 0) return
-    // The account stays: deleting it would leave the person visible in channels to
-    // leave. The number of channels goes in `cause` so the message can say it.
-    throw new Error("could not leave every channel, account kept", { cause: { canais: presos.length } })
+  async #askServerToForget(): Promise<void> {
+    if (this.#connection !== "online" || !this.#serverCapabilities.includes(CAPACIDADE_ACCOUNT_DELETE)) return
+    const answer = this.#await("account.deleting", 3_000).catch(() => null)
+    try {
+      this.#send({ t: "account.delete" })
+      await answer
+    } catch {
+      // The connection fell in between. The account goes from this device all the same.
+    }
   }
 
   /**
@@ -3880,15 +3858,35 @@ What was left behind:
    * would leave the person without the channel and the channel alive for everyone
    * else, with no one who could delete it if they were the only one with the
    * responsibility.
+   *
+   * And "published" is the server's receipt, not a frame on an open socket, as
+   * in `leaveChannel` (H-4). With no receipt the channel stays and the person
+   * reads an error. If the server had it after all, its echo or the next
+   * recovery says so, and the channel goes then (`#reconhecerLivroNosso`).
    */
   async deleteChannel(channel: string): Promise<void> {
     const recusa = this.#porqueNaoSeElimina(channel)
     if (recusa) throw new Error(recusa, { cause: { channel } })
 
-    await this.send(channel, { t: "space.removed", removedAt: Date.now() })
-    await this.forgetChannel(channel)
-    await this.#marcarSaidaDaConta(channel).catch(() => {})
+    const payload = { t: "space.removed" as const, removedAt: Date.now() }
+    this.#reterNoSurdo(channel, payload)
+    const ref = await this.#sendPayload(channel, payload)
+    await this.#confirmado(ref, channel)
+    await this.#ending.end(channel)
   }
+
+  readonly #ending = new ChannelEnd({
+    contents: () => this.vault.contents,
+    update: (change) => this.vault.update(change),
+    nameOf: (channel) => this.spaceMeta(channel)?.name ?? channel,
+    flush: () => this.flush(),
+    holds: (channel) => this.#guarda.temGrupo(channel),
+    leave: (channel) => this.#exit.forget(channel),
+    forget: (channel) => this.forgetChannel(channel),
+    markLeft: (channel) => this.#marcarSaidaDaConta(channel),
+    dropMark: (mark) => this.#largarMarcaDoLivro(mark),
+    tell: (channel, name) => this.emit("status", { detail: `channel-deleted: ${name}`, level: "info", code: "channel-deleted", route: "toast", channel }),
+  })
 
   /**
    * Drop ALL rooms and feeds, keeping the account.
@@ -3927,6 +3925,9 @@ What was left behind:
         delete contents.porArquivar
         delete contents.arquivoDaConversa
         delete contents.emendasArquivadas
+        if (contents.historico) {
+          for (const channel of Object.keys(contents.historico.olderTaken ?? {})) forgetTransfersOf(contents.historico, channel)
+        }
         this.#paginasEmCurso.clear()
         contents.lastSeq = {}
         delete contents.seatSince
@@ -3958,85 +3959,19 @@ What was left behind:
     })
   }
 
-  /**
-   * Was the server restarted since the last time we were here?
-   *
-   * If it was, the group state saved on this device lost its counterpart: the
-   * channels we think are ours have no history or members the server recognizes,
-   * and nothing will decipher again, not messages, not call signaling, which
-   * travels inside the group. We drop everything once, automatically, and the
-   * account stays.
-   *
-   * The mark is compared, not just tested: a server that was never restarted sends
-   * no field, and a restart older than the one we already know about does not
-   * repeat the work.
-   */
-  /**
-   * The server cut off accounts before a given moment.
-   *
-   * Clearing the server storage is not enough to end an account: the identity and
-   * history live in each person's vault, and a client that reconnects will
-   * republish its keys as if nothing happened. This is the real cut, and it does
-   * itself: anyone with an identity in the vault before the cutoff loses it.
-   *
-   * The absence of `identityCreatedAtMinute` counts as before. This applies to all
-   * vaults created before this mechanism existed, which is exactly who you want to
-   * cut the first time this is used.
-   *
-   * Destructive and without asking, on purpose: asking someone if they want to
-   * keep an account the server no longer recognizes only offers the choice to
-   * stay in an app that does not work.
-   *
-   * @returns whether the identity was marked obsolete and the vault destroyed.
-   */
-  async #reconcileAccountsReset(accountsResetAtMinute: number | undefined): Promise<boolean> {
-    if (accountsResetAtMinute === undefined) return false
-    if (!this.vault.unlocked) return false
-
-    const nascimento = this.vault.contents.identityCreatedAtMinute
-    if (nascimento !== undefined && nascimento >= accountsResetAtMinute) return false
-
-    this.emit("status", {
-      detail:
-        "the earlier accounts are not valid on this server; this one was deleted from this device",
-      level: "error",
-      code: "identity-obsolete",
-      route: "toast",
-    })
-
-    this.reset()
-    await this.vault.destroy()
-    return true
-  }
-
-  async #reconcileServerReset(resetAtMinute: number | undefined): Promise<void> {
-    if (resetAtMinute === undefined) return
-    if (!this.vault.unlocked) return
-
-    const visto = this.vault.contents.serverResetAtMinute
-    if (visto !== undefined && visto >= resetAtMinute) return
-
-    const tinhaEstado = canaisComGrupo(this.vault.contents).length > 0
-
-    await this.vault.update((contents) => {
-      contents.serverResetAtMinute = resetAtMinute
-    })
-
-    if (!tinhaEstado) {
-      await this.flush()
-      return
-    }
-
-    await this.forgetAllChannels()
-    this.emit("status", {
-      detail:
-        "the server was restarted and the old rooms and feeds do not exist now; the account and the profile stay",
-      level: "info",
-      // The interface says it in the reader's language, by the code (`fraseDoStatus`).
-      code: "server-restarted",
-      route: "toast",
-    })
-  }
+  /** The server was cut or restarted: the account or the channels here lost their other half. See `sessao/serverResets.ts`. */
+  readonly #resets = new ServerResets({
+    unlocked: () => this.vault.unlocked,
+    contents: () => this.vault.contents,
+    update: (change) => this.vault.update(change),
+    flush: () => this.flush(),
+    destroyAccount: async () => {
+      this.reset()
+      await this.vault.destroy()
+    },
+    forgetAllChannels: () => this.forgetAllChannels(),
+    status: (status) => this.emit("status", status),
+  })
 
   /**
    * Invite someone by address.
@@ -4741,8 +4676,8 @@ What was left behind:
 
   /**
    * Empty claim answers by target, `address|device`, or `address|*` for a claim that
-   * named no device (24/11/2026). Memory only, other accounts only (this account's own
-   * devices have `travarSemChaves`). Production, 24 h: 2221 empty claims against 146
+   * named no device (24/11/2026). Memory only. Of this account, only its settled devices
+   * (`#settledSiblings`). Production, 24 h: 2221 empty claims against 146
    * packages served, the same dead devices claimed again on every pass. After an empty
    * answer, no claim for that target for `EMPTY_CLAIM_BRAKE_MS`, doubling with each
    * empty answer up to `EMPTY_CLAIM_BRAKE_MAX_MS`, or the server's `retryAfterMs` if
@@ -4763,7 +4698,8 @@ What was left behind:
   static NEVER_SEEN_DEAD_MS = 14 * 24 * 3_600_000
 
   #noteEmptyClaim(address: string, devices: readonly string[], retryAfterMs = 0, agora = Date.now()): void {
-    if (address === this.identity.address) return
+    if (address === this.identity.address) devices = this.#settledSiblings(devices, agora)
+    if (address === this.identity.address && devices.length === 0) return
     for (const device of devices.length > 0 ? devices : ["*"]) {
       const key = `${address}|${device}`
       const n = (this.#emptyClaims.get(key)?.n ?? 0) + 1
@@ -4776,6 +4712,26 @@ What was left behind:
       if (first === undefined) break
       this.#emptyClaims.delete(first)
     }
+  }
+
+  /**
+   * Of this account's own devices, the ones the empty-claim brake may hold (1.4.20, A-5):
+   * known to the manifest for more than a day. A new one is about to publish its first keys,
+   * and the retries of `#cuidarDoCanalDaConta` count in seconds. The brake of an old one
+   * ends when it is seen alive, or when it asks for a seat (`#siblingAsked`).
+   */
+  #settledSiblings(devices: readonly string[], agora: number): string[] {
+    const manifesto = this.#manifestosRecentes.get(this.identity.address)?.manifesto
+    if (!manifesto) return []
+    const old = new Set(
+      manifesto.devices.filter((d) => agora / 1000 - d.addedAt >= Session.APARELHO_NOVO_S).map((d) => toBase64(d.deviceKey)),
+    )
+    return devices.filter((device) => old.has(device))
+  }
+
+  /** A device of this account asked for a seat: it is online, so its keys may be claimed again. */
+  #siblingAsked(device: string | undefined): void {
+    if (device !== undefined) this.#forgetEmptyClaims(this.identity.address, [device])
   }
 
   /** The target answered (packages served, or a live payload): its brake ends. */
@@ -4839,10 +4795,15 @@ What was left behind:
   /**
    * The kept packages for these devices (all the account's, when `pedidos` is undefined:
    * the manifest's, or whatever is kept for a single-device account without one). Taken
-   * out of the keep. `null` unless every wanted device has one: a partial set would seat
-   * only some, and the claim covers them all anyway.
+   * out of the keep. `faltam` are the wanted devices without one: only they are claimed
+   * (1.4.20, A-5). It used to be all or nothing, and one sibling with no keys made every
+   * retry claim, and waste, another package of the live device.
    */
-  #tirarPorGastar(address: string, pedidos: string[] | undefined, manifestoPrevio: DeviceManifest | null): PacotesReclamados | null {
+  #tirarPorGastar(
+    address: string,
+    pedidos: string[] | undefined,
+    manifestoPrevio: DeviceManifest | null,
+  ): { guardados: PacotesReclamados; faltam: string[] } | null {
     this.#esquecerPacotesVelhos()
     const queridos =
       pedidos ??
@@ -4851,15 +4812,20 @@ What was left behind:
         : [...this.#pacotesPorGastar.keys()].filter((c) => c.startsWith(`${address}|`)).map((c) => c.slice(address.length + 1)))
     if (queridos.length === 0) return null
     const achados: { pacote: PacotesReclamados["pacotes"][number]; manifesto: DeviceManifest | null }[] = []
+    const faltam: string[] = []
     for (const device of queridos) {
       const guardado = this.#pacotesPorGastar.get(`${address}|${device}`)
       // Revoked since it was kept, or out of the manifest now: claim afresh.
-      if (!guardado || estaRevogado(this.vault.contents, address, device)) return null
-      if (manifestoPrevio !== null && !manifestoPrevio.devices.some((d) => toBase64(d.deviceKey) === device)) return null
-      achados.push(guardado)
+      const serve =
+        guardado !== undefined &&
+        !estaRevogado(this.vault.contents, address, device) &&
+        (manifestoPrevio === null || manifestoPrevio.devices.some((d) => toBase64(d.deviceKey) === device))
+      if (serve) achados.push(guardado)
+      else faltam.push(device)
     }
-    for (const device of queridos) this.#pacotesPorGastar.delete(`${address}|${device}`)
-    return { manifesto: manifestoPrevio ?? achados[0]?.manifesto ?? null, pacotes: achados.map((a) => a.pacote) }
+    if (achados.length === 0) return null
+    for (const { pacote } of achados) this.#pacotesPorGastar.delete(`${address}|${pacote.deviceKey}`)
+    return { guardados: { manifesto: manifestoPrevio ?? achados[0]?.manifesto ?? null, pacotes: achados.map((a) => a.pacote) }, faltam }
   }
 
   /**
@@ -4877,17 +4843,40 @@ What was left behind:
     { pedidoPor }: { pedidoPor?: string | undefined } = {},
   ): Promise<PacotesReclamados> {
     // Kept from a commit that lost its epoch: no claim, no package spent (layer A).
-    const guardados = this.#tirarPorGastar(address, pedidos, manifestoPrevio)
-    if (guardados) return guardados
+    const tirados = this.#tirarPorGastar(address, pedidos, manifestoPrevio)
+    if (tirados === null) return this.#claimPackages(address, pedidos, manifestoPrevio, { pedidoPor })
+    const { guardados, faltam } = tirados
+    if (faltam.length === 0) return guardados
+    // The rest is claimed by name; a sibling with no keys does not hold the ones in hand (1.4.20, A-5).
+    try {
+      const resto = await this.#claimPackages(address, faltam, manifestoPrevio, { pedidoPor })
+      return { manifesto: resto.manifesto ?? guardados.manifesto, pacotes: [...guardados.pacotes, ...resto.pacotes] }
+    } catch (erro) {
+      if (erro instanceof AparelhoSemChaves || (erro as Error).message === "no invite key verifies") return guardados
+      this.#guardarPorGastar(address, guardados.manifesto, guardados.pacotes)
+      throw erro
+    }
+  }
+
+  /** The claim on the server itself. See `#reclamarPacotes`. */
+  async #claimPackages(
+    address: string,
+    pedidos: string[] | undefined,
+    manifestoPrevio: DeviceManifest | null,
+    { pedidoPor }: { pedidoPor?: string | undefined },
+  ): Promise<PacotesReclamados> {
     /*
       The cap on wasted claims (hotfix of 22/11/2026): no claim for a device whose
       packages this session already wasted too often lately. Read as "no keys" by
       every caller, which is what it is for the next half hour: the seat waits, and
-      the device's own requests, or the next pass, bring it.
+      the device's own requests, or the next pass, bring it. By device (1.4.20, A-5):
+      a sibling that never wasted any used to lift the cap for the one that did.
     */
     const alvos = pedidos ?? manifestoPrevio?.devices.map((device) => toBase64(device.deviceKey))
-    if (alvos !== undefined && alvos.length > 0 && alvos.every((device) => this.#claimCapped(address, device))) {
-      throw new AparelhoSemChaves(address, alvos)
+    if (alvos !== undefined && alvos.length > 0) {
+      const uncapped = alvos.filter((device) => !this.#claimCapped(address, device))
+      if (uncapped.length === 0) throw new AparelhoSemChaves(address, alvos)
+      if (uncapped.length < alvos.length) pedidos = uncapped
     }
     // The empty-claim brake (24/11/2026): named devices still braked are not asked for. See `#emptyClaims`.
     if (pedidos !== undefined) {
@@ -4908,6 +4897,9 @@ What was left behind:
     // were three claims and three log lines on the server for the same answer. Its
     // top-up comes with `keypackage.low` at its next login, and the seat request after.
     let claimed = null as Extract<ServerFrame, { t: "keypackage.claimed" }> | null
+    // An answer with `retryAfterMs` and no `semChaves` is a held claim, not an empty pool:
+    // it says nothing about the devices (1.4.20, A-7). It marked live ones dead for a day.
+    let held = false
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500))
       // `bundle` only to the one doing it: against an old server the field drops and we get
@@ -4923,13 +4915,15 @@ What was left behind:
       if (claimed.keyPackage) break
       // A new account's limit does not lift in three seconds: no second try.
       if (claimed.recusa === "conta-nova") break
+      held = this.suportaBundle && claimed.retryAfterMs !== undefined && claimed.semChaves === undefined
+      if (held) break
       if (pedidos !== undefined) break
     }
     if (!claimed?.keyPackage) {
       // The server refused because this account is new (1.3.26): not a pool to wait for.
       if (claimed?.recusa === "conta-nova") throw new Error(ERRO_CONTA_NOVA_PESSOAS, { cause: { address } })
       // An answer, not a silence: brake this target. A newer server names the empty devices.
-      if (claimed) this.#noteEmptyClaim(address, [...(pedidos ?? []), ...(claimed.semChaves ?? [])], claimed.retryAfterMs)
+      if (claimed && !held) this.#noteEmptyClaim(address, [...(pedidos ?? []), ...(claimed.semChaves ?? [])], claimed.retryAfterMs)
       if (pedidos !== undefined) throw new AparelhoSemChaves(address, pedidos)
       throw new Error("that person has no invite keys", { cause: { address } })
     }
@@ -5213,6 +5207,7 @@ What was left behind:
         gerePapeis: this.mayManageRoles(channel),
         arruma: this.mayEditChannel(channel),
         fixa: this.may(channel, "fixar"),
+        mayModerate: (address, payload) => this.moderacao.podeFazer(channel, address, payload),
         cargosDe: (address) => this.rolesFor(channel, address),
       },
       Date.now(),
@@ -5539,6 +5534,24 @@ What was left behind:
    * reasoning, not measurement**, no test tells the two positions apart, and it is
    * stated as such.
    */
+  /** Accounts in the group of a direct conversation that are neither side of it. */
+  #strangersInDirect(channel: string): string[] {
+    const card = this.vault.contents.fichasDosCanais?.[channel] ?? this.#fichaAoNascer.get(channel)
+    const group = card?.tipo === "directa" && card.par ? this.#guarda.grupoDe(channel) : undefined
+    if (!group || !card?.par) return []
+    const accounts = new Set([...memberAddresses(group.state.ratchetTree).values()].map(String))
+    return [...accounts].filter((account) => account !== this.identity.address && account !== card.par)
+  }
+
+  /**
+   * Take a third account out of a direct conversation (1.4.20, G-2): a group forged before
+   * this version is still in the vault. The commit gives the group new keys, which whoever
+   * forged it does not get, and both sides stay in it.
+   */
+  async #clearDirect(channel: string): Promise<void> {
+    for (const stranger of this.#strangersInDirect(channel)) await this.#unseat(channel, stranger)
+  }
+
   async #sendPayload(
     channel: string,
     guardado: Payload,
@@ -5561,6 +5574,7 @@ What was left behind:
     // Goes out now: the check, if there is one, runs alongside. See `#talvezVerificar`.
     this.#talvezVerificar(payload)
     await this.#esperarPelaRecuperacao(channel, payload, daPessoa)
+    await this.#clearDirect(channel)
     // A person's message whose id the server has never goes out again (P-01); resends to new leaves (S1) repeat it on purpose.
     const jaSaiu = daPessoa && ["message", "edit", "redact"].includes(payload.t) ? chaveDoEvento({ sender: this.identity.address, payload }) : null
     if (jaSaiu !== null && chaveConfirmada(this.vault.contents, channel, jaSaiu)) return ""
@@ -5638,9 +5652,12 @@ What was left behind:
         retry ahead, and it also goes first.
       */
       for (;;) {
+        // The retries wait for the connection (H-5): a send made while it is being set up waits with them.
+        await this.#esperarPelaAutenticacao()
         await this.#drenarRepeticoes(channel, vida)
         const vez = await this.#esperarVez("envios", vida, channel)
-        if (!this.#porRepetir.has(channel)) return this.#cifrarEEnviar(channel, payload, vez, vida, null, null, withSend)
+        // Offline the retries stay in the queue, and this send fails as it always does.
+        if (!this.#porRepetir.has(channel) || this.#connection !== "online") return this.#cifrarEEnviar(channel, payload, vez, vida, null, null, withSend)
         vez.largar()
       }
     })
@@ -5721,6 +5738,9 @@ What was left behind:
         throw new Error("account-channel-foreign", { cause: { channel } })
       }
 
+      // A direct conversation speaks to two accounts. `#sendPayload` took the third one out already, or could not (1.4.20, G-2).
+      if (this.#strangersInDirect(channel).length > 0) throw new Error(CANAL_SURDO, { cause: { channel } })
+
       const result = await encryptPayload(group, payload)
       const ciphertext = toBase64(result.ciphertext)
       // Before persisting, before emitting: see MAX_SEALED_BYTES. The ratchet
@@ -5770,7 +5790,8 @@ What was left behind:
       // still recognizes it and saves it (I3). Without the mark, a send that landed
       // on the server never entered the vault of whoever made it. See
       // `#reconhecerLivroNosso`.
-      const marca = doLivro ? resumoDoLivro(result.ciphertext) : null
+      // The tombstone of a channel is marked too (H-4): see `ChannelEnd`.
+      const marca = doLivro || payload.t === "space.removed" ? resumoDoLivro(result.ciphertext) : null
       if (marca) {
         this.vault.contents.livroPorConfirmar = {
           ...this.vault.contents.livroPorConfirmar,
@@ -5830,14 +5851,18 @@ What was left behind:
           ...(repeticao?.atrasada ? { atrasada: true } : {}),
         })
       }
+      // Only in a direct conversation: nothing else wakes a device, so nowhere else is it said.
+      const chamadaDirecta = payload.t.startsWith("voice.") && this.#eDirecta(channel)
       try {
         this.#send({
           t: "channel.send",
           channel,
           kind: "application",
           ciphertext,
+          ...(chamadaDirecta && !this.#toque.toca(channel, payload) ? { quiet: true as const } : {}),
           ref,
         })
+        if (chamadaDirecta) this.#toque.saiu(channel, payload)
         vez.saiu(ref, true)
       } catch (erro) {
         if (recibo) {
@@ -6027,12 +6052,20 @@ What was left behind:
     this.#semEcoPorRepetir.splice(0, Math.max(0, this.#semEcoPorRepetir.length - Session.REENVIAVEIS_MAX))
   }
 
-  /** Puts the sends without an echo into each channel's resend queue. See `#onClose`. */
+  /**
+   * Set by the outbox (`caixaDoAnfitriao`): whether it keeps this act. It sends
+   * the act again itself, after the channel has read what other devices did
+   * (A-3). A second copy from here would not wait, and could undo a newer edit.
+   */
+  heldByOutbox: ((channel: string, payload: Payload) => boolean) | null = null
+
+  /** Puts the sends without an echo into each channel's resend queue, and drains every queue. See `#onClose`. */
   #repetirOsSemEco(): void {
     const agora = Date.now()
     const entradas = this.#semEcoPorRepetir.splice(0)
     for (const entrada of entradas) {
       if (entrada.vida !== this.#vida || !this.#guarda.temGrupo(entrada.channel)) continue
+      if (entrada.tipo === "payload" && this.heldByOutbox?.(entrada.channel, entrada.payload)) continue
       entrada.primeiraRecusa ??= agora
       const fila = this.#porRepetir.get(entrada.channel) ?? []
       const lugar = fila.findIndex((outra) => outra.ordem > entrada.ordem)
@@ -6040,7 +6073,18 @@ What was left behind:
       else fila.splice(lugar, 0, entrada)
       this.#porRepetir.set(entrada.channel, fila)
     }
-    for (const canal of new Set(entradas.map((entrada) => entrada.channel))) if (this.#porRepetir.has(canal)) this.#agendarDreno(canal)
+    // Also the ones a rate refusal left in the queue when the connection dropped (H-5). Their deadline counts online time.
+    for (const [canal, waiting] of this.#porRepetir) {
+      // An act the outbox keeps goes out from there, once and in order (A-3).
+      const fila = waiting.filter((entrada) => entrada.tipo !== "payload" || !this.heldByOutbox?.(canal, entrada.payload))
+      if (fila.length === 0) {
+        this.#porRepetir.delete(canal)
+        continue
+      }
+      this.#porRepetir.set(canal, fila)
+      for (const entrada of fila) if (entrada.tipo === "welcome" || !eOrdemDeVoz(entrada.payload)) entrada.primeiraRecusa = agora
+      this.#agendarDreno(canal)
+    }
     if (entradas.length > 0) {
       this.emit("status", { detail: `${entradas.length} envio(s) sem eco repetido(s) depois de ligar outra vez`, level: "info", code: "send-rate-limited", route: "log" })
     }
@@ -6188,6 +6232,16 @@ What was left behind:
         vez.largar()
         continue
       }
+      /*
+        No connection: it stays here, first in line, and the next connection drains it
+        (`#repetirOsSemEco`). It used to leave the queue before a send that could only
+        fail, and the whole queue went that way (1.4.20, H-5). Whoever waits for a
+        receipt repeats by itself, so that one is told, as before.
+      */
+      if (this.#connection !== "online" && (entrada.tipo === "welcome" || entrada.livro === null)) {
+        vez.largar()
+        return
+      }
       fila.shift()
       if (fila.length === 0) this.#porRepetir.delete(channel)
       if (entrada.vida !== this.#vida) {
@@ -6225,6 +6279,11 @@ What was left behind:
         vez.largar()
         if (entrada.tipo === "payload") entrada.livro?.rejeitar(erro as Error)
         if (vida !== this.#vida) throw erro
+        // The connection went down under it: back to its place, for the next one (H-5).
+        if (this.#connection !== "online" && (entrada.tipo === "welcome" || entrada.livro === null)) {
+          this.#porRepetir.set(channel, [entrada, ...(this.#porRepetir.get(channel) ?? [])])
+          return
+        }
         this.emit("status", {
           detail: `${channel}: a repetição de um envio recusado por ritmo falhou (${(erro as Error).message})`,
           level: "error",
@@ -6449,8 +6508,16 @@ What was left behind:
     const marca = resumoDoLivro(bytes)
     const guardado = marcas[marca]
     if (!guardado || guardado.channel !== channel) return false
-    this.#largarMarcaDoLivro(marca)
-    this.#recordPayload(channel, seq, this.identity.address, guardado.payload as unknown as Payload)
+    return this.#saveLedgerAct(channel, seq, marca, guardado)
+  }
+
+  #saveLedgerAct(channel: string, seq: number, mark: string, act: NonNullable<VaultContents["livroPorConfirmar"]>[string]): true {
+    if (act.payload.t === "space.removed") {
+      this.#ending.endLater(channel)
+      return true
+    }
+    this.#largarMarcaDoLivro(mark)
+    this.#recordPayload(channel, seq, this.identity.address, act.payload as unknown as Payload)
     void this.flush().catch(() => {})
     return true
   }
@@ -6477,10 +6544,7 @@ What was left behind:
     if (!this.vault.unlocked || seq < 0) return false
     const guardado = this.vault.contents.livroPorConfirmar?.[marca]
     if (!guardado || guardado.channel !== channel) return false
-    this.#largarMarcaDoLivro(marca)
-    this.#recordPayload(channel, seq, this.identity.address, guardado.payload as unknown as Payload)
-    void this.flush().catch(() => {})
-    return true
+    return this.#saveLedgerAct(channel, seq, marca, guardado)
   }
 
   /** Marks older than thirty days: the server's retention already took the event. */
@@ -6606,84 +6670,17 @@ What was left behind:
       rolesOf: (canal) => this.rolesOf(canal),
       todosOf: (canal) => this.todosOf(canal),
       categoriaDaSala: (canal, categoria, carimbo) => this.#categoriaDaSala(canal, categoria, carimbo),
-      pendentesDeAutoridade: () => this.#pendingAuthority,
-      pendentesDeCargos: () => this.#pendingRoleDefs,
-      pendentesDeSalas: () => this.#pendingRooms,
+      pendentesDeAutoridade: () => this.#queued.authority,
+      pendentesDeCargos: () => this.#queued.roleDefs,
+      pendentesDeSalas: () => this.#queued.rooms.filter((pendente) => pendente.aut),
     }
   }
 
   // ----------------------------------------------------------------- roles
-  //
-  // Named roles, assignable to people, each with the powers given to it, or
-  // none, which is the role that just marks who has channel access.
-  //
-  // The four powers aren't worth the same, and nothing at this layer can make them
-  // worth the same: `expulsar` tears the leaf from the MLS tree and moves the
-  // epoch, and that's cryptography; `convidar`, `renomear` and `mover` are
-  // convention that honest clients apply, and a changed client ignores them.
-  // Whoever shows this to the user must split the two, see `POWERS` and
-  // `CRYPTOGRAPHIC_POWERS` in the protocol, which exist so there aren't two
-  // hand-written lists disagreeing.
-  //
-  // Holding back a power is always convention, `expulsar` included: any member
-  // can commit a removal, and what stops them is each honest client refusing to
-  // offer it. The difference is in the effect, a completed expulsion can't be
-  // undone.
 
-  /**
-   * The roles defined in this channel, in order. From the vault, like rooms.
-   *
-   * Without the built-in `admin` role: whoever shows roles to the user is who
-   * names it, and a display name doesn't belong in the core. The powers of the
-   * built-in are in `powersOf`, which decides.
-   */
+  /** The roles defined in this channel, in order, without the built-in ones. See `rolesIn`. */
   rolesOf(channel: string): { role: string; name: string; powers: Power[]; colour?: RoleColour; position: number; rank: number }[] {
-    const guardados = this.vault.contents.channelRoles[channel] ?? {}
-    const papeis: { role: string; name: string; powers: Power[]; colour?: RoleColour; position: number; rank: number }[] = []
-    for (const [role, entrada] of Object.entries(guardados)) {
-      // The vault stores payloads raw, on purpose: a vault written by a newer
-      // version has to open here. Narrowing by hand is the price.
-      const bruto = entrada.payload as {
-        t: string
-        name?: unknown
-        powers?: unknown
-        colour?: unknown
-        position?: unknown
-        rank?: unknown
-        removed?: unknown
-      }
-      if (bruto.t !== "role.define" || typeof bruto.name !== "string" || bruto.removed === true) continue
-      // The built-in's name lives here since it can change, but it's not a declared
-      // role: it reads through `adminRole`. The `@todos` is also built-in, and
-      // reads through `todosOf`.
-      // The Founder role is a label only (1.4.11), read through `founderRole`.
-      if (role === ADMIN_ROLE || role === CARGO_TODOS || role === CARGO_FUNDADOR) continue
-      // A color this version doesn't know is a color this version can't paint, and
-      // the right answer is don't paint, never drop the role. It's the same discount
-      // of powers in the line below, with a difference that matters: there discarding
-      // protects against granting what we don't understand, here we just lose
-      // decoration. That's why the schema accepts the chain and it's judged here.
-      const cor = ROLE_COLOURS.find((nome) => nome === bruto.colour)
-      papeis.push({
-        role,
-        name: bruto.name,
-        // A power this version doesn't know is a power this version can't evaluate,
-        // and so won't grant. Discarding is the only safe answer: accepting it would
-        // grant what we don't understand.
-        powers: POWERS.filter((poder) => (Array.isArray(bruto.powers) ? (bruto.powers as unknown[]).includes(poder) : false)),
-        // The key only exists when there's a color: `colour: undefined` in an object
-        // is one thing, absence is another, and whoever reads next tells "didn't pick"
-        // from "picked and didn't give".
-        ...(cor ? { colour: cor } : {}),
-        position: typeof bruto.position === "number" ? bruto.position : 0,
-        // Absent is zero: the bottom of the hierarchy, where all roles from before 1.2 are.
-        rank: typeof bruto.rank === "number" ? bruto.rank : 0,
-      })
-    }
-    // The channel order: the hierarchy, top to bottom. The same everywhere (member
-    // list, profile, role-giving menus), because everyone reads here. See
-    // `compararCargos`.
-    return papeis.sort(compararCargos)
+    return rolesIn(this.vault.contents, channel)
   }
 
   /**
@@ -6736,7 +6733,7 @@ What was left behind:
   #roomKinds = new RoomKindRule({
     isDirect: (channel) => this.#eDirecta(channel),
     storedRooms: (channel) => this.vault.contents.channelRooms[channel],
-    pendingRooms: (channel) => this.#pendingRooms.filter((pendente) => pendente.channel === channel),
+    pendingRooms: (channel) => this.#queued.rooms.filter((pendente) => pendente.channel === channel && (pendente.aut || pendente.fill)),
     mayManageRooms: (channel, address) => this.powersOf(channel, address).includes("gerirsalas"),
     sinceMinute: () => Session.ROOM_KINDS_SPLIT_SINCE_MINUTE,
     pollsSinceMinute: () => Session.VOTACOES_SO_EM_SALAS_DESDE_MINUTO,
@@ -6974,7 +6971,7 @@ What was left behind:
     const novos = [...new Set(payload.roles)].filter((role) => role !== CARGO_TODOS && !antes.has(role))
     if (novos.length === 0) return []
     const definidos = new Map(this.rolesOf(channel).map((papel) => [papel.role, { nome: papel.name, cor: papel.colour }]))
-    for (const pendente of this.#pendingRoleDefs) {
+    for (const pendente of this.#queued.roleDefs) {
       if (pendente.channel !== channel) continue
       const bruto = pendente.payload as { name?: unknown; colour?: unknown }
       definidos.set(pendente.role, {
@@ -7395,6 +7392,15 @@ What was left behind:
   }
 
   /**
+   * Whether this account may expel here and, with `target`, that person: only someone
+   * below it, never the founder (H-2, 1.4.20). The rule of the ban.
+   */
+  mayExpel(channel: string, target?: string): boolean {
+    if (target === undefined) return this.may(channel, "expulsar")
+    return !this.#eDirecta(channel) && podeExpulsarEm(this.#permissoes.estadoDePermissoes(channel), this.identity.address, target)
+  }
+
+  /**
    * Expel someone from the channel.
    *
    * This is the only power with cryptographic weight: it removes the leaf from
@@ -7437,6 +7443,7 @@ What was left behind:
       throw new Error("this channel has no recorded founder", { cause: { channel } })
     }
     if (address === this.founderOf(channel)) throw new Error("the founder cannot be expelled", { cause: { channel } })
+    if (!this.mayExpel(channel, address)) throw new Error("you may not expel in this channel", { cause: { channel } })
 
     // One commit at a time, PER CHANNEL, the same sequence as `#unseat` and for
     // the same reason. The guards above are policy and read first; the leaf reads
@@ -7607,45 +7614,9 @@ What was left behind:
     return this.vault.contents.channelFounder[channel]?.address ?? null
   }
 
-  /**
-   * How the channel presents itself, with the timestamp that dated it.
-   *
-   * The timestamp travels together because whoever reads this almost always has
-   * a SECOND source nearby: the messages still in memory. The rule between the
-   * two is the timestamp. Without it, the vault would enter that comparison at
-   * zero and lose against any `space.meta` that passes through the wire, no
-   * matter how old it was. And `republishAuthority` does exactly that: republishes
-   * the presentation with the ORIGINAL timestamp on purpose, so it does not win
-   * over a deletion on the way. It would take just a second administrator who was
-   * offline when the icon was set to republish it without it.
-   *
-   * What that cost was not a flickering icon. The properties sheet fills the
-   * icon field with what is on screen, and a `space.meta` published from there
-   * carries today's timestamp, which everyone's vault accepts because it is the
-   * most recent. The icon died for everyone, and who killed it was whoever was
-   * changing something else.
-   */
+  /** How the channel presents itself, with the timestamp that dated it. See `bannerIn`. */
   spaceMeta(channel: string): { name: string; topic?: string; icon?: string; iconRef?: string; iconMini?: string; updatedAt: number } | null {
-    const guardado = this.vault.contents.spaceMeta[channel]
-    if (!guardado) return null
-    // The vault stores payloads as `{ t: string } & Record<string, unknown>`, on
-    // purpose: a vault written by a newer version must open here. Narrowing by
-    // hand is the price, and it is better than a cast that would accept garbage.
-    const bruto = guardado.payload as { t: string; name?: unknown; topic?: unknown; icon?: { inline?: unknown; ref?: unknown } }
-    if (bruto.t !== "space.meta" || typeof bruto.name !== "string") return null
-    // The icon in the store (Task 10): the interface asks for the bytes by `iconRef`, and the thumbnail by `iconMini`.
-    const iconRef = typeof bruto.icon?.ref === "string" ? bruto.icon.ref : undefined
-    const iconMini = iconRef ? this.vault.contents.media?.[iconRef]?.mini : undefined
-    return {
-      name: bruto.name,
-      ...(typeof bruto.topic === "string" ? { topic: bruto.topic } : {}),
-      ...(typeof bruto.icon?.inline === "string" ? { icon: bruto.icon.inline } : {}),
-      ...(iconRef ? { iconRef } : {}),
-      ...(iconMini ? { iconMini } : {}),
-      // The stamp it was written with, not the payload's: this is the one the guard
-      // in `upsertSpaceMeta` uses to decide, and the two must agree.
-      updatedAt: guardado.at,
-    }
+    return bannerIn(this.vault.contents, channel, this.#authority.clock())
   }
 
   /**
@@ -7713,44 +7684,9 @@ What was left behind:
     })
   }
 
-  /**
-   * The closed rooms of a channel.
-   *
-   * Closing a room hides it, it does not delete it: what was said there stays in
-   * the vault, and messages that continue to arrive with that identifier continue
-   * to be stored. This exists so there is a way to bring it back. Without this,
-   * closing was irreversible once the application restarted, and "hiding" came to
-   * mean "losing".
-   */
+  /** The closed rooms of a channel: hidden, not deleted, so there is a way to bring them back. */
   closedRoomsOf(channel: string): SalaListada[] {
-    const guardadas = this.vault.contents.channelRooms[channel] ?? {}
-    const salas: SalaListada[] = []
-    for (const [room, entrada] of Object.entries(guardadas)) {
-      const bruto = entrada.payload as {
-        t: string
-        name?: unknown
-        category?: unknown
-        kind?: unknown
-        layout?: unknown
-        position?: unknown
-        closed?: unknown
-        removed?: unknown
-      }
-      if (bruto.t !== "channel.meta" || typeof bruto.name !== "string" || bruto.closed !== true) continue
-      // A deleted room is not a closed room: it does not reopen, and is not offered
-      // for reopening. The entry stays stored as a tombstone.
-      if (bruto.removed === true) continue
-      salas.push({
-        room,
-        name: bruto.name,
-        category: this.#categoriaDaSala(channel, bruto.category, entrada.at),
-        kind: bruto.kind === "voice" ? "voice" : "text",
-        ...(typeof bruto.layout === "string" && bruto.layout ? { layout: bruto.layout } : {}),
-        position: typeof bruto.position === "number" ? bruto.position : 0,
-        updatedAt: entrada.at,
-      })
-    }
-    return salas.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+    return closedRoomsIn(this.vault.contents, channel, (category, at) => this.#categoriaDaSala(channel, category, at))
   }
 
   /**
@@ -7797,77 +7733,19 @@ What was left behind:
     if (typeof categoria !== "string" || categoria === "") return ""
     const declarada = this.vault.contents.channelCategories?.[channel]?.[categoria]
     const lapide = categoryTombstoneCounts(declarada, (autor) => this.#gereSalasEm(channel, autor, categoria))
-    if (lapide && declarada && declarada.at > carimboDaSala) return ""
+    if (lapide && declarada && competingStamp(declarada, this.#authority.clock()) > carimboDaSala) return ""
     return categoria
   }
 
-  /**
-   * The AFK room of this channel, if there is one (2/11/2026). See `SalaAfk` in
-   * the protocol.
-   *
-   * Only one account. Two marked at the same time (two admins, two devices
-   * without network) resolve here, and the same across all devices: the most
-   * recent declaration wins, and on a tie the larger identifier wins. Only an
-   * open voice room can be AFK; a closed or deleted one stops being AFK without
-   * anyone having to unmark it.
-   */
-  #salaAfkDe(channel: string): { room: string; minutos: number; at: number } | null {
-    let vencedora: { room: string; minutos: number; at: number } | null = null
-    for (const [room, entrada] of Object.entries(this.vault.contents.channelRooms[channel] ?? {})) {
-      const bruto = entrada.payload as { t?: unknown; kind?: unknown; closed?: unknown; removed?: unknown; afk?: unknown }
-      if (bruto.t !== "channel.meta" || bruto.kind !== "voice" || bruto.closed === true || bruto.removed === true) continue
-      const lido = SalaAfk.safeParse(bruto.afk)
-      if (!lido.success) continue
-      if (vencedora && (entrada.at < vencedora.at || (entrada.at === vencedora.at && room < vencedora.room))) continue
-      vencedora = { room, minutos: lido.data.minutos, at: entrada.at }
-    }
-    return vencedora
-  }
-
-  /** The AFK room of a channel, for the call and for the clock. See `#salaAfkDe`. */
+  /** The AFK room of a channel, for the call and for the clock. See `afkRoomIn`. */
   salaAfk(channel: string): { room: string; minutos: number } | null {
-    const afk = this.#salaAfkDe(channel)
+    const afk = afkRoomIn(this.vault.contents, channel)
     return afk ? { room: afk.room, minutos: afk.minutos } : null
   }
 
-  /**
-   * The rooms of a channel, ordered by category and position.
-   *
-   * Read from the vault. A channel with no declared rooms has none: the interface
-   * shows it as it always has, with just a chat, and that is what keeps channels
-   * before this working.
-   */
+  /** The rooms of a channel, by category and position. A channel with no declared rooms has none. */
   roomsOf(channel: string): SalaListada[] {
-    const guardadas = this.vault.contents.channelRooms[channel] ?? {}
-    const afk = this.#salaAfkDe(channel)
-    const salas: SalaListada[] = []
-    for (const [room, entrada] of Object.entries(guardadas)) {
-      const bruto = entrada.payload as {
-        t: string
-        name?: unknown
-        category?: unknown
-        kind?: unknown
-        layout?: unknown
-        position?: unknown
-        closed?: unknown
-        removed?: unknown
-      }
-      if (bruto.t !== "channel.meta" || typeof bruto.name !== "string" || bruto.closed === true) continue
-      if (bruto.removed === true) continue
-      salas.push({
-        room,
-        name: bruto.name,
-        category: this.#categoriaDaSala(channel, bruto.category, entrada.at),
-        kind: bruto.kind === "voice" ? "voice" : "text",
-        ...(typeof bruto.layout === "string" && bruto.layout ? { layout: bruto.layout } : {}),
-        position: typeof bruto.position === "number" ? bruto.position : 0,
-        ...(afk && afk.room === room ? { afk: { minutos: afk.minutos } } : {}),
-        updatedAt: entrada.at,
-      })
-    }
-    return salas.sort(
-      (a, b) => a.category.localeCompare(b.category) || a.position - b.position || a.name.localeCompare(b.name),
-    )
+    return roomsIn(this.vault.contents, channel, (category, at) => this.#categoriaDaSala(channel, category, at), afkRoomIn(this.vault.contents, channel))
   }
 
   /**
@@ -7878,37 +7756,9 @@ What was left behind:
    * anyone can mess up. The room's identifier does not change. Renaming a room
    * would lose the messages that belong to it.
    */
-  /**
-   * The declared categories in this channel, in order.
-   *
-   * Only the declared ones. Categories that exist because rooms name them
-   * continue to come out of the room list, as they always have. This list is for
-   * those that have no rooms yet, and to order them all.
-   */
+  /** The declared categories of this channel, in order. No `roles` means everyone sees it. See `categoriesIn`. */
   categoriesOf(channel: string): { category: string; position: number; roles: string[]; updatedAt: number }[] {
-    const guardadas = this.vault.contents.channelCategories?.[channel] ?? {}
-    const categorias: { category: string; position: number; roles: string[]; updatedAt: number }[] = []
-    for (const [category, entrada] of Object.entries(guardadas)) {
-      const bruto = entrada.payload as { t: string; position?: unknown; roles?: unknown; removed?: unknown }
-      if (bruto.t !== "channel.category" || bruto.removed === true) continue
-      categorias.push({
-        category,
-        position: typeof bruto.position === "number" ? bruto.position : 0,
-        /**
-         * The roles that see this category. Absent is an empty list, and empty
-         * means EVERYONE. Never nobody.
-         *
-         * The distinction is decided here and is the cheapest to change. What is
-         * stored in today's vaults does not have this field. Reading absence as
-         * "nobody sees" would hide all categories that already exist from
-         * everyone on the first startup after this version.
-         */
-        roles: Array.isArray(bruto.roles) ? bruto.roles.filter((papel): papel is string => typeof papel === "string") : [],
-        // The vault's timestamp, for the reason in `SalaListada.updatedAt`.
-        updatedAt: entrada.at,
-      })
-    }
-    return categorias.sort((a, b) => a.position - b.position || a.category.localeCompare(b.category))
+    return categoriesIn(this.vault.contents, channel)
   }
 
   /**
@@ -8072,7 +7922,7 @@ What was left behind:
     /*
       The AFK room is a voice room, and only a voice room. Refused here, not just
       on screen, for the usual reason: the bridge is callable by any client. A
-      closed or deleted room also does not become AFK (see `#salaAfkDe`), but that
+      closed or deleted room also does not become AFK (see `afkRoomIn`), but that
       is not a refusal: it is what closing means.
     */
     if (next.afk && (next.kind ?? "text") !== "voice") {
@@ -8106,7 +7956,7 @@ What was left behind:
       At most one AFK room per channel, and marking one unmarks the others.
 
       After publishing the new one, not before: if the network goes down
-      midway, the channel ends up with two marked and `#salaAfkDe` picks the most
+      midway, the channel ends up with two marked and `afkRoomIn` picks the most
       recent one, which is what we wanted. The other way it ends up with none.
     */
     if (afk) {
@@ -8151,7 +8001,7 @@ What was left behind:
   pinnedOf(channel: string, room: string): PinnedMessage[] {
     let guardada = this.vault.contents.channelRooms[channel]?.[room]
     let fixadas = fixadasDe(guardada?.payload)
-    for (const pendente of this.#pendingRooms) {
+    for (const pendente of this.#queued.rooms) {
       if (pendente.channel !== channel || pendente.room !== room || !pendente.fixadas) continue
       // The same rule as the save, on purpose in the same form: the list's own stamp
       // decides, absent keeps what we knew, and without `fixar` there is no proposal.
@@ -8166,7 +8016,7 @@ What was left behind:
   /** The deleted pins of this channel: the vault's and those still waiting for the drain. */
   #apagadasDoCanal(channel: string): ReadonlySet<string> {
     const apagadas = new Set(apagadasDe(this.vault.contents, channel))
-    for (const pendente of this.#pendingApagadas) if (pendente.channel === channel) apagadas.add(pendente.id)
+    for (const pendente of this.#queued.deletedPins) if (pendente.channel === channel) apagadas.add(pendente.id)
     return apagadas
   }
 
@@ -8332,11 +8182,11 @@ What was left behind:
     for (const sala of Object.keys(this.vault.contents.channelRooms[channel] ?? {})) {
       fixada ??= this.pinnedOf(channel, sala).find((entrada) => entrada.id === alvo)
     }
-    for (const pendente of this.#pendingRooms) {
+    for (const pendente of this.#queued.rooms) {
       if (pendente.channel === channel) fixada ??= pendente.fixadas?.lista.find((entrada) => entrada.id === alvo)
     }
     if (!fixada || (fixada.sender !== sender && !this.mayModerate(channel, sender))) return
-    this.#pendingApagadas.push({ channel, id: alvo, at })
+    this.#queued.deletedPins.push({ channel, id: alvo, at })
     this.#agendarDesafixarApagadas(channel)
   }
 
@@ -8527,7 +8377,7 @@ What was left behind:
     return apelidosDoCanal(
       this.vault.contents,
       channel,
-      this.#pendingApelidos.filter((pendente) => pendente.channel === channel),
+      this.#queued.nicknames.filter((pendente) => pendente.channel === channel),
     )
   }
 
@@ -8552,14 +8402,7 @@ What was left behind:
     if (contarGrafemas(apelido) > APELIDO_MAX) throw new Error("the nickname is too long", { cause: { max: APELIDO_MAX } })
     const publicado = this.vault.contents.directory[subject]?.payload["displayName"]
     const nome = typeof publicado === "string" && publicado.trim() !== "" ? publicado : subject
-    const corpo =
-      subject === eu
-        ? apelido
-          ? `Passou a usar o apelido "${apelido}" nesta comunidade.`
-          : "Deixou de usar apelido nesta comunidade."
-        : apelido
-          ? `Mudou o apelido de ${nome} para "${apelido}".`
-          : `Tirou o apelido a ${nome}.`
+    const corpo = nicknameSentence(apelido, subject === eu ? null : nome)
     const at = Date.now()
     await this.send(channel, {
       t: "message",
@@ -8796,6 +8639,7 @@ What was left behind:
   async #enviarCategorias(channel: string, opcoes: OpcoesDaCascata = {}): Promise<void> {
     const categorias: Payload[] = []
     for (const categoria of this.categoriesOf(channel)) {
+      if (this.vault.contents.channelCategories?.[channel]?.[categoria.category]?.prov && this.mayEditChannel(channel)) continue
       // Overlays go to whoever joins, but only from who could write them: the
       // receiver throws away the others, and a silence leaves them as they were.
       const perms = this.#sobreposicoesQuePossoDizer(channel, { categoria: categoria.category })
@@ -8830,6 +8674,8 @@ What was left behind:
         afk?: unknown
       }
       if (bruto.t !== "channel.meta" || typeof bruto.name !== "string") continue
+      // Said by someone without authority: whoever arranges the channel does not give it their name (1.4.20).
+      if (entrada.prov && this.mayEditChannel(channel)) continue
       // The AFK mark, so whoever joins knows which room is AFK. See `layout` below.
       const afk = bruto.kind === "voice" ? SalaAfk.safeParse(bruto.afk).data : undefined
       /**
@@ -8914,6 +8760,13 @@ What was left behind:
         ...(afk ? { afk } : {}),
         updatedAt: entrada.at,
       })
+    }
+    // Slow mode (H-3, 1.4.20): inside its room when both were said together, or else on its own, with its own date, which never beats the room above.
+    for (const lento of this.moderacao.paraRepublicar(channel)) {
+      if (lento.t !== "channel.meta" || lento.slow === undefined) continue
+      const sala = salas.find((payload) => payload.t === "channel.meta" && payload.room === lento.room && payload.updatedAt === lento.updatedAt)
+      if (sala?.t === "channel.meta") sala.slow = lento.slow
+      else salas.push(lento)
     }
     await this.#enviarCascata(channel, salas, opcoes)
   }
@@ -9318,6 +9171,10 @@ What was left behind:
       await this.#enviarCascata(channel, atribuicoes, opcoes)
     }
 
+    // The bans, timeouts and slow mode this account may say (H-3, 1.4.20): the roles that allow them went first.
+    const deModeracao = this.moderacao.paraRepublicar(channel).filter((payload) => payload.t === "role.assign")
+    if (deModeracao.length > 0) await this.#enviarCascata(channel, deModeracao, opcoes)
+
     if (this.mayEditChannel(channel)) {
       // Categories before the banner, and the banner last: it carries
       // the icon, it's the only one that can exceed the max size of a send, and a
@@ -9339,6 +9196,7 @@ What was left behind:
    * so a resend never undoes a rename.
    */
   async #enviarLetreiro(channel: string): Promise<void> {
+    if (this.vault.contents.spaceMeta[channel]?.prov && this.mayEditChannel(channel)) return
     const meta = this.spaceMeta(channel)
     /*
       An icon in the store (1.3.15): `spaceMeta` gives `iconRef`, not `icon`. The
@@ -10803,7 +10661,7 @@ What was left behind:
     // `tomar` only on the join a person asked for: see `tomar` in `sfu.scope.join`.
     channel = await this.#canalDoSfu(channel, scope)
     const frame = await this.#pedirSfu(
-      { t: "sfu.scope.join", channel, scope, ...(opcoes.tomar === true ? { tomar: true } : {}) },
+      { t: "sfu.scope.join", channel, scope, roster: true, ...(opcoes.tomar === true ? { tomar: true } : {}) },
       "sfu.scope.joined",
     )
     if (frame.t !== "sfu.scope.joined") throw new Error("unexpected answer from the server", { cause: { kind: frame.t } })
@@ -10986,6 +10844,16 @@ What was left behind:
       return true
     }
 
+    if (frame.t === "sfu.scope.roster") {
+      this.emit("sfu", {
+        t: "scope.roster",
+        channel: this.#canalVisivel(frame.channel),
+        scope: frame.scope,
+        addresses: frame.addresses as UserAddress[],
+      })
+      return true
+    }
+
     // One call per account (1.3.25): the server already closed this scope, so
     // there is no call on this connection to keep the socket awake for.
     if (frame.t === "sfu.scope.closed") {
@@ -11118,6 +10986,8 @@ What was left behind:
     })
   }
 
+  static ADMIT_AGAIN_MS = 2_000
+
   /**
    * Somebody redeemed a code for a channel we are in: add them.
    *
@@ -11125,7 +10995,7 @@ What was left behind:
    * only a member holds the keys to produce the commit — which also means an
    * invite link only works while at least one member is connected.
    */
-  async #admit(channel: string, address: string, keyPackage: Uint8Array, codeHash: string): Promise<void> {
+  async #admit(channel: string, address: string, keyPackage: Uint8Array, codeHash: string, again = false): Promise<void> {
     const group = this.#guarda.grupoDe(channel)
     if (!group) return
 
@@ -11152,6 +11022,17 @@ What was left behind:
         // Somebody else's mistake, or somebody else's attempt. Nothing to do
         // about it — but it belongs in the log, precisely because it might be
         // an attempt.
+        route: "log",
+        channel,
+      })
+      return
+    }
+    // The code outlives the role: who may not invite now does not let anyone in with an old one (1.4.20, H-7).
+    if (!this.may(channel, "convidar")) {
+      this.emit("status", {
+        detail: "join request not answered: this account may not invite in this channel now",
+        level: "info",
+        code: "invite-not-allowed",
         route: "log",
         channel,
       })
@@ -11213,7 +11094,7 @@ What was left behind:
           const chave = deviceKeyAtLeaf(arvore, folha)
           return chave !== undefined && toBase64(chave) === aparelho
         })
-        if (tentativa > 1 && esteAparelho) return null
+        if ((again || tentativa > 1) && esteAparelho) return null
         const juntado = await this.#juntarComRetrato(channel, atual, [pacote])
         estadoNoRetrato = juntado.estadoNoRetrato
         const result = juntado.result
@@ -11230,9 +11111,24 @@ What was left behind:
         channel,
         actor: address,
       })
-    } catch {
-      // Most likely another member got there first, in which case the joiner is
-      // already in and there is nothing to report.
+    } catch (erro) {
+      /*
+        Only this device can honour its own code, and the server drops a repeated request for
+        ten minutes. So the same request is tried once more here, and a failure leaves a line
+        in the log (H-7). It was swallowed, as if another member had let them in.
+      */
+      this.emit("status", {
+        detail: semEnderecos(`join request ${again ? "failed" : "failed, one more try"}: ${(erro as Error).message}`),
+        level: "error",
+        code: "invite-admit-failed",
+        route: "log",
+        channel,
+      })
+      if (again) return
+      const vida = this.#vida
+      setTimeout(() => {
+        if (vida === this.#vida && this.#connection === "online") void this.#admit(channel, address, keyPackage, codeHash, true).catch(() => {})
+      }, Session.ADMIT_AGAIN_MS)
     }
   }
 
@@ -11575,7 +11471,17 @@ What was left behind:
    * only answer the question.
    */
   get suportaSfu(): boolean {
-    return this.#serverCapabilities.includes(CAPACIDADE_SFU)
+    /*
+      Not "is the engine up", but "do calls here go through the server" (J-1).
+      With the engine down the join fails and says so, and nobody's address goes to
+      the other members. The same before the first `hello.ok`: that is not a
+      server without an engine, it is a server that has not answered yet.
+    */
+    return (
+      !this.#helloReceived ||
+      this.#serverCapabilities.includes(CAPACIDADE_SFU) ||
+      this.#serverCapabilities.includes(CAPABILITY_MEDIA_BY_SERVER)
+    )
   }
 
   /**
@@ -11814,7 +11720,7 @@ What was left behind:
       notarAparelhoComEstado: (...a) => this.#notarAparelhoComEstado(...a),
       on: (...a) => this.on(...a),
       openDirect: (...a) => this.openDirect(...a),
-      pendingSucessoes: () => this.#pendingSucessoes,
+      pendingSucessoes: () => this.#queued.successions,
       PRAZO_DO_ASSENTO_MS: () => Session.PRAZO_DO_ASSENTO_MS,
       preferencias: (...a) => this.preferencias(...a),
       reset: (...a) => this.reset(...a),
@@ -11834,8 +11740,16 @@ What was left behind:
   /** The account's devices: manifest, revocation, pairing, joined accounts and successions (D9 split, stage E11, `conta/aparelhosDaSessao.ts`). */
   readonly #aparelhosDaSessao = new AparelhosDaSessao(this.#pAparelhos())
 
-  revokeDevice(...a: Parameters<AparelhosDaSessao["revokeDevice"]>): ReturnType<AparelhosDaSessao["revokeDevice"]> {
-    return this.#aparelhosDaSessao.revokeDevice(...a)
+  async revokeDevice(...a: Parameters<AparelhosDaSessao["revokeDevice"]>): Promise<void> {
+    try {
+      await this.#aparelhosDaSessao.revokeDevice(...a)
+    } finally {
+      // Its invite links, and the Explore listings that carried one (1.4.20, G-3). Not waited for: the device is out already.
+      void this.inviteLinks()
+        .revokeLinksOfRemovedDevices()
+        .then(() => this.explore().renew())
+        .catch(() => {})
+    }
   }
 
   aparelhosDaConta(...a: Parameters<AparelhosDaSessao["aparelhosDaConta"]>): ReturnType<AparelhosDaSessao["aparelhosDaConta"]> {
@@ -12635,9 +12549,6 @@ What was left behind:
     this.#memoriaPorGravar = true
   }
 
-  /** Our own profiles from other devices, heard in a channel, for the next batch write. See `#perfilProprioQueChega`. */
-  #pendingPerfisProprios: PerfilProprioQueChega[] = []
-
   /** Profiles waiting for the burst, for siblings, in `estado.fichas` (see the schema). */
   #anunciarPerfis(): void {
     const enderecos = [...this.#perfisPorAnunciar]
@@ -12916,7 +12827,11 @@ What was left behind:
         if (payload.saidos) {
           const largados: string[] = []
           for (const [canal, at] of Object.entries(payload.saidos)) {
-            if (canal === this.canalDaConta || this.#guarda.temGrupo(canal)) continue
+            if (canal === this.canalDaConta) continue
+            if (this.#guarda.temGrupo(canal)) {
+              this.#leftElsewhere.set(canal, at)
+              continue
+            }
             if (!marcarSaida(c, canal, at)) continue
             mudou = true
             if (c.lugaresPorPedir?.[canal] !== undefined) {
@@ -13435,6 +13350,7 @@ What was left behind:
     const travao = device ?? ""
     if (agora - (this.#reparacaoDoCanalDaConta.get(travao) ?? 0) < REJOIN_TURN_MS * 20) return
     this.#reparacaoDoCanalDaConta.set(travao, agora)
+    this.#siblingAsked(device)
     await new Promise((resolve) => setTimeout(resolve, Session.PROVA_DE_VIDA_MS))
     const canal = this.canalDaConta
     // Only in a group that really is the account channel (B1).
@@ -13508,6 +13424,7 @@ What was left behind:
     const grupo = this.#guarda.grupoDe(channel)
     if (!grupo || estaRemovido(grupo)) return
     this.#reparacoesDosIrmaos.set(travao, agora)
+    this.#siblingAsked(device)
     const epocaAntes = epochOf(grupo)
     /*
       Siblings take turns by device key, like `#assentarAparelhosEmFalta` (I3 of the
@@ -13662,7 +13579,7 @@ What was left behind:
 
   /** Delete a post of a feed room, MLS or public (1.4.14): see `sessao/deletePost.ts`. No `target`: anyone's post here. */
   mayDeletePost(channel: string, room: string, target?: string): boolean {
-    const pending = this.#pendingHistory.filter((item) => item.channel === channel).map((item) => item.entry)
+    const pending = this.#queued.history.filter((item) => item.channel === channel).map((item) => item.entry)
     const author = target === undefined ? undefined : postAuthor([...entradasDoCanal(this.vault.contents, channel), ...pending], target)
     return mayDeletePostHere(this.identity.address, author, () => this.permissoesEm(channel, this.identity.address, { sala: room }).includes("moderar"))
   }
@@ -13815,12 +13732,33 @@ What was left behind:
       }
     }
     /*
-      Without `devices`: what will be removed are ALL leaves of this account (see `#unseat`), so what is requested is the entire manifest batch and not just what is missing. The prior manifest goes along so `#pacotesAdmissiveis` can check what the server served against what the account declared.
+      Without `devices`: the whole manifest batch is requested, not just what is missing. The prior manifest goes along so `#pacotesAdmissiveis` can check what the server served against what the account declared.
+
+      With a manifest, only the leaves with a package to come back with leave (1.4.20, I-3), as in the other paths. A sibling that was offline with no keys used to leave too, with no Welcome. Without one the account has one device, and all its leaves go.
       */
     const reclamados = await this.#reclamarPacotes(address, undefined, await this.#manifestoPara(address))
+    const queVoltam = reclamados.manifesto === null ? undefined : this.#leavesToReplace(grupo, address, reclamados)
     // The removal is `#unseat`, which already saves before the commit goes out and does nothing when there is no leaf to remove. The same thing was written here, and two copies of an invariant this heavy is one too many.
-    await this.#guardandoSeRecusado(address, reclamados, () => this.#unseat(channel, address))
+    await this.#guardandoSeRecusado(address, reclamados, () => this.#unseat(channel, address, queVoltam))
     await this.#seatInvite(channel, address, reclamados)
+  }
+
+  /**
+   * The leaves of `address` that a whole-account reseat takes out: those with a package to
+   * come back with, and those the manifest no longer lists (a removed device never stays).
+   */
+  #leavesToReplace(grupo: GroupSession, address: string, reclamados: PacotesReclamados): string[] | undefined {
+    const listed = new Set(reclamados.manifesto?.devices.map((d) => toBase64(d.deviceKey)))
+    const served = new Set(reclamados.pacotes.map((p) => p.deviceKey))
+    const out: string[] = []
+    for (const folha of leavesOf(grupo.state.ratchetTree, address as UserAddress)) {
+      const chave = deviceKeyAtLeaf(grupo.state.ratchetTree, folha)
+      // A leaf with no device key: it cannot be told apart, and all leave, as before.
+      if (chave === undefined) return undefined
+      const texto = toBase64(chave)
+      if (served.has(texto) || !listed.has(texto)) out.push(texto)
+    }
+    return out
   }
 
   /**
@@ -14582,13 +14520,26 @@ What was left behind:
       },
       online: (canal) => this.membersOf(canal).map(String).filter((conta) => conta === eu() || this.#presentes.has(conta)),
       aparelhoConfiavel: (canal, autor, aparelho) => this.#aparelhoConfiavel(canal, autor, aparelho, {}),
-      historiaPropria: (filho) =>
-        // Include lines recorded in the removal epoch that are still waiting for a vault write.
-        [...entradasDoCanal(this.vault.contents, filho), ...this.#pendingHistory.filter((item) => item.channel === filho).map((item) => item.entry)]
+      sendConfirmed: async (canal, payload) => {
+        if (this.#reterNoSurdo(canal, payload)) throw new Error("no connection to the server")
+        await this.#confirmado(await this.#sendPayload(canal, payload), canal)
+      },
+      toWire: async (item) => ({
+        ...item,
+        p: soInlineOuEvicted(await this.#inflarParaOFio(item.p as unknown as StoredPayload, { maxCaracteres: Session.COPIED_MEDIA_MAX_CHARS })) as unknown as Record<string, unknown>,
+      }),
+      archivedIds: (filho) => this.#copies.archivedIds(filho),
+      hasCopiedReaction: (filho, item) =>
+        [...entradasDoCanal(this.vault.contents, filho), ...this.#copies.source.pending(filho)].some(
+          (entry) => entry.copiadoDe !== undefined && copyKey({ s: -1, a: entry.sender, p: entry.payload as unknown as Record<string, unknown> }) === copyKey(item),
+        ),
+      historiaPropria: async (filho) =>
+        // With the lines still waiting for a vault write, and the newest archived ones (I-2).
+        (await wholeHistory(this.#copies.source, filho, Session.RESENT_LINES_MAX))
           .filter((entrada) => entrada.copiadoDe === undefined && ["message", "edit", "redact", "reaction"].includes(entrada.payload.t))
           .map((entrada) => ({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })),
       gravarCopiado: (filho, seq, autor, payload, porQuem, origem) => {
-        const antes = this.#pendingHistory.length
+        const antes = this.#queued.history.length
         this.#aGravarCopia = true
         try {
           // No server `seq` of its own: every item of one copy shares the carrier's, and the
@@ -14599,8 +14550,8 @@ What was left behind:
           this.#aGravarCopia = false
         }
         const pai = this.vault.contents.filhos?.[filho]?.meta.parent
-        for (let i = antes; i < this.#pendingHistory.length; i++) {
-          const entrada = this.#pendingHistory[i]!.entry
+        for (let i = antes; i < this.#queued.history.length; i++) {
+          const entrada = this.#queued.history[i]!.entry
           // Only a D6 copy is marked: the room's own lines sent again are its own history.
           if (pai && (origem === undefined || origem === pai)) entrada.copiadoDe = pai
           if (porQuem) entrada.copiadaPor = porQuem
@@ -14610,8 +14561,8 @@ What was left behind:
       criarSalaNoPai: (pai, sala) => this.upsertRoom(pai, sala),
       salasDoFilho: (filho) =>
         this.roomsOf(filho).map((sala) => ({ room: sala.room, name: sala.name, kind: sala.kind, category: sala.category, position: sala.position })),
-      historiaDoFilho: (filho) =>
-        entradasDoCanal(this.vault.contents, filho)
+      historiaDoFilho: async (filho) =>
+        (await wholeHistory(this.#copies.source, filho))
           // Lines copied in from the community on conversion (D6) are the community's already.
           .filter((entrada) => entrada.copiadoDe === undefined && ["message", "edit", "redact", "reaction"].includes(entrada.payload.t))
           .map((entrada) => ({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })),
@@ -14619,10 +14570,10 @@ What was left behind:
         for (const relatos of partirRelatos(itens, q)) await this.send(pai, { t: "typing", until: 0, relatos, abertura: filho })
       },
       gravarAberto: (pai, autor, payload, filho, porQuem) => {
-        const antes = this.#pendingHistory.length
+        const antes = this.#queued.history.length
         this.#gravarRelatado(pai, -1, autor, payload, porQuem)
-        for (let i = antes; i < this.#pendingHistory.length; i++) {
-          const entrada = this.#pendingHistory[i]!.entry
+        for (let i = antes; i < this.#queued.history.length; i++) {
+          const entrada = this.#queued.history[i]!.entry
           entrada.copiadoDe = filho
           if (porQuem) entrada.copiadaPor = porQuem
         }
@@ -14640,9 +14591,9 @@ What was left behind:
       },
       jaTemCopia: (filho, autor, id) =>
         entradasDoCanal(this.vault.contents, filho).some((entrada) => entrada.sender === autor && (entrada.payload as { id?: unknown }).id === id) ||
-        this.#pendingHistory.some((p) => p.channel === filho && p.entry.sender === autor && (p.entry.payload as { id?: unknown }).id === id),
-      copiasGuardadas: (filho) =>
-        entradasDoCanal(this.vault.contents, filho)
+        this.#queued.history.some((p) => p.channel === filho && p.entry.sender === autor && (p.entry.payload as { id?: unknown }).id === id),
+      copiasGuardadas: async (filho) =>
+        (await wholeHistory(this.#copies.source, filho, Session.RESENT_LINES_MAX))
           .filter((entrada) => entrada.copiadoDe !== undefined)
           .map((entrada) => ({ s: -1, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> })),
       aviso: (code, detail, channel) => this.emit("status", { detail, level: "info", code, route: "log", ...(channel ? { channel } : {}) }),
@@ -14715,35 +14666,37 @@ What was left behind:
     return this.salasPrivadas.criar(pai, opcoes)
   }
 
-  /**
-   * Make a restricted category private (D6, 1.4.0): a child group for the whole
-   * category with the same room ids and the category's roles as its access list,
-   * the old messages of its rooms copied in with their original authorship, and
-   * the rooms and the category tombstoned in the parent. Returns the child address.
-   *
-   * The old messages stay on the devices that already held them: this protects
-   * what is said from now on. The migration dialog must say so.
-   */
-  async converterCategoriaEmPrivada(pai: string, category: string): Promise<string> {
-    const salas = this.roomsOf(pai).filter((sala) => sala.category === category)
-    const roles = this.categoriesOf(pai).find((categoria) => categoria.category === category)?.roles ?? []
-    const filho = await this.salasPrivadas.criar(pai, {
-      acesso: { roles: [...roles], members: [] },
-      category,
-      salas: salas.map((sala) => ({ room: sala.room, name: sala.name, kind: sala.kind, position: sala.position })),
-    })
-    const rooms = new Set(salas.map((sala) => sala.room))
-    const itens = this.history(pai)
-      .filter((entrada) => {
-        const room = (entrada.payload as { room?: unknown }).room
-        return typeof room === "string" && rooms.has(room) && ["message", "edit", "redact", "reaction"].includes(entrada.payload.t)
-      })
-      .map((entrada) => ({ s: entrada.seq, a: entrada.sender, p: entrada.payload as unknown as Record<string, unknown> }))
-    await this.salasPrivadas.copiar(filho, [...rooms], itens, `conversao-${filho.slice(1, 17)}`)
-    for (const sala of salas) await this.upsertRoom(pai, { room: sala.room, name: sala.name, category, kind: sala.kind, removed: true })
-    await this.upsertCategory(pai, { category, removed: true })
-    return filho
+  /** Make a restricted category private (D6, 1.4.0). Returns the child address. See `RoomCopies.convertCategory`. */
+  converterCategoriaEmPrivada(pai: string, category: string): Promise<string> {
+    return this.#copies.convertCategory(pai, category)
   }
+
+  /** Media larger than this, in characters, goes in a copied line as a marker with its thumbnail. */
+  static readonly COPIED_MEDIA_MAX_CHARS = 64_000
+  /** The newest lines sent again to someone who gains access to a private room. */
+  static readonly RESENT_LINES_MAX = 1_000
+
+  /** The past of a room, read whole, and the copies of it. See `sessao/roomCopies.ts`. */
+  readonly #copies = new RoomCopies({
+    contents: () => this.vault.contents,
+    pending: (channel) => this.#queued.history.filter((item) => item.channel === channel).map((item) => item.entry),
+    readPage: async (channel, index) => {
+      await this.vault.armazemPronto()
+      return lerPagina(this.vault.contents, this.#armazem, channel, index)
+    },
+    history: (channel) => this.history(channel),
+    mayModerate: (channel, who) => this.mayModerate(channel, who),
+    roomsOf: (channel) => this.roomsOf(channel),
+    categoriesOf: (channel) => this.categoriesOf(channel),
+    privateRooms: () => this.salasPrivadas,
+    isPublicRoom: (channel) => this.#salaPublica.cobre(channel),
+    upsertRoom: (channel, room) => this.upsertRoom(channel, room),
+    upsertCategory: (channel, category) => this.upsertCategory(channel, category),
+    publish: async (channel, payload) => {
+      await this.#confirmado(await this.#sendPayload(channel, payload), channel)
+    },
+    afterQueue: (channel) => this.#umDeCadaVezNoGrupo(channel, async () => undefined),
+  })
 
   // ------------------------------------------- history across devices (1.0 "Arca")
   //
@@ -14821,6 +14774,7 @@ What was left behind:
         this.#gravador.agendarGravacao()
       },
       temGrupo: (canal) => this.#guarda.temGrupo(canal),
+      appVersion: () => this.#versaoDaApp,
       // A private room goes only to a sibling whose leaf in the account channel declares the capability (1.4.0).
       podeIrParaOIrmao: (canal, aparelho) =>
         historiaDoFilhoParaIrmao(this.vault.contents.filhos?.[canal] !== undefined, this.#irmaoDeclara(aparelho, EXTENSAO_SALAS_PRIVADAS)),
@@ -14852,6 +14806,16 @@ What was left behind:
             return
           }
           absorverVideo(contents, bytes, tipoDoVideo(contents, sha), this.#armazem)
+        },
+        archive: {
+          readPage: async (canal, index) => {
+            await this.vault.armazemPronto()
+            return lerPagina(this.vault.contents, this.#armazem, canal, index)
+          },
+          sealOlder: async (entries) => {
+            await this.vault.armazemPronto()
+            return sealOlderPage(this.#armazem, entries, Date.now())
+          },
         },
       },
       outroSinal: (aberto, remetente, epoca) => this.#passagemDaChave.aoSinalAberto(aberto, remetente, epoca),
@@ -14962,7 +14926,9 @@ What was left behind:
       lines: (canal) => this.#linhasGuardadas(canal),
       itens: (canal) => this.#anti.itensDoPassado(canal),
       relatar: (canal, itens) => this.#anti.relatarDoPassado(canal, itens),
-      receber: (canal, itens, lugar) => this.#anti.aplicarDoPassado(canal, itens, lugar),
+      receber: (canal, itens, lugar, repair) => this.#anti.aplicarDoPassado(canal, itens, lugar, repair),
+      repairMissing: (canal) => this.#anti.missingBelowFloor(canal),
+      repairEnded: (canal) => this.#anti.repairedBelowFloor(canal),
       gravar: (mudar) => {
         if (!this.vault.unlocked) return
         mudar(this.vault.contents)
@@ -15466,6 +15432,7 @@ What was left behind:
         return this.antiEntropiaLigada && canal !== this.canalDaConta && g !== undefined && !estaRemovido(g)
       },
       ehDirecta: (canal) => this.#eDirecta(canal),
+      repairBelowFloor: (canal, from, to, device) => this.#historicoDosMembros.repair(canal, from, to, device),
       membros: (canal) => this.membersOf(canal).map(String),
       folhas: (canal) => {
         const g = grupo(canal)
@@ -15481,7 +15448,8 @@ What was left behind:
       },
       lugar: (canal) => this.#lugarParaSincronia(canal),
       ancora: (canal) => this.vault.contents.lastSeq[canal] ?? -1,
-      enviarSinal: (canal, sinal, ref) => this.#send({ t: "channel.sinal", channel: canal, sinal, ref }),
+      enviarSinal: (canal, sinal, ref, para) => this.#send({ t: "channel.sinal", channel: canal, sinal, ref, ...(para !== undefined ? { para } : {}) }),
+      entregaPorAparelho: () => this.#serverCapabilities.includes(CAPACIDADE_SINAL_PARA),
       blobs: { ligado: () => this.#serverCapabilities.includes(CAPACIDADE_BLOB), origem: () => origemDoServidorDe(this.identity.address), token: (canal) => this.tokenDeBlob(canal) },
       enviarRelatos: async (canal, relatos) => {
         await this.send(canal, { t: "typing", until: 0, relatos })
@@ -15867,12 +15835,12 @@ What was left behind:
     const queChegou = payload as unknown as StoredPayload
     const absorvido = this.#absorver(this.vault.contents, queChegou)
     if (absorvido === queChegou) return payload
-    for (let i = historiaDesde; i < this.#pendingHistory.length; i++) {
-      const naFila = this.#pendingHistory[i]!
+    for (let i = historiaDesde; i < this.#queued.history.length; i++) {
+      const naFila = this.#queued.history[i]!
       if (naFila.entry.payload === queChegou) naFila.entry = { ...naFila.entry, payload: absorvido }
     }
-    for (let i = diretorioDesde; i < this.#pendingDirectory.length; i++) {
-      const naFila = this.#pendingDirectory[i]!
+    for (let i = diretorioDesde; i < this.#queued.directory.length; i++) {
+      const naFila = this.#queued.directory[i]!
       if (naFila.payload === queChegou) naFila.payload = absorvido
     }
     return this.#registo.mostrar(absorvido) as unknown as Payload
@@ -16466,45 +16434,22 @@ What was left behind:
   #videosDaSessao: VideosDaSessao | null = null
 
   get #videos(): VideosDaSessao {
-    this.#videosDaSessao ??= new VideosDaSessao({
-      conteudo: () => this.vault.contents,
-      guardarNoCofre: async (sha, b64) => {
-        let ficou = false
-        await this.vault.update((contents) => {
-          ficou = guardarVideo(contents, sha, b64, Date.now())
-        })
-        return ficou
-      },
-      // `guardarVideo` now absorbs into the store (design §5): the raw bytes, without the vault ceiling.
-      guardarNoArmazem: async (sha, bytes, tipo) => {
-        await this.vault.armazemPronto()
-        if (!this.vault.unlocked || !this.#armazem.aberto || this.#armazem.selado) return false
-        let ficou = false
-        // In flight until the post enters the vault: otherwise a collection in that window would delete it.
-        this.#emVoo.set(sha, Date.now())
-        await this.vault.update((contents) => {
-          ficou = absorverVideo(contents, bytes, tipo ?? tipoDoVideo(contents, sha), this.#armazem) === sha
-        })
-        // A received video: the post is already in the vault, and it does not stay in flight.
-        if (videoEmUso(this.vault.contents, sha)) this.#emVoo.delete(sha)
-        return ficou
-      },
-      noArmazem: (sha) => this.#armazem.tem(sha),
-      lerDoArmazem: (sha) => bytesDoMedia(this.vault.contents, sha, this.#armazem),
-      apagarDoCofre: async (sha) => {
-        this.#emVoo.delete(sha)
-        const legado = videoNoCofre(this.vault.contents, sha) !== null
-        const noArmazem = this.vault.contents.media?.[sha] !== undefined
-        if (!legado && !noArmazem) return
-        await this.vault.update((contents) => {
-          apagarVideo(contents, sha)
-        })
-        if (noArmazem) await this.#recolherAgora()
-      },
-      enviarParte: (canal, video) => this.send(canal, { t: "typing", until: 0, video }),
-      emitir: (evento) => this.emit("video", evento),
-      aoChegar: (canal, sha, completo, aparelho) => this.#antiEntropia?.aoVideo(canal, sha, completo, aparelho),
-    })
+    this.#videosDaSessao ??= new VideosDaSessao(
+      videosPort({
+        contents: () => this.vault.contents,
+        update: (change) => this.vault.update(change),
+        store: () => this.#armazem,
+        storeReady: async () => {
+          await this.vault.armazemPronto()
+          return this.vault.unlocked && this.#armazem.aberto && !this.#armazem.selado
+        },
+        inFlight: this.#emVoo,
+        collect: () => this.#recolherAgora(),
+        enviarParte: (canal, video) => this.send(canal, { t: "typing", until: 0, video }),
+        emitir: (evento) => this.emit("video", evento),
+        aoChegar: (canal, sha, completo, aparelho) => this.#antiEntropia?.aoVideo(canal, sha, completo, aparelho),
+      }),
+    )
     return this.#videosDaSessao
   }
 
@@ -16580,7 +16525,7 @@ What was left behind:
       for (const sha of resumosDosVideos(entrada.payload["media"])) shas.add(sha)
     }
     for (const entrada of entradasDoCanal(this.vault.contents, channel)) juntar(entrada)
-    for (const pendente of this.#pendingHistory) if (pendente.channel === channel) juntar(pendente.entry)
+    for (const pendente of this.#queued.history) if (pendente.channel === channel) juntar(pendente.entry)
     if (shas.size > 0) void this.#videos.largarDaPublicacao(channel, target, [...shas])
   }
 
@@ -16819,27 +16764,29 @@ What was left behind:
     // The same event without `id` already at that `seq`: nothing to store. See `relatoJaGuardado`.
     if (relatoJaGuardado(this.vault.contents, canal, seq, autor, payload as unknown as StoredPayload)) return
     const ocupado = seq >= 0 && entradasDoCanal(this.vault.contents, canal).some((entrada) => entrada.seq === seq)
-    const antes = this.#pendingHistory.length
-    const diretorioAntes = this.#pendingDirectory.length
+    const antes = this.#queued.history.length
+    const diretorioAntes = this.#queued.directory.length
     // No server minute on a report: judged by this device's clock (`votacaoPedePoder`).
     const semVotacao = this.#votacaoSemPoder(canal, autor, payload)
-    if (ocupado) this.#recordPayload(canal, -1, autor, payload, seq - 1, semVotacao)
-    else this.#recordPayload(canal, seq, autor, payload, undefined, semVotacao)
+    const gravou = ocupado
+      ? this.#recordPayload(canal, -1, autor, payload, seq - 1, semVotacao, undefined, "report")
+      : this.#recordPayload(canal, seq, autor, payload, undefined, semVotacao, undefined, "report")
     /*
       Marked as reported: a report's `seq` is not signed, and the
       server event with that `seq` (a gap that recovery fills later)
       wins it in the vault (`cederSeqRelatado`, in `vault.ts`).
     */
-    for (let i = antes; i < this.#pendingHistory.length; i++) this.#pendingHistory[i]!.entry.relatada = true
+    for (let i = antes; i < this.#queued.history.length; i++) this.#queued.history[i]!.entry.relatada = true
     // The author sent nothing now: a report does not prove their place works.
-    this.#pendingTransmitters.pop()
+    this.#queued.transmitters.pop()
+    if (!gravou) return
     const noEcra = this.#paraOEcraDoQueFicouNaFila(payload, antes, diretorioAntes)
     this.emit("message", {
       ...(copiadaPor ? { copiadaPor } : {}),
       channel: canal,
       seq,
       sender: autor as UserAddress,
-      payload: this.#comMencoesConferidas(canal, autor, semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra)),
+      payload: this.#comMencoesConferidas(canal, autor, this.#withCountedStamp(semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra))),
     })
   }
 
@@ -17556,6 +17503,8 @@ What was left behind:
     // No connection: the reseat Welcome may be waiting on the server, we don't drop it.
     // The next `#handshake` end rearms the full grace period (I2).
     if (this.#connection !== "online") return
+    // From here a Welcome that waited is an invitation to a channel we are not in.
+    const waiting = this.#door.waiting(channel)
     await this.#largarGrupo(channel, false)
     this.emit("status", {
       detail: "you are no longer a member of this channel",
@@ -17564,6 +17513,7 @@ What was left behind:
       route: "toast",
       channel,
     })
+    this.#door.retry(channel, waiting)
   }
 
   /**
@@ -17781,41 +17731,9 @@ What was left behind:
     return ficha.tipo === "directa" ? (ficha.par ?? null) : null
   }
 
-  /**
-   * All friendship events this device has stored, in arrival order.
-   *
-   * Read from vault not memory: what decides if someone gets a seat in my feed must
-   * survive closing the app, which is exactly when acceptance arrives and no one is
-   * watching. Between channels there is no global order, and we do not need one, a
-   * direct lives in the conversation of both, and that is one thing.
-   *
-   * **Within each channel, by SERVER ORDER** (`porOrdemDoServidor` in `dobras.ts`), not by the
-   * order things entered the array. See the reason and the cost.
-   */
+  /** All friendship events this device has stored, in server order within each channel. See `friendEventsIn`. */
   #friendEvents(): FriendEvent[] {
-    const eventos: FriendEvent[] = []
-    for (const channel of canaisComEntradas(this.vault.contents)) {
-      for (const entrada of this.#livroDoCanal(channel)) {
-        // The vault stores payloads with no guaranteed shape (a newer version may have
-        // written them). We narrow here to what the fold reads.
-        const sentAt = entrada.payload["sentAt"]
-        const note = entrada.payload["note"]
-        // Withdrawal is a rejection with this field set: without it copied, the fold
-        // would read "I rejected their request" where we said "I withdraw mine".
-        const withdrawn = entrada.payload["withdrawn"]
-        eventos.push({
-          channel,
-          sender: entrada.sender,
-          payload: {
-            t: entrada.payload.t,
-            ...(typeof sentAt === "number" ? { sentAt } : {}),
-            ...(typeof note === "string" ? { note } : {}),
-            ...(withdrawn === true ? { withdrawn: true } : {}),
-          },
-        })
-      }
-    }
-    return eventos
+    return friendEventsIn(this.vault.contents, (channel) => this.#livroDoCanal(channel))
   }
 
   /**
@@ -18249,61 +18167,28 @@ What was left behind:
     return this.#eDirecta(channel) && this.#parDoCanal(channel) === address
   }
 
-  /**
-   * Block someone (phase 3 of the friendship plan, 20/10/2026).
-   *
-   * Four acts, in this order, and the order is the safeguard:
-   *
-   *  1. Save to the vault. First, so that nothing that runs after (a
-   *     reconciliation, a Welcome arriving, a `repairInvite` in flight) seats
-   *     whoever we just blocked: `seat`, `openDirect` and
-   *     `#acceptWelcome` read this.
-   *  2. Remove them from my feed (`#unseat`). Called here, OUTSIDE any
-   *     `#umaDeCadaVez`: the `#unseat` uses the group queue, and entering it from
-   *     within another pass would close it on itself (see there).
-   *  3. Undo the connection, if one is live, via the direct channel (`friend.remove`). This
-   *     puts the fold on both sides into "undone", and an undone connection
-   *     is not repaired by anyone. Only if the direct channel is still live: opening a
-   *     new direct channel with the blocked person would be the opposite of what was asked.
-   *  4. Leave their feed (`member.left`, via `leaveChannel`), as
-   *     `unfriend` does.
-   *
-   * From 2 onwards, the network can fail, and the block still holds: the filter
-   * for what comes in is local and already in place. What was left undone,
-   * reconciliation does on the next connection (`#reconciliarAmizades`).
-   *
-   * What it does NOT do: erase history, leave shared rooms, or tell them
-   * they were blocked. On their end they see a friendship undone, which is what it is.
-   */
-  async block(address: string): Promise<void> {
-    if (address === this.identity.address) throw new Error("you cannot block yourself")
-    try {
-      if (parseAddress(address).sigil !== "@") throw new Error("not an account")
-    } catch {
-      throw new Error("that is not an account address")
-    }
-    /*
-      The time is that of this gesture, not of an earlier block that the vault still
-      has (phase 5): between devices the most recent timestamp wins, and a block
-      redone with the old time would lose against an unblock done meanwhile on
-      the other device.
-    */
-    const marca = Math.max(Date.now(), (this.vault.contents.desbloqueados?.[address] ?? 0) + 1)
-    await this.vault.update((contents) => {
-      contents.blocked = { ...contents.blocked, [address]: marca }
-      if (contents.desbloqueados?.[address] !== undefined) {
-        const { [address]: _desbloqueado, ...outros } = contents.desbloqueados
-        contents.desbloqueados = outros
-      }
-    })
-    // To the account's other devices: the filter for what comes in now applies there too.
-    this.#enviarEstado({ t: "estado.bloqueio", bloqueio: { [address]: { bloqueado: true, at: marca } } })
-    const falhas: unknown[] = []
-    await this.#unseat(this.feedChannel, address).catch((erro: unknown) => falhas.push(erro))
-    await this.#cortarComBloqueado(address).catch((erro: unknown) => falhas.push(erro))
-    await this.#sairDoFeedDe(address).catch((erro: unknown) => falhas.push(erro))
-    await this.#tirarDaListaMostrada(address).catch(() => {})
-    for (const erro of falhas) this.#falhaDeLugar(this.feedChannel, "bloqueio", erro)
+  readonly #blocks = new Blocks({
+    me: () => this.identity.address,
+    contents: () => this.vault.contents,
+    update: (change) => this.vault.update(change),
+    isBlocked: (address) => this.isBlocked(address),
+    isFriend: (address) => this.friendTies().get(address)?.link === "amigos",
+    unfriend: (address) => this.unfriend(address),
+    cuts: (address) => [() => this.#unseat(this.feedChannel, address), () => this.#cortarComBloqueado(address), () => this.#sairDoFeedDe(address)],
+    hideFromShownList: (address) => this.#tirarDaListaMostrada(address),
+    tellDevices: (address, bloqueado, at) => this.#enviarEstado({ t: "estado.bloqueio", bloqueio: { [address]: { bloqueado, at } } }),
+    failed: (error) => this.#falhaDeLugar(this.feedChannel, "bloqueio", error),
+    resyncWelcomes: () => this.resyncWelcomes(),
+  })
+
+  /** Block someone: the vault first, then my feed, our tie and their feed. See `sessao/blocks.ts`. */
+  block(address: string): Promise<void> {
+    return this.#blocks.block(address)
+  }
+
+  /** Unblock: erase the mark and ask for Welcomes again. The friendship does not come back by itself. */
+  unblock(address: string): Promise<void> {
+    return this.#blocks.unblock(address)
   }
 
   /** The `friend.remove` to whoever is blocked, if there is a live tie and a direct channel. See `block`. */
@@ -18446,7 +18331,7 @@ What was left behind:
       the walls we know, or the profiles waiting for the batch: kept until one
       of them changes.
     */
-    const marca = `${grupo.state.groupContext.epoch}|${Object.keys(this.vault.contents.muraisDosOutros ?? {}).length}|${this.#pendingDirectory.length}|${this.feedChannel}`
+    const marca = `${grupo.state.groupContext.epoch}|${Object.keys(this.vault.contents.muraisDosOutros ?? {}).length}|${this.#queued.directory.length}|${this.feedChannel}`
     if (this.#semFichaDeduzivel.get(channel) === marca) return null
     const deduzida = this.#deduzirFicha(channel, grupo)
     if (deduzida === null) this.#semFichaDeduzivel.set(channel, marca)
@@ -18490,7 +18375,7 @@ What was left behind:
 
   /**
    * Whose wall has this address, by the secrets we know (ours included). Also
-   * profiles that arrived and still wait for batch save (`#pendingDirectory`): the wall's
+   * profiles that arrived and still wait for batch save (`#queued.directory`): the wall's
    * Welcome often arrives right after the owner's profile, before the batch goes to the vault,
    * and without this the wall would enter as a room (and the bell would say "You were added to #…").
    */
@@ -18500,7 +18385,7 @@ What was left behind:
     for (const dono of Object.keys(this.vault.contents.muraisDosOutros ?? {})) {
       if (this.#feedDe(dono) === channel) return dono
     }
-    for (const { address, payload } of this.#pendingDirectory) {
+    for (const { address, payload } of this.#queued.directory) {
       const segredo = (payload as { mural?: unknown }).mural
       if (typeof segredo !== "string") continue
       try {
@@ -18510,57 +18395,6 @@ What was left behind:
       }
     }
     return null
-  }
-
-  /**
-   * Unblock: erase the mark and ask for Welcomes again.
-   *
-   * Welcomes that arrived during the block were ignored without being marked dead
-   * (`#acceptWelcome`), and the server delivers them again on request. The friendship
-   * does not restore by itself: the block undid it, and restoring it is a new
-   * request from one of the two.
-   *
-   * **And if the removal never left?** Without a live direct channel, the block had no way
-   * to send the `friend.remove`, and the fold stays "friends". Erasing the
-   * mark would let the next reconciliation give them back their seat in my feed: an
-   * unblock that restored the friendship by itself (phase 3 review). So,
-   * in that case, we undo the friendship here for real (`unfriend`, which opens a
-   * direct channel if needed), before asking for Welcomes.
-   */
-  async unblock(address: string): Promise<void> {
-    if (!this.isBlocked(address)) return
-    // The block time, to restore it as it was if the unblock fails.
-    const bloqueadoEm = this.vault.contents.blocked?.[address] ?? Date.now()
-    // The unblock mark, for merging between devices (phase 5): above the block.
-    const desbloqueadoEm = Math.max(Date.now(), bloqueadoEm + 1)
-    await this.vault.update((contents) => {
-      if (contents.blocked) delete contents.blocked[address]
-      contents.desbloqueados = { ...contents.desbloqueados, [address]: desbloqueadoEm }
-    })
-    if (this.friendTies().get(address)?.link === "amigos") {
-      /*
-        Without network the removal does not go out, and the mark is already erased: the
-        next reconciliation would seat them again (core review). Restore the mark and
-        say: unblock stays undone until there is a connection to do it right.
-      */
-      try {
-        await this.unfriend(address)
-      } catch (erro) {
-        await this.vault.update((contents) => {
-          contents.blocked = { ...contents.blocked, [address]: bloqueadoEm }
-          if (contents.desbloqueados?.[address] !== undefined) {
-            const { [address]: _desbloqueado, ...outros } = contents.desbloqueados
-            contents.desbloqueados = outros
-          }
-        })
-        throw erro
-      }
-    }
-    // Only after the unblock takes effect here: one that failed above is not told to anyone.
-    this.#enviarEstado({ t: "estado.bloqueio", bloqueio: { [address]: { bloqueado: false, at: desbloqueadoEm } } })
-    // Without network, the request does not go out; the server delivers pending
-    // Welcomes on each handshake, so the next connection will bring them anyway.
-    await this.resyncWelcomes().catch(() => {})
   }
 
   // --------------------------------------------- the displayed friends list
@@ -19454,39 +19288,9 @@ What was left behind:
    * and a message authenticated only by the server's word, use the first.
    */
 
-  /**
-   * All the invite messages this device has saved, in order of
-   * arrival.
-   *
-   * Comes from the vault, not from memory, for the same reason as `#friendEvents`: what
-   * decides if someone enters a channel has to survive closing the app,
-   * which is precisely when an accept arrives and nobody is watching.
-   *
-   * **And in SERVER order within each channel** (`porOrdemDoServidor` in `dobras.ts`),
-   * like friendships and with more reason: this fold decides who enters
-   * a channel, and a response read before the invite it answers is discarded
-   * forever by the `if (!tie) continue` in `foldInviteTies`.
-   */
+  /** All the invite messages this device has saved, in server order within each channel. See `inviteEventsIn`. */
   #inviteEvents(): InviteEvent[] {
-    const eventos: InviteEvent[] = []
-    for (const channel of canaisComEntradas(this.vault.contents)) {
-      for (const entrada of porOrdemDoServidor(entradasDoCanal(this.vault.contents, channel))) {
-        // The vault stores payloads with no guaranteed shape (a newer version may have
-        // written them). We narrow here to what the fold reads.
-        const convite = entrada.payload["invite"]
-        const resposta = entrada.payload["inviteReply"]
-        const payload: InviteEvent["payload"] = {
-          t: entrada.payload.t,
-          ...(convite && typeof convite === "object" ? { invite: convite as InviteEvent["payload"]["invite"] } : {}),
-          ...(resposta && typeof resposta === "object"
-            ? { inviteReply: resposta as InviteEvent["payload"]["inviteReply"] }
-            : {}),
-        }
-        if (!isInvitePayload(payload)) continue
-        eventos.push({ channel, sender: entrada.sender, payload })
-      }
-    }
-    return eventos
+    return inviteEventsIn(this.vault.contents)
   }
 
   /** The state of each invite, folded from the messages that made it. */
@@ -19976,6 +19780,10 @@ What was left behind:
             route: "log",
             channel,
           })
+          // Locked meanwhile: nothing here can be read or written, and the next unlock asks from the disk.
+          if (!this.vault.unlocked) return
+          // What it did not get to read stays asked for, on this connection or the next (1.4.20, I-1).
+          this.#holdAnchorAt(channel, (this.vault.contents.lastSeq[channel] ?? -1) + 1, this.#geracaoDaLigacao)
         }
       }
     }
@@ -20125,6 +19933,7 @@ What was left behind:
             `#largarRetidas`.
           */
           await this.#largarRetidas(channel)
+          this.#door.retry(channel)
           /*
             And what was left unread in earlier connections, one gap at a time.
 
@@ -20987,6 +20796,21 @@ What was left behind:
     void this.#catchUp([channel])
   }
 
+  /** Nothing from `seq` on was read: the anchor stays before it until a recovery reads it. See `#ancoraPresa`. */
+  #holdAnchorAt(channel: string, seq: number, geracao: number): void {
+    if (geracao !== this.#geracaoDaLigacao || !this.#guarda.temGrupo(channel)) return
+    const open = this.#buracos.get(channel)
+    if (open === undefined || open.seq > seq) this.#buracos.set(channel, { seq, tentativas: 0, geracao })
+  }
+
+  /**
+   * Events to ask for in the next page: fewer after each page that did not come in time, so a
+   * link too slow for a full page gets one it can carry (1.4.20, I-1).
+   */
+  #pageLimit(channel: string): number {
+    return Math.max(3, Math.floor(Session.EVENTOS_POR_PAGINA / 4 ** (this.#esperasEsgotadas.get(channel) ?? 0)))
+  }
+
   async #recuperarUmaVez(channel: string): Promise<void> {
     let fatia = performance.now()
     /*
@@ -21069,7 +20893,7 @@ What was left behind:
       // A `ref` pairs the page with this request: a page that comes after its
       // wait died goes to no other wait on this channel. See `#onFrame`.
       const ref = this.#numeracao.refDePagina()
-      this.#send({ t: "channel.backfill", channel, afterSeq: cursor, limit: Session.EVENTOS_POR_PAGINA, ref })
+      this.#send({ t: "channel.backfill", channel, afterSeq: cursor, limit: this.#pageLimit(channel), ref })
 
       let page
       try {
@@ -21093,6 +20917,8 @@ What was left behind:
         const esgotadas = (this.#esperasEsgotadas.get(channel) ?? 0) + 1
         this.#esperasEsgotadas.set(channel, esgotadas)
         if (esgotadas <= Session.ESPERAS_ESGOTADAS_POR_LIGACAO) continuarEm = Session.PAUSA_ENTRE_PASSAGENS_MS
+        // No more passes: what was not read is a hole, so no live frame moves the anchor over it (1.4.20, I-1).
+        else this.#holdAnchorAt(channel, ancora + 1, geracao)
         break
       }
       this.#esperasEsgotadas.delete(channel)
@@ -21530,14 +21356,8 @@ What was left behind:
 
   // -------------------------------------------------------- history records
 
-  /**
-   * Chat-visible payloads waiting for the next vault write.
-   *
-   * Buffered rather than written so persistence piggybacks on writes that were
-   * happening anyway: `#rememberSeq` for received events (one write per live
-   * event, one per backfill page) and `flush()` for our own sends.
-   */
-  #pendingHistory: { channel: string; entry: StoredChatMessage }[] = []
+  /** What was heard and waits for the next vault write. See `sessao/pendingWrites.ts`. */
+  readonly #queued = new PendingWrites()
   /**
    * Consecutive undecryptable events per channel.
    *
@@ -21583,76 +21403,50 @@ What was left behind:
   }
   /** The waits and the bucket of the seat requests. Static for tests. See `surdez.ts`. */
   static REGRAS_DOS_PEDIDOS: RegrasDosPedidos = REGRAS_DOS_PEDIDOS
-  #pendingDirectory: { address: string; at: number; payload: StoredChatMessage["payload"] }[] = []
-  /**
-   * Who founded each channel, and who they named.
-   *
-   * The founder is the sender of the FIRST `room.created` of the channel,    * authenticated by MLS, so nobody can claim to be founder of someone else's
-   * channel. The first, not the last, or they could publish another to take
-   * the channel.
-   *
-   * Roles are applied by each client, not imposed by anyone. They work against
-   * mistake and against the server; against a member who changes their own
-   * client, they don't, that member writes anyway, and the only real barrier
-   * stays being membership in the group. It's stated in the threat model and
-   * must stay stated in anything the interface promises.
-   */
-  #pendingAuthority: AutoridadePendente[] = []
-  /** The authorships of profiles per channel, waiting for the next write. See `autoriasDosPerfis` in vault. */
-  #pendingAutoriasDosPerfis: AutoriaDoPerfilPendente[] = []
-  /**
-   * Roles defined waiting for the next write.
-   *
-   * Like rooms, and for the same reason: we care about the newest definition,
-   * not the series, and a role must be on screen before the connection opens.
-   */
-  #pendingRoleDefs: CargoPendente[] = []
-  /**
-   * Rooms waiting for the next write.
-   *
-   * `podeFixar` is the only authority guard for this queue, and it travels
-   * here because this is where we still know WHO sent it: the write won't know.
-   * See `#recordPayload`, where it's decided, and `#drainRecords`, where it's
-   * enforced.
-   */
-  #pendingRooms: {
-    channel: string
-    room: string
-    at: number
-    seq: number
-    por: string
-    payload: StoredChatMessage["payload"]
-    podeFixar: boolean
-    /**
-     * The pin list this record proposes, with its own stamp (12/11/2026): from a
-     * sender with `fixar`, or signed by one (`pinnedProof`). Absent: it says nothing
-     * about pins. See `#fixadasPropostas`.
-     */
-    fixadas?: PropostaDeFixadas
-    /** Whether the `perms` that arrives can be written (1.2). See `#podeSobreporDe`. */
-    podeSobrepor: boolean
-    podeMover: boolean // a change of `category`: `gerirsalas` in the old and the new one (1.4.8)
-  }[] = []
-  /** Pins whose message was deleted, waiting for the drain. See `fixadasApagadas`. */
-  #pendingApagadas: { channel: string; id: string; at: number }[] = []
-  #pendingCategories: {
-    channel: string
-    category: string
-    at: number
-    seq: number
-    por: string
-    payload: StoredChatMessage["payload"]
-    podeSobrepor: boolean
-  }[] = []
   /** Channels the server already refused. One warning per channel, not one per frame. */
-  #orfaos = new Set<string>()
-
-  /** Channel presentations waiting for the next write. See `spaceMeta`. */
-  #pendingSpaceMeta: { channel: string; at: number; seq: number; por: string; payload: StoredChatMessage["payload"] }[] = []
-  /** Openings-from-a-member waiting for the next vault write. */
-  #pendingTransmitters: { channel: string; address: string }[] = []
-  /** Shown friend lists waiting for the next write. See `friends.shown`. */
-  #pendingShownFriends: { author: string; shown: string[]; updatedAt: number }[] = []
+  readonly #seatLost = new SeatLost({
+    cause: (channel) => {
+      if (channel === this.#commonRoom || this.#vozPublica.eDaSala(channel)) return "temporary"
+      if (this.#leftElsewhere.has(channel) || saidaDe(this.vault.contents, channel) !== undefined) return "left"
+      const mine = this.#manifestosRecentes.get(this.identity.address)?.manifesto
+      const me = toBase64(this.identity.deviceSigningPublicKey)
+      if (mine && !mine.devices.some((device) => toBase64(device.deviceKey) === me)) return "pairing"
+      return "lost"
+    },
+    ask: (channel) => this.requestRejoin(channel),
+    drop: (channel) => {
+      const at = this.#leftElsewhere.get(channel)
+      void this.#largarGrupo(channel, false)
+        .then(async () => {
+          if (at !== undefined) await this.vault.update((contents) => void marcarSaida(contents, channel, at))
+          this.emit("status", {
+            detail: "this account left the channel on another device",
+            level: "info",
+            code: "channel-removed",
+            route: "toast",
+            channel,
+          })
+          this.emit("channels", { channels: this.channels })
+        })
+        .catch(() => {})
+    },
+    tell: (channel) =>
+      this.emit("status", {
+        detail: "this room does not exist on the server now, or this device lost its seat in it",
+        level: "error",
+        code: "channel-orphaned",
+        route: "toast",
+        channel,
+      }),
+    log: (channel, detail) => this.emit("status", { detail: `${channel}: ${detail}`, level: "info", code: "channel-no-seat", route: "log", channel }),
+    online: () => this.#connection === "online",
+  })
+  /**
+   * Channels a sibling says the account left, and that still have a group here, with when.
+   * The mark alone never takes the group away (it can be older than a new seat); the mark
+   * with the server's `no-seat` does. Memory only: siblings say it again on each connection.
+   */
+  readonly #leftElsewhere = new Map<string, number>()
 
   /**
    * Returns false when the payload is a repeat of channel state we already hold, and
@@ -21666,14 +21460,17 @@ What was left behind:
     apos?: number,
     semVotacao = false,
     minuto?: number,
+    origem: ActOrigin = "live",
   ): boolean {
+    this.#authority.noteMinute(minuto)
+    const chegada: Arrival = { origin: origem, seq, minute: minuto }
     if (sender === this.#identity?.address && nomeDoFacto({ a: sender, p: payload as unknown as Record<string, unknown> }) !== null) {
       this.#cofre.agendarEscrita(channel)
     }
     // Anything that came out of the group at all proves this member's seat is
     // live — the profile they republish on every epoch counts exactly as much
     // as a post, and for a feed reader it is the only thing there is.
-    this.#pendingTransmitters.push({ channel, address: sender })
+    this.#queued.transmitters.push({ channel, address: sender })
     // Before the repeat filter (A-018): a device that stored a false founder must still
     // ask, and keep the real founder's record for when the server answers.
     if (payload.t === "room.created" && seq >= 0 && !this.#permissoes.donoNoServidor.has(channel)) {
@@ -21696,20 +21493,21 @@ What was left behind:
       // A poll its author may not create keeps the verdict on the entry. See `#votacaoSemPoder`.
       const marcaDaVotacao = semVotacao ? { semVotacao: true as const, semVotacaoAte: limiteDaVotacao(minuto) } : {}
       if (semVotacao) this.#autoresSemVotacao.get(this.vault.contents)?.get(channel)?.add(sender)
-      this.#pendingHistory.push({ channel, entry: { seq, sender, ...marcaDeOrdem, ...marcaDaVotacao, at: payload.sentAt, payload } })
-      const apelido = this.#apelidoAceite(channel, sender, seq, payload)
-      if (apelido) this.#pendingApelidos.push({ channel, ...apelido })
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, ...marcaDaVotacao, at: payload.sentAt, payload } })
+      const apelido = this.#apelidoAceite(channel, sender, seq, payload, chegada)
+      if (apelido) this.#queued.nicknames.push({ channel, ...apelido })
       const sucessao = this.#sucessaoRecebida(channel, sender, seq, payload)
-      if (sucessao) this.#pendingSucessoes.push(sucessao)
+      if (sucessao) this.#queued.successions.push(sucessao)
     } else if (payload.t === "post") {
-      this.#pendingHistory.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at: payload.postedAt, payload } })
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at: payload.postedAt, payload } })
       // The parts of a video arrive before the post is in the vault.
       this.#videos.esperar(channel, payload.media)
     } else if (payload.t === "edit" || payload.t === "redact") {
+      if (payload.t === "redact" && origem === "report" && this.#authority.deletesAfterBan(channel, sender, payload)) return this.#semAutoridade(channel, sender, payload)
       // Amendments must outlive the session or a reload would resurrect the
       // original: the fold that applies them reads from this same history.
       const at = payload.t === "edit" ? payload.editedAt : payload.redactedAt
-      this.#pendingHistory.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at, payload } })
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at, payload } })
       if (payload.t === "redact") this.#largarVideosDe(channel, sender, payload.target)
       if (payload.t === "redact") this.#apagarFixada(channel, sender, payload.target, at)
     } else if (payload.t === "post.comment" || payload.t === "post.reaction") {
@@ -21717,12 +21515,12 @@ What was left behind:
       // worked out from the history, and not storing them made them vanish on
       // reload while the post stayed.
       const at = payload.t === "post.comment" ? payload.postedAt : payload.at
-      this.#pendingHistory.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at, payload } })
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at, payload } })
     } else if (payload.t === "reaction") {
       // Chat reactions, for the same reason: the chips are folded from history
       // (`dobrarReaccoes`), and without this they vanished on reload. The payload
       // carries no clock; `at` is only when this device stored it.
-      this.#pendingHistory.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at: Date.now(), payload } })
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at: Date.now(), payload } })
     } else if (isFriendPayload(payload)) {
       // A pending request that vanished on reload would look like it was ignored, // worse for both people than remembering it.
       //
@@ -21741,15 +21539,15 @@ What was left behind:
               : payload.t === "friend.remove"
                 ? payload.removedAt
                 : Date.now()
-      this.#pendingHistory.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at, payload } })
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, at, payload } })
     } else if (payload.t === "profile") {
       // Profiles go to the directory, not the timeline: only the freshest one
       // matters, and duplicating avatars into history would eat the media
       // budget for something that is not a message.
-      this.#pendingDirectory.push({ address: sender, at: payload.updatedAt || Date.now(), payload })
+      this.#queued.directory.push({ address: sender, at: payload.updatedAt || Date.now(), payload })
       // The authorship of this profile in THIS channel, for the Welcome portrait (phase 1 of 1.1). See `autoriasDosPerfis`.
       if (payload.autoria !== undefined && channel !== this.canalDaConta) {
-        this.#pendingAutoriasDosPerfis.push({
+        this.#queued.profileAuthorships.push({
           channel,
           address: sender,
           u: payload.updatedAt,
@@ -21773,7 +21571,7 @@ What was left behind:
         and it falls here.
         */
       if (this.#donoDoFeed(channel) === sender) {
-        this.#pendingShownFriends.push({ author: sender, shown: [...payload.shown], updatedAt: payload.updatedAt })
+        this.#queued.shownFriends.push({ author: sender, shown: [...payload.shown], updatedAt: payload.updatedAt })
       }
     } else if (payload.t === "room.created") {
       // The first wins, forever: a second `room.created` is noise from someone
@@ -21782,7 +21580,7 @@ What was left behind:
       // Only from the claimant the server names, when it names one (A-018). The first
       // time, ask: a record taken before the answer is checked again at the next write.
       const dono = this.#permissoes.donoNoServidor.get(channel)
-      if (typeof dono !== "string" || dono === sender) this.#pendingAuthority.push({ channel, kind: "founder", address: sender, seq, payload })
+      if (typeof dono !== "string" || dono === sender) this.#queued.authority.push({ channel, kind: "founder", address: sender, seq, payload })
       void this.#permissoes.perguntarDono(channel)
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
     } else if (payload.t === "role.assign") {
@@ -21793,12 +21591,20 @@ What was left behind:
       // and `seq` breaks ties. See `channelMemberRolesAt`.
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
       // A ban (A-015) rides on `role.assign` and is read apart from the roles. See `#aoBanimento`.
-      if (payload.ban !== undefined) {
-        this.moderacao.aoBanimento(channel, sender, payload.subject, payload.ban)
-      } else if (payload.mute !== undefined) {
-        this.moderacao.aoSilencio(channel, sender, payload.subject, payload.mute)
-      } else if (isServerAccepted(payload) || this.#autoridadeAceita(channel, sender, payload)) {
-        this.#pendingAuthority.push({
+      const at = payload.ban?.at ?? payload.mute?.at ?? payload.assignedAt
+      const emPe = this.#authority.standing(channel, sender, at, chegada)
+      const carimbo = this.#authority.stamp(at, minuto)
+      // The public room has its own ban event and no timeouts: there, only the roles of the payload count (P-6, 1.4.20).
+      if ((payload.ban !== undefined || payload.mute !== undefined) && !isServerAccepted(payload)) {
+        if (!emPe) return true
+        const acto = { ...carimbo, order: seq, ...(payload.autoria !== undefined ? { signed: payload } : {}) }
+        const aceite =
+          payload.ban !== undefined
+            ? this.moderacao.aoBanimento(channel, sender, payload.subject, payload.ban, acto)
+            : this.moderacao.aoSilencio(channel, sender, payload.subject, payload.mute as { until: number; at: number }, acto)
+        if (!aceite) this.#guardarAtePoder(channel, sender, payload, at, chegada)
+      } else if (isServerAccepted(payload) || (emPe && this.#autoridadeAceita(channel, sender, payload))) {
+        this.#queued.authority.push({
           channel,
           kind: "roles",
           address: payload.subject,
@@ -21806,6 +21612,7 @@ What was left behind:
           at: payload.assignedAt,
           seq,
           por: sender,
+          ...carimbo,
           // For the Welcome portrait to remake the payload and prove who granted it (phase 1 of 1.1).
           ...(payload.autoria !== undefined ? { autoria: payload.autoria } : {}),
         })
@@ -21820,25 +21627,31 @@ What was left behind:
       // `defineRole` and `adminRole`.
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
       // The Founder role only from the founder (1.4.11), whatever the public room's server said.
-      if ((payload.role !== CARGO_FUNDADOR && !eIdDeEstilo(payload.role) && isServerAccepted(payload)) || this.#autoridadeAceita(channel, sender, payload)) {
-        this.#pendingRoleDefs.push({ channel, role: payload.role, at: payload.definedAt || Date.now(), seq, por: sender, payload })
+      if ((payload.role !== CARGO_FUNDADOR && !eIdDeEstilo(payload.role) && isServerAccepted(payload)) || (this.#authority.standing(channel, sender, payload.definedAt, chegada) && this.#autoridadeAceita(channel, sender, payload))) {
+        const at = payload.definedAt || Date.now()
+        this.#queued.roleDefs.push({ channel, role: payload.role, at, seq, por: sender, payload, ...this.#authority.stamp(at, minuto) })
       }
     } else if (payload.t === "channel.meta") {
       this.#cascata.ouviuSalas(channel, sender)
       // A room inside the channel. The most recent write wins, like everything else
-      // that describes the channel and not a person.
-      //
-      // **With one exception, and it's the list of pinned.** Organizing the room
-      // doesn't need any authority here, it never did, and changing that now was
-      // another task, but pinning needs `pin`. Without this guard, the hidden
-      // button in the interface was all the protection there was: any member put
-      // what they wanted at the top of everyone's room with a `channel.meta` in
-      // hand. The decision is made here, where the sender comes authenticated by
-      // MLS, and it's carried out in the write.
+      // that describes the channel and not a person, and since 1.4.20 only from
+      // someone who may arrange it (P-1, `sessao/receiverAuthority.ts`): before, any
+      // member could rename, close or delete a room with a `channel.meta` in hand.
+      // The pin list has its own power (`fixar`). The decision is made here, where the
+      // sender comes authenticated by MLS, and it's carried out in the write.
       const at = payload.updatedAt || Date.now()
-      if (payload.slow !== undefined) this.moderacao.aoModoLento(channel, sender, payload.room, payload.slow, at) // 1.4.11, apart from the room
-      const podeFixar = this.powersOf(channel, sender).includes("fixar")
-      this.#pendingRooms.push({
+      const emPe = this.#authority.standing(channel, sender, at, chegada)
+      const carimbo = this.#authority.stamp(at, minuto)
+      if (payload.slow !== undefined && emPe) {
+        // 1.4.11, apart from the room.
+        const acto = { ...carimbo, order: seq, ...(payload.autoria !== undefined ? { signed: payload } : {}) }
+        if (!this.moderacao.aoModoLento(channel, sender, payload.room, payload.slow, at, acto)) this.#guardarAtePoder(channel, sender, payload, at, chegada)
+      }
+      const aut = emPe && this.#authority.mayArrange(channel, sender, payload)
+      const fill = !aut && this.#authority.mayFill(channel, sender, origem)
+      const podeFixar = emPe && this.powersOf(channel, sender).includes("fixar")
+      if (!aut && !fill && !podeFixar && payload.pinnedProof === undefined) return this.#semAutoridade(channel, sender, payload)
+      this.#queued.rooms.push({
         channel,
         room: payload.room,
         at,
@@ -21846,6 +21659,9 @@ What was left behind:
         por: sender,
         payload,
         podeFixar,
+        aut,
+        fill,
+        ...carimbo,
         ...this.#fixadasPropostas(channel, sender, seq, at, payload, podeFixar),
         podeMover: [roomCategoryMove(this.vault.contents.channelRooms[channel]?.[payload.room]?.payload, payload)].every((m) => !m || (this.#gereSalasEm(channel, sender, m.from, payload) && this.#gereSalasEm(channel, sender, m.to, payload))),
         podeSobrepor:
@@ -21861,11 +21677,16 @@ What was left behind:
     } else if (payload.t === "channel.category") {
       this.#cascata.ouviuSalas(channel, sender)
       // A declared category. Same rule as everything else that describes the channel,
-      // not a person: the most recent write wins.
-      this.#pendingCategories.push({
+      // not a person: the most recent write wins, from someone who may arrange it.
+      const at = payload.updatedAt || Date.now()
+      const aut = this.#authority.standing(channel, sender, at, chegada) && this.#authority.mayArrange(channel, sender, payload)
+      if (!aut && !this.#authority.mayFill(channel, sender, origem)) return this.#semAutoridade(channel, sender, payload)
+      this.#queued.categories.push({
         channel,
         category: payload.category,
-        at: payload.updatedAt || Date.now(),
+        at,
+        aut,
+        ...this.#authority.stamp(at, minuto),
         seq,
         por: sender,
         payload,
@@ -21882,10 +21703,70 @@ What was left behind:
     } else if (payload.t === "space.meta") {
       // For the same reason as the profile: we want the most recent one, not the series, and
       // a repeated icon in the history would consume the media budget that belongs to messages.
-      this.#pendingSpaceMeta.push({ channel, at: payload.updatedAt || Date.now(), seq, por: sender, payload })
       this.#cascata.ouviuQuemArruma(channel, sender, seq)
+      const at = payload.updatedAt || Date.now()
+      const aut = this.#authority.standing(channel, sender, at, chegada) && this.#authority.mayArrange(channel, sender, payload)
+      if (!aut && !this.#authority.mayFill(channel, sender, origem, "name")) return this.#semAutoridade(channel, sender, payload)
+      this.#queued.spaceMeta.push({ channel, at, seq, por: sender, payload, aut, ...this.#authority.stamp(at, minuto) })
     }
     return true
+  }
+
+  /** Every rule on whether a received act counts (1.4.20). See `sessao/receiverAuthority.ts`. */
+  readonly #authority = new ReceiverAuthority({
+    contents: () => this.vault.contents,
+    me: () => this.identity.address,
+    now: () => Date.now(),
+    isPublicRoom: (channel) => this.#salaPublica.cobre(channel),
+    isDirect: (channel) => this.#eDirecta(channel),
+    feedOwner: (channel) => this.#donoDoFeed(channel),
+    isAccountChannel: (channel) => channel === this.canalDaConta,
+    commonRoom: () => this.#commonRoom,
+    stateFor: (channel, author, room) => this.#permissoes.estadoComPendentes(channel, author, room),
+    accountsIn: (channel) => {
+      if (!this.#guarda.temGrupo(channel)) return null
+      const contas = new Set(this.membersOf(channel).map(String))
+      const pai = this.vault.contents.filhos?.[channel]?.meta.parent
+      if (pai !== undefined) for (const conta of this.membersOf(pai)) contas.add(String(conta))
+      return contas
+    },
+  })
+
+  /** The community name for the interface, with the stamp that counts: the interface folds it by `updatedAt` too (P-3). */
+  #withCountedStamp(payload: Payload, minute?: number): Payload {
+    if (payload.t !== "space.meta") return payload
+    const { ef } = this.#authority.stamp(payload.updatedAt, minute)
+    return ef === undefined ? payload : { ...payload, updatedAt: ef }
+  }
+
+  /** An act refused for lack of authority: logged, not stored, not shown. Returns false, as `#recordPayload`. */
+  #semAutoridade(channel: string, sender: string, payload: Payload): false {
+    this.emit("status", { detail: `${channel}: ${payload.t} from ${sender} without authority, refused`, level: "info", code: "act-refused", route: "log", channel })
+    return false
+  }
+
+  /** Keep an act in case its author's role arrives after it. See `ReceiverAuthority.hold`. */
+  #guardarAtePoder(channel: string, sender: string, payload: Payload, at: number, chegada: Arrival): void {
+    if (chegada.origin !== "live" || sender === this.#identity?.address) return
+    const when = this.#authority.stamp(at, chegada.minute).ef ?? at
+    const guardado = this.#authority.hold(channel, { by: sender, seq: chegada.seq, when, ...(chegada.minute !== undefined ? { minute: chegada.minute } : {}), payload: payload as unknown as StoredPayload })
+    if (!guardado) return
+    this.#memoriaPorGravar = true
+    this.#gravador.agendarGravacao()
+  }
+
+  /** The authority of this channel changed: the held acts that now count are applied. */
+  #soltarActos(channel: string): void {
+    const actos = this.#authority.release(channel, (acto) => {
+      const payload = acto.payload as unknown as Payload
+      if (payload.t === "space.removed") return this.#authority.mayEnd(channel, acto.by, { origin: "live", seq: acto.seq, minute: acto.minute })
+      return this.moderacao.podeFazer(channel, acto.by, acto.payload)
+    })
+    for (const acto of actos) {
+      const payload = acto.payload as unknown as Payload
+      if (payload.t === "space.removed") this.#ending.endedByOther(channel)
+      else this.#recordPayload(channel, acto.seq, acto.by, payload, undefined, false, acto.minute)
+    }
   }
 
   /**
@@ -21918,8 +21799,10 @@ What was left behind:
    */
   #estadoRepetido(channel: string, sender: string, payload: Payload): boolean {
     const contents = this.vault.contents
-    const igual = (guardado: { at: number; payload: unknown } | undefined, at: number): boolean =>
+    const igual = (guardado: { at: number; payload: unknown; prov?: true } | undefined, at: number): boolean =>
       guardado !== undefined &&
+      // A provisional record waits for the same words from someone with authority.
+      guardado.prov !== true &&
       guardado.at === at &&
       // A signed copy is never a repeat of an unsigned one: it is what the Welcome portrait needs.
       ((payload as { autoria?: unknown }).autoria === undefined || (guardado.payload as { autoria?: unknown }).autoria !== undefined) &&
@@ -21938,11 +21821,11 @@ What was left behind:
         const dono = this.#permissoes.donoNoServidor.get(channel)
         if (typeof dono === "string") return sender !== dono || contents.channelFounder[channel]?.address === dono
         // The first one wins forever: with a founder known, any later one changes nothing.
-        return contents.channelFounder[channel] !== undefined || this.#pendingAuthority.some((p) => p.channel === channel && p.kind === "founder")
+        return contents.channelFounder[channel] !== undefined || this.#queued.authority.some((p) => p.channel === channel && p.kind === "founder")
       }
       case "role.assign": {
         const carimbo = contents.channelMemberRolesAt?.[channel]?.[payload.subject]
-        if (!carimbo || carimbo.at !== payload.assignedAt || payload.mute !== undefined) return false
+        if (!carimbo || carimbo.at !== payload.assignedAt || payload.mute !== undefined || payload.ban !== undefined) return false
         if (payload.autoria !== undefined && carimbo.autoria === undefined) return false
         const guardados = contents.channelMemberRoles[channel]?.[payload.subject] ?? []
         const novos = [...new Set(payload.roles)]
@@ -22013,11 +21896,6 @@ What was left behind:
     return podeSobrepor(this.#permissoes.estadoDePermissoes(channel), sender, lugar, antes, depois)
   }
 
-  /** Nicknames already judged, waiting for the next write (phase 3). See `apelidos.ts`. */
-  #pendingApelidos: ({ channel: string; subject: string } & RegistoDeApelido)[] = []
-  /** Account successions already judged, waiting for the next write (phase 8.2). See `sucessao.ts`. */
-  #pendingSucessoes: SucessaoRecebida[] = []
-
   /**
    * The succession that this message announces, if valid (phase 8.2, "Merge accounts").
    *
@@ -22049,12 +21927,14 @@ What was left behind:
     sender: string,
     seq: number,
     payload: unknown,
+    chegada: Arrival = { origin: "live", seq },
   ): ({ subject: string } & RegistoDeApelido) | null {
     const apelido = apelidoDaMensagem(payload)
     if (!apelido) return null
     if (this.#eDirecta(channel) || this.#eMural(channel)) return null
     if (apelido.subject !== sender && !this.mayModerate(channel, sender)) return null
-    return { subject: apelido.subject, valor: apelido.nick, at: apelido.at, seq, por: sender }
+    if (apelido.subject !== sender && !this.#authority.standing(channel, sender, apelido.at, chegada)) return null
+    return { subject: apelido.subject, valor: apelido.nick, at: apelido.at, seq, por: sender, ...this.#authority.stamp(apelido.at, chegada.minute) }
   }
 
   #drainRecords(contents: VaultContents): void {
@@ -22070,7 +21950,7 @@ What was left behind:
   }
 
   #drenarRegistos(contents: VaultContents): void {
-    if (this.#pendingHistory.some(({ entry }) => isFriendPayload(entry.payload))) this.#avisarAmizades()
+    if (this.#queued.history.some(({ entry }) => isFriendPayload(entry.payload))) this.#avisarAmizades()
     // The main input door (design §5): what arrives live, our sends and the reports.
     // The deleted polls of each channel, read once per write and only if a vote comes (1.3.21).
     const votacoesApagadas = new Map<string, Set<string>>()
@@ -22079,8 +21959,8 @@ What was left behind:
       if (!apagadas) votacoesApagadas.set(channel, (apagadas = this.#votacoesApagadas(contents, channel)))
       return apagadas
     }
-    const canaisComEntradas = new Set(this.#pendingHistory.map(({ channel }) => channel))
-    for (const { channel, entry } of this.#pendingHistory) {
+    const canaisComEntradas = new Set(this.#queued.history.map(({ channel }) => channel))
+    for (const { channel, entry } of this.#queued.history) {
       // A vote for a deleted poll counts for nothing, and is not stored. See `#largarVotosDaVotacao`.
       const voto = lerVoto(entry)
       if (voto && apagadasEm(channel).has(voto.alvo)) {
@@ -22095,15 +21975,17 @@ What was left behind:
         if (alvo !== null) votacoesApagadas.get(channel)?.add(alvo)
       }
     }
-    this.#pendingHistory = []
-    for (const { channel, subject, ...proposta } of this.#pendingApelidos) registarApelido(contents, channel, subject, proposta)
-    this.#pendingApelidos = []
+    this.#queued.history = []
+    // What time it is, as the server would say it: a stored stamp far past it holds nothing (`sessao/actStamps.ts`).
+    const agora = this.#authority.clock()
+    for (const { channel, subject, ...proposta } of this.#queued.nicknames) registarApelido(contents, channel, subject, proposta, agora)
+    this.#queued.nicknames = []
     let sucessoesMudaram = false
-    for (const recebida of this.#pendingSucessoes) if (registarSucessao(contents, recebida)) sucessoesMudaram = true
-    this.#pendingSucessoes = []
+    for (const recebida of this.#queued.successions) if (registarSucessao(contents, recebida)) sucessoesMudaram = true
+    this.#queued.successions = []
     if (sucessoesMudaram) queueMicrotask(() => this.#aparelhosDaSessao.avisarSucessoes())
     const comNome: string[] = []
-    for (const { address, at, payload } of this.#pendingDirectory) {
+    for (const { address, at, payload } of this.#queued.directory) {
       const antes = contents.directory[address]?.at
       upsertDirectory(contents, address, this.#absorver(contents, payload), at)
       this.#fichaDoMuralQueChegou(contents, address)
@@ -22112,20 +21994,20 @@ What was left behind:
     }
     // A name that arrived is no longer one to wait ten minutes for: see `esquecerPedidos`.
     if (comNome.length > 0) this.#anti.esquecerPedidos(comNome)
-    this.#pendingDirectory = []
+    this.#queued.directory = []
     let perfilAdoptado = false
-    for (const perfil of this.#pendingPerfisProprios) if (this.#adoptarPerfilProprio(contents, perfil)) perfilAdoptado = true
-    this.#pendingPerfisProprios = []
+    for (const perfil of this.#queued.ownProfiles) if (this.#adoptarPerfilProprio(contents, perfil)) perfilAdoptado = true
+    this.#queued.ownProfiles = []
     if (perfilAdoptado) this.#depoisDeAdoptarPerfil()
-    gravarAutoriasDosPerfis(contents, this.#pendingAutoriasDosPerfis)
-    this.#pendingAutoriasDosPerfis = []
-    for (const lista of this.#pendingShownFriends) guardarListaMostrada(contents, lista)
-    this.#pendingShownFriends = []
-    for (const { channel, at, seq, por, payload } of this.#pendingSpaceMeta) {
+    gravarAutoriasDosPerfis(contents, this.#queued.profileAuthorships)
+    this.#queued.profileAuthorships = []
+    for (const lista of this.#queued.shownFriends) guardarListaMostrada(contents, lista)
+    this.#queued.shownFriends = []
+    for (const { channel, at, seq, por, payload, aut, ef } of this.#queued.spaceMeta) {
       // The rule for all timestamped records: the timestamp wins, and `seq`
-      // breaks ties (`venceCarimbo`, in `dobras.ts`).
-      if (venceCarimbo(contents.spaceMeta[channel], { at, seq })) {
-        contents.spaceMeta[channel] = { at, payload: structuredClone(this.#absorver(contents, payload)), ...comSeq(seq), por }
+      // breaks ties (`venceCarimbo`, in `dobras.ts`), with authority first (`replacesRecord`).
+      if (replacesRecord(contents.spaceMeta[channel], { at, seq, ef, aut }, agora)) {
+        contents.spaceMeta[channel] = { at, payload: structuredClone(this.#absorver(contents, payload)), ...comSeq(seq), por, ...markOf({ ef, aut }) }
       } else if (this.#iconeEmFaltaNaCopia(contents, channel, payload)) {
         /*
           An older copy of the banner (a catch-up replay) with the same icon the
@@ -22135,8 +22017,8 @@ What was left behind:
         this.#absorver(contents, payload)
       }
     }
-    this.#pendingSpaceMeta = []
-    for (const { channel, room, at, seq, por, payload, fixadas: proposta, podeSobrepor, podeMover } of this.#pendingRooms) {
+    this.#queued.spaceMeta = []
+    for (const { channel, room, at, seq, por, payload, fixadas: proposta, podeSobrepor, podeMover, podeFixar, aut: arruma, fill, ef } of this.#queued.rooms) {
       const doCanal = contents.channelRooms[channel] ?? {}
       const actual = doCanal[room]
       /*
@@ -22158,7 +22040,7 @@ What was left behind:
         judged by its stamp as before, and hides nothing (`removedRoomsOf`).
       */
       const lapideGuardada = actual !== undefined && this.#lapideValida(channel, actual)
-      const lapideQueChega = this.#lapideValida(channel, { payload, por })
+      const lapideQueChega = arruma && (payload as { removed?: unknown }).removed === true
       if (lapideGuardada && !lapideQueChega) continue
       /*
         The pin list competes with its OWN stamp (12/11/2026), not the room's. A
@@ -22168,14 +22050,28 @@ What was left behind:
         snapshot or by a member without `fixar`, lost to the rename and the pins
         never reached whoever joined.
       */
-      const listaVence = proposta !== undefined && fixadasVencem(actual, proposta)
+      const listaVence = proposta !== undefined && fixadasVencem(actual, proposta, agora)
+      // Someone with `fixar` alone who repeats the room as it is: the same room, with a newer stamp.
+      const categoriaDeAgora = actual ? this.#categoriaDaSala(channel, (actual.payload as { category?: unknown }).category, actual.at) : ""
+      const aut = arruma || (podeFixar && actual !== undefined && actual.prov !== true && sameRoomBody(actual.payload, payload, categoriaDeAgora))
+      const salasCheias = !aut && actual === undefined && Object.values(doCanal).filter((sala) => sala.prov === true).length >= PROVISIONAL_ROOMS_MAX
+      const corpoVence = (aut || fill) && !salasCheias && replacesRecord(actual, { at, seq, ef, aut }, agora)
+      // The default room may never have been declared: a pin there needs one, and it is the factory's, not the sender's.
+      if (!corpoVence && actual === undefined) {
+        if (!listaVence || !podeFixar || room !== DEFAULT_ROOM.room) continue
+        const deFabrica = { t: "channel.meta", room, name: DEFAULT_ROOM.name, category: "", kind: "text", position: DEFAULT_ROOM.position, closed: false, removed: false, updatedAt: at, pinned: structuredClone(proposta.lista) }
+        doCanal[room] = { at, payload: deFabrica as unknown as StoredChatMessage["payload"], ...comSeq(seq), por, ...markOf({ ef, aut: false }) }
+        contents.channelRooms[channel] = doCanal
+        continue
+      }
       const carimboDaLista = (vencedora: PropostaDeFixadas): NonNullable<StoredPeerProfile["fixadas"]> => ({
         at: vencedora.at,
         seq: vencedora.seq,
         por: vencedora.original?.por ?? por,
+        ...(vencedora.ef !== undefined ? { ef: vencedora.ef } : {}),
         ...(vencedora.original ? { payload: structuredClone(vencedora.original.payload) } : {}),
       })
-      if (!venceCarimbo(actual, { at, seq }) && actual && listaVence) {
+      if (!corpoVence && actual && listaVence) {
         // The room stays as it is; only the list, and where it came from, change.
         const proximo = structuredClone(actual.payload) as Record<string, unknown>
         proximo["pinned"] = structuredClone(proposta.lista)
@@ -22183,7 +22079,7 @@ What was left behind:
         contents.channelRooms[channel] = doCanal
         continue
       }
-      if (venceCarimbo(actual, { at, seq }) || (lapideQueChega && !lapideGuardada)) {
+      if (corpoVence || (lapideQueChega && !lapideGuardada)) {
         /**
          * The room is replaced; the pinned list is MERGED. Two different rules
          * on the same record, and each one has its reason.
@@ -22213,37 +22109,37 @@ What was left behind:
         if (perms) proximo["perms"] = structuredClone(perms)
         else delete proximo["perms"]
         const origem = listaVence ? carimboDaLista(proposta) : fixadas ? actual?.fixadas : undefined
-        doCanal[room] = { at, payload: proximo as StoredChatMessage["payload"], ...comSeq(seq), por, ...(origem ? { fixadas: origem } : {}) }
+        doCanal[room] = { at, payload: proximo as StoredChatMessage["payload"], ...comSeq(seq), por, ...markOf({ ef, aut }), ...(origem ? { fixadas: origem } : {}) }
       }
       contents.channelRooms[channel] = doCanal
     }
-    this.#pendingRooms = []
-    for (const { channel, id, at } of this.#pendingApagadas) guardarApagada(contents, channel, id, at)
-    this.#pendingApagadas = []
-    for (const { channel, category, at, seq, por, payload, podeSobrepor } of this.#pendingCategories) {
+    this.#queued.rooms = []
+    for (const { channel, id, at } of this.#queued.deletedPins) guardarApagada(contents, channel, id, at)
+    this.#queued.deletedPins = []
+    for (const { channel, category, at, seq, por, payload, podeSobrepor, aut, ef } of this.#queued.categories) {
       // `?? {}` on the field itself: a vault written before declared categories
       // has no map, and reads as "none declared".
       const doCanal = contents.channelCategories?.[channel] ?? {}
       const actual = doCanal[category]
-      if (venceCarimbo(actual, { at, seq })) {
+      if (replacesRecord(actual, { at, seq, ef, aut }, agora)) {
         // The overlays (1.2): absent keeps what is there, from someone who cannot drops it. See rooms, above.
         const proximo = structuredClone(payload) as Record<string, unknown>
         keepCategoryAuthority(proximo, actual?.payload, this.#gereSalasEm(channel, por, category, payload)) // `roles` and `removed` by `gerirsalas` there (1.4.8)
         const perms = sobreposicoesAGuardar(sobreposicoesDe(actual?.payload), sobreposicoesDe(payload), podeSobrepor)
         if (perms) proximo["perms"] = structuredClone(perms)
         else delete proximo["perms"]
-        doCanal[category] = { at, payload: proximo as StoredChatMessage["payload"], ...comSeq(seq), por }
+        doCanal[category] = { at, payload: proximo as StoredChatMessage["payload"], ...comSeq(seq), por, ...markOf({ ef, aut }) }
       }
       contents.channelCategories = { ...(contents.channelCategories ?? {}), [channel]: doCanal }
     }
-    this.#pendingCategories = []
+    this.#queued.categories = []
     // Channels whose authority may change in this write: their signed pin lists are judged again below.
-    const autoridadeMexida = new Set([...this.#pendingRoleDefs, ...this.#pendingAuthority].map((entrada) => entrada.channel))
-    gravarCargos(contents, this.#pendingRoleDefs)
+    const autoridadeMexida = new Set([...this.#queued.roleDefs, ...this.#queued.authority].map((entrada) => entrada.channel))
+    gravarCargos(contents, this.#queued.roleDefs, agora)
     // Whose polls judged as text may be judged again in this write (`#rejulgarVotacoes`):
     // a role definition or a founder record touches every author of the channel.
     const cargosMexidos = new Map<string, Set<string> | "todos">()
-    for (const { channel } of this.#pendingRoleDefs) cargosMexidos.set(channel, "todos")
+    for (const { channel } of this.#queued.roleDefs) cargosMexidos.set(channel, "todos")
     /*
       And once per channel per session, at its first write: the polls stored as text
       before the roles that now validate them arrived (or before this version, which
@@ -22252,29 +22148,31 @@ What was left behind:
     */
     const indexados = this.#autoresSemVotacao.get(contents)
     for (const channel of canaisComEntradas) if (!indexados?.has(channel)) cargosMexidos.set(channel, "todos")
-    for (const entrada of this.#pendingAuthority) {
+    for (const entrada of this.#queued.authority) {
       const antes = cargosMexidos.get(entrada.channel)
       if (antes === "todos") continue
       if (entrada.kind === "founder") cargosMexidos.set(entrada.channel, "todos")
       else cargosMexidos.set(entrada.channel, (antes ?? new Set<string>()).add(entrada.address))
     }
-    this.#pendingRoleDefs = []
+    this.#queued.roleDefs = []
     // A founder stored before the server named another account is not the founder (A-018).
     const donoDoCanal = { noServidor: (c: string) => this.#permissoes.donoNoServidor.get(c), provado: (c: string) => this.#permissoes.donoProvado(c) }
-    const { largados, semAdmin } = gravarAutoridade(contents, this.#pendingAuthority, donoDoCanal, this.#permissoes.donoNoServidor.keys())
+    const { largados, semAdmin } = gravarAutoridade(contents, this.#queued.authority, donoDoCanal, this.#permissoes.donoNoServidor.keys(), agora)
     for (const channel of largados) {
       cargosMexidos.set(channel, "todos")
       autoridadeMexida.add(channel)
     }
     // Someone lost the admin role: if they signed the community's Explore listing, it is contested (1.4.11).
     for (const channel of semAdmin) this.#salaComumMls.explorar.autoridadeMudou(channel)
-    this.#pendingAuthority = []
+    this.#queued.authority = []
     for (const channel of autoridadeMexida) this.#reverProvasDasFixadas(contents, channel)
+    // After this write: applying them queues records for the next one.
+    if (contents.heldActs) for (const channel of autoridadeMexida) if (contents.heldActs[channel]) queueMicrotask(() => this.#soltarActos(channel))
     // Roles moved in a parent: its private rooms check who is entitled (1.4.0). Deferred by the engine.
     if (this.#salasPrivadas || contents.filhos !== undefined) for (const channel of autoridadeMexida) this.salasPrivadas.paiMudou(channel)
     for (const [channel, autores] of cargosMexidos) this.#rejulgarVotacoes(contents, channel, autores)
-    for (const { channel, address } of this.#pendingTransmitters) noteTransmitter(contents, channel, address)
-    this.#pendingTransmitters = []
+    for (const { channel, address } of this.#queued.transmitters) noteTransmitter(contents, channel, address)
+    this.#queued.transmitters = []
     // And gaps go in the SAME write, for the usual reason: the vault is
     // encrypted in full each time it is saved, and a write just for this would double
     // the cost of each received message. See `#escreverLacunas`.
@@ -22344,12 +22242,24 @@ What was left behind:
     itens: (canal) => this.#itensParaOCofre(canal),
     aplicar: (canal, itens) => this.#aplicarItens(canal, itens, this.vault.contents.lastSeq[canal] ?? 0, "cofre"),
     eu: () => this.identity.address,
+    relogio: () => this.#authority.clock(),
+    comAutoridade: (canal, item) => this.#factoComAutoridade(canal, item),
     registar: (detail, canal) => this.emit("status", { detail: `${canal}: ${detail}`, level: "info", code: "cofre-do-canal", route: "log", channel: canal }),
     agendar: (fn, ms) => {
       const relogio = soltar(setTimeout(fn, ms))
       return () => clearTimeout(relogio)
     },
   })
+
+  /** Whether the author of this cofre entry may state it here today. See `CofreDoCanal.#escreverAgora`. */
+  #factoComAutoridade(channel: string, facto: { a: string; p: Record<string, unknown> }): boolean {
+    if (!this.#authority.standing(channel, facto.a, 0, { origin: "cofre", seq: -1 })) return false
+    const payload = facto.p as unknown as Payload
+    if (payload.t === "channel.meta" || payload.t === "channel.category" || payload.t === "space.meta") return this.#authority.mayArrange(channel, facto.a, payload)
+    if (moderationKind(facto.p) !== null) return this.moderacao.podeFazer(channel, facto.a, facto.p)
+    if (payload.t === "role.define" || payload.t === "role.assign") return this.#permissoes.mandaEm(channel, facto.a) || this.powersOf(channel, facto.a).includes("gerircargos")
+    return payload.t !== "room.created" || this.#permissoes.fundadorConhecido(channel) === facto.a
+  }
 
   /** The cofre's counts, for tests and the log. */
   get estatisticasDoCofre(): CofreDoCanal["estatisticas"] {
@@ -22379,6 +22289,7 @@ What was left behind:
         gerePapeis: this.mayManageRoles(channel),
         arruma: this.mayEditChannel(channel),
         fixa: this.may(channel, "fixar"),
+        mayModerate: (address, payload) => this.moderacao.podeFazer(channel, address, payload),
         cargosDe: (address) => this.rolesFor(channel, address),
       },
       Date.now(),
@@ -23015,6 +22926,7 @@ What was left behind:
     membrosMudaram: (channel) => this.emit("members", { channel }),
     descartado: (channel, detail, code) => this.emit("status", { detail, level: "info", code, route: "log", channel }),
     agora: () => Date.now(),
+    relogio: () => this.#authority.clock(),
   })
 
   /** The bans of this channel, newest first: who, when, and by whom (Discord's "Bans"). */
@@ -23219,6 +23131,7 @@ What was left behind:
       */
     let adoptado: CommitNosso | undefined
     let epocaAntes: bigint | undefined
+    let membersBefore: MembrosVistos | undefined
     const result = await this.#umDeCadaVezNoGrupo(channel, async () => {
       // Read HERE INSIDE, not before entering the queue: whoever waited their turn
       // must read the state left by whoever went ahead, or the queue serves no purpose.
@@ -23235,6 +23148,7 @@ What was left behind:
         we saved with it. See `#publicarCommit`.
       */
       if (kind === "handshake") {
+        membersBefore = seenMembers(group)
         const nosso = this.#tirarPorConfirmar(channel, ciphertext, epochOf(group))
         if (nosso) {
           await this.#persistGroup(channel, nosso.session)
@@ -23255,6 +23169,8 @@ What was left behind:
     ) {
       desfecho.prova = true
     }
+    // One forged frame of a far epoch must not leave the door open to a forged Welcome (G-2).
+    if (result.kind === "payload" && declaredEpoch(ciphertext) === epocaAntes) noteStillHere(this.vault.contents, channel)
     if (adoptado) {
       // The Welcome from an admission that got no verdict only comes out now, when
       // we know the commit backing it exists for everyone, and before we record it,
@@ -23270,6 +23186,9 @@ What was left behind:
       await this.flush()
     }
 
+    // Refused before it touched the group, and no proof of anything (1.4.20, G-1): not deafness, not a gap.
+    if (result.kind === "ignored" && result.looseProposal) return
+
     const futuro = result.kind === "ignored" && result.epochDoFrame !== undefined && result.epochDoFrame > epochOf(result.session)
     if (futuro && seq >= 0 && seq < (this.vault.contents.seatSince?.[channel] ?? -1)) {
       /*
@@ -23282,6 +23201,11 @@ What was left behind:
         each old event is another gap. See `seatSince` in the vault.
       */
       return
+    }
+
+    if (result.kind === "ignored" && !estaRemovido(result.session)) {
+      // A message of a later epoch says it too: a deaf device may never have seen the commits.
+      if (kind === "handshake" || kind === "application") this.#door.noteMovedPast(channel, epochReached(ciphertext, kind, channel))
     }
 
     if (result.kind === "ignored" && anteriorAoNossoLugar(result)) {
@@ -23376,7 +23300,9 @@ None of this touches the deafness counter: whoever reads it is the next
       // exit. Counting would trigger a rejoin request to whoever removed us (F7).
       // This is also usually how removal arrives: ts-mls cannot apply a commit that
       // removes us (see `receive` in the crypto package), and it marks it there.
+      if (result.removedBy) this.#door.removed(channel, result.removedBy)
       this.#fomosRemovidos(channel)
+      this.#door.retry(channel)
       return
     }
 
@@ -23473,7 +23399,7 @@ None of this touches the deafness counter: whoever reads it is the next
     if (result.kind === "payload") {
       // Which device, and at which epoch: proof of life for the F16. See `#folhasMortas`.
       this.#notarVivo(channel, result.senderDeviceKey, declaredEpoch(ciphertext))
-      await this.#aplicarPayloadAberto(channel, result, seq, aoVivo, minuto, retidaMs)
+      await this.#aplicarPayloadAberto(channel, result, seq, aoVivo, minuto, retidaMs, declaredEpoch(ciphertext))
     } else if (result.kind === "epoch") {
       this.emit("epoch", { channel: this.#canalVisivel(channel), epoch: result.epoch.toString() })
       // An epoch change is a membership change: whoever just joined has never seen our profile (published before they held keys). Re-publish
@@ -23484,7 +23410,9 @@ None of this touches the deafness counter: whoever reads it is the next
       // A banned account let in by someone else goes out again (A-015).
       if (grew && aoVivo) void this.moderacao.tirarBanidos(channel).catch(() => {})
       // The newcomer does not read telemetry from conversation before this commit (S4). See `piso`.
-      if (grew && seq >= 0) this.#anti.aoCrescer(channel, seq)
+      // Against the tree right before THIS commit, not `grew`: that one says yes to the first
+      // commit after a restart, a departure too, and the floor hid everything said before it (Q-1).
+      if (seq >= 0 && someoneJoined(membersBefore, this.#guarda.grupoDe(channel))) this.#anti.aoCrescer(channel, seq)
       if (grew && seq > (this.#cascata.ultimoCrescimentoSeq.get(channel) ?? -1)) this.#cascata.ultimoCrescimentoSeq.set(channel, seq)
       // A direct message that ended up with just us because another device committed (F9).
       if (aoVivo) this.#directaSozinha(channel)
@@ -23523,6 +23451,7 @@ None of this touches the deafness counter: whoever reads it is the next
     aoVivo: boolean,
     minuto: number | undefined,
     retidaMs: number,
+    epocaDaTrama?: bigint,
   ): Promise<void> {
     // A device that speaks now is not a dead pool to brake (24/11/2026). See `#emptyClaims`.
     if (aoVivo && this.#emptyClaims.size > 0) this.#forgetEmptyClaims(result.sender, [toBase64(result.senderDeviceKey)])
@@ -23594,7 +23523,7 @@ None of this touches the deafness counter: whoever reads it is the next
     if (result.payload.t === "invite.link" || result.payload.t === "invite.link.revoke") return this.#salaComumMls.ligacoes.received(channel, result.sender, result.payload)
     if (result.payload.t === "canal.chave") {
       // The channel cofre key (P-10): kept, never shown, never stored as a message.
-      if (channel !== this.canalDaConta) this.#cofre.chaveRecebida(channel, result.payload)
+      if (channel !== this.canalDaConta) this.#cofre.chaveRecebida(channel, result.payload, epocaDaTrama)
       return
     }
     if (result.payload.t.startsWith("voice.")) {
@@ -23691,7 +23620,7 @@ None of this touches the deafness counter: whoever reads it is the next
         for it (`#perfilPorReenviar`), and without proof `seat` would re-seat them.
       */
       if (result.payload.capacidades && !hasTransmitted(this.vault.contents, channel, result.sender)) {
-        this.#pendingTransmitters.push({ channel, address: result.sender })
+        this.#queued.transmitters.push({ channel, address: result.sender })
         this.#memoriaPorGravar = true
         this.#gravador.agendarGravacao()
       }
@@ -23759,39 +23688,23 @@ None of this touches the deafness counter: whoever reads it is the next
        * the channel ended receives it in catch-up, and has to honor it the
        * same, or the channel would stay alive forever for whoever was away.
        *
-       * We do not ask the publisher if they could: `#mandaEm` and roles are
-       * group state each client reads for themselves, but the sender comes
-       * authenticated by MLS and the choice to leave a channel is always ours.
-       * Refusing here would be staying in a channel that no longer exists for
-       * the others.
+       * Only from someone who may delete it (H-1, 1.4.20): until then any member
+       * could take a community, with its history, off every device in it, and the
+       * other side of a direct conversation could take it off this one. The rule is
+       * `deleteChannel`'s, in `ReceiverAuthority.mayEnd`. Refused only for lack of a
+       * role, it waits for the role (`hold`).
        *
        * Deferred until after recording, like the friendship path below and for
        * the same reason: dropping the group mid-batch would decrypt the rest
        * of the batch against keys that no longer exist.
        */
-      const nome = this.spaceMeta(channel)?.name ?? channel
-      void this.flush()
-        .then(() => this.forgetChannel(channel))
-        // The channel ended for everyone: a sibling still waiting for its seat stops waiting.
-        .then(() => this.#marcarSaidaDaConta(channel).catch(() => {}))
-        .then(() => {
-          // A channel that disappeared silently would be indistinguishable from a crash.
-          // Say what happened. Messages do NOT stay: `forgetChannel` just erased this
-          // channel's history (`#largarGrupo(canal, true)`). The message lives in the
-          // interface catalog (`avisosDoNucleo.channelDeleted`), chosen by `code`; the
-          // name goes in `detail`, after the key, because the channel has been forgotten
-          // and the interface can no longer read it.
-          this.emit("status", {
-            detail: `channel-deleted: ${nome}`,
-            level: "info",
-            code: "channel-deleted",
-            route: "toast",
-            channel,
-          })
-        })
-        .catch(() => {
-          // The next connection brings the tomb again: it stays in the channel.
-        })
+      this.#authority.noteMinute(minuto)
+      const chegada: Arrival = { origin: "live", seq, minute: minuto }
+      if (this.#authority.mayEnd(channel, result.sender, chegada)) this.#ending.endedByOther(channel)
+      else {
+        this.#semAutoridade(channel, result.sender, result.payload)
+        this.#guardarAtePoder(channel, result.sender, result.payload, result.payload.removedAt, chegada)
+      }
       return
     }
     if (result.payload.t === "device.revoke") {
@@ -23843,7 +23756,7 @@ None of this touches the deafness counter: whoever reads it is the next
     // Our own profile from another device of the account, in any channel (hotfix 1.3.26-2).
     const perfilProprio = this.#perfilProprioQueChega(result.sender, result.senderDeviceKey, result.payload)
     if (perfilProprio) {
-      this.#pendingPerfisProprios.push(perfilProprio)
+      this.#queued.ownProfiles.push(perfilProprio)
       this.#siblingPublishedProfile(channel, perfilProprio.updatedAt)
     }
     // A poll from someone without `votacoes`: kept, and read as a plain message. See `#votacaoSemPoder`.
@@ -23858,8 +23771,8 @@ None of this touches the deafness counter: whoever reads it is the next
     if (seq >= 0 && result.sender === this.identity.address) this.#cascata.ouviuIrmaoArrumar(channel, seq, result.payload)
     if (seq >= 0) this.#cascata.ouviuCaudaDaArrumacao(channel, result.sender, result.payload)
     const gravarDesde = aoVivo ? 0 : costNow()
-    const historiaDesde = this.#pendingHistory.length
-    const diretorioDesde = this.#pendingDirectory.length
+    const historiaDesde = this.#queued.history.length
+    const diretorioDesde = this.#queued.directory.length
     const gravou = this.#recordPayload(channel, seq, result.sender, result.payload, undefined, semVotacao, minuto)
     if (!aoVivo) addCatchUpCost("record", costNow() - gravarDesde)
     if (!gravou) return
@@ -23902,7 +23815,7 @@ None of this touches the deafness counter: whoever reads it is the next
       channel,
       seq,
       sender: result.sender,
-      payload: this.#comMencoesConferidas(channel, result.sender, semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra)),
+      payload: this.#comMencoesConferidas(channel, result.sender, this.#withCountedStamp(semVotacao ? semPollNoEcra(semMarcaDoFio(noEcra)) : semMarcaDoFio(noEcra), minuto)),
       ...(aoVivo ? { aoVivo: true as const } : {}),
       ...(cargosNovos.length > 0 ? { cargosNovos } : {}),
     })
@@ -24183,6 +24096,7 @@ None of this touches the deafness counter: whoever reads it is the next
       not bring the next request forward. See `PedidosDeLugar.adiantar`.
     */
     if (frame.t === "channel.rejoin.sent") this.#pedidosDeLugar.ouvido(frame.channel, frame.ouviram > 1)
+    if (frame.t === "channel.rejoin.sent") this.#seatLost.receipt(frame.channel)
     if (frame.t === "channel.rejoin.sent") this.#recuoDosLugares.aoRecibo(frame.channel, frame.retryAfterMs)
     if (frame.t === "cofre.versoes") {
       this.#cofre.aoVersoes(frame.cofres)
@@ -24293,6 +24207,11 @@ None of this touches the deafness counter: whoever reads it is the next
         it (a copy replaced by an import, an older server, a proof that does not
         hold) only the lock, as before.
         */
+      // Our own hand: the vault goes next, and a second erase could reach the next account.
+      if (this.#exit.leftThisDevice) {
+        this.disconnect()
+        return
+      }
       const identity = this.#identity
       const removido =
         identity !== null &&
@@ -24399,6 +24318,9 @@ None of this touches the deafness counter: whoever reads it is the next
     // Another refusal of our send: it was not accepted, but got a reply. Slow mode moves to the next (S6); slow mode stays.
     if (frame.t === "channel.rejected" && frame.ref !== undefined) this.#libertarVezDe(frame.ref)
 
+    if (frame.t === "channel.rejected" && frame.reason === "stale-epoch" && frame.epoch !== undefined) {
+      this.#door.noteMovedPast(frame.channel, BigInt(frame.epoch))
+    }
     if (frame.t === "channel.rejected" && frame.reason === "stale-epoch" && frame.ref !== undefined && !this.#refsDeHandshake.has(frame.ref)) {
       // Not a commit: an application message too far behind the channel (A-044).
       this.#aoEnvioAtrasado(frame.channel, frame.ref, frame.epoch)
@@ -24451,22 +24373,13 @@ None of this touches the deafness counter: whoever reads it is the next
        *
        * This was silent both ways: the server discarded it, and from here everything looked fine, the message entered local history and the screen said yes. It happens to someone who has a room the server no longer knows, and it is how an assumed admin got stuck in a computer for ten minutes without anybody knowing.
        *
-       * Said once per channel, not per frame: in a call it would be dozens per second, and the notice would become unreadable.
+       * Looked at once per channel, not per frame: in a call it would be dozens per second, and the notice would become unreadable.
        */
       // The caller waiting for this channel's receipt learns right away instead of
       // waiting ten seconds for an echo that will never come.
       this.#falharConfirmacoes("this device has no seat in this channel", frame.channel)
-      if (!this.#orfaos.has(frame.channel)) {
-        this.#orfaos.add(frame.channel)
-        this.emit("status", {
-          detail:
-            "this room does not exist on the server now, or this device lost its seat in it",
-          level: "error",
-          code: "channel-orphaned",
-          route: "toast",
-          channel: frame.channel,
-        })
-      }
+      // Which cause it is, the repair, and the warning when there is none: `sessao/seatLost.ts` (1.4.20, A-6).
+      this.#seatLost.refused(frame.channel)
       return
     }
 
@@ -24698,6 +24611,11 @@ None of this touches the deafness counter: whoever reads it is the next
       for (const [address, guardado] of Object.entries(conteudo.directory)) {
         if (guardado.parcial) temos.delete(`perfil|${address}|${typeof guardado.payload["updatedAt"] === "number" ? guardado.payload["updatedAt"] : guardado.at}`)
       }
+      // Nor is a provisional room, category or name: the same words from someone with authority make it firm.
+      for (const chave of provisionalKeys(conteudo, channel)) temos.delete(chave)
+      // A newcomer that joined by a link reads from the cofre what the portrait brings the others, and holds nothing yet.
+      const recemChegado = !this.#authority.holdsArrangement(channel) && Object.keys(conteudo.channelRoles[channel] ?? {}).length === 0 && Object.keys(conteudo.channelMemberRoles[channel] ?? {}).length === 0
+      const via: ActOrigin = origem === "retrato" ? "portrait" : recemChegado ? "cofre-first" : "cofre"
       const lapides = lapidesDoCanal(conteudo, channel)
       const itemDe = (autor: string, payload: StoredPayload): ItemDoResumo | null => {
         if (payload.t !== "profile") return itemDoPayload(autor, payload, channel)
@@ -24757,9 +24675,10 @@ None of this touches the deafness counter: whoever reads it is the next
       let gravados = 0
       const aplicados: Aceite[] = []
       const gravar = (aceite: Aceite): void => {
-        this.#recordPayload(channel, aceite.seq, aceite.autor, aceite.payload as unknown as Payload)
+        const gravou = this.#recordPayload(channel, aceite.seq, aceite.autor, aceite.payload as unknown as Payload, undefined, false, undefined, via)
         // The author did not transmit anything now: a snapshot does not prove their seat works.
-        this.#pendingTransmitters.pop()
+        this.#queued.transmitters.pop()
+        if (!gravou) return recusar("authority")
         gravados += 1
         aplicados.push(aceite)
       }
@@ -24788,11 +24707,15 @@ None of this touches the deafness counter: whoever reads it is the next
 
       // Roles and assignments, until no more pass: who commands may have been made
       // admin by an item in the same snapshot.
-      let autoridade = aceites.filter((aceite) => aceite.payload["t"] === "role.define" || aceite.payload["t"] === "role.assign")
+      // A ban or a timeout rides on `role.assign` and is judged by its own rule, after the roles (H-3).
+      const deModeracao = (aceite: Aceite): boolean => ["ban", "mute"].includes(moderationKind(aceite.payload) ?? "")
+      let autoridade = aceites.filter((aceite) => aceite.payload["t"] === "role.define" || (aceite.payload["t"] === "role.assign" && !deModeracao(aceite)))
       for (let mexeu = true; mexeu && autoridade.length > 0; ) {
         mexeu = false
         for (const aceite of [...autoridade]) {
-          if (!this.#autoridadeAceita(channel, aceite.autor, aceite.payload)) continue
+          const carimbo = aceite.payload["definedAt"] ?? aceite.payload["assignedAt"]
+          const emPe = this.#authority.standing(channel, aceite.autor, typeof carimbo === "number" ? carimbo : 0, { origin: via, seq: aceite.seq })
+          if (!emPe || !this.#autoridadeAceita(channel, aceite.autor, aceite.payload)) continue
           gravar(aceite)
           await this.flush()
           autoridade = autoridade.filter((outro) => outro !== aceite)
@@ -24804,7 +24727,7 @@ None of this touches the deafness counter: whoever reads it is the next
       // The rest: categories, rooms, banner and profiles, with the powers already known.
       const leves: { address: string; versao: unknown }[] = []
       const resto = aceites
-        .filter((aceite) => !["room.created", "role.define", "role.assign"].includes(aceite.payload["t"] as string))
+        .filter((aceite) => !["room.created", "role.define", "role.assign"].includes(aceite.payload["t"] as string) || deModeracao(aceite))
         .sort((a, b) => ordemDeAplicacao({ s: a.seq, a: a.autor, p: a.payload }) - ordemDeAplicacao({ s: b.seq, a: b.autor, p: b.payload }))
       for (const aceite of resto) {
         gravar(aceite)
@@ -24832,7 +24755,7 @@ None of this touches the deafness counter: whoever reads it is the next
           channel,
           seq: aceite.seq,
           sender: aceite.autor as UserAddress,
-          payload: this.#comMencoesConferidas(channel, aceite.autor, aceite.payload as unknown as Payload),
+          payload: this.#comMencoesConferidas(channel, aceite.autor, this.#withCountedStamp(aceite.payload as unknown as Payload)),
         })
       }
       const perfis = aplicados.filter((aceite) => aceite.payload["t"] === "profile").map((aceite) => aceite.autor)
@@ -24876,6 +24799,8 @@ None of this touches the deafness counter: whoever reads it is the next
    * handed out — one less thing it needs to know.
    */
   async #acceptWelcome(channel: string, welcome: Uint8Array, seq = -1, minuto?: number): Promise<void> {
+    // A device whose clock is behind learns the time from here too, before it reads the portrait's dates.
+    this.#authority.noteMinute(minuto)
     // The server re-delivers pending welcomes at every handshake, because it cannot know which were consumed. The filter is the welcome's own bytes,
     // never the channel: an invitation to a channel we ALREADY hold is precisely how a re-created ("forked") channel heals (the sender lost their group
     // state, built a new group under the same id, and this is our seat in it). Re-delivered old welcomes cannot open (their key package was burned on
@@ -24905,7 +24830,7 @@ None of this touches the deafness counter: whoever reads it is the next
     for (const [id, stored] of [...this.#keyPackages, ...this.#metadesLargadas]) {
       const pair = importKeyPackage(stored)
       try {
-        const { session, extensoes } = await joinChannelComExtensoes(channel, welcome, pair.publicPackage, pair.privatePackage)
+        const { session, extensoes, signer } = await joinChannelComExtensoes(channel, welcome, pair.publicPackage, pair.privatePackage)
         /*
           The account channel is only accepted with leaves of this account, from
           devices in the manifest (B1). The server says the same, and it is not
@@ -24926,6 +24851,23 @@ None of this touches the deafness counter: whoever reads it is the next
             this.#avisarCanalDaContaAlheio(channel, veredicto)
             return
           }
+        }
+        // Who may put us in a group with this channel's name (1.4.20, G-2). See `welcomeGuard.ts`.
+        const verdict = channel === this.canalDaConta ? "adopt" : this.#door.judge(channel, session, signer)
+        if (verdict === "hold") {
+          this.#door.hold(channel, { signer: signer.address, welcome, seq, minute: minuto })
+          return
+        }
+        this.#door.drop(channel, welcome)
+        if (verdict === "refuse") {
+          this.#gastarMetade(id)
+          this.#keyPackagesDirty = true
+          await this.vault.update((contents) => {
+            contents.deadWelcomes = [...contents.deadWelcomes, mark].slice(-200)
+            marcarWelcomeResolvido(contents, channel, seq)
+          })
+          this.emit("status", { detail: `${channel}: refused a Welcome signed by ${signer.address}`, level: "error", code: "welcome-refused", route: "log", channel })
+          return
         }
         /*
           What the channel is (slice 3), inferred from the group that just
@@ -24961,6 +24903,9 @@ None of this touches the deafness counter: whoever reads it is the next
         // The one who loses the race adopts, and what was already written stayed in the old group (F12, finding 6).
         const perdeuACorrida = desempate === "adoptar-o-do-vencedor"
         await this.#persistGroup(channel, session)
+        // Another group, another count of epochs: what the old one was missing says nothing of this one.
+        if (this.vault.contents.epochsSeen) delete this.vault.contents.epochsSeen[channel]
+        this.#door.seated(channel)
         // Burn it: a key package is single-use, and keeping the private half
         // after the join is pure forward-secrecy liability.
         this.#gastarMetade(id)
@@ -24969,6 +24914,16 @@ None of this touches the deafness counter: whoever reads it is the next
         const jaTinhaLugar = this.vault.contents.seatSince?.[channel] !== undefined
         // The seat starts here, and the vault saves it with the group. See `seatSince`.
         if (seq >= 0) this.vault.contents.seatSince = { ...this.vault.contents.seatSince, [channel]: seq }
+        /*
+          What came after this Welcome and before now was read with the OLD group, which could
+          not open it, and the anchor went over it (1.4.20, I-1): the first message to someone
+          seated again was lost, unless another member said it again. The recovery below starts
+          at the Welcome.
+        */
+        if (seq >= 0 && (this.vault.contents.lastSeq[channel] ?? -1) > seq) {
+          this.vault.contents.lastSeq[channel] = seq
+          this.#consumidasAoVivo.delete(channel)
+        }
         // Opened: its key package is gone, so the server need not send it again (A-003).
         marcarWelcomeResolvido(this.vault.contents, channel, seq)
         /*
@@ -25011,6 +24966,16 @@ None of this touches the deafness counter: whoever reads it is the next
         */
         const retratoAplicado = await this.#aplicarRetrato(channel, extensoes, seq)
         const readopted = hadChannel
+        if (verdict === "adopt-and-tell") {
+          this.emit("status", {
+            detail: `${channel}: new seat from ${signer.address}, an account this device did not know there`,
+            level: "info",
+            code: "channel-seat-from-unknown",
+            route: "toast",
+            channel,
+            actor: signer.address,
+          })
+        }
         // To recover before subscribing, for the reason in `#handshake` and the
         // mark comes out at the end, recovery runs or not: held, it would pin the anchor
         // of this channel until the next connection (see `#comRecuperacaoPorFazer`).
@@ -25082,6 +25047,7 @@ None of this touches the deafness counter: whoever reads it is the next
     */
     if (this.#keyPackages.size === 0 && !this.#chavesProntas) return
 
+    this.#door.drop(channel, welcome)
     // Every private half was tried and none fits: this invitation can never
     // open. Record the exact bytes so it is skipped in silence from now on —
     // a *newer* welcome for the same channel still gets its chance — and say
@@ -25165,6 +25131,24 @@ None of this touches the deafness counter: whoever reads it is the next
     })
   }
 
+  /** Whose Welcome may put us in a group, and the ones that wait. See `sessao/welcomeDoor.ts`. */
+  readonly #door = new WelcomeDoor({
+    contents: () => this.vault.contents,
+    me: () => this.identity,
+    group: (channel) => this.#guarda.grupoDe(channel),
+    isVoiceOfRoom: (channel) => this.#vozPublica.eDaSala(channel),
+    card: (channel) => this.fichaDoCanal(channel),
+    feedOwner: (channel) => this.#donoDaMoradaDeMural(channel),
+    founder: (channel) => this.#permissoes.fundadorRegistado(channel),
+    log: (channel, detail) => this.emit("status", { detail, level: "info", code: "welcome-held", route: "log", channel }),
+    // The commits that explain it may be on the server, unread: the end of a recovery asks again.
+    readChannel: (channel) => {
+      if (this.#recuperacoesPorFazer.has(channel) || this.#connection !== "online") return
+      void this.#catchUp([channel]).catch(() => {})
+    },
+    accept: (channel, item) => this.#acceptWelcome(channel, item.welcome, item.seq, item.minute),
+    saveSoon: () => void this.vault.updateEmBreve(() => {}).catch(() => {}),
+  })
   /**
    * F12 and phase 1g: is this Welcome the other half of a direct channel both
    * sides opened at the same time? And if so, which group survives?
@@ -25191,7 +25175,7 @@ None of this touches the deafness counter: whoever reads it is the next
     let ultimaDoPar = -1
     const guardadas = [
       ...entradasDoCanal(this.vault.contents, channel),
-      ...this.#pendingHistory.filter((pendente) => pendente.channel === channel).map((pendente) => pendente.entry),
+      ...this.#queued.history.filter((pendente) => pendente.channel === channel).map((pendente) => pendente.entry),
     ]
     for (const entrada of guardadas) {
       if (entrada.sender === par && entrada.seq > ultimaDoPar) ultimaDoPar = entrada.seq
@@ -25350,9 +25334,9 @@ None of this touches the deafness counter: whoever reads it is the next
    * A method and not a field, so the seam adds no state to the class (the
    * ceiling counts fields); it is called only when a write is weighed.
    *
-   * The lists that ride on another (`#pendingApelidos`, `#pendingSucessoes`,
-   * `#pendingApagadas`, `#pendingPerfisProprios`) are filled in the same step
-   * as `#pendingHistory` or `#pendingDirectory`; see
+   * The lists that ride on another (`#queued.nicknames`, `#queued.successions`,
+   * `#queued.deletedPins`, `#queued.ownProfiles`) are filled in the same step
+   * as `#queued.history` or `#queued.directory`; see
    * `session.gravador-completo.test.ts`.
    */
   #contribuintes(): readonly { nome: string; ancora: boolean; temPorGravar: () => boolean }[] {
@@ -25360,16 +25344,16 @@ None of this touches the deafness counter: whoever reads it is the next
       { nome: "grupos", ancora: false, temPorGravar: () => this.#dirty.size > 0 },
       { nome: "pacotes", ancora: false, temPorGravar: () => this.#keyPackagesDirty },
       { nome: "commits", ancora: false, temPorGravar: () => this.#commitsPorConfirmarSujos },
-      { nome: "historia", ancora: true, temPorGravar: () => this.#pendingHistory.length > 0 },
-      { nome: "directorio", ancora: true, temPorGravar: () => this.#pendingDirectory.length > 0 },
-      { nome: "espaco", ancora: true, temPorGravar: () => this.#pendingSpaceMeta.length > 0 },
-      { nome: "autoridade", ancora: true, temPorGravar: () => this.#pendingAuthority.length > 0 },
-      { nome: "cargos", ancora: true, temPorGravar: () => this.#pendingRoleDefs.length > 0 },
-      { nome: "salas", ancora: true, temPorGravar: () => this.#pendingRooms.length > 0 },
-      { nome: "categorias", ancora: true, temPorGravar: () => this.#pendingCategories.length > 0 },
-      { nome: "transmissores", ancora: true, temPorGravar: () => this.#pendingTransmitters.length > 0 },
-      { nome: "amigosMostrados", ancora: true, temPorGravar: () => this.#pendingShownFriends.length > 0 },
-      { nome: "autoriasDosPerfis", ancora: true, temPorGravar: () => this.#pendingAutoriasDosPerfis.length > 0 },
+      { nome: "historia", ancora: true, temPorGravar: () => this.#queued.history.length > 0 },
+      { nome: "directorio", ancora: true, temPorGravar: () => this.#queued.directory.length > 0 },
+      { nome: "espaco", ancora: true, temPorGravar: () => this.#queued.spaceMeta.length > 0 },
+      { nome: "autoridade", ancora: true, temPorGravar: () => this.#queued.authority.length > 0 },
+      { nome: "cargos", ancora: true, temPorGravar: () => this.#queued.roleDefs.length > 0 },
+      { nome: "salas", ancora: true, temPorGravar: () => this.#queued.rooms.length > 0 },
+      { nome: "categorias", ancora: true, temPorGravar: () => this.#queued.categories.length > 0 },
+      { nome: "transmissores", ancora: true, temPorGravar: () => this.#queued.transmitters.length > 0 },
+      { nome: "amigosMostrados", ancora: true, temPorGravar: () => this.#queued.shownFriends.length > 0 },
+      { nome: "autoriasDosPerfis", ancora: true, temPorGravar: () => this.#queued.profileAuthorships.length > 0 },
       { nome: "memoria", ancora: true, temPorGravar: () => this.#memoriaPorGravar },
       { nome: "lacunas", ancora: true, temPorGravar: () => this.#lacunasPorGravar.length > 0 || this.#lacunasPorSarar() },
     ]
@@ -25802,17 +25786,22 @@ None of this touches the deafness counter: whoever reads it is the next
    * mid-call costs the rest of the block, which is exactly what you want to
    * lose, what must never happen is reusing a counter.
    *
-   * The header limit is 2^48. With blocks of one million, and fifty frames
-   * per second, each block lasts almost six hours of speech and leaves room
-   * for two hundred eighty million blocks per key.
+   * `vault.update`, never a change to the contents and `flush` (D-2): with
+   * nothing else to save, `flush` leaves early, and the reserve stayed in
+   * memory only. A failed write throws, and the caller gets no block.
+   *
+   * @param desde the end of the block a live sender holds, when it asks for the
+   * next one before it runs out (D-1). See `reserva-sframe.ts`.
    */
-  async reservarContadorSframe(channel: string, keyId: number): Promise<number> {
+  async reservarContadorSframe(channel: string, keyId: number, desde?: number): Promise<number> {
     if (this.#salaPublica.cobre(channel)) channel = this.#vozPublica.actual() ?? channel
     const chave = `${channel}|${keyId}`
-    const reservas = (this.vault.contents.sframeReservas ??= {})
-    const inicio = reservas[chave] ?? 0
-    reservas[chave] = inicio + RESERVA_SFRAME
-    await this.flush()
+    let inicio = 0
+    await this.vault.update((contents) => {
+      const reservas = (contents.sframeReservas ??= {})
+      inicio = inicioDoBloco(reservas[chave], desde, Date.now())
+      reservas[chave] = inicio + RESERVA_SFRAME.bloco
+    })
     return inicio
   }
 

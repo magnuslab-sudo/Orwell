@@ -84,6 +84,8 @@ export function fraseDoStatus(status: SessionStatus, labelFor: (channel: string)
   switch (status.code) {
     case "channel-removed":
       return strings.avisosDoNucleo.channelRemoved(status.channel ? labelFor(status.channel) : "?")
+    case "channel-seat-from-unknown":
+      return strings.avisosDoNucleo.seatFromUnknown(status.channel ? labelFor(status.channel) : "?")
     case "welcome-dead":
       return strings.avisosDoNucleo.welcomeDead
     case "channels-reset":
@@ -181,6 +183,8 @@ const FURAM_O_SILENCIO: ReadonlySet<string> = new Set([
   "common-room-queued",
   // The account password changed while this device was off (1.3.26): it learns it in the recovery right after connecting.
   "account-password-changed",
+  // A warning about who is in the channel, and a new seat almost always comes right after connecting (1.4.20).
+  "channel-seat-from-unknown",
 ])
 
 /** How long after a connection comes up mechanics stay quiet. */

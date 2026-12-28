@@ -2,6 +2,7 @@ import { useId, useState } from "react"
 import { Button } from "../../components/Button.js"
 import { Field } from "../../components/Field.js"
 import { Modal } from "../../components/Modal.js"
+import { useAskDiscard } from "../../hooks/useAskDiscard.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import type { Votacao } from "../../lib/votacoes.js"
@@ -94,6 +95,7 @@ export function NovaVotacao({
   aviso?: ((fechoEm: number | null) => string | null) | undefined
 }): React.JSX.Element {
   const heading = useId()
+  const askDiscard = useAskDiscard()
   const [pergunta, setPergunta] = useState("")
   const [opcoes, setOpcoes] = useState<string[]>(OPCOES_INICIAIS)
   const [busy, setBusy] = useState(false)
@@ -128,7 +130,7 @@ export function NovaVotacao({
   }
 
   return (
-    <Modal className="sheet narrow" labelledBy={heading} onClose={onCancel} onSubmit={submit}>
+    <Modal className="sheet narrow" labelledBy={heading} onClose={onCancel} onSubmit={submit} confirmDiscard={() => (pergunta.trim() === "" && opcoes.every((opcao) => opcao.trim() === "")) || askDiscard()}>
       <header className="sheet-header">
         <h2 id={heading}>{strings.votacao.titulo}</h2>
       </header>

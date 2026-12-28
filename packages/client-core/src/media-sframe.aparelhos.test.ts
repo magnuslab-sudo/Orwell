@@ -162,7 +162,7 @@ describe("dois aparelhos da mesma conta, pelo worker", () => {
     }
     servirCifraDeMedia(escopo)
     const worker = {
-      addEventListener: (_tipo: string, ouvinte: (evento: MessageEvent) => void) => paraOPrincipal.push(ouvinte),
+      addEventListener: (tipo: string, ouvinte: (evento: MessageEvent) => void) => void (tipo === "message" && paraOPrincipal.push(ouvinte)),
       postMessage: (mensagem: unknown) =>
         setTimeout(() => {
           for (const ouvinte of paraOWorker) ouvinte({ data: mensagem })

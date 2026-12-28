@@ -4,6 +4,7 @@ import {
   chaveVence,
   eChaveDoCanal,
   kidDaEntrada,
+  factNames,
   nomeDoFacto,
   nomeOpaco,
   novaChaveDoCanal,
@@ -74,5 +75,18 @@ describe("cofre do canal (P-10)", () => {
     const k = novaChaveDoCanal(5)
     expect(Payload.safeParse({ t: "canal.chave", ...k }).success).toBe(true)
     expect(Payload.safeParse({ t: "canal.chave", ...k, k: "abc" }).success).toBe(false)
+  })
+})
+
+describe("bans, timeouts and slow mode are facts of their own (1.4.20)", () => {
+  it("never share an entry with the assignment or the room they travel in", () => {
+    const assign = { a: "@a:t", p: { t: "role.assign", subject: "@b:t", roles: [], assignedAt: 1 } }
+    expect(factNames(assign)).toEqual(["atribuicao:@b:t"])
+    expect(factNames({ ...assign, p: { ...assign.p, ban: { banned: true, at: 1 } } })).toEqual(["ban:@b:t"])
+    expect(factNames({ ...assign, p: { ...assign.p, mute: { until: 2, at: 1 } } })).toEqual(["mute:@b:t"])
+    const room = { a: "@a:t", p: { t: "channel.meta", room: "geral", name: "Geral", updatedAt: 1 } }
+    expect(factNames(room)).toEqual(["sala:geral"])
+    expect(factNames({ ...room, p: { ...room.p, slow: 30 } })).toEqual(["sala:geral", "slow:geral"])
+    expect(factNames({ a: "@a:t", p: { t: "message" } })).toEqual([])
   })
 })

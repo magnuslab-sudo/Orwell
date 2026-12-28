@@ -25,6 +25,8 @@ const SFRAME_LABEL = "enclave sframe base key v1"
 const KEY_BYTES = 16
 const SALT_BYTES = 12
 const HEADER_BYTES = 11
+/** The header writes the counter in 48 bits: this many counters per key, and no more. */
+const CONTADORES = 2 ** 48
 
 /**
  * WebCrypto rejects views over a `SharedArrayBuffer`, so its types demand
@@ -242,8 +244,8 @@ function nonceFor(salt: Bytes, counter: number): Bytes {
 
 /**
  * Counters must never repeat under one key: a repeat in GCM leaks the XOR of
- * two frames and forges the authenticator. The sender owns its counter and we
- * force a rekey well before the 2^48 header limit.
+ * two frames and forges the authenticator. The sender owns its counter, and only
+ * counts inside blocks that were reserved for it (`fim`, `alargar`).
  *
  * **And "the sender" is not just this object: it is the account, across all
  * app restarts.** The media key derives from the MLS epoch and leaf
@@ -262,6 +264,10 @@ function nonceFor(salt: Bytes, counter: number): Bytes {
  */
 export class SframeSender {
   #counter: number
+  /** The end of the block in use, exclusive. No counter at or past it goes out. */
+  #fim: number
+  /** The block reserved ahead of time, used when the current one ends. */
+  #seguinte: { inicio: number; fim: number } | null = null
 
   constructor(
     private readonly key: SframeKey,
@@ -270,8 +276,15 @@ export class SframeSender {
      * this key, which cannot be assumed after a restart.
      */
     contadorInicial = 0,
+    /**
+     * Where the reserved block ends (D-1). Up to 1.4.19 a sender counted with no
+     * end: a call of about two hours with voice, screen and sound left its block,
+     * and the next start of the app began inside what it had already used.
+     */
+    fim: number = CONTADORES,
   ) {
     this.#counter = contadorInicial
+    this.#fim = Math.min(fim, CONTADORES)
   }
 
   /** Lets the code that reserves blocks know how far this sender has already got. */
@@ -279,8 +292,47 @@ export class SframeSender {
     return this.#counter
   }
 
-  get needsRekey(): boolean {
-    return this.#counter > 2 ** 40
+  /** The end of the last block this sender holds: where the next one may start. */
+  get fim(): number {
+    return this.#seguinte?.fim ?? this.#fim
+  }
+
+  /** How many frames it can still encrypt. At zero `encrypt` throws. */
+  get restantes(): number {
+    const noSeguinte = this.#seguinte ? this.#seguinte.fim - this.#seguinte.inicio : 0
+    return Math.max(0, this.#fim - this.#counter) + noSeguinte
+  }
+
+  /**
+   * Take one more reserved block, already written to the vault.
+   *
+   * @returns `false` when the block does not start after everything this sender
+   * holds. Such a block repeats nonces, and it is refused.
+   */
+  alargar(inicio: number, fim: number): boolean {
+    if (inicio < this.fim || fim <= inicio || fim > CONTADORES) return false
+    if (this.#seguinte) {
+      // One in reserve is the design. A second one only fits when it continues it.
+      if (inicio !== this.#seguinte.fim) return false
+      this.#seguinte = { inicio: this.#seguinte.inicio, fim }
+    } else if (inicio === this.#fim) this.#fim = fim
+    else this.#seguinte = { inicio, fim }
+    return true
+  }
+
+  /**
+   * The next counter, taken in the same step that hands it out: two encryptions
+   * started together never share one. Out of blocks it throws, and nothing goes
+   * out. Whoever sends media asks `restantes` first.
+   */
+  #tirar(): number {
+    if (this.#counter >= this.#fim) {
+      if (!this.#seguinte) throw new Error("this media key has no reserved counters left")
+      this.#counter = this.#seguinte.inicio
+      this.#fim = this.#seguinte.fim
+      this.#seguinte = null
+    }
+    return this.#counter++
   }
 
   /**
@@ -290,7 +342,7 @@ export class SframeSender {
    */
   async encrypt(plaintext: Bytes, emClaro = 0): Promise<Bytes> {
     if (emClaro > 0) return this.#encryptComClaro(plaintext, Math.min(emClaro, plaintext.length, 255))
-    const counter = this.#counter++
+    const counter = this.#tirar()
     const header = new Uint8Array(HEADER_BYTES)
     writeHeader(this.key, counter, header)
 
@@ -310,7 +362,7 @@ export class SframeSender {
 
   /** Version 1: `claro` bytes at the front, trailer at the end. See `TRAILER_BYTES`. */
   async #encryptComClaro(plaintext: Bytes, claro: number): Promise<Bytes> {
-    const counter = this.#counter++
+    const counter = this.#tirar()
     const trailer = new Uint8Array(TRAILER_BYTES)
     writeHeader(this.key, counter, trailer)
     trailer[10] = claro

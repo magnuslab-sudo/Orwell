@@ -165,7 +165,7 @@ interface CanaisDoAnfitriao {
   mayTransmit?: (channel: string, room: string, address?: string) => Resposta<boolean>
   mayCreatePoll?: (channel: string, address?: string) => Resposta<boolean>
   mayInvite?: (channel: string) => Resposta<boolean>
-  mayExpel?: (channel: string) => Resposta<boolean>
+  mayExpel?: (channel: string, target?: string) => Resposta<boolean>
   mayBan?: (channel: string, address: string) => Resposta<boolean>
   bans?: (channel: string) => Resposta<{ address: string; at: number; by: string }[]>
   mayManageBans?: (channel: string) => Resposta<boolean>
@@ -219,7 +219,7 @@ interface HostApi {
     memorizar?: (ligar: boolean) => Promise<{ ok: boolean }>
     definirPalavraPasse?: (frase: string) => Promise<{ ok: boolean }>
     mudarPalavraPasse?: (actual: string, nova: string) => Promise<{ ok: boolean }>
-    destroy: () => Promise<{ ok: boolean }>
+    destroy: (scope?: "device" | "everywhere") => Promise<{ ok: boolean }>
     export: EnclaveBridge["vault"]["export"]
     import: EnclaveBridge["vault"]["import"]
     escolherFicheiroDeConta?: NonNullable<EnclaveBridge["vault"]["escolherFicheiroDeConta"]>
@@ -313,7 +313,7 @@ interface HostApi {
     sinalEfemero?: (channel: string, payload: Payload) => Promise<boolean>
     key: (channel: string, address: string, folha?: number) => Promise<MediaKeyMaterial | null>
     /** The SFrame counter block, reserved on the vault side. */
-    reservarContador: (channel: string, keyId: number) => Promise<number>
+    reservarContador: (channel: string, keyId: number, desde?: number) => Promise<number>
     setActive: (active: boolean) => Promise<{ ok: boolean }>
     ice: () => Promise<{ urls: string[]; username?: string | undefined; credential?: string | undefined }[]>
   }
@@ -429,6 +429,7 @@ interface HostApi {
     recuperacao?: (handler: (payload: unknown) => void) => () => void
     /** The deaf rooms (1.3.25, P5). Optional: an older preload lacks it. */
     surdez?: (handler: (payload: unknown) => void) => () => void
+    unsavedActs?: (handler: (payload: unknown) => void) => () => void
     eco?: (handler: (payload: unknown) => void) => () => void
     buzz: (handler: (payload: unknown) => void) => () => void
     noticeOpen: (handler: (payload: unknown) => void) => () => void
@@ -694,7 +695,7 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
       a promise would be true: the installed app offered it to everyone.
     */
     ...(canais.mayExpel
-      ? { mayExpel: (channel: string) => ler("mayExpel", [channel], () => canais.mayExpel!(channel), false) }
+      ? { mayExpel: (channel: string, target?: string) => ler("mayExpel", target === undefined ? [channel] : [channel, target], () => canais.mayExpel!(channel, target), false) }
       : {}),
     ...(canais.expel ? { expel: pedido("expel", canais.expel) } : {}),
     ...(canais.mayBan
@@ -978,7 +979,7 @@ export function createDesktopBridge(): EnclaveBridge {
       // already, but normalise in case a structured-clone path changes.
       return key ? { ...key, material: new Uint8Array(key.material) } : null
     },
-    reservarContadorSframe: async (channel, keyId) => host.voice.reservarContador(channel, keyId),
+    reservarContadorSframe: async (channel, keyId, desde) => host.voice.reservarContador(channel, keyId, desde),
 
     /**
      * The worker where media encryption runs, which this bridge didn't have.
@@ -1084,11 +1085,11 @@ export function createDesktopBridge(): EnclaveBridge {
         try {
           return await host.sfu.suporta()
         } catch (erro) {
-          // We don't know if there's SFU, so there isn't: mesh is what worked
-          // yesterday, and an entry that breaks because of this query would be a
-          // call lost to a capability that's optional by design.
+          // We don't know, so the call does not go peer to peer (J-1): that would
+          // tell each member the address of the others because of a failed query.
+          // If there is no engine, the join fails and says so.
           call.emit("diagnostic", { code: "sfu-capacidade-sem-resposta", detail: (erro as Error).message })
-          return false
+          return true
         }
       },
       criarDispositivo: async () => new (await import("mediasoup-client")).Device(),
@@ -1214,7 +1215,7 @@ export function createDesktopBridge(): EnclaveBridge {
   })
 
   const activityHandlers = new Set<
-    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao; aparelho?: IrmaoNaChamada }) => void
+    (event: { channel: string; from: string; joined: boolean; room: string; transmite?: Transmissao; joinId?: string; aparelho?: IrmaoNaChamada }) => void
   >()
 
   host.on.voice((raw) => {
@@ -1234,8 +1235,10 @@ export function createDesktopBridge(): EnclaveBridge {
       // What transmits (screen, music), read from the announcement: it lights the signal
       // in rooms where we are not (phase 1i).
       const transmite = transmissaoDoAnuncio(event.payload)
+      // Which join this is: a new one from someone still on the list is a new entry (1.4.20).
+      const joinId = event.payload.t === "voice.join" ? event.payload.joinId : undefined
       for (const handler of activityHandlers) {
-        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}), ...(event.aparelho ? { aparelho: event.aparelho } : {}) })
+        handler({ channel: event.channel, from: event.from, joined, room, ...(transmite ? { transmite } : {}), ...(joinId ? { joinId } : {}), ...(event.aparelho ? { aparelho: event.aparelho } : {}) })
       }
     }
   })
@@ -1465,6 +1468,7 @@ export function createDesktopBridge(): EnclaveBridge {
         host.on.typing((raw) => handler(raw as { channel: string; from: string; room: string; until: number })),
       recuperacao: (handler) => host.on.recuperacao?.((raw) => handler(raw as { canais: string[] })) ?? (() => {}),
       surdez: (handler) => host.on.surdez?.((raw) => handler(raw as { canais: string[] })) ?? (() => {}),
+      unsavedActs: (handler) => host.on.unsavedActs?.((raw) => handler(raw as { count: number })) ?? (() => {}),
       eco: (handler) => host.on.eco?.((raw) => handler(raw as { channel: string; id: string; seq: number })) ?? (() => {}),
       buzz: (handler) => host.on.buzz((raw) => handler(raw as { channel: string; from: string; at: number })),
       callActivity: (handler) => {

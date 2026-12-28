@@ -1,7 +1,9 @@
+import { newRoleId } from "../../lib/newRoleId.js"
 import { useState } from "react"
 import { compararCargos, PODERES_DE_TODOS_POR_OMISSAO, type Power } from "@enclave/protocol"
 import type { EnclaveBridge } from "../../bridge.js"
 import { podeOrdenarCargos } from "../../components/OrdemDosCargos.js"
+import { useConfirmar } from "../../hooks/useConfirmar.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { CargosEPermissoes, type LugarNaLista, type PropsDeCargosEPermissoes } from "./CargosEPermissoes.js"
 
@@ -42,6 +44,7 @@ export function CargosEPermissoesLigado({
   onErro: (mensagem: string) => void
 }): React.JSX.Element | null {
   const [, setVersao] = useState(0)
+  const confirmar = useConfirmar()
   const p = bridge.channels.permissoes
   if (!p) return null
   const depois = (pedido: Promise<unknown> | undefined): Promise<void> =>
@@ -78,6 +81,17 @@ export function CargosEPermissoesLigado({
       }),
     )
   }
+  /** The same question as `RoleEditor` (L-8): deleting takes the role from everyone who has it, with no undo. */
+  const apagar = (role: string): void => {
+    void confirmar({
+      titulo: strings.roles.deleteQuestion(doPapel(role)?.name ?? role),
+      corpo: strings.roles.deleteBody(),
+      verbo: strings.roles.deleteLabel,
+      destructive: true,
+    }).then((sim) => {
+      if (sim) void depois(bridge.channels.deleteRole(channel, role))
+    })
+  }
   return (
     <CargosEPermissoes
       cargos={cargos}
@@ -92,14 +106,10 @@ export function CargosEPermissoesLigado({
       delegacaoLigada={p.delegacao(channel)}
       {...(partes || (ordemAoLado && ordena) ? { partes: { ...(ordemAoLado && ordena ? { cargos: false } : {}), ...partes } } : {})}
       onCriar={(nome) => {
-        const base = nome.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
-        const usados = new Set(cargos.map((c) => c.role))
-        let id = base || "papel"
-        for (let n = 2; usados.has(id); n += 1) id = `${base}-${n}`
-        void depois(bridge.channels.defineRole(channel, { role: id, name: nome, powers: [], rank: 0 }))
+        void depois(bridge.channels.defineRole(channel, { role: newRoleId(nome), name: nome, powers: [], rank: 0 }))
       }}
       onMudar={definir}
-      onApagar={(role) => void depois(bridge.channels.deleteRole(channel, role))}
+      onApagar={apagar}
       onOrdenar={(ordem) => depois(bridge.channels.reorderRoles?.(channel, ordem))}
       onTodos={(powers) => void depois(bridge.channels.defineRole(channel, { role: "@todos", name: strings.cargosEPermissoes.todos, powers }))}
       onSobrepor={(lugar, perms) => void depois(p.setSobreposicoes(channel, lugar, perms))}

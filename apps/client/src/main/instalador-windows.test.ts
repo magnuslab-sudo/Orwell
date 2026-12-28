@@ -65,6 +65,24 @@ describe("the Windows installer keeps user files", () => {
   })
 })
 
+describe("the copy of the installer under Program Files (D-10)", () => {
+  const folder = "$PROGRAMFILES64\\Orwell Update"
+
+  it("goes when the person uninstalls, and stays during an update, which runs from it", () => {
+    const uninstall = macro("customUnInstall")
+    expect(uninstall).toMatch(/\$\{ifNot\} \$\{isUpdated\}\s+RMDir \/r "\$PROGRAMFILES64\\Orwell Update"\s+\$\{endIf\}/)
+  })
+
+  it("an update that runs from it asks Windows to delete it at the next restart, without asking the person to restart", () => {
+    const install = macro("customInstall")
+    const at = (part: string): number => install.indexOf(part)
+    expect(at(`"${folder}\\"`)).toBeGreaterThan(-1)
+    expect(at('Delete /REBOOTOK "$EXEPATH"')).toBeGreaterThan(at(`"${folder}\\"`))
+    expect(at('RMDir /REBOOTOK "$EXEDIR"')).toBeGreaterThan(at('Delete /REBOOTOK "$EXEPATH"'))
+    expect(at("SetRebootFlag false")).toBeGreaterThan(at('RMDir /REBOOTOK "$EXEDIR"'))
+  })
+})
+
 describe("the Windows invite protocol", () => {
   const key = String.raw`HKCU "Software\Classes\orwell`
 

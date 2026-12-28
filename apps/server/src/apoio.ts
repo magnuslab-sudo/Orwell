@@ -80,6 +80,17 @@ export class ErroDaCampanha extends Error {
 }
 
 /** The slug of `https://www.gofundme.com/f/<slug>`. */
+const CAMPAIGN_HOSTS = ["gofundme.com", "www.gofundme.com"]
+
+/** https on GoFundMe itself: the server never asks another address for the campaign (R1-60). */
+export function isCampaignUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const { protocol, hostname, port, username, password } = new URL(url)
+  return protocol === "https:" && CAMPAIGN_HOSTS.includes(hostname) && port === "" && username === "" && password === ""
+}
+
+const REDIRECTS_MAX = 3
+
 export function slugDe(url: string): string {
   const slug = /\/f\/([^/?#]+)/.exec(new URL(url).pathname)?.[1]
   if (!slug) throw new ErroDaCampanha(`o endereço não é de uma campanha: ${url}`)
@@ -182,18 +193,26 @@ export function lerApoio(texto: string): Apoio | undefined {
 /** Fetches the campaign page. Fails with `ErroDaCampanha` on anything other than a 200 with HTML. */
 export async function buscarPagina(url: string, fazerPedido: typeof fetch = fetch): Promise<string> {
   let resposta: Response
-  try {
-    resposta = await fazerPedido(url, {
-      headers: {
-        "user-agent": AGENTE,
-        accept: "text/html",
-        "accept-language": "en",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(TEMPO_MAXIMO_MS),
-    })
-  } catch (erro) {
-    throw new ErroDaCampanha(`o pedido falhou (${erro instanceof Error ? erro.message : String(erro)})`)
+  const signal = AbortSignal.timeout(TEMPO_MAXIMO_MS)
+  for (let hops = 0; ; hops++) {
+    if (!isCampaignUrl(url)) throw new ErroDaCampanha("the address is not on GoFundMe")
+    try {
+      resposta = await fazerPedido(url, {
+        headers: {
+          "user-agent": AGENTE,
+          accept: "text/html",
+          "accept-language": "en",
+        },
+        redirect: "manual",
+        signal,
+      })
+    } catch (erro) {
+      throw new ErroDaCampanha(`o pedido falhou (${erro instanceof Error ? erro.message : String(erro)})`)
+    }
+    const next = resposta.status >= 300 && resposta.status < 400 ? resposta.headers.get("location") : null
+    if (next === null || !URL.canParse(next, url) || hops >= REDIRECTS_MAX) break
+    await resposta.body?.cancel()
+    url = new URL(next, url).href
   }
   if (resposta.status !== 200) {
     await resposta.body?.cancel()

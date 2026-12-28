@@ -458,12 +458,16 @@ export class Explore {
   /**
    * Make the listing's icon the community's icon (1.4.18). The interface calls this for a
    * public community when it starts and when the icon changes, with the icon it holds (`null`:
-   * the community has none). Only the signer's app sends it, and only for a visible listing:
-   * another administrator does not take the listing over for an icon. The description and the
-   * first publication stay, and so does the listing's invite link while it has days left: a
-   * community holds at most 20 links, and an icon must not spend one each time it changes.
-   * "same": nothing was sent. "none": not this account's listing, or an icon the server cannot
-   * take (the listing keeps the one it has).
+   * the community has none). Only for a visible listing. The signer's app brings any change.
+   * Another administrator's app only fills a listing that has no icon (1.4.20): listings
+   * published before 1.4.19 have none, and their signer may not open a newer app. It re-signs
+   * the listing with its own account, and never replaces or removes an icon the listing has: a
+   * device that has not yet read the community's new icon must not put the old one back.
+   * The description and the first publication stay, and so does the listing's invite link while
+   * it has days left: a community holds at most 20 links, and an icon must not spend one each
+   * time it changes. "same": the listing already has this icon, nothing was sent. "none":
+   * nothing this account may send now (not public, another administrator's icon, no free slot,
+   * or an icon the server cannot take; the listing keeps the one it has).
    *
    * One at a time per community (1.4.19): a call waits for the one before it, so it reads the
    * listing that one left. Two calls for the same icon at once publish once, and the second
@@ -491,13 +495,21 @@ export class Explore {
     const next = iconDataUrl === null ? undefined : iconFromDataUrl(iconDataUrl)
     if (iconDataUrl !== null && !next) return "none"
     const estado = await this.stateOf(canal)
-    if (!estado?.anuncio || estado.estado !== "visivel" || estado.signer !== this.#p.identity().address) return "none"
+    if (!estado?.anuncio || estado.estado !== "visivel") return "none"
     const lido = await verificarAnuncio(estado.anuncio)
     if (!lido.ok || lido.corpo.canal !== canal || lido.corpo.autor !== estado.signer) return "none"
     if (lido.corpo.icone?.sha === next?.sha) return "same"
+    const signer = estado.signer === this.#p.identity().address
+    if (!signer && (lido.corpo.icone !== undefined || next === undefined)) return "none"
     const convite = lido.corpo.convite
-    const keep = convite.token.expira - Date.now() > RENOVAR_SIGNATARIO_MS
-    await this.publish(canal, { description: lido.corpo.descricao, ...(next ? { icon: next } : {}) }, keep ? convite : undefined)
+    const keep = convite.token.expira - Date.now() > RENOVAR_SIGNATARIO_MS && this.#p.ligacoes().letsIn(canal, convite.token)
+    try {
+      await this.publish(canal, { description: lido.corpo.descricao, ...(next ? { icon: next } : {}) }, keep ? convite : undefined)
+    } catch (erro) {
+      // Another administrator's account at its 4 listings: the signer's app, or another administrator, fills it.
+      if (!signer && (erro as Error).message === "too many public communities") return "none"
+      throw erro
+    }
     return "updated"
   }
 
@@ -611,7 +623,9 @@ export class Explore {
       if (!estado?.anuncio || estado.estado === "escondido") continue
       const lido = await verificarAnuncio(estado.anuncio)
       if (!lido.ok || lido.corpo.canal !== canal) continue
-      const falta = lido.corpo.convite.token.expira - agora
+      const token = lido.corpo.convite.token
+      // A link whose maker's device left lets nobody in, whatever its date (1.4.20, G-3).
+      const falta = this.#p.ligacoes().letsIn(canal, token) ? token.expira - agora : 0
       if (falta > (estado.signer === eu ? RENOVAR_SIGNATARIO_MS : RENOVAR_OUTROS_MS)) continue
       try {
         await this.takeOver(canal)

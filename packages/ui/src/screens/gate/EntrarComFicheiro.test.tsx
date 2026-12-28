@@ -24,10 +24,11 @@ const FICHEIRO = CABECALHO_DO_COFRE + JSON.stringify({
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
-function ponte(importar: (dados: unknown, frase: string) => Promise<{ ok: boolean }> = async () => ({ ok: true })): EnclaveBridge & { chamadas: string[] } {
+function ponte(importar: (dados: unknown, frase: string) => Promise<{ ok: boolean }> = async () => ({ ok: true }), exists = false): EnclaveBridge & { chamadas: string[] } {
   const chamadas: string[] = []
   const bridge = {
     vault: {
+      status: async () => ({ exists, supportsOsProtection: false }),
       import: vi.fn(async (dados: unknown, frase: string) => {
         chamadas.push(`import:${frase}`)
         return importar(dados, frase)
@@ -72,6 +73,54 @@ async function escolher(conteudo = FICHEIRO, nome = "conta.enclave"): Promise<vo
 const botaoEntrar = (): HTMLButtonElement => screen.getByRole("button", { name: strings.entrada.entrar }) as HTMLButtonElement
 
 describe("Entrar com o ficheiro da conta", () => {
+  it("a device with an account: Error 113 by the field, and the file is not read into it (M-1)", async () => {
+    const bridge = ponte(undefined, true)
+    const onDone = montar(bridge)
+    await escolher()
+    await screen.findByText("conta.enclave")
+    fireEvent.change(screen.getByLabelText(strings.entrada.palavraPasse), { target: { value: "frase-da-conta" } })
+    fireEvent.click(botaoEntrar())
+    expect((await screen.findByRole("alert")).textContent).toContain("113")
+    expect(bridge.chamadas).toEqual([])
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  it("no network after the import: the next try goes on from there, and does not say Error 113", async () => {
+    let network = false
+    const calls: string[] = []
+    let exists = false
+    const bridge = {
+      vault: {
+        status: async () => ({ exists, supportsOsProtection: false }),
+        import: async () => {
+          exists = true
+          calls.push("import")
+          return { ok: true }
+        },
+        unlock: async () => void calls.push("unlock"),
+      },
+      identity: { load: async () => ({ address: "@abc:orwell.pt", accountId: "abc" }) },
+      session: {
+        connect: async () => {
+          if (!network) throw new Error("could not reach the homeserver")
+          calls.push("connect")
+        },
+      },
+    } as unknown as EnclaveBridge
+    const onDone = montar(bridge)
+    await escolher()
+    await screen.findByText("conta.enclave")
+    fireEvent.change(screen.getByLabelText(strings.entrada.palavraPasse), { target: { value: "frase-da-conta" } })
+    fireEvent.click(botaoEntrar())
+    expect((await screen.findByRole("alert")).textContent).not.toContain("113")
+    // The account is here: another file no longer has a place.
+    expect((screen.getByRole("button", { name: strings.entrada.trocar }) as HTMLButtonElement).disabled).toBe(true)
+    network = true
+    fireEvent.click(botaoEntrar())
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("@abc:orwell.pt"))
+    expect(calls).toEqual(["import", "unlock", "unlock", "connect"])
+  })
+
   it('o título e "Escolher ficheiro"; "Entrar" apagado até haver ficheiro E palavra-passe', async () => {
     montar(ponte())
     expect(screen.getByRole("heading", { name: strings.entrada.comFicheiro })).toBeTruthy()

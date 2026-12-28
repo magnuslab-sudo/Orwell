@@ -11,7 +11,7 @@ import { CampoDeIdentidade } from "./CampoDeIdentidade.js"
 import { CartaoDoPortao, Entrada, RodapeDaEntrada } from "./Entrada.js"
 import { EntrarComFicheiro } from "./EntrarComFicheiro.js"
 import { fraseDoCampo } from "./fraseDoCampo.js"
-import { lerIntencao } from "./outraEntrada.js"
+import { deleteAccountOfThisPage, lerIntencao } from "./outraEntrada.js"
 import { activeAccountId, rememberAccountName } from "../../lib/accountNames.js"
 import { marcarContaCriadaAgora } from "../../lib/contaCriadaAgora.js"
 import { EMPTY_SETUP_PROGRESS, firstIncomplete, markDone, type SetupStep } from "./setupSteps.js"
@@ -429,9 +429,15 @@ export function Setup({
    * "Voltar" from the create screen. An account that stopped before the server
    * saw it (version, network, a refused code) is only on this device and opens
    * nothing: it goes, so the next gate is not "Olá" for an account that does
-   * not exist. After the connection it stays: the account is real.
+   * not exist. After the connection it stays: the account is real, and the
+   * screen says so instead of offering another over it.
+   *
+   * With another account on this device, the page reloads into it (M-1, 1.4.20):
+   * the vault of the host is that account's from here on.
    */
+  const leaving = useRef(false)
   const voltar = (): void => {
+    if (leaving.current) return
     const aMeio = progress.current.cofre && !progress.current.ligacao
     const ir = (): void => {
       progress.current = EMPTY_SETUP_PROGRESS
@@ -441,10 +447,27 @@ export function Setup({
       setTela("entrada")
     }
     if (!aMeio) {
-      ir()
+      if (progress.current.cofre) setVaultExists(true)
+      else ir()
       return
     }
-    void bridge.vault.destroy().catch(() => {}).then(ir)
+    leaving.current = true
+    void deleteAccountOfThisPage(bridge)
+      .then(
+        (next) => {
+          if (next === "aqui") ir()
+          // Reloading: `leaving` stays, so nothing else is asked of an account that left.
+          return next === "aqui"
+        },
+        () => {
+          // Not deleted: the vault is still there, and nothing goes over it.
+          setVaultExists(true)
+          return true
+        },
+      )
+      .then((staysHere) => {
+        if (staysHere) leaving.current = false
+      })
   }
 
   if (vaultExists) {

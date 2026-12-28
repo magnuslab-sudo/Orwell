@@ -627,14 +627,78 @@ describe("key packages por aparelho", () => {
     expect(db.prepare("SELECT count(*) AS n FROM key_packages WHERE claimed = 1").get()).toEqual({ n: 1 })
   })
 
-  it("a contagem por aparelho inclui os sem aparelho; a da conta inclui tudo", () => {
+  it("the count of a device holds only its own; the count of the account holds all (B-7)", () => {
     store.publishKeyPackages(ANA.address, [pacote(1), pacote(2)], false, A)
     store.publishKeyPackages(ANA.address, [pacote(3)], false, B)
     store.publishKeyPackages(ANA.address, [pacote(4)], false)
     expect(store.availableKeyPackages(ANA.address)).toBe(4)
-    expect(store.availableKeyPackages(ANA.address, A)).toBe(3)
-    expect(store.availableKeyPackages(ANA.address, B)).toBe(2)
-    expect(store.availableKeyPackages(ANA.address, C)).toBe(1)
+    expect(store.availableKeyPackages(ANA.address, A)).toBe(2)
+    expect(store.availableKeyPackages(ANA.address, B)).toBe(1)
+    expect(store.availableKeyPackages(ANA.address, C)).toBe(0)
+  })
+
+  it("the packages of no device go when the account has a manifest, and stay when it has none (B-7)", () => {
+    store.publishKeyPackages(ANA.address, [pacote(1)], false, A)
+    store.publishKeyPackages(ANA.address, [pacote(2)], false)
+    store.dropPackagesOfNoDevice(ANA.address)
+    expect(porReclamar()).toEqual([1, 2])
+    store.putDeviceManifest(manifesto(1, [A]))
+    store.dropPackagesOfNoDevice(ANA.address)
+    expect(porReclamar()).toEqual([1])
+  })
+
+  describe("the sweep (B-9)", () => {
+    const today = Math.floor(Date.now() / 86_400_000)
+    /** The database as a server that has run for a while left it. */
+    const device = (key: Uint8Array, lastSeen: number | null, added = today - 400): void => {
+      db.prepare("INSERT OR REPLACE INTO devices (address, device_key, added_minute, last_seen_day) VALUES (?, ?, ?, ?)").run(ANA.address, key, added * 1440, lastSeen)
+    }
+
+    it("drops the served ones and those of a device with no login for 90 days, and keeps the rest", () => {
+      device(A, today - 91)
+      device(B, today - 90)
+      store.publishKeyPackages(ANA.address, [pacote(1), pacote(2)], false, A)
+      store.publishKeyPackages(ANA.address, [pacote(3), pacote(4)], false, B)
+      // Of nobody, while one device still comes: that one may open it.
+      store.publishKeyPackages(ANA.address, [pacote(5)], false)
+      // Of a device this server has no row for: nothing is known, nothing goes.
+      store.publishKeyPackages(ANA.address, [pacote(6)], false, C)
+      store.claimKeyPackage(ANA.address, B)
+      expect(store.sweepKeyPackages(today)).toBe(3)
+      expect(db.prepare("SELECT package FROM key_packages ORDER BY id").all().map((row) => (row as { package: Uint8Array }).package[0])).toEqual([3, 5, 6])
+      expect(store.sweepKeyPackages(today)).toBe(0)
+      // The account no longer comes at all: also those of nobody.
+      expect(store.sweepKeyPackages(today + 1)).toBe(2)
+      expect(porReclamar()).toEqual([6])
+    })
+
+    it("a device with no day counts from the oldest day the column holds, and from today on a server that has none", () => {
+      device(A, null)
+      store.publishKeyPackages(ANA.address, [pacote(1)], false, A)
+      expect(store.sweepKeyPackages(today)).toBe(0)
+      device(B, today - 90)
+      expect(store.sweepKeyPackages(today)).toBe(0)
+      device(B, today - 91)
+      expect(store.sweepKeyPackages(today)).toBe(1)
+    })
+
+    it("one run drops at most what it is told", () => {
+      device(A, today - 200)
+      store.publishKeyPackages(ANA.address, [1, 2, 3, 4, 5].map(pacote), false, A)
+      expect(store.sweepKeyPackages(today, 2)).toBe(2)
+      expect(store.sweepKeyPackages(today, 2)).toBe(2)
+      expect(store.sweepKeyPackages(today, 2)).toBe(1)
+    })
+  })
+
+  it("the member list reads the Welcomes of the channel, not every event of it (B-10)", () => {
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT DISTINCT e.recipient FROM events e INDEXED BY events_welcomes_by_channel
+          WHERE e.channel = ? AND e.kind = 'welcome' AND e.recipient IS NOT NULL AND e.received_minute >= ?`,
+      )
+      .all("!c:localhost", 1) as { detail: string }[]
+    expect(plan[0]?.detail).toMatch(/SEARCH e USING COVERING INDEX events_welcomes_by_channel \(channel=\? AND received_minute>\?\)/)
   })
 
   /**

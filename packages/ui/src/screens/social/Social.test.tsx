@@ -463,6 +463,76 @@ describe("Social — editar e apagar publicações", () => {
     expect(textarea.textContent).toBe("rascunho a meio")
   })
 
+  it("leaving the feed in the middle of an edit and coming back: still the edit, and the draft comes back at the end (L-7)", async () => {
+    const user = userEvent.setup()
+    socialMock.post.mockClear()
+    const draft: { now: SocialDraft } = { now: { caption: "o meu rascunho", images: ["data:image/png;base64,QQ=="], links: [] } }
+    // The shell holds the draft: the screen unmounts, the draft does not.
+    function Shell({ open }: { open: boolean }): React.JSX.Element {
+      const [value, setValue] = useState(draft.now)
+      draft.now = value
+      return (
+        <BridgeContext.Provider value={bridge}>
+          <ToastProvider>
+            <ConfirmarProvider>
+              {open && (
+                <Social
+                  circleSize={0}
+                  feed={[post("p1", "@me:s", { caption: "publicada" })]}
+                  messages={[]}
+                  me="@me:s"
+                  connection="online"
+                  connectionDetail={null}
+                  nameFor={(sender) => sender}
+                  directory={new Map()}
+                  draft={value}
+                  onDraft={(patch) => setValue((current) => ({ ...current, ...patch }))}
+                />
+              )}
+            </ConfirmarProvider>
+          </ToastProvider>
+        </BridgeContext.Provider>
+      )
+    }
+    const { rerender } = render(<Shell open />)
+    await user.click(screen.getByRole("button", { name: strings.social.postMenu }))
+    await user.click(screen.getByRole("menuitem", { name: strings.social.edit }))
+    await user.type(screen.getByRole("textbox", { name: strings.social.placeholder }), " e mudada")
+    rerender(<Shell open={false} />)
+    rerender(<Shell open />)
+
+    expect(screen.getByText(strings.social.editingChip)).toBeTruthy()
+    const box = screen.getByRole("textbox", { name: strings.social.placeholder })
+    expect(box.textContent).toContain("mudada")
+    expect(screen.queryByRole("button", { name: strings.social.publish })).toBeNull()
+    await user.click(screen.getByRole("button", { name: strings.social.editCancel }))
+    expect(screen.getByRole("textbox", { name: strings.social.placeholder }).textContent).toBe("o meu rascunho")
+    expect(draft.now.images).toHaveLength(1)
+    expect(draft.now.editing).toBeUndefined()
+  })
+
+  it("a second edit asks before it takes the place of a changed one, and keeps the first draft (L-7)", async () => {
+    const user = userEvent.setup()
+    render(<Harness feed={[post("p1", "@me:s", { caption: "primeira" }), post("p2", "@me:s", { caption: "segunda" })]} rascunho={{ caption: "o meu rascunho", images: [], links: [] }} />)
+    const edit = async (index: number): Promise<void> => {
+      await user.click(screen.getAllByRole("button", { name: strings.social.postMenu })[index]!)
+      await user.click(screen.getByRole("menuitem", { name: strings.social.edit }))
+    }
+    const box = (): HTMLElement => screen.getByRole("textbox", { name: strings.social.placeholder })
+    await edit(0)
+    await user.type(box(), " mudada")
+    const changed = box().textContent
+    await edit(1)
+    const question = await screen.findByRole("alertdialog", { name: strings.confirmar.discardWritten })
+    await user.click(within(question).getByRole("button", { name: strings.common.cancel }))
+    expect(box().textContent).toBe(changed)
+    await edit(1)
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: strings.confirmar.descartar }))
+    await vi.waitFor(() => expect(box().textContent).toBe("segunda"))
+    await user.click(screen.getByRole("button", { name: strings.social.editCancel }))
+    expect(box().textContent).toBe("o meu rascunho")
+  })
+
   it("Apagar pede confirmação honesta e envia o pedido de remoção", async () => {
     const user = userEvent.setup()
     socialMock.remove.mockClear()
@@ -512,7 +582,7 @@ describe("Social — editar e apagar publicações", () => {
     const user = userEvent.setup()
     render(<Harness feed={[post("p1", "@me:s", { caption: "minha" })]} />)
     const botao = screen.getByRole("button", { name: strings.social.postMenu })
-    expect(strings.social.postMenu).toBe("Mais ações")
+    expect(strings.social.postMenu).toBe("Mais acções")
     expect(botao.getAttribute("aria-haspopup")).toBe("menu")
     botao.focus()
     await user.keyboard("{Enter}")

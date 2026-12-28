@@ -37,15 +37,20 @@ vi.mock("@enclave/client-core", async (original) => ({
     reset(): void {}
     async drenarArmazem(): Promise<void> {}
     async flush(): Promise<void> {}
+    async sincronizarAgora(): Promise<void> {}
   },
   Vault: class {
+    unlocked = false
     async abrirMemorizada(): Promise<boolean> {
       return false
     }
     async unlockWithKey(key: Uint8Array): Promise<void> {
       opened.push(key)
+      this.unlocked = true
     }
-    async unlock(): Promise<void> {}
+    async unlock(): Promise<void> {
+      this.unlocked = true
+    }
     async esquecerSessao(): Promise<void> {}
     lock(): void {}
     exportSessionKey(): Uint8Array {
@@ -127,5 +132,61 @@ describe("the tab key of the browser bridge (R1-23)", () => {
     await createBrowserBridge().vault.unlock(null)
     expect(opened).toEqual([VAULT_KEY])
     expect(sessionStorage.getItem(NAME)).not.toContain(base64(VAULT_KEY))
+  })
+
+  it("a tab restored after the validity asks for the passphrase, whatever event comes before the read (A-4)", async () => {
+    await createBrowserBridge().vault.unlock("passphrase")
+    const record = JSON.parse(sessionStorage.getItem(NAME) as string) as Record<string, unknown>
+    const expired = JSON.stringify({ ...record, until: Date.now() - 3 * 86_400_000 })
+    const events: Record<string, () => void> = {
+      pageshow: () => window.dispatchEvent(new Event("pageshow")),
+      visible: () => document.dispatchEvent(new Event("visibilitychange")),
+      // The restored page is reloaded, or left, before it read the key.
+      pagehide: () => window.dispatchEvent(new Event("pagehide")),
+    }
+    const orders = [["pageshow"], ["visible"], ["pagehide"], ["pageshow", "visible"], ["visible", "pageshow"], ["pagehide", "pageshow", "visible"], ["pageshow", "pagehide"]]
+    for (const order of orders) {
+      sessionStorage.setItem(NAME, expired)
+      const bridge = createBrowserBridge()
+      for (const name of order) events[name]!()
+      await expect(bridge.vault.unlock(null), order.join(" ")).rejects.toThrow("this vault needs a passphrase")
+      expect(sessionStorage.getItem(NAME)).toBeNull()
+    }
+    expect(opened).toEqual([])
+  })
+
+  it("a page that ended without `pagehide` opens the same day, and asks for the passphrase days later", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval"] })
+    const start = 1_800_000_000_000
+    const hour = 3_600_000
+    vi.setSystemTime(start)
+    await createBrowserBridge().vault.unlock("passphrase")
+    // Two days open: the page says it is alive. Another page of this tab storage, at the gate, says nothing.
+    vi.advanceTimersByTime(48 * hour)
+    const left = sessionStorage.getItem(NAME) as string
+    vi.clearAllTimers()
+    // The crash.
+    vi.setSystemTime(start + 59 * hour)
+    await createBrowserBridge().vault.unlock(null)
+    expect(opened).toEqual([VAULT_KEY])
+
+    vi.clearAllTimers()
+    sessionStorage.setItem(NAME, left)
+    const atTheGate = createBrowserBridge()
+    vi.setSystemTime(start + 61 * hour)
+    vi.advanceTimersByTime(5 * 60_000)
+    await expect(atTheGate.vault.unlock(null)).rejects.toThrow("this vault needs a passphrase")
+    expect(sessionStorage.getItem(NAME)).toBeNull()
+  })
+
+  it("a page suspended for longer than the validity, and shown again, still opens on a reload", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(1_800_000_000_000)
+    await createBrowserBridge().vault.unlock("passphrase")
+    window.dispatchEvent(new Event("pagehide"))
+    vi.setSystemTime(1_800_000_000_000 + 3_600_000)
+    window.dispatchEvent(new Event("pageshow"))
+    await createBrowserBridge().vault.unlock(null)
+    expect(opened).toEqual([VAULT_KEY])
   })
 })

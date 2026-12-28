@@ -186,9 +186,43 @@ export class InviteLinks {
       por: l.convite.por,
       em: l.convite.em,
       expira: l.convite.expira,
-      revogada: l.revogadaEm !== undefined,
+      revogada: l.revogadaEm !== undefined || !this.#makerIsHere(canal, l.convite),
       ...(origem === undefined ? {} : { url: formatarLigacao(origem, canal, l.convite.linkId, fromBase64(l.segredo)) }),
     }))
+  }
+
+  /**
+   * Whether the device that signed the link is still in the community. The members ask this
+   * of everyone who comes in (`#intruso`), so a link without it lets in nobody (1.4.20, G-3).
+   */
+  #makerIsHere(canal: string, convite: ConviteAssinado): boolean {
+    const grupo = this.#p.grupoDe(canal)
+    if (!grupo) return true
+    return leavesOf(grupo.state.ratchetTree, convite.por as UserAddress).some(
+      (folha) => toBase64(deviceKeyOf(grupo, folha) ?? new Uint8Array()) === convite.ap,
+    )
+  }
+
+  /** Whether this link still lets people in, as far as this device knows. For the Explore listing that carries it. */
+  letsIn(canal: string, convite: ConviteAssinado): boolean {
+    return this.#todas(canal)[convite.linkId]?.revogadaEm === undefined && this.#makerIsHere(canal, convite)
+  }
+
+  /**
+   * Revoke the links that a removed device of this account made (1.4.20, G-3). They looked alive:
+   * the server handed the card out, the person came in, and every member removed them.
+   * After each device removal, and on each connection for what a dropped one left.
+   */
+  async revokeLinksOfRemovedDevices(): Promise<void> {
+    if (!this.#p.vault().unlocked || !this.#p.serverCapabilities().includes(CAPACIDADE_LIGACOES_DE_CONVITE)) return
+    const eu = this.#p.identity().address
+    for (const canal of this.#p.channels()) {
+      if (!this.#p.eComunidade(canal) || this.#p.selado(canal)) continue
+      for (const { convite, revogadaEm } of Object.values(this.#todas(canal))) {
+        if (convite.por !== eu || revogadaEm !== undefined || convite.expira < Date.now()) continue
+        if (estaRevogado(this.#p.vault().contents, eu, convite.ap)) await this.revoke(canal, convite.linkId).catch(() => {})
+      }
+    }
   }
 
   /** People this device judged as intruders in this channel (layer 2). */
@@ -556,6 +590,7 @@ export class InviteLinks {
       if (!possoConvidar && !acabeiDeEntrar) continue
       // A link whose maker lost the power to invite is not kept alive: joins through it are removed anyway.
       if (ligacao.convite.por !== this.#p.fundador(canal) && !this.#p.podeEm(canal, ligacao.convite.por, "convidar")) continue
+      if (!this.#makerIsHere(canal, ligacao.convite)) continue
       const { epoch, card } = await this.#cartaoSelado(canal, grupo, fromBase64(ligacao.segredo), ligacao.convite.linkId)
       this.#p.send({ t: "link.card.put", channel: canal, linkId: ligacao.convite.linkId, epoch, card })
     }
@@ -569,15 +604,23 @@ export class InviteLinks {
    */
   async #julgar(canal: string, entrada: EntradaExterna, agora: number): Promise<boolean> {
     if (!this.#intruso(canal, entrada, agora)) return false
-    const contents = registo(this.#p.vault().contents)
-    const doCanal = { ...(contents.intrusosPorLigacao?.[canal] ?? {}), [entrada.address]: Date.now() }
-    contents.intrusosPorLigacao = { ...contents.intrusosPorLigacao, [canal]: doCanal }
+    const grupo = this.#p.grupoDe(canal)
+    const aparelho = grupo && deviceKeyOf(grupo, entrada.leaf)
+    if (!grupo || !aparelho) return false
+    // A member with another device here stays one: only the leaf that came in goes (1.4.20, G-3).
+    if (leavesOf(grupo.state.ratchetTree, entrada.address).length === 1) {
+      const contents = registo(this.#p.vault().contents)
+      const doCanal = { ...(contents.intrusosPorLigacao?.[canal] ?? {}), [entrada.address]: Date.now() }
+      contents.intrusosPorLigacao = { ...contents.intrusosPorLigacao, [canal]: doCanal }
+    }
     this.#p.registar(`${canal}: ${entrada.address} came in by an invite link this device does not accept; removing`, canal)
     const eu = this.#p.identity().address
     if (!this.#p.podeEm(canal, eu, "expulsar")) return true
     await new Promise<void>((resolve) => this.#p.agendar(resolve, Math.floor(Math.random() * ESPALHAR_MS)))
     const removeu = await this.#p.commitar(canal, async (atual) => {
-      const folhas = leavesOf(atual.state.ratchetTree, entrada.address)
+      const folhas = leavesOf(atual.state.ratchetTree, entrada.address).filter(
+        (folha) => toBase64(deviceKeyOf(atual, folha) ?? new Uint8Array()) === toBase64(aparelho),
+      )
       if (folhas.length === 0) return null
       const remocao = await removeMembers(atual, folhas)
       return { commit: umSoCommit(remocao.commits), session: remocao.session }
@@ -591,10 +634,7 @@ export class InviteLinks {
     if (!convite) return true
     const grupo = this.#p.grupoDe(canal)
     if (!grupo) return false
-    const membro = leavesOf(grupo.state.ratchetTree, convite.por as UserAddress).some(
-      (folha) => toBase64(deviceKeyOf(grupo, folha) ?? new Uint8Array()) === convite.ap,
-    )
-    if (!membro) return true
+    if (!this.#makerIsHere(canal, convite)) return true
     if (convite.por !== this.#p.fundador(canal) && !this.#p.podeEm(canal, convite.por, "convidar")) return true
     const revogadasAntes = new Set(
       Object.values(this.#todas(canal))

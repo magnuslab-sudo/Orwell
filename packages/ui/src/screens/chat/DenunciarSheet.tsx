@@ -7,6 +7,7 @@ import { Avatar } from "../../components/Avatar.js"
 import { Button } from "../../components/Button.js"
 import { Field } from "../../components/Field.js"
 import { Modal } from "../../components/Modal.js"
+import { useAskDiscard } from "../../hooks/useAskDiscard.js"
 import { TextoDeErro } from "../../components/TextoDeErro.js"
 import { BandeiraIcon, EnvelopeIcon, EtiquetaIcon, HashIcon, LockIcon, NotaIcon, PersonIcon, VistoIcon } from "../../icons.js"
 import { formatarBytes } from "../../lib/ficheiros.js"
@@ -164,11 +165,17 @@ export function DenunciarSheet({
   const enviaJa = passo === "aviso" || (passo === "previsualizacao" && preparada !== null && !preparada.temCopia)
   const comDetalhes = escolha.motivo !== null && pedeDetalhes(escolha.motivo)
 
+  /** What was written goes with the sheet: Escape, a click outside and "Close" ask first (L-11, 1.4.20). */
+  const askDiscard = useAskDiscard()
+  const podeFechar = (): boolean | Promise<boolean> =>
+    passo === "enviada" || [escolha.nota, escolha.nome, escolha.email].every((texto) => texto.trim() === "") || askDiscard()
+
   return (
     <Modal
       className="sheet denunciar"
       labelledBy={heading}
       onClose={onClose}
+      confirmDiscard={podeFechar}
       onSubmit={(event) => {
         event.preventDefault()
         if (passo !== "enviada" && !aEnviar) continuar()
@@ -177,7 +184,15 @@ export function DenunciarSheet({
       <span className="denunciar-pega" aria-hidden="true" />
       <header className="sheet-header">
         <h2 id={heading}>{titulo}</h2>
-        <Button variant="ghost" type="button" onClick={onClose}>
+        <Button
+          variant="ghost"
+          type="button"
+          onClick={() =>
+            void (async () => {
+              if (await podeFechar()) onClose()
+            })()
+          }
+        >
           {strings.common.close}
         </Button>
       </header>

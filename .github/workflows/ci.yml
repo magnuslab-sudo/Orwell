@@ -1,6 +1,11 @@
 # Checks every push and pull request: clean install, typecheck, the test
 # suites and the audit of production dependencies.
 #
+# Each suite is a job of its own (1.4.20). In one job they needed more than the 45
+# minutes it had: client-core took 41, the run was cut in the server suite, and the
+# five suites and the audit after it never ran, in 47 of the last 200 runs. Now one
+# slow or red suite does not hide the others, and the audit needs none of them.
+#
 # No secrets and no deploy: this runs the same on a fork as on the main repo,
 # and it never talks to a live server. The tests start their own servers on
 # the runner's loopback.
@@ -18,9 +23,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  static:
+    name: Typecheck and ceilings
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -44,17 +50,79 @@ jobs:
         run: node scripts/verificar-limites-dos-testes.mjs
 
       - name: Typecheck
-        # Also builds the packages' dist/, which the suites below import.
+        run: npm run typecheck
+
+  audit:
+    name: Audit production dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Audit
+        # It reads the lock file only: no install, and no suite to wait for.
+        run: npm audit --omit=dev --audit-level=high
+
+  suites:
+    name: ${{ matrix.pacote }} ${{ matrix.parte }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same ten packages, in the same order, as `npm test` and the gate
+        # (apps/site/testes/ci-igual-ao-gate.test.ts). client-core and the server are in
+        # parts: 41 minutes whole, and the memory and time tests failed in the crowd.
+        include:
+          - pacote: packages/protocol
+          - pacote: packages/crypto
+          - pacote: packages/client-core
+            parte: 1/4
+          - pacote: packages/client-core
+            parte: 2/4
+          - pacote: packages/client-core
+            parte: 3/4
+          - pacote: packages/client-core
+            parte: 4/4
+          - pacote: apps/server
+            parte: 1/2
+          - pacote: apps/server
+            parte: 2/2
+          - pacote: packages/ui
+          - pacote: apps/web
+          - pacote: apps/client
+          - pacote: apps/site
+          - pacote: apps/bot
+          - pacote: apps/official-bots
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the packages
+        # The dist/ the suites import.
         run: npm run typecheck
 
       # The headless Chromium for the one unit test that needs real layout
       # (packages/ui Timeline.transbordo.test.tsx), cached by Playwright version.
       # Without it that test failed on every run since at least 1.3.15.
       - name: Playwright version
+        if: matrix.pacote == 'packages/ui'
         id: playwright
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache the Playwright browser
+        if: matrix.pacote == 'packages/ui'
         id: playwright-cache
         uses: actions/cache@v4
         with:
@@ -62,36 +130,25 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
 
       - name: Install the Playwright browser
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        if: matrix.pacote == 'packages/ui' && steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps --only-shell chromium
 
       - name: Install the Playwright system libraries
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        if: matrix.pacote == 'packages/ui' && steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
 
-      - name: Test suites
-        # The same loop as `npm test`, with the CPU timing tests skipped (see
-        # "Timing tests").
+      - name: Test suite
+        # The CPU timing tests are skipped here (see "Timing tests").
         env:
           ORWELL_SEM_TESTES_DE_TEMPO: "1"
-        run: |
-          falhados=""
-          for pacote in packages/protocol packages/crypto packages/client-core apps/server packages/ui apps/web apps/client apps/site apps/bot apps/official-bots; do
-            npx vitest run --root "$pacote" || falhados="$falhados $pacote"
-          done
-          if [ -n "$falhados" ]; then
-            echo "Packages with failing tests:$falhados" >&2
-            exit 1
-          fi
+        run: npx vitest run --root "${{ matrix.pacote }}" ${{ matrix.parte && format('--shard={0}', matrix.parte) || '' }}
 
       - name: Timing tests
         # Tests that measure this machine's CPU against a real-time budget
         # (the voice chain's cost per block). On a shared runner they miss by a
         # few hundredths of a millisecond with nothing changed, so they run
-        # here, in the log, without failing the build. The required step skips
+        # here, in the log, without failing the build. The step above skips
         # them with ORWELL_SEM_TESTES_DE_TEMPO=1.
+        if: matrix.pacote == 'packages/client-core' && matrix.parte == '1/4'
         continue-on-error: true
         run: npx vitest run --root packages/client-core src/audio/cadeia.test.ts
-
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high

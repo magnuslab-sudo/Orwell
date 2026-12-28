@@ -2,6 +2,7 @@ import { ordenarAnuncios, procurarAnuncios, type OrdemDoExplorar } from "@enclav
 import { useCallback, useEffect, useId, useMemo, useState } from "react"
 import type { ExploreBridge, ExploreListing } from "../../bridge.js"
 import { EmptyState } from "../../components/EmptyState.js"
+import { Modal } from "../../components/Modal.js"
 import { Skeleton } from "../../components/Skeleton.js"
 import { strings, translateError } from "../../strings.js"
 import { inicialDe } from "./inicial.js"
@@ -9,6 +10,7 @@ import { RoomIcon } from "../../components/RoomIcon.js"
 import { SeloOficial } from "../../components/SeloOficial.js"
 import { NOME_CANAL_OFICIAL } from "../../lib/oficial.js"
 import { guardarOrdemDoExplorar, lerOrdemDoExplorar } from "../../lib/ordemDoExplorar.js"
+import { useAskDiscard } from "../../hooks/useAskDiscard.js"
 import { useTelemovel } from "../../hooks/useTelemovel.js"
 import { ColunaDoExplorar, ListaDasTuas, SeletorDaOrdem, type ComunidadeGerida } from "./ColunaDoExplorar.js"
 
@@ -64,10 +66,6 @@ export function Explorar({ explore, isMember, onOpen, antes, onEntrarNoOficial, 
   /** The phone's "Yours" chip: the list takes the grid's place. */
   const [soAsTuas, setSoAsTuas] = useState(false)
   const [aberta, setAberta] = useState<ExploreListing | null>(null)
-  const [aEntrar, setAEntrar] = useState(false)
-  const [erroDaEntrada, setErroDaEntrada] = useState<string | null>(null)
-  const [denuncia, setDenuncia] = useState<{ motivo: number; nota: string; boaFe: boolean } | null>(null)
-  const [denunciada, setDenunciada] = useState(false)
 
   const carregar = useCallback(() => {
     setEstado({ tipo: "a-carregar" })
@@ -135,20 +133,6 @@ export function Explorar({ explore, isMember, onOpen, antes, onEntrarNoOficial, 
       </div>
     </li>
   )
-
-  const entrar = async (listing: ExploreListing): Promise<void> => {
-    setAEntrar(true)
-    setErroDaEntrada(null)
-    try {
-      const canal = await explore.join(listing)
-      setAberta(null)
-      onOpen(canal)
-    } catch (e) {
-      setErroDaEntrada(translateError((e as Error)?.message ?? String(e), (e as Error)?.cause))
-    } finally {
-      setAEntrar(false)
-    }
-  }
 
   return (
     /* On a computer the page has its own left column (1.4.16), on the Marketplace's grid (`.com-coluna`). */
@@ -231,63 +215,125 @@ export function Explorar({ explore, isMember, onOpen, antes, onEntrarNoOficial, 
           </>
         )}
         {aberta && (
-          <section className="explorar-folha" role="dialog" aria-modal="false" aria-labelledby={`${base}-folha`}>
-            <h2 id={`${base}-folha`}>{aberta.nome}</h2>
-            {aberta.descricao !== "" && <p>{aberta.descricao}</p>}
-            <p className="explorar-membros">{text.members(aberta.membros)}</p>
-            {erroDaEntrada && <p role="alert">{erroDaEntrada}</p>}
-            {isMember(aberta.canal) ? (
-              <button type="button" className="btn btn-primary" onClick={() => onOpen(aberta.canal)}>
-                {text.open}
-              </button>
-            ) : (
-              <button type="button" className="btn btn-primary" disabled={aEntrar} onClick={() => void entrar(aberta)}>
-                {aEntrar ? text.joining : text.join}
-              </button>
-            )}
-            {denunciada ? (
-              <p role="status">{strings.denunciar.enviada}</p>
-            ) : denuncia === null ? (
-              <button type="button" className="btn" onClick={() => setDenuncia({ motivo: 1, nota: "", boaFe: false })}>
-                {text.report}
-              </button>
-            ) : (
-              <form
-                aria-label={text.report}
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  setErroDaEntrada(null)
-                  explore.report(aberta, denuncia).then(
-                    () => {
-                      setDenuncia(null)
-                      setDenunciada(true)
-                    },
-                    (erro: unknown) => setErroDaEntrada(translateError((erro as Error)?.message ?? String(erro), (erro as Error)?.cause)),
-                  )
-                }}
-              >
-                <select aria-label={text.report} value={denuncia.motivo} onChange={(e) => setDenuncia({ ...denuncia, motivo: Number(e.target.value) })}>
-                  {Object.entries(strings.denunciar.motivos).map(([n, rotulo]) => (
-                    <option key={n} value={n}>
-                      {rotulo}
-                    </option>
-                  ))}
-                </select>
-                <textarea aria-label={strings.denunciar.nota} value={denuncia.nota} onChange={(e) => setDenuncia({ ...denuncia, nota: e.target.value })} />
-                <label>
-                  <input type="checkbox" checked={denuncia.boaFe} onChange={(e) => setDenuncia({ ...denuncia, boaFe: e.target.checked })} /> {strings.denunciar.boaFe}
-                </label>
-                <button type="submit" className="btn btn-primary" disabled={!denuncia.boaFe}>
-                  {strings.denunciar.enviar}
-                </button>
-              </form>
-            )}
-            <button type="button" className="btn" onClick={() => setAberta(null)}>
-              {text.close}
-            </button>
-          </section>
+          /* One sheet per community (L-3, 1.4.20): a report half written, or its receipt, is not of the next one. */
+          <FolhaDaComunidade
+            key={aberta.canal}
+            explore={explore}
+            aberta={aberta}
+            membro={isMember(aberta.canal)}
+            onOpen={onOpen}
+            onFechar={() => setAberta(null)}
+          />
         )}
       </div>
     </main>
+  )
+}
+
+/**
+ * The sheet of one community: what it is, Join or Open, and Report. The house
+ * dialog (L-12, 1.4.20): focus goes in, Esc closes, and focus goes back to the card.
+ */
+function FolhaDaComunidade({
+  explore,
+  aberta,
+  membro,
+  onOpen,
+  onFechar,
+}: {
+  explore: ExploreBridge
+  aberta: ExploreListing
+  membro: boolean
+  onOpen: (channel: string) => void
+  onFechar: () => void
+}): React.JSX.Element {
+  const text = strings.explore
+  const titulo = useId()
+  const askDiscard = useAskDiscard()
+  const [aEntrar, setAEntrar] = useState(false)
+  const [erroDaEntrada, setErroDaEntrada] = useState<string | null>(null)
+  const [denuncia, setDenuncia] = useState<{ motivo: number; nota: string; boaFe: boolean } | null>(null)
+  const [denunciada, setDenunciada] = useState(false)
+  const notaPorEnviar = denuncia !== null && denuncia.nota.trim() !== ""
+
+  const entrar = async (): Promise<void> => {
+    setAEntrar(true)
+    setErroDaEntrada(null)
+    try {
+      const canal = await explore.join(aberta)
+      onFechar()
+      onOpen(canal)
+    } catch (e) {
+      setErroDaEntrada(translateError((e as Error)?.message ?? String(e), (e as Error)?.cause))
+    } finally {
+      setAEntrar(false)
+    }
+  }
+
+  return (
+    <Modal className="explorar-folha" labelledBy={titulo} onClose={onFechar} confirmDiscard={() => !notaPorEnviar || askDiscard()}>
+      <h2 id={titulo}>{aberta.nome}</h2>
+      {aberta.descricao !== "" && <p>{aberta.descricao}</p>}
+      <p className="explorar-membros">{text.members(aberta.membros)}</p>
+      {erroDaEntrada && <p role="alert">{erroDaEntrada}</p>}
+      {membro ? (
+        <button type="button" className="btn btn-primary" onClick={() => onOpen(aberta.canal)}>
+          {text.open}
+        </button>
+      ) : (
+        <button type="button" className="btn btn-primary" disabled={aEntrar} onClick={() => void entrar()}>
+          {aEntrar ? text.joining : text.join}
+        </button>
+      )}
+      {denunciada ? (
+        <p role="status">{strings.denunciar.enviada}</p>
+      ) : denuncia === null ? (
+        <button type="button" className="btn" onClick={() => setDenuncia({ motivo: 1, nota: "", boaFe: false })}>
+          {text.report}
+        </button>
+      ) : (
+        <form
+          aria-label={text.report}
+          onSubmit={(e) => {
+            e.preventDefault()
+            setErroDaEntrada(null)
+            explore.report(aberta, denuncia).then(
+              () => {
+                setDenuncia(null)
+                setDenunciada(true)
+              },
+              (erro: unknown) => setErroDaEntrada(translateError((erro as Error)?.message ?? String(erro), (erro as Error)?.cause)),
+            )
+          }}
+        >
+          <select aria-label={text.report} value={denuncia.motivo} onChange={(e) => setDenuncia({ ...denuncia, motivo: Number(e.target.value) })}>
+            {Object.entries(strings.denunciar.motivos).map(([n, rotulo]) => (
+              <option key={n} value={n}>
+                {rotulo}
+              </option>
+            ))}
+          </select>
+          <textarea aria-label={strings.denunciar.nota} value={denuncia.nota} onChange={(e) => setDenuncia({ ...denuncia, nota: e.target.value })} />
+          <label>
+            <input type="checkbox" checked={denuncia.boaFe} onChange={(e) => setDenuncia({ ...denuncia, boaFe: e.target.checked })} /> {strings.denunciar.boaFe}
+          </label>
+          <button type="submit" className="btn btn-primary" disabled={!denuncia.boaFe}>
+            {strings.denunciar.enviar}
+          </button>
+        </form>
+      )}
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          if (!notaPorEnviar) return onFechar()
+          void askDiscard().then((sim) => {
+            if (sim) onFechar()
+          })
+        }}
+      >
+        {text.close}
+      </button>
+    </Modal>
   )
 }

@@ -170,9 +170,11 @@ describe("salas de voz só voz, salas de texto só texto, entre clientes reais",
     } as unknown as Payload
     carla.session.roomRefusal = () => null
     await carla.session.send(canal, forjada)
+    await carla.session.send(canal, linha("marca-da-forja-01", "marca", "texto"))
+    for (const conta of [ana, bruno]) await ate(() => noCofre(conta, canal, "marca-da-forja-01"), `${conta.nome} já julgou a declaração`, 30_000)
     for (const conta of [ana, bruno]) {
-      // The statement lands (the rename passes, as it always did), and the kind stays.
-      await ate(() => conta.session.roomsOf(canal).some((sala) => sala.name === "voz-forjada"), `${conta.nome} recebe a declaração`, 30_000)
+      // Nothing of the statement counts: since 1.4.20 the name does not pass either (P-1).
+      expect(conta.session.roomsOf(canal).some((sala) => sala.name === "voz-forjada")).toBe(false)
       expect(conta.session.roomKindOf(canal, "voz")).toBe("voice")
       expect(conta.session.roomsOf(canal).find((sala) => sala.room === "voz")?.kind).toBe("voice")
     }

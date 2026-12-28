@@ -11,6 +11,7 @@ import {
 } from "../../../apps/server/testes/cliente-de-teste.js"
 import { escutarTramas, Fita } from "../testes/fita.js"
 import { Session } from "@enclave/client-core"
+import { toBase64 } from "@enclave/protocol"
 
 /**
  * The channel state from the server cofre (1.3.44, P-10), between real clients.
@@ -73,7 +74,13 @@ describe("o cofre do canal (P-10)", () => {
     await ana!.session.upsertRoom(canal, { room: "antes", name: "antes do convite", kind: "text" })
     for (let i = 0; i < 20; i++) await ana!.session.upsertRoom(canal, { room: `sala${i}`, name: `Sala número ${i}`, kind: "text" })
     await ana!.session.updateSpaceMeta(canal, { name: "Casa da Ana" })
+    // A ban, a timeout and slow mode, then the room again without a word about slow mode (H-3, 1.4.20).
+    await ana!.session.moderacao.banir(canal, "@banned:orwell.test", true)
+    await ana!.session.moderacao.silenciar(canal, "@muted:orwell.test", Date.now() + 3_600_000)
+    await ana!.session.moderacao.definirModoLento(canal, "antes", 60)
+    await ana!.session.upsertRoom(canal, { room: "antes", name: "antes, outra vez" })
     await escritaDoCofre(ana!, 1, "a Ana escreve o cofre")
+    await ana!.session.flush()
     expect(ana!.vault.contents.chavesDosCanais?.[canal]).toBeDefined()
 
     bruno!.session.disconnect()
@@ -102,6 +109,11 @@ describe("o cofre do canal (P-10)", () => {
       30_000,
     )
     expect(bruno!.session.founderOf(canal)).toBe(ana!.address)
+    const { banimentos, modoLento } = bruno!.vault.contents
+    expect(banimentos?.[canal]?.["@banned:orwell.test"]).toMatchObject({ banned: true, por: ana!.address })
+    expect(bruno!.session.moderacao.silenciadoAte(canal, "@muted:orwell.test")).not.toBeNull()
+    expect(modoLento?.[canal]?.["antes"]?.segundos).toBe(60)
+    expect(bruno!.session.roomsOf(canal).find((sala) => sala.room === "antes")?.name).toBe("antes, outra vez")
     expect(bruno!.vault.contents.chavesDosCanais?.[canal]?.kid).toBe(ana!.vault.contents.chavesDosCanais?.[canal]?.kid)
     expect(bruno!.session.estatisticasDoCofre.aplicadas).toBeGreaterThan(0)
   }, 120_000)
@@ -126,5 +138,27 @@ describe("o cofre do canal (P-10)", () => {
     expect(carla!.vault.contents.chavesDosCanais?.[canal]?.kid).toBe(velha.kid)
     expect(ana!.vault.contents.chavesDosCanais?.[canal]?.kid).toBe(bruno!.vault.contents.chavesDosCanais?.[canal]?.kid)
     expect(bytesDoServidor()).not.toContain("Zanzibar")
+  }, 120_000)
+
+  it("(d) a key said to be from a future epoch is refused, and one kept by an older version falls at the next removal (G-4)", async () => {
+    const [ana, bruno, carla] = (await contasDeTeste(servidor, ["Ana", "Bruno", "Carla"])) as [ContaDeTeste, ContaDeTeste, ContaDeTeste]
+    abertas.push(ana, bruno, carla)
+    const canal = await canalComTodos(servidor, ana, [bruno, carla])
+    const chaveDe = (quem: ContaDeTeste) => quem.vault.contents.chavesDosCanais?.[canal]
+    await ate(() => chaveDe(ana) !== undefined && chaveDe(bruno)?.kid === chaveDe(ana)?.kid && chaveDe(carla)?.kid === chaveDe(ana)?.kid, "the same key for all", 30_000)
+    const honesta = chaveDe(ana)!
+
+    const veneno = { k: toBase64(new Uint8Array(32).fill(7)), kid: toBase64(new Uint8Array(12).fill(7)), desde: Number.MAX_SAFE_INTEGER }
+    await carla.session.send(canal, { t: "canal.chave", ...veneno })
+    await carla.session.send(canal, { t: "message", id: "after-the-key-01", body: "after the key", sentAt: Date.now(), mentions: [], attachments: [] })
+    await ate(() => bruno.session.history(canal).some((e) => e.payload["body"] === "after the key"), "bruno read past it", 20_000)
+    expect(chaveDe(ana)?.kid).toBe(honesta.kid)
+    expect(chaveDe(bruno)?.kid).toBe(honesta.kid)
+
+    // What a version before 1.4.20 kept.
+    for (const quem of [ana, bruno]) quem.vault.contents.chavesDosCanais![canal] = veneno
+    await ana.session.expel(canal, carla.address)
+    await ate(() => ![undefined, veneno.kid].includes(chaveDe(ana)?.kid) && chaveDe(bruno)?.kid === chaveDe(ana)?.kid, "a new key, the same for both", 30_000)
+    expect(chaveDe(ana)!.kid).not.toBe(honesta.kid)
   }, 120_000)
 })

@@ -117,13 +117,13 @@ try {
       check(`${motor} edit: a Ana recebe a linha`, await until(() => naAna().includes(original), 30_000))
       await caixa(page).click()
       await page.keyboard.press("ArrowUp")
-      const dialogo = page.getByRole("dialog")
-      const abriu = await dialogo.first().waitFor({ timeout: 10_000 }).then(() => true, () => false)
-      const campo = dialogo.first().locator("input, textarea").first()
+      // In place, in the message's own row, since 1.4.19 (it was a dialog before).
+      const campo = page.locator(".message-edicao textarea").first()
+      const abriu = await campo.waitFor({ timeout: 10_000 }).then(() => true, () => false)
       check(`${motor} edit: a seta para cima abre a edição da última linha própria`, abriu && (await campo.inputValue().catch(() => "")) === original)
       const editada = `${original} (editada)`
       await campo.fill(editada)
-      await dialogo.first().getByRole("button", { name: /^Guardar/ }).first().click()
+      await page.locator(".message-edicao").getByRole("button", { name: /^guardar/i }).click()
       check(`${motor} edit: a Ana recebe o texto novo`, await until(() => naAna().includes(editada), 30_000))
 
       // Drop: the zone, the attachment in the box, nothing sent until Send.

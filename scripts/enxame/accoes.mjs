@@ -730,7 +730,7 @@ export const CATALOGO = [
     async correr({ bot }) {
       await bot.page.getByRole("button", { name: "Feed", exact: true }).click().catch(() => {})
       await bot.page.waitForTimeout(900)
-      const mais = bot.page.getByRole("button", { name: "Mais ações" }).first()
+      const mais = bot.page.getByRole("button", { name: "Mais acções" }).first()
       if (!(await mais.isVisible().catch(() => false))) return { estado: "saltada", detalhe: "sem publicações próprias" }
       await mais.click()
       const apagar = bot.page.locator(".context-menu").getByRole("menuitem", { name: "Apagar" }).first()

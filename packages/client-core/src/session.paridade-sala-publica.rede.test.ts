@@ -166,6 +166,8 @@ const ACCOES: Linha[] = [
   { method: "editMessage", call: (c) => c.ana.session.editMessage(c.sala, c.alvo, "editada"), expect: WORKS },
   { method: "reactToMessage", call: (c) => c.ana.session.reactToMessage(c.sala, c.alvo, "👍"), expect: WORKS },
   { method: "sinalizarEscrita", call: (c) => c.ana.session.sinalizarEscrita(c.sala), expect: WORKS },
+  { method: "channelCaughtUp", call: ler("channelCaughtUp"), expect: WORKS },
+  { method: "mayExpel", call: ler("mayExpel"), expect: WORKS },
   { method: "marcarLido", call: (c) => c.ana.session.marcarLido(c.sala, Date.now()), expect: WORKS },
   { method: "backfillBefore", call: (c) => c.ana.session.backfillBefore(c.sala), expect: WORKS },
   { method: "conversaArquivada", call: (c) => c.ana.session.conversaArquivada(c.sala), expect: WORKS },

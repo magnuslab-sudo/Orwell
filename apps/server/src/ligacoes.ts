@@ -56,12 +56,15 @@ export const ESCRITAS_POR_MINUTO = 30
 export class LigacoesDeConvite {
   readonly #db: DatabaseSync
   readonly #agora: () => number
+  /** Whether an account removed this device. A link it signed lets nobody in: the members remove who used it (G-3). */
+  readonly #removido: (conta: string, aparelho: string) => boolean
   /** The link each connection took per channel: its external commit must carry that link. */
   readonly #tomadas = new WeakMap<object, Map<string, string>>()
 
-  constructor(db: DatabaseSync, agora: () => number = Date.now) {
+  constructor(db: DatabaseSync, agora: () => number = Date.now, removido: (conta: string, aparelho: string) => boolean = () => false) {
     this.#db = db
     this.#agora = agora
+    this.#removido = removido
     db.exec(`
       CREATE TABLE IF NOT EXISTS ligacoes_de_convite (
         channel   TEXT NOT NULL,
@@ -86,7 +89,9 @@ export class LigacoesDeConvite {
   viva(canal: string, linkId: string): ConviteAssinado | undefined {
     if (this.revogada(canal, linkId)) return undefined
     const linha = this.#linha(canal, linkId)
-    return linha && linha.expira >= this.#agora() ? (JSON.parse(linha.token) as ConviteAssinado) : undefined
+    if (!linha || linha.expira < this.#agora()) return undefined
+    const convite = JSON.parse(linha.token) as ConviteAssinado
+    return this.#removido(convite.por, convite.ap) ? undefined : convite
   }
 
   revogada(canal: string, linkId: string): boolean {
@@ -101,6 +106,11 @@ export class LigacoesDeConvite {
 
   #apagar(canal: string, linkId: string): void {
     this.#db.prepare("DELETE FROM ligacoes_de_convite WHERE channel = ? AND link_id = ?").run(canal, linkId)
+  }
+
+  /** Links past their end. A quiet community kept who made each one, and its sealed card, for ever (K-6). */
+  sweep(): number {
+    return this.#db.prepare("DELETE FROM ligacoes_de_convite WHERE expira < ?").run(this.#agora()).changes as number
   }
 
   #vivas(canal: string): number {
@@ -120,7 +130,7 @@ export class LigacoesDeConvite {
     const linkId = this.#tomadas.get(dono)?.get(canal)
     if (!linkId || this.revogada(canal, linkId)) return false
     const linha = this.#linha(canal, linkId)
-    if (!linha || linha.expira < this.#agora()) return false
+    if (!linha || !this.viva(canal, linkId)) return false
     const claro = entradaExternaEmClaro(bytes)
     if (!claro || new TextDecoder().decode(claro.grupo) !== canal) return false
     const entrada = lerEntrada(claro.dados)
@@ -150,6 +160,7 @@ export class LigacoesDeConvite {
         this.#apagar(canal, frame.linkId)
         return vazio()
       }
+      if (!this.viva(canal, frame.linkId)) return vazio()
       const esperada = portas.epochDoCanal(canal)
       if (esperada !== undefined && linha.epoch !== esperada) return vazio()
       portas.lugarTemporario(canal)

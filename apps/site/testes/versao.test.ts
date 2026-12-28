@@ -76,6 +76,7 @@ function montar(): void {
       "node_modules/left-pad": { version: "1.3.0" },
     },
   })
+  writeFileSync(join(raiz, "README.md"), '# Orwell 1.4.11 "Verbum"\n\nNeeds Orwell 1.4.15 or later.\n')
   escrever("docs/novidades.json", [
     { versao: "1.4.15", nome: "Verbum", data: "2026-12-15", itens: [{ tipo: "fix", texto: "A note." }] },
   ])
@@ -91,7 +92,7 @@ const json = <T = Record<string, unknown>>(caminho: string): T => JSON.parse(ler
 
 /** Every file the script may touch, with its bytes. */
 function fotografia(): Record<string, string> {
-  const caminhos = ["package.json", "package-lock.json", "docs/novidades.json", ...WORKSPACES.map((p) => `${p}/package.json`)]
+  const caminhos = ["package.json", "package-lock.json", "README.md", "docs/novidades.json", ...WORKSPACES.map((p) => `${p}/package.json`)]
   for (const gerado of ["novidades.gen.html", "novidades.gen.ts"]) {
     const caminho = `packages/ui/src/novidades/${gerado}`
     if (existsSync(join(raiz, caminho))) caminhos.push(caminho)
@@ -117,6 +118,17 @@ describe("npm run versao", () => {
     // Third-party entries are not ours to touch.
     expect(lock.packages["node_modules/left-pad"]?.version).toBe("1.3.0")
     expect(lock.packages["node_modules/@enclave/ui"]).toEqual({ resolved: "packages/ui", link: true })
+  })
+
+  it("the README of this repository says the version of package.json (1.4.20)", () => {
+    const { version, nomeDaVersao } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { version: string; nomeDaVersao: string }
+    expect(readFileSync(join(REPO, "README.md"), "utf8").split("\n")[0]).toBe(`# Orwell ${version} "${nomeDaVersao}"`)
+  })
+
+  it("writes the first line of the README, and no other version in it", () => {
+    montar()
+    expect(versao("1.5.0", "--nome=Tabor").codigo).toBe(0)
+    expect(ler("README.md")).toBe('# Orwell 1.5.0 "Tabor"\n\nNeeds Orwell 1.4.15 or later.\n')
   })
 
   it("changes the release name only with --nome", () => {
@@ -156,7 +168,7 @@ describe("npm run versao", () => {
     expect(versao("1.4.16").codigo).toBe(0)
     const depois = fotografia()
     for (const caminho of Object.keys(antes)) {
-      if (caminho === "docs/novidades.json") continue
+      if (caminho === "docs/novidades.json" || caminho === "README.md") continue
       // Only the version strings change: same lines, same indentation, same ending.
       expect(depois[caminho], caminho).toBe(antes[caminho]?.replaceAll('"1.4.15"', '"1.4.16"'))
     }

@@ -13,7 +13,8 @@ import {
   type RelatosNoFio,
   verificarAutoriaNativa,
 } from "@enclave/protocol"
-import { cederAVez, entradasDoCanal, type StoredPayload, type VaultContents } from "../vault.js"
+import { cederAVez, entradasDoCanal, type StoredChatMessage, type StoredPayload, type VaultContents } from "../vault.js"
+import { lastReactionAct, pastTheCap, removalApplies } from "./settledDifference.js"
 import { MAGIA_DOS_MEMBROS, salaDoItem, salasPorId } from "../historico/membros.js"
 import {
   anexoComBytes,
@@ -75,6 +76,7 @@ import {
   type ParDoResumo,
   type ResumoNivel0,
   type TipoDoResumo,
+  provisionalKeys,
 } from "./resumo.js"
 
 /**
@@ -154,7 +156,10 @@ export interface PortaDaAntiEntropia {
   /** The highest `seq` read from the server on this channel. */
   ancora(canal: string): number
   /** Throws if it does not exit (no connection). */
-  enviarSinal(canal: string, sinal: string, ref: string): void
+  /** `para`: the one device it is for (Q-6), only when `entregaPorAparelho`. */
+  enviarSinal(canal: string, sinal: string, ref: string, para?: string): void
+  /** Whether the server delivers a signal to one device (`CAPACIDADE_SINAL_PARA`). Absent: it broadcasts. */
+  entregaPorAparelho?(): boolean
   enviarRelatos(canal: string, relatos: RelatosNoFio): Promise<void>
   /** The server's blob store (P-13): a requested attachment goes there, and only its address by signal. Absent: stored relays, as before. */
   blobs?: PortaDosBlobs
@@ -237,6 +242,12 @@ export interface PortaDaAntiEntropia {
   aoVoz?(canal: string, de: string, payload: VZ["p"]): void
   /** An admin device claims the join cascade of this channel (`ar`): account and device, the device signature proved. */
   aoArrumacao?(canal: string, de: string, aparelho: string): void
+  /**
+   * Fetch, device to device, the conversation between `from` and `to` that the
+   * reports to the group cannot carry (Q-1). `device` showed it. `false`: not
+   * possible now. `repairedBelowFloor` says when it ended.
+   */
+  repairBelowFloor?(canal: string, from: number, to: number, device: string): boolean
   /**
    * Whether the account `quem` may read this room, by the roles and categories
    * THIS device knows: the D2 rule (`leSala`). For poll items (see
@@ -325,6 +336,12 @@ interface RI {
    * would wait for the ten-minute clock. An S4 client ignores it.
    */
   r?: number
+  /**
+   * Q-2: this leaf's day, or this account's share of it, is spent. What it kept back is in
+   * `f`, so a client before 1.4.20 asks the next leaf too; with `o` the requester also knows
+   * that the keys exist, and does not forget them for a day nor call the channel equal.
+   */
+  o?: 1
 }
 /**
  * The integer-type request (S5, §5.1): all items of these types, without descending
@@ -514,6 +531,8 @@ const AUTORES_POR_RI = 16
  * this, each trigger would descend to its request, forever.
  */
 const NINGUEM_DEU_MS = 24 * 60 * 60_000
+/** The same range below the floor is asked again, device to device, after this (Q-1). */
+const REPAIR_BELOW_FLOOR_MS = 10 * 60_000
 /**
  * At most this many retries per `ri.r` in a request. A channel at the 4 MiB
  * per day cap takes four retries of 1 MB; ten leave room and close the door to a
@@ -601,6 +620,7 @@ function lerCorpo(bruto: unknown): Corpo | null {
       if (c["f"] !== undefined && !(Array.isArray(c["f"]) && c["f"].length <= CHAVES_POR_PEDIDO && c["f"].every(chaveCurtaValida))) return null
       if (c["au"] !== undefined && !(Array.isArray(c["au"]) && c["au"].length <= AUTORES_POR_RI && c["au"].every((a) => textoCurto(a, 300)))) return null
       if (c["r"] !== undefined && !(inteiro(c["r"]) && (c["r"] as number) >= 0 && (c["r"] as number) <= 10 * 60_000)) return null
+      if (c["o"] !== undefined && c["o"] !== 1) return null
       return c as unknown as RI
     default:
       return null
@@ -654,6 +674,8 @@ interface ResumoVisto {
   l: number
   r: ResumoNivel0
   em: number
+  /** The last `seq` the server had given us when it came. See `#lacksConversationOf`. */
+  anchor: number
 }
 
 /** A fetch in progress: this device requesting what it lacks from a leaf. */
@@ -690,6 +712,10 @@ interface Descida {
   /** The ones the leaf said it could not give (`ri.f`), and their authors (`ri.au`). */
   naoDadas: string[]
   autores: string[]
+  /** The keys that came in a report to this fetch, applied or not. */
+  recebidas: Set<string>
+  /** A leaf kept back what it has: its day is spent (`ri.o`), or it did not say why. */
+  retidas: boolean
   /** Leaves already tried in this fetch. */
   tentadas: Set<string>
   /** How many fetches in a row in this channel, to avoid looping. */
@@ -941,6 +967,8 @@ export class AntiEntropia {
    * a commit that `aoCrescer` saw).
    */
   piso(canal: string): number {
+    // A direct has no floor: who joins it is one more device of the same two people.
+    if (this.#porta.ehDirecta(canal)) return this.#porta.lugar(canal)
     const piso = this.#cofre().piso?.[canal]
     return piso ?? this.#porta.lugar(canal)
   }
@@ -1046,6 +1074,11 @@ export class AntiEntropia {
     this.#continuacoes.clear()
     for (const descida of this.#descidas.values()) this.#parar(descida)
     this.#descidas.clear()
+    // The device-to-device repair died with the connection too: the next descent asks again.
+    for (const entry of this.#belowFloor.values()) {
+      entry.asking = false
+      entry.askedAt = 0
+    }
     for (const canal of interrompidos) {
       this.#instantaneos.add(canal)
       this.#mudou(canal)
@@ -1367,14 +1400,76 @@ export class AntiEntropia {
     const estado: SincroniaDoCanal["estado"] =
       parado
         ? "sem-resposta"
-        : descida || aReceber || continua
+        : descida || aReceber || continua || this.#belowFloor.get(canal)?.asking === true
         ? "a-reparar"
+        : this.#belowFloor.has(canal)
+        ? "sem-resposta"
         : this.#semResposta.has(canal)
           ? "sem-resposta"
           : this.#comparadoEm.has(canal)
             ? "igual"
             : "por-comparar"
     return { channel: canal, estado, aReceber, progresso, ultimaComparacao: this.#comparadoEm.get(canal) ?? null }
+  }
+
+  /**
+   * Conversation a member showed and could not report, because someone joined
+   * after it (Q-1). A report goes to the whole group, so it stops at the floor;
+   * what lies between our place and the floor comes device to device, by the
+   * path of the channel's past (`historico/membros.ts`), which checks the rooms.
+   *
+   * While it is here the channel is not "equal": saying so healed the recorded
+   * gaps of messages that never came.
+   */
+  readonly #belowFloor = new Map<string, { device: string; from: number; to: number; asking: boolean; askedAt: number }>()
+
+  /**
+   * Whether `device`'s last summary shows conversation we lack. Counted up to what
+   * the server had given us when that summary came: a line said after it would make
+   * up the count of one that is missing. `null`: its summary does not tell.
+   */
+  #lacksConversationOf(canal: string, device: string): boolean | null {
+    const seen = this.#vistos.get(canal)?.get(device)
+    if (!seen || seen.d < this.#porta.lugar(canal)) return null
+    const own = resumoNivel0(this.#itens(canal, seen.d).filter((item) => (item.fonte?.seq ?? -1) <= seen.anchor))
+    return TIPOS_DO_RESUMO.some((tipo) => TIPOS_COM_JANELA.has(tipo) && TIPOS_RELATAVEIS.has(tipo) && own[tipo].h !== seen.r[tipo].h && seen.r[tipo].n >= own[tipo].n)
+  }
+
+  /** A descent ended: what the responder's floor kept out of it is asked by the other path. */
+  #askBelowFloor(descida: Descida): void {
+    const { canal } = descida
+    const device = descida.responde.aparelho
+    const from = this.#vistos.get(canal)?.get(device)?.d
+    if (from === undefined || descida.d <= from || this.#lacksConversationOf(canal, device) !== true) return
+    const before = this.#belowFloor.get(canal)
+    if (before?.asking) return
+    const now = this.#porta.agora()
+    // Once in this time: what nobody may give us (a room we do not read) is not asked in a loop.
+    const again = before === undefined || before.from !== from || before.to !== descida.d || now - before.askedAt > REPAIR_BELOW_FLOOR_MS
+    const asking = again && this.#porta.repairBelowFloor?.(canal, from, descida.d, device) === true
+    this.#belowFloor.set(canal, { device, from, to: descida.d, asking, askedAt: asking ? now : (before?.askedAt ?? 0) })
+  }
+
+  /** Forget the range once the member that showed it shows nothing we lack, or is gone. */
+  #recheckBelowFloor(canal: string): void {
+    const entry = this.#belowFloor.get(canal)
+    if (!entry) return
+    const gone = !this.#porta.folhas(canal).some((folha) => folha.aparelho === entry.device)
+    if (gone || this.#lacksConversationOf(canal, entry.device) === false) this.#belowFloor.delete(canal)
+  }
+
+  /** Whether the range below the floor is still short of something (the other path asks after each member). */
+  missingBelowFloor(canal: string): boolean {
+    this.#recheckBelowFloor(canal)
+    return this.#belowFloor.has(canal)
+  }
+
+  /** The other path ended for this channel, with or without what was missing. */
+  repairedBelowFloor(canal: string): void {
+    const entry = this.#belowFloor.get(canal)
+    if (entry) entry.asking = false
+    this.#recheckBelowFloor(canal)
+    this.#mudou(canal)
   }
 
   /**
@@ -1432,7 +1527,12 @@ export class AntiEntropia {
     return nova
   }
 
-  async #enviar(canal: string, corpo: Corpo): Promise<boolean> {
+  /**
+   * `para`: the one device this signal is for. A request names it already. With a server
+   * that delivers by it, the signal costs one copy and not one per connection: counted in
+   * copies, one full part of an answer no longer fitted a channel with 210 of them (Q-6).
+   */
+  async #enviar(canal: string, corpo: Corpo, para: string | undefined = "para" in corpo ? corpo.para : undefined): Promise<boolean> {
     if (!this.#porta.podeSinalizar()) return false
     const agora = this.#porta.agora()
     if (this.#recuo.bloqueado(canal, agora)) return false
@@ -1453,12 +1553,14 @@ export class AntiEntropia {
       the cap says, and a cycle of shares would hit `sinal-abuse`, which closes
       the connection.
       */
-    const custo = sinal.length * this.#copias(canal)
+    const destino = para !== undefined && this.#porta.entregaPorAparelho?.() === true ? para : undefined
+    const custo = sinal.length * (destino !== undefined ? 1 : this.#copias(canal))
     if (this.#tectos.usado("sinais", agora) >= TECTOS_DA_SINCRONIA.sinaisPorMinuto) return false
     if (!this.#tectos.gastar(`bytes|${canal}`, custo, TECTOS_DA_SINCRONIA.bytesDeSinalPorCanalPorMinuto, agora)) return false
     this.#tectos.gastar("sinais", 1, Number.MAX_SAFE_INTEGER, agora)
     try {
-      this.#porta.enviarSinal(canal, sinal, novoId())
+      if (destino !== undefined) this.#porta.enviarSinal(canal, sinal, novoId(), destino)
+      else this.#porta.enviarSinal(canal, sinal, novoId())
     } catch {
       return false
     }
@@ -1732,16 +1834,16 @@ export class AntiEntropia {
       case "r0":
         return this.#aoR0(canal, folha, corpo)
       case "p1":
-        if (corpo.para === this.#meuAparelho) await this.#responderN1(canal, corpo, folha.address)
+        if (corpo.para === this.#meuAparelho) await this.#responderN1(canal, corpo, folha)
         return
       case "p2":
-        if (corpo.para === this.#meuAparelho) await this.#responderN2(canal, corpo, folha.address)
+        if (corpo.para === this.#meuAparelho) await this.#responderN2(canal, corpo, folha)
         return
       case "pi":
-        if (corpo.para === this.#meuAparelho) await this.#responderItens(canal, corpo, folha.address)
+        if (corpo.para === this.#meuAparelho) await this.#responderItens(canal, corpo, folha)
         return
       case "pt":
-        if (corpo.para === this.#meuAparelho) await this.#responderTipos(canal, corpo, folha.address)
+        if (corpo.para === this.#meuAparelho) await this.#responderTipos(canal, corpo, folha)
         return
       case "pa":
         if (corpo.para === this.#meuAparelho) await this.#responderAnexo(canal, corpo, folha)
@@ -1788,7 +1890,8 @@ export class AntiEntropia {
       vistos = new Map()
       this.#vistos.set(canal, vistos)
     }
-    vistos.set(de.aparelho, { d: corpo.d, l: corpo.l, r, em: agora })
+    vistos.set(de.aparelho, { d: corpo.d, l: corpo.l, r, em: agora, anchor: this.#porta.ancora(canal) })
+    this.#recheckBelowFloor(canal)
     this.#notarComparacao(canal)
 
     const meuLugar = this.#porta.lugar(canal)
@@ -1907,6 +2010,8 @@ export class AntiEntropia {
       pedidas: [],
       naoDadas: [],
       autores: [],
+      recebidas: new Set(),
+      retidas: false,
       tentadas: new Set([responde.aparelho]),
       seguidas,
       voltas,
@@ -2011,7 +2116,8 @@ export class AntiEntropia {
     if (this.#descidas.get(descida.canal) === descida) this.#descidas.delete(descida.canal)
     if (completa) this.#semResposta.delete(descida.canal)
     else this.#semResposta.add(descida.canal)
-    if (descida.inteiro && completa) {
+    // With the day spent, what is left of the snapshot is asked by difference: `pt` again would bring the same start.
+    if (descida.inteiro && (completa || (descida.retidas && descida.aplicados > 0))) {
       this.#instantaneos.delete(descida.canal)
       this.#cancelar(this.#esperasDoInstantaneo.get(descida.canal))
       this.#esperasDoInstantaneo.delete(descida.canal)
@@ -2020,6 +2126,7 @@ export class AntiEntropia {
       this.#mudou(descida.canal)
       return
     }
+    this.#askBelowFloor(descida)
     /*
       Whoever replied hit the cap per minute (`ri.r`): the rest is asked when the cap
       lifts, not counting as a next descent (each round brings another minute of telemetry).
@@ -2142,7 +2249,10 @@ export class AntiEntropia {
     const agora = this.#porta.agora()
     const porPedir = unicas.filter((curta) => !this.#ninguemDeuAinda(descida.canal, curta, agora))
     if (porPedir.length === 0) {
-      this.#acabar(descida, false)
+      // All of it explained: nothing is missing here, and another descent would say the same.
+      const explained = unicas.every((curta) => this.#explained.has(`${descida.canal}|${curta}`))
+      if (explained) descida.seguidas = TECTOS_DA_SINCRONIA.tentativasPorPedido
+      this.#acabar(descida, explained)
       return
     }
     await this.#pedirItens(descida, porPedir.slice(0, CHAVES_POR_PEDIDO))
@@ -2169,6 +2279,40 @@ export class AntiEntropia {
   /** Keys that no leaf gave, by channel, for as long as they remember. See `NINGUEM_DEU_MS`. */
   readonly #ninguemDeu = new Map<string, number>()
 
+  /** Of those, the ones that came and are no lack of ours (`settledDifference.ts`). */
+  readonly #explained = new Set<string>()
+  /** Removals of a reaction told to the channel, so N reports of the same reaction bring one answer. */
+  readonly #removalsTold = new TectoPorMinuto(REPAIR_BELOW_FLOOR_MS)
+
+  /**
+   * `showing` reported a reaction that was taken back: it missed the removal, which the digest
+   * does not count, and nobody would ever tell it. One member does: the lowest live leaf.
+   * A client before 1.4.20 refuses the item and stays as it was.
+   */
+  async #tellRemovals(canal: string, showing: string, removals: readonly StoredChatMessage[]): Promise<void> {
+    const teller = this.#porta
+      .folhas(canal)
+      .filter((folha) => folha.aparelho !== showing && (folha.aparelho === this.#meuAparelho || (this.#ehCapaz(canal, folha) && this.#viva(folha))))
+      .sort((a, b) => a.indice - b.indice)[0]
+    const to = this.#porta.folhas(canal).find((folha) => folha.aparelho === showing)
+    if (teller?.aparelho !== this.#meuAparelho || !to) return
+    const now = this.#porta.agora()
+    const day = new Date(now).toISOString().slice(0, 10)
+    const items = removals.flatMap((entry) => {
+      const key = `${canal}|${entry.sender}|${entry.seq}`
+      if (entry.seq < 0 || !this.#removalsTold.gastar(key, 1, 1, now)) return []
+      const ready = this.#prepararFonte(canal, { autor: entry.sender, seq: entry.seq, payload: entry.payload })
+      return ready ? [ready] : []
+    })
+    for (const frame of partirRelatos(items)) {
+      const bytes = new TextEncoder().encode(JSON.stringify(frame)).length
+      if (!this.#cabeNoDia(canal, day, bytes, to.address)) return
+      this.#gastarDoDia(canal, day, bytes)
+      this.#gastarDaConta(canal, day, bytes, to.address)
+      await this.#porta.enviarRelatos(canal, frame)
+    }
+  }
+
   #ninguemDeuAinda(canal: string, curta: string, agora: number): boolean {
     const chave = `${canal}|${curta}`
     const ate = this.#ninguemDeu.get(chave)
@@ -2183,6 +2327,7 @@ export class AntiEntropia {
     // A map that only grows is a leak: expired entries leave when it exceeds a thousand.
     if (this.#ninguemDeu.size > 1_000) {
       for (const [chave, ate] of this.#ninguemDeu) if (ate <= agora) this.#ninguemDeu.delete(chave)
+      for (const chave of this.#explained) if (!this.#ninguemDeu.has(chave)) this.#explained.delete(chave)
     }
   }
 
@@ -2202,7 +2347,18 @@ export class AntiEntropia {
       .folhas(descida.canal)
       .filter((folha) => descida.autores.includes(folha.address) && livre(folha))
       .sort((a, b) => a.indice - b.indice)[0]
-    const seguinte = doAutor ?? descida.lista.find(livre)
+    /*
+      Kept back, and not lacking (Q-2): the list holds only leaves whose summary showed the same
+      data, and the others keep silent when it was already said. Any live leaf may have it.
+    */
+    const qualquer = (): Folha | undefined =>
+      descida.retidas
+        ? this.#porta
+            .folhas(descida.canal)
+            .filter(livre)
+            .sort((a, b) => a.indice - b.indice)[0]
+        : undefined
+    const seguinte = doAutor ?? descida.lista.find(livre) ?? qualquer()
     if (!seguinte) return false
     descida.tentativa += 1
     descida.tentadas.add(seguinte.aparelho)
@@ -2221,8 +2377,10 @@ export class AntiEntropia {
     descida.relatosEsperados = corpo.de
     descida.riVisto = true
     // Only those we asked for: a leaf does not add keys to our request.
+    // The whole-type request names no keys: there, what the leaf kept back is all it can say.
     const pedidas = new Set(descida.pedidas)
-    descida.naoDadas = (corpo.f ?? []).filter((curta) => pedidas.has(curta))
+    descida.naoDadas = (corpo.f ?? []).filter((curta) => descida.fase === "inteiro" || pedidas.has(curta))
+    if (corpo.o === 1) descida.retidas = true
     descida.autores = corpo.au ?? []
     if (corpo.r !== undefined) descida.voltarEm = corpo.r
     this.#talvezAcabarItens(descida)
@@ -2247,6 +2405,22 @@ export class AntiEntropia {
       })
       return
     }
+    const agora = this.#porta.agora()
+    if (descida.fase === "itens") {
+      const nossas = new Set(this.#itens(descida.canal, descida.d).map((item) => chaveCurta(item.chave)))
+      const declaradas = new Set(descida.naoDadas)
+      const abertas = descida.pedidas.filter((curta) => !nossas.has(curta) && !declaradas.has(curta))
+      // Came, and did not close the difference (Q-5): the same report again would do the same.
+      this.#lembrarNinguemDeu(descida.canal, abertas.filter((curta) => descida.recebidas.has(curta)), agora)
+      // Neither came nor was declared: a leaf before 1.4.20 with its day spent says nothing (Q-2).
+      if (descida.voltarEm === undefined) {
+        const caladas = abertas.filter((curta) => !descida.recebidas.has(curta))
+        if (caladas.length > 0) {
+          descida.naoDadas = [...descida.naoDadas, ...caladas]
+          descida.retidas = true
+        }
+      }
+    }
     if (descida.naoDadas.length === 0) {
       this.#acabar(descida, true)
       return
@@ -2254,8 +2428,8 @@ export class AntiEntropia {
     const naoDadas = descida.naoDadas
     void this.#tentarOutraFolha(descida).then((tentou) => {
       if (tentou) return
-      this.#lembrarNinguemDeu(descida.canal, naoDadas, this.#porta.agora())
-      this.#acabar(descida, true)
+      if (!descida.retidas) this.#lembrarNinguemDeu(descida.canal, naoDadas, agora)
+      this.#acabar(descida, !descida.retidas)
     })
   }
 
@@ -2333,7 +2507,7 @@ export class AntiEntropia {
     return false
   }
 
-  async #responderN1(canal: string, pedido: P1, quem: string): Promise<void> {
+  async #responderN1(canal: string, pedido: P1, { address: quem, aparelho }: Folha): Promise<void> {
     if (this.#jaRespondido(`p1|${pedido.id}`)) return
     const d = this.#janelaDaResposta(canal, pedido.d)
     const itens = this.#paraQuemPede(canal, quem, this.#itens(canal, d))
@@ -2346,11 +2520,11 @@ export class AntiEntropia {
     const partes = emPartes(entradas)
     for (const [indice, e] of partes.entries()) {
       // On first refusal, stop: the next parts are useless without this one, and retrying heads toward `signal-abuse`.
-      if (!(await this.#enviar(canal, { k: "n1", id: pedido.id, d, parte: indice + 1, de: partes.length, e }))) return
+      if (!(await this.#enviar(canal, { k: "n1", id: pedido.id, d, parte: indice + 1, de: partes.length, e }, aparelho))) return
     }
   }
 
-  async #responderN2(canal: string, pedido: P2, quem: string): Promise<void> {
+  async #responderN2(canal: string, pedido: P2, { address: quem, aparelho }: Folha): Promise<void> {
     if (this.#jaRespondido(`p2|${pedido.id}`)) return
     const d = this.#janelaDaResposta(canal, pedido.d)
     const itens = this.#paraQuemPede(canal, quem, this.#itens(canal, d))
@@ -2366,7 +2540,7 @@ export class AntiEntropia {
     }
     const partes = emPartes(entradas)
     for (const [indice, e] of partes.entries()) {
-      if (!(await this.#enviar(canal, { k: "n2", id: pedido.id, d, parte: indice + 1, de: partes.length, e }))) return
+      if (!(await this.#enviar(canal, { k: "n2", id: pedido.id, d, parte: indice + 1, de: partes.length, e }, aparelho))) return
     }
   }
 
@@ -2375,7 +2549,7 @@ export class AntiEntropia {
    * and from the window onward (the position of the caller, never below the group floor);
    * nothing without a reportable source; byte caps.
    */
-  async #responderItens(canal: string, pedido: PI, quem: string): Promise<void> {
+  async #responderItens(canal: string, pedido: PI, { address: quem, aparelho }: Folha): Promise<void> {
     if (this.#jaRespondido(`pi|${pedido.id}`)) return
     const d = this.#janelaDaResposta(canal, Math.max(pedido.d, pedido.l))
     // An item with a tombstone is not sent (§4.3): `itensDoCanal` already leaves it out.
@@ -2393,7 +2567,7 @@ export class AntiEntropia {
       }
       escolhidos.push(item)
     }
-    await this.#relatar(canal, pedido.id, escolhidos, naoDadas, autores)
+    await this.#relatar(canal, pedido.id, escolhidos, naoDadas, autores, { address: quem, aparelho })
   }
 
   /**
@@ -2402,7 +2576,7 @@ export class AntiEntropia {
    * only from the window onward (the position of the caller, never below the floor),
    * nothing with a tombstone, nothing without a reportable source, byte caps.
    */
-  async #responderTipos(canal: string, pedido: PT, quem: string): Promise<void> {
+  async #responderTipos(canal: string, pedido: PT, { address: quem, aparelho }: Folha): Promise<void> {
     if (this.#jaRespondido(`pt|${pedido.id}`)) return
     const d = this.#janelaDaResposta(canal, Math.max(pedido.d, pedido.l))
     const pedidos = new Set(pedido.tipos.filter((tipo): tipo is TipoDoResumo => TIPOS_RELATAVEIS.has(tipo as TipoDoResumo)))
@@ -2413,7 +2587,7 @@ export class AntiEntropia {
       if (comJanela(item) && (item.fonte.seq < 0 || item.fonte.seq < d)) continue
       escolhidos.push(item)
     }
-    await this.#relatar(canal, pedido.id, escolhidos, [], autores)
+    await this.#relatar(canal, pedido.id, escolhidos, [], autores, { address: quem, aparelho })
   }
 
   /**
@@ -2421,14 +2595,18 @@ export class AntiEntropia {
    * with an `ri`. An item from someone else without authorship (before S4) cannot be
    * given: it goes to `naoDadas`, with the author.
    */
-  async #relatar(canal: string, id: string, escolhidos: ItemDoResumo[], naoDadas: string[], autores: Set<string>): Promise<void> {
+  async #relatar(canal: string, id: string, escolhidos: ItemDoResumo[], naoDadas: string[], autores: Set<string>, de: Pick<Folha, "address" | "aparelho">): Promise<void> {
     escolhidos.sort(porOrdemDoRelato)
     // The bytes the signed shape reads (a sign's icon) and those of an item still to be signed come back from the store.
     const fontes = await Promise.all(escolhidos.map((item) => this.#fonteInflada(item.fonte!, false)))
+    const curtas = new Map<ItemRelatado, string>()
     const relatados = escolhidos.flatMap((item, indice) => {
       const fonte = fontes[indice]!
       const pronto = this.#prepararFonte(canal, fonte)
-      if (pronto) return [pronto]
+      if (pronto) {
+        curtas.set(pronto, chaveCurta(item.chave))
+        return [pronto]
+      }
       // From someone else and without authorship (before S4): only the author can state it.
       naoDadas.push(chaveCurta(item.chave))
       autores.add(fonte.autor)
@@ -2438,13 +2616,22 @@ export class AntiEntropia {
     const dia = new Date(agora).toISOString().slice(0, 10)
     const tramas: RelatosNoFio[] = []
     let cortado = false
-    for (const trama of partirRelatos(relatados)) {
+    let semDia = false
+    const porMandar = partirRelatos(relatados)
+    for (const [indice, trama] of porMandar.entries()) {
       const bytes = new TextEncoder().encode(JSON.stringify(trama)).length
+      // The day before the minute: a frame the day refuses must not spend the minute.
+      if (!this.#cabeNoDia(canal, dia, bytes, de.address)) {
+        semDia = true
+        for (const resto of porMandar.slice(indice)) for (const item of resto.itens) naoDadas.push(curtas.get(item)!)
+        break
+      }
       if (!this.#tectos.gastar(`relato|${canal}`, bytes, TECTOS_DA_SINCRONIA.bytesDeRelatoPorCanalPorMinuto, agora)) {
         cortado = true
         break
       }
-      if (!this.#gastarDoDia(canal, dia, bytes)) break
+      this.#gastarDoDia(canal, dia, bytes)
+      this.#gastarDaConta(canal, dia, bytes, de.address)
       tramas.push(trama)
     }
     // Capped by the minute (not the day): tell the caller when they can try again.
@@ -2469,7 +2656,25 @@ export class AntiEntropia {
       de: tramas.length,
       ...(naoDadas.length > 0 ? { f: naoDadas.slice(0, CHAVES_POR_PEDIDO), au: [...autores].slice(0, AUTORES_POR_RI) } : {}),
       ...(voltar !== undefined ? { r: Math.min(voltar, 10 * 60_000) } : {}),
-    })
+      ...(semDia ? { o: 1 as const } : {}),
+    }, de.aparelho)
+  }
+
+  /** Whether a report of `bytes` fits what is left today, of this device and of the asking account (Q-2). */
+  #cabeNoDia(canal: string, dia: string, bytes: number, conta: string): boolean {
+    const contas = this.#cofre().bytesDoDia ?? {}
+    return (
+      (contas[`${dia}|${canal}`] ?? 0) + bytes <= TECTOS_DA_SINCRONIA.bytesDeRelatoPorCanalPorDia &&
+      (contas[`${dia}|de|${conta}|${canal}`] ?? 0) + bytes <= TECTOS_DA_SINCRONIA.bytesDeRelatoPorContaPorDia
+    )
+  }
+
+  /** In the same daily table as the rest, so a reload does not give the account another share. */
+  #gastarDaConta(canal: string, dia: string, bytes: number, conta: string): void {
+    const cofre = this.#cofre()
+    const chave = `${dia}|de|${conta}|${canal}`
+    cofre.bytesDoDia = { ...cofre.bytesDoDia, [chave]: (cofre.bytesDoDia?.[chave] ?? 0) + bytes }
+    this.#porta.marcarParaGravar()
   }
 
   /** A source ready to report, with the author's chain; `null` if it cannot be (someone else's, unsigned). */
@@ -2522,19 +2727,20 @@ export class AntiEntropia {
    * server's and the anti-entropy's (`servidor-serve`). Only windowed types:
    * the rest of the channel state has its own path (the snapshot, S5).
    */
-  aplicarDoPassado(canal: string, itens: readonly unknown[], lugar: number): Promise<{ aplicados: number; recusados: Record<string, number>; rooms: Record<string, number> }> {
+  aplicarDoPassado(canal: string, itens: readonly unknown[], lugar: number, repair = false): Promise<{ aplicados: number; recusados: Record<string, number>; rooms: Record<string, number> }> {
     const anterior = this.#filas.get(canal) ?? Promise.resolve()
     let resultado = { aplicados: 0, recusados: {} as Record<string, number>, rooms: {} as Record<string, number> }
     const proxima = anterior
       .then(async () => {
-        resultado = await this.#aplicarDoPassado(canal, itens, lugar)
+        resultado = await this.#aplicarDoPassado(canal, itens, lugar, repair)
       })
       .catch(() => {})
     this.#filas.set(canal, proxima)
     return proxima.then(() => resultado)
   }
 
-  async #aplicarDoPassado(canal: string, itens: readonly unknown[], lugar: number): Promise<{ aplicados: number; recusados: Record<string, number>; rooms: Record<string, number> }> {
+  /** `repair`: a range the digests differ in (Q-1), so a line past the cap has nothing to bring (`pastTheCap`). */
+  async #aplicarDoPassado(canal: string, itens: readonly unknown[], lugar: number, repair: boolean): Promise<{ aplicados: number; recusados: Record<string, number>; rooms: Record<string, number> }> {
     const recusados: Record<string, number> = {}
     const recusar = (razao: string): void => {
       recusados[razao] = (recusados[razao] ?? 0) + 1
@@ -2543,6 +2749,7 @@ export class AntiEntropia {
     const rooms: Record<string, number> = {}
     if (!this.#porta.elegivel(canal) || lugar <= 0) return { aplicados: 0, recusados, rooms }
     const temos = new Set(this.#itens(canal, undefined, true).map((item) => item.chave))
+    for (const chave of provisionalKeys(this.#porta.conteudo(), canal)) temos.delete(chave)
     const conteudo = this.#porta.conteudo()
     const lapides = lapidesDoCanal(conteudo, canal)
     /*
@@ -2592,6 +2799,10 @@ export class AntiEntropia {
       })
       if (!veredicto.ok) {
         recusar(veredicto.razao)
+        continue
+      }
+      if (repair && pastTheCap(conteudo, canal, veredicto.autor, veredicto.seq, veredicto.payload as StoredPayload)) {
+        recusar("ja-temos")
         continue
       }
       this.#porta.gravarRelatado(canal, veredicto.seq, veredicto.autor, veredicto.payload as unknown as Payload)
@@ -2923,7 +3134,7 @@ export class AntiEntropia {
   #largarVideo(pedido: PedidoDeAnexo): void {
     if (!pedido.partesPedidas) return
     pedido.partesPedidas = false
-    void this.#enviar(pedido.canal, { k: "ri", id: pedido.id, de: 0 })
+    void this.#enviar(pedido.canal, { k: "ri", id: pedido.id, de: 0 }, pedido.responde?.aparelho)
   }
 
   /**
@@ -3131,7 +3342,7 @@ export class AntiEntropia {
    */
   async #responderAnexo(canal: string, pedido: PA, de: Folha): Promise<void> {
     if (this.#jaRespondido(`pa|${pedido.id}`)) return
-    const naoTenho = (): Promise<boolean> => this.#enviar(canal, { k: "ri", id: pedido.id, de: 0 })
+    const naoTenho = (): Promise<boolean> => this.#enviar(canal, { k: "ri", id: pedido.id, de: 0 }, de.aparelho)
     if (this.#aEnviarAnexo) {
       await naoTenho()
       return
@@ -3242,7 +3453,7 @@ export class AntiEntropia {
     this.#aEnviarAnexo = true
     try {
       // P-13: to a requester that reads the blob store, the address by signal and the bytes over HTTP.
-      if (pedido.b === 1 && (await this.#anexoParaOBlob(canal, pedido.id, trama))) {
+      if (pedido.b === 1 && (await this.#anexoParaOBlob(canal, pedido.id, trama, de.aparelho))) {
         this.#notarAnexoEnviado(chave, agora)
         this.estatisticas.anexosEnviados += 1
         this.estatisticas.bytesDeAnexos += bytes
@@ -3320,12 +3531,12 @@ export class AntiEntropia {
   }
 
   /** P-13: the relay, sealed, into the blob store (class "channel"), and its address to the requester. `false`: use the stored relay. */
-  async #anexoParaOBlob(canal: string, id: string, trama: RelatosNoFio): Promise<boolean> {
+  async #anexoParaOBlob(canal: string, id: string, trama: RelatosNoFio, para: string): Promise<boolean> {
     if (!this.#blobs || !this.#porta.blobs?.ligado()) return false
     const { selado, x, n } = selarAnexoParaBlob(trama, canal, id)
     const s = await this.#blobs.enviar(selado, canal)
     if (!s) return false
-    return this.#enviar(canal, { k: "rb", id, s, z: selado.length, x, n })
+    return this.#enviar(canal, { k: "rb", id, s, z: selado.length, x, n }, para)
   }
 
   #notarAnexoEnviado(chave: string, agora: number): void {
@@ -3672,6 +3883,13 @@ export class AntiEntropia {
     return proxima
   }
 
+  /** The key of an item that came for our fetch, applied or not. See `Descida.recebidas`. */
+  #notarRecebida(descida: Descida, item: ItemRelatado, itemDe: (autor: string, payload: StoredPayload) => ItemDoResumo | null): void {
+    const lido = normalizar(item.p)
+    const doResumo = lido ? itemDe(item.a, lido as StoredPayload) : null
+    if (doResumo) descida.recebidas.add(chaveCurta(doResumo.chave))
+  }
+
   async #aplicarRelatos(canal: string, seqDaTrama: number, relatos: RelatosNoFio, deAparelho: string): Promise<void> {
     if (!this.#porta.elegivel(canal)) return
     // Bytes of an attachment (S5): only for those with an active request for the same attachment.
@@ -3692,6 +3910,7 @@ export class AntiEntropia {
     }
     // The entire set, with deleted items included: a deleted item means "we have it", never "missing".
     const temos = new Set(this.#itens(canal, undefined, true).map((item) => item.chave))
+    for (const chave of provisionalKeys(this.#porta.conteudo(), canal)) temos.delete(chave)
     const lapides = lapidesDoCanal(this.#porta.conteudo(), canal)
     const lugar = this.#porta.lugar(canal)
     const lido = lerQ(relatos.q)
@@ -3712,6 +3931,9 @@ export class AntiEntropia {
     // Accounts whose signed profile came with no name: see `LEMBRAR_PERFIS_SEM_NOME_MS`.
     const semNomeConfirmado: string[] = []
     const itemDe = (autor: string, payload: StoredPayload): ItemDoResumo | null => {
+      if (payload.t === "reaction" && payload["remove"] === true) {
+        return { tipo: "reaccao", balde: "", chave: `reaction-removed|${autor}|${String(payload["target"])}|${String(payload["emoji"])}` }
+      }
       if (payload.t !== "profile") return itemDoPayload(autor, payload, canal)
       if (autor === eu || !membros.has(autor)) return null
       return { tipo: "perfil", balde: autor, chave: `perfil|${autor}|${numeroOuZero(payload["updatedAt"])}` }
@@ -3725,8 +3947,14 @@ export class AntiEntropia {
       if (!guardado || guardado.parcial) return false
       return numeroOuZero(guardado.payload["updatedAt"]) >= versao
     }
+    const removals: StoredChatMessage[] = []
     let votacaoLegivel: ((tipo: TipoDoResumo, payload: StoredPayload | undefined) => boolean) | null = null
     for (const item of relatos.itens) {
+      if (respondeANos) this.#notarRecebida(emCurso, item, itemDe)
+      if (item.p["t"] === "reaction" && item.p["remove"] === true && !removalApplies(conteudo, canal, item.a, item.s, item.p as StoredPayload)) {
+        this.estatisticas.relatosRecusados["ja-temos"] = (this.estatisticas.relatosRecusados["ja-temos"] ?? 0) + 1
+        continue
+      }
       const veredicto = await receberItem(item, {
         canal,
         recusasBaratasPrimeiro: true,
@@ -3761,6 +3989,14 @@ export class AntiEntropia {
         this.estatisticas.relatosRecusados["sala"] = (this.estatisticas.relatosRecusados["sala"] ?? 0) + 1
         continue
       }
+      const known = veredicto.payload as StoredPayload
+      const lastAct = known.t === "reaction" && known["remove"] !== true ? lastReactionAct(conteudo, canal, veredicto.autor, known) : undefined
+      const takenBack = lastAct !== undefined && lastAct.payload["remove"] === true && lastAct.seq > veredicto.seq
+      if (takenBack || pastTheCap(conteudo, canal, veredicto.autor, veredicto.seq, known)) {
+        if (takenBack) removals.push(lastAct)
+        if (respondeANos) this.#explained.add(`${canal}|${chaveCurta(veredicto.item.chave)}`)
+        continue
+      }
       if (veredicto.item.tipo === "perfil") {
         const retrato = veredicto.payload["avatar"] as { evicted?: unknown } | undefined
         perfis.push({ autor: veredicto.autor, versao: veredicto.payload["updatedAt"], leve: retrato?.evicted === true })
@@ -3778,6 +4014,7 @@ export class AntiEntropia {
       }
     }
     if (aplicados > 0) await this.#porta.escoar()
+    if (removals.length > 0) void this.#tellRemovals(canal, deAparelho, removals).catch(() => {})
     if (relatos.q?.startsWith(Q_DOS_PERFIS)) this.#lembrarSemNome(canal, relatos.q, semNomeConfirmado)
     if (perfis.length > 0) {
       this.estatisticas.perfisAplicados += perfis.length

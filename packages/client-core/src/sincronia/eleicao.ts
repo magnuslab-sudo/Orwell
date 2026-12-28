@@ -99,6 +99,13 @@ export const TECTOS_DA_SINCRONIA = {
   bytesPorTramaDeRelato: 192 * 1024,
   /** Reports stored on the server per channel and per day (§4.4: 4 MB). */
   bytesDeRelatoPorCanalPorDia: 4 * 1024 * 1024,
+  /**
+   * Of those, what one ACCOUNT may ask of this device per channel and per day (Q-2): half.
+   * The requester names who answers (`para`), so without this one member asking again and
+   * again, each time with a new id, spent the whole day of every other member. By account
+   * and not by device: a member cannot pair devices to get more.
+   */
+  bytesDeRelatoPorContaPorDia: 2 * 1024 * 1024,
   /** Exponential backoff starts here when the refusal does not say how long to wait. */
   recuoInicialMs: 1_000,
   /** And does not exceed this. */

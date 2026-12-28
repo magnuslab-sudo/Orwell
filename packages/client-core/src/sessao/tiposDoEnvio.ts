@@ -44,7 +44,8 @@ export const VOZ_RETIDA_ATE_MS = 5_000
  * before retrying, because the wait can be long.
  */
 export function repeteSeRecusado(payload: Payload, agora = Date.now()): boolean {
-  if (payload.t === "buzz" || payload.t === "member.left") return false
+  // The exit and the tombstone of a channel: the person waits for the receipt and is told when it does not come (H-4).
+  if (payload.t === "buzz" || payload.t === "member.left" || payload.t === "space.removed") return false
   if (payload.t === "typing") return (payload as { until?: number }).until === 0
   if (payload.t.startsWith("voice.")) {
     const at = (payload as { at?: unknown }).at

@@ -277,3 +277,29 @@ describe("the ban field on role.assign (A-015)", () => {
   })
 })
 
+
+describe("a role is not lost to a ban, a timeout or an empty act (P-6)", () => {
+  const evento = (autor: string, p: Record<string, unknown>): Parameters<PermissoesDaSalaPublica["aceita"]>[0] => ({ v: 1, canal: SALA, autor, ap: "", n: 1, em: 1_800_000_000_000, k: "payload", p }) as never
+  const [ana, bruno, carla] = ["@ana:orwell.test", "@bruno:orwell.test", "@carla:orwell.test"] as const
+  const assign = (more: Record<string, unknown>): Record<string, unknown> => ({ t: "role.assign", subject: carla, roles: ["mod"], ...more })
+  const room = (): PermissoesDaSalaPublica => {
+    const permissoes = new PermissoesDaSalaPublica(ana)
+    foldAcceptedState(permissoes, [
+      evento(ana, { t: "role.define", role: "mod", name: "Mod", powers: ["silenciar"], rank: 1, removed: false, definedAt: 1 }),
+      evento(ana, { t: "role.define", role: "star", name: "Star", powers: [], rank: 5, removed: false, definedAt: 1 }),
+      evento(ana, assign({ assignedAt: 2 })),
+      evento(ana, assign({ subject: bruno, roles: ["star"], assignedAt: 2 })),
+    ] as never)
+    return permissoes
+  }
+
+  it("refuses the same roles again from someone who may not manage roles", () => {
+    expect(room().aceita(evento(bruno, assign({ assignedAt: 3 })))).toBe(false)
+    expect(room().aceita(evento(ana, assign({ assignedAt: 3 })))).toBe(true)
+  })
+
+  it("refuses a ban or a timeout inside an assignment, whoever sends it", () => {
+    expect(room().aceita(evento(ana, assign({ assignedAt: 3, mute: { until: 5, at: 3 } })))).toBe(false)
+    expect(room().aceita(evento(ana, assign({ assignedAt: 3, ban: { banned: true, at: 3 } })))).toBe(false)
+  })
+})

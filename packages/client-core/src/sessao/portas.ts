@@ -341,7 +341,7 @@ export interface PortaDaCascata {
 /** A founding or a role assignment heard and not yet written (`#pendingAuthority`). */
 export type PendenteDeAutoridade =
   | { channel: string; kind: "founder"; address: string; seq: number; payload: StoredChatMessage["payload"] }
-  | { channel: string; kind: "roles"; address: string; roles: string[]; at: number; seq: number; por: string; autoria?: unknown }
+  | { channel: string; kind: "roles"; address: string; roles: string[]; at: number; seq: number; por: string; autoria?: unknown; ef?: number }
 
 /**
  * What the permissions projection (`projeccoes/permissoes.ts`, stage E9,
@@ -374,5 +374,5 @@ export interface PortaDasPermissoesDaSessao {
   categoriaDaSala(canal: string, categoria: unknown, carimboDaSala: number): string
   pendentesDeAutoridade(): PendenteDeAutoridade[]
   pendentesDeCargos(): readonly { channel: string; role: string; payload: StoredChatMessage["payload"] }[]
-  pendentesDeSalas(): readonly { channel: string; room: string; at: number; payload: StoredChatMessage["payload"]; podeSobrepor: boolean }[]
+  pendentesDeSalas(): readonly { channel: string; room: string; at: number; ef?: number; payload: StoredChatMessage["payload"]; podeSobrepor: boolean }[]
 }
