@@ -588,6 +588,7 @@ export const en: Traducao = {
     discard: "Discard",
     newMessages: "↓ New messages",
     loadOlder: "Load older",
+    loadingOlder: "Loading older messages…",
     inicioDoAparelho: "No older messages on this device. Messages from before it joined cannot be read here.",
     joinPending: "Request sent. You get in when the person who made the link is online.",
     joined: (name: string): string => `You joined ${name}`,
@@ -2315,6 +2316,14 @@ export const en: Traducao = {
     deleteCategory: "Delete category",
   },
 
+  roomSheet: {
+    title: "Room properties",
+    lead: "The name and the category change for every member.",
+    save: "Save",
+    saving: "Saving…",
+    saved: "Saved the room properties.",
+  },
+
   newRoom: {
     title: "New room",
     lead: "A room inside this channel. All members of the channel see all rooms.",
@@ -3724,7 +3733,7 @@ export const en: Traducao = {
       name: "Bot name",
       nameHint: "12 characters or fewer. Members see it next to the bot's messages.",
       defaultName: { rss: "News", github: "GitHub", uptime: "Uptime", welcome: "Welcome" },
-      roomFor: { rss: "Room for the news", github: "Room for the updates", uptime: "Room for the alerts", welcome: "Room for the welcome and the rules" },
+      roomFor: { rss: "Room for the news", github: "Room for the updates", uptime: "Room for the alerts", welcome: "Room for the welcome message" },
       feeds: "Feeds",
       feedUrl: (n: number): string => `Address of feed ${n}`,
       feedInterval: (n: number): string => `How often to read feed ${n}`,
@@ -3755,6 +3764,9 @@ export const en: Traducao = {
       welcomeTextHint: "Write {member} where the mention of the new member goes.",
       welcomeDefault: "Welcome, {member}!",
       rulesText: "Rules. Leave empty for no rules.",
+      rulesRoom: "Room for the rules",
+      sameRoomAsWelcome: "The same room as the welcome message",
+      rulesRoomHint: "When someone joins, the bot posts the rules again and deletes the old copy. New members cannot read messages from before they joined.",
       emoji: "Emoji to accept the rules",
       role: "Role after the member accepts the rules",
       noRole: "No role",

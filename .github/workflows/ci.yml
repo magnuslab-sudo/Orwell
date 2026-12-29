@@ -113,16 +113,21 @@ jobs:
         # The dist/ the suites import.
         run: npm run typecheck
 
-      # The headless Chromium for the one unit test that needs real layout
+      - name: Build the web app
+        # The memory budget test (session.orcamento) starts a server that serves apps/web/dist.
+        if: matrix.pacote == 'packages/client-core'
+        run: npm run build -w @enclave/web
+
+      # The headless Chromium for the tests of the interface and the site that need real layout
       # (packages/ui Timeline.transbordo.test.tsx), cached by Playwright version.
       # Without it that test failed on every run since at least 1.3.15.
       - name: Playwright version
-        if: matrix.pacote == 'packages/ui'
+        if: matrix.pacote == 'packages/ui' || matrix.pacote == 'apps/site'
         id: playwright
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache the Playwright browser
-        if: matrix.pacote == 'packages/ui'
+        if: matrix.pacote == 'packages/ui' || matrix.pacote == 'apps/site'
         id: playwright-cache
         uses: actions/cache@v4
         with:
@@ -130,11 +135,11 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
 
       - name: Install the Playwright browser
-        if: matrix.pacote == 'packages/ui' && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: (matrix.pacote == 'packages/ui' || matrix.pacote == 'apps/site') && steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps --only-shell chromium
 
       - name: Install the Playwright system libraries
-        if: matrix.pacote == 'packages/ui' && steps.playwright-cache.outputs.cache-hit == 'true'
+        if: (matrix.pacote == 'packages/ui' || matrix.pacote == 'apps/site') && steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
 
       - name: Test suite

@@ -18,7 +18,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { arch, release } from "node:os"
+import { arch } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -43,8 +43,10 @@ if (from) {
   bytes = readFileSync(from)
 } else {
   const { version } = JSON.parse(readFileSync("node_modules/mediasoup/package.json", "utf8"))
-  // The same name the package's own script builds (npm-scripts.mjs, getWorkerPrebuildTarName).
-  name = `mediasoup-worker-${version}-linux-${arch()}-kernel${release().split(".")[0]}.tgz`
+  // Always the kernel6 build, whatever kernel runs the image build. The package's own script
+  // follows the kernel, and its kernel7 build needs glibc 2.38: the image has 2.36, so on a
+  // kernel 7 host the media engine did not start (1.4.21). The kernel6 build runs on both.
+  name = `mediasoup-worker-${version}-linux-${arch()}-kernel6.tgz`
 }
 const expected = sums.get(name)
 if (!expected) stop(`no sum for ${name} in patches/media-worker.sha256. Add it before building.`)

@@ -435,7 +435,10 @@ describe("each bot has its own form (1.4.8)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Boas-vindas e regras" }))
     const dialog = screen.getByRole("dialog")
     expect(others(dialog)).toMatchObject({ feeds: null, repos: null, sites: null, events: null })
-    expect(within(dialog).getByLabelText("Sala das boas-vindas e das regras")).toBeTruthy()
+    expect(within(dialog).getByLabelText("Sala das boas-vindas")).toBeTruthy()
+    const rulesRoom = within(dialog).getByLabelText("Sala das regras") as HTMLSelectElement
+    expect(rulesRoom.options[0]!.textContent).toBe("A mesma sala das boas-vindas")
+    fireEvent.change(rulesRoom, { target: { value: "avisos" } })
     expect(within(dialog).getByTestId("welcome-preview").textContent).toBe("Bem-vindo, @Ana!")
     const role = within(dialog).getByLabelText("Cargo depois de aceitar as regras") as HTMLSelectElement
     // The community gives this person only "Membro" (the app filters by the 1.4.7 hierarchy).
@@ -449,7 +452,7 @@ describe("each bot has its own form (1.4.8)", () => {
     fireEvent.change(emoji, { target: { value: "👍" } })
     fireEvent.click(within(dialog).getByRole("button", { name: "Juntar o bot" }))
     await waitFor(() => expect(installed).toHaveLength(1))
-    expect(installed[0]!.entry.settings).toEqual({ welcomeText: "Bem-vindo, {member}!", rulesText: "Sê simpático.", acceptEmoji: "👍", role: "membro" })
+    expect(installed[0]!.entry.settings).toEqual({ welcomeText: "Bem-vindo, {member}!", rulesText: "Sê simpático.", rulesRoom: "avisos", acceptEmoji: "👍", role: "membro" })
   })
 
   it("welcome: with no role to give, the picker says so and the bot gives none", () => {

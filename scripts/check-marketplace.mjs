@@ -212,10 +212,10 @@ const checkManifest = async (page, label, shot) => {
 }
 
 const BOTS = [
-  { card: "Feeds RSS", only: ["Endereço do feed 1"], not: ["Repositório 1 (dono/nome)", "Endereço 1"], room: "Sala das notícias" },
-  { card: "GitHub", only: ["Repositório 1 (dono/nome)", "Com que frequência ler o GitHub"], not: ["Endereço do feed 1", "Endereço 1"], room: "Sala das novidades" },
-  { card: "Disponibilidade", only: ["Endereço 1", "Com que frequência verificar", "Verificações falhadas antes do alerta"], not: ["Endereço do feed 1", "Repositório 1 (dono/nome)"], room: "Sala dos alertas" },
-  { card: "Boas-vindas e regras", only: ["Emoji para aceitar as regras", "Cargo depois de aceitar as regras"], not: ["Endereço do feed 1", "Endereço 1"], room: "Sala das boas-vindas e das regras" },
+  { card: "Feeds RSS", only: ["Endereço do feed 1"], not: ["Sala das regras", "Repositório 1 (dono/nome)", "Endereço 1"], room: "Sala das notícias" },
+  { card: "GitHub", only: ["Repositório 1 (dono/nome)", "Com que frequência ler o GitHub"], not: ["Sala das regras", "Endereço do feed 1", "Endereço 1"], room: "Sala das novidades" },
+  { card: "Disponibilidade", only: ["Endereço 1", "Com que frequência verificar", "Verificações falhadas antes do alerta"], not: ["Sala das regras", "Endereço do feed 1", "Repositório 1 (dono/nome)"], room: "Sala dos alertas" },
+  { card: "Boas-vindas e regras", only: ["Sala das regras", "Emoji para aceitar as regras", "Cargo depois de aceitar as regras"], not: ["Endereço do feed 1", "Endereço 1"], room: "Sala das boas-vindas" },
 ]
 
 const RUNS = [

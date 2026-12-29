@@ -524,6 +524,13 @@ export class AparelhosDaSessao {
           // `#faltam` does not find the missing phone for five minutes.
           this.#p.manifestosRecentes().delete(identity.address)
         },
+        entrou: async (deviceKey) => {
+          const chave = toBase64(deviceKey)
+          const leitura = await this.#p.lerManifesto(identity.address, 10_000)
+          // In the manifest: the new device put itself there (1.3.16). In the last-use days: it signed in.
+          if (!leitura.lido) return false
+          return this.#p.aparelhos().usadoNoServidor(chave) || leitura.manifesto?.devices.some((device) => toBase64(device.deviceKey) === chave) === true
+        },
         assentar: async (deviceKey) => {
           await this.#assentarAparelho(deviceKey)
           // And whatever came in while it seated (a channel created meanwhile), at once.

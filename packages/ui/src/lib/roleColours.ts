@@ -137,6 +137,27 @@ export function tintaDoPapel(hex: string | undefined): CSSProperties | undefined
   return hex ? ({ "--role-tint": hex } as CSSProperties) : undefined
 }
 
+/**
+ * The colour of a person's name in the chat (1.4.21): the Founder or Admin
+ * role's own colour, else the first declared role with one. A founder or admin
+ * whose built-in role has no colour still shows the colour of a role they were
+ * given: here the colour paints a name, not the word of a role.
+ */
+export function corDoNomeNoChat(
+  quem: string,
+  cargos: {
+    fundador: string | null
+    corDoFundador: string | undefined
+    admins: ReadonlySet<string>
+    corDoAdmin: string | undefined
+  },
+  dosPapeis: string | undefined,
+): string | undefined {
+  if (quem === cargos.fundador && cargos.corDoFundador) return cargos.corDoFundador
+  if (cargos.admins.has(quem) && cargos.corDoAdmin) return cargos.corDoAdmin
+  return dosPapeis
+}
+
 export function corDosPapeis(
   declarados: readonly ChannelRole[],
   seus: readonly string[],

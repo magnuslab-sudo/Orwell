@@ -440,7 +440,7 @@ import { GuardaDosGrupos } from "./grupos/guardaDosGrupos.js"
 import { canaisComGrupo } from "./grupos/armazemDeGrupos.js"
 import { esquecerGrupo } from "./grupos/gruposNoCofre.js"
 import { igualProfundo, mesmoEstado } from "./sessao/igualdade.js"
-import { MOVER_RECENTE_MS, VOZ_RETIDA_ATE_MS, repeteSeRecusado, eOrdemDeVoz, ERRO_ORDEM_DE_VOZ_SEM_LUGAR, EnvioRecusadoPorRitmo, EpocaVelhaNoServidor, type BaldeDeEnvio, type Enviado, type Reenviavel, type VezDeEnvio, VEZ_LIVRE, type BarreiraDoLote, type EmVoo } from "./sessao/tiposDoEnvio.js"
+import { MOVER_RECENTE_MS, VOZ_RETIDA_ATE_MS, repeteSeRecusado, eOrdemDeVoz, ERRO_ORDEM_DE_VOZ_SEM_LUGAR, EnvioRecusadoPorRitmo, EpocaVelhaNoServidor, porNaFila, type BaldeDeEnvio, type Enviado, type Reenviavel, type VezDeEnvio, VEZ_LIVRE, type BarreiraDoLote, type EmVoo } from "./sessao/tiposDoEnvio.js"
 import { Numeracao } from "./sessao/numeracao.js"
 import { AtualizacaoExigida, BuracoDeEpoca, CommitRecusado, marcarWelcomeResolvido, semChavesDoOutroLado, welcomesASaltar } from "./sessao/welcomesAndErrors.js"
 import { noteStillHere } from "./sessao/welcomeGuard.js"
@@ -472,7 +472,7 @@ import type { PortaDosAparelhosDaSessao } from "./sessao/portas.js"
 import { AparelhosDaSessao } from "./conta/aparelhosDaSessao.js"
 import { copyKey, wholeHistory } from "./sessao/roomHistory.js"
 import { type DeletionScope } from "./conta/accountDeletion.js"
-import { ceder, comSeq, refDoIcone } from "./sessao/pecasPequenas.js"
+import { bannerFitsCofre, ceder, comSeq, fillsBareIcon, iconAttachment, refDoIcone } from "./sessao/pecasPequenas.js"
 import { gravarAutoridade, gravarAutoriasDosPerfis, gravarCargos } from "./sessao/gravarAutoridade.js"
 import { aparenciaDoFundador, CARGO_FUNDADOR, ERRO_SO_O_FUNDADOR_MUDA_O_CARGO, fundadorAceita, registoDoFundador, type AparenciaDoFundador } from "./sessao/cargoDoFundador.js"
 import { candidatosAoEstilo, eIdDeEstilo, estiloAceite, estiloParaEnviar, estilosDoCanal, estilosParaRepublicar, idDoEstilo, registoDoEstilo, type EstiloDoCargo } from "./sessao/estiloDoCargo.js"
@@ -3229,20 +3229,22 @@ export class Session extends Emitter<SessionEvents> {
     // nothing left on the server is reset by `#reiniciarAnel`.
     const espaco = replaceServerCopy ? count : Math.min(count, Session.KEY_PACKAGES_LOCAIS_MAX - this.#keyPackages.size)
     if (espaco <= 0) return
+    const vida = this.#vida
     const generated = await generateKeyPackages(this.identity, espaco)
     this.#cunhadasAoTodo += generated.length
     for (const item of generated) this.#keyPackages.set(toBase64(item.wire), exportKeyPackage(item))
     this.#keyPackagesDirty = true
     this.#reservaNoServidor = replaceServerCopy ? generated.length : (this.#reservaNoServidor ?? 0) + generated.length
+    // The private halves are on disk first (1.4.21): a crash in between left the server with packages nobody could open.
+    await this.#gravarChavesComTecto()
+    if (vida !== this.#vida) return
     this.#send({
       t: "keypackage.publish",
       packages: generated.map((item) => toBase64(item.wire)),
       replace: replaceServerCopy,
-      // The device signing these records, so the server can serve them per device.
-      // An old server discards the field.
+      // The device signing these records, so the server can serve them per device. An old one drops the field.
       device: toBase64(this.identity.deviceSigningPublicKey),
     })
-    await this.#gravarChavesComTecto()
   }
 
   /**
@@ -3251,7 +3253,7 @@ export class Session extends Emitter<SessionEvents> {
    * `#reporChaves` shares one promise until the top-up settles. One vault write that
    * never ended held it for the whole session: the first pool went out and every later
    * nudge got the same pending promise (a new device with 111 channels stopped at 40).
-   * The packages already sent stay valid: their halves are in `#keyPackages`, marked
+   * Past the bound the packages go out all the same: their halves are in `#keyPackages`, marked
    * dirty, so the next write keeps them.
    */
   static ESPERA_DA_GRAVACAO_DAS_CHAVES_MS = 10_000
@@ -3266,7 +3268,7 @@ export class Session extends Emitter<SessionEvents> {
       const fim = await Promise.race([this.flush().then(() => "gravou" as const), tecto])
       if (fim === "tecto") {
         this.emit("status", {
-          detail: `the vault write after a key top-up did not end in ${Session.ESPERA_DA_GRAVACAO_DAS_CHAVES_MS} ms; the keys sent stay valid`,
+          detail: `the vault write after a key top-up did not end in ${Session.ESPERA_DA_GRAVACAO_DAS_CHAVES_MS} ms; the keys go out all the same`,
           level: "info",
           code: "keypackages-failed",
           route: "log",
@@ -6044,6 +6046,8 @@ What was left behind:
 
   /** Moves the sends still waiting for an echo to the list the next connection resends. */
   #guardarOsSemEco(): void {
+    for (const fila of this.#porRepetir.values()) for (const entrada of fila) entrada.deAntes = true
+    this.#seatLost.dropped()
     for (const entrada of this.#reenviaveis.values()) {
       // The ledger has its own receipt, and whoever asked for it resends it; ephemeral frames are not resent.
       const efemero = entrada.tipo === "payload" && (entrada.payload.t === "typing" || entrada.payload.t === "buzz" || entrada.payload.t === "canal.chave")
@@ -6067,11 +6071,7 @@ What was left behind:
       if (entrada.vida !== this.#vida || !this.#guarda.temGrupo(entrada.channel)) continue
       if (entrada.tipo === "payload" && this.heldByOutbox?.(entrada.channel, entrada.payload)) continue
       entrada.primeiraRecusa ??= agora
-      const fila = this.#porRepetir.get(entrada.channel) ?? []
-      const lugar = fila.findIndex((outra) => outra.ordem > entrada.ordem)
-      if (lugar < 0) fila.push(entrada)
-      else fila.splice(lugar, 0, entrada)
-      this.#porRepetir.set(entrada.channel, fila)
+      porNaFila(this.#porRepetir, entrada)
     }
     // Also the ones a rate refusal left in the queue when the connection dropped (H-5). Their deadline counts online time.
     for (const [canal, waiting] of this.#porRepetir) {
@@ -6232,6 +6232,13 @@ What was left behind:
         vez.largar()
         continue
       }
+      // From an earlier connection, and the outbox keeps it: it goes out from there, once and in order (1.4.21).
+      if (entrada.deAntes && entrada.tipo === "payload" && this.heldByOutbox?.(channel, entrada.payload)) {
+        fila.shift()
+        if (fila.length === 0) this.#porRepetir.delete(channel)
+        vez.largar()
+        continue
+      }
       /*
         No connection: it stays here, first in line, and the next connection drains it
         (`#repetirOsSemEco`). It used to leave the queue before a send that could only
@@ -6281,6 +6288,7 @@ What was left behind:
         if (vida !== this.#vida) throw erro
         // The connection went down under it: back to its place, for the next one (H-5).
         if (this.#connection !== "online" && (entrada.tipo === "welcome" || entrada.livro === null)) {
+          entrada.deAntes = true
           this.#porRepetir.set(channel, [entrada, ...(this.#porRepetir.get(channel) ?? [])])
           return
         }
@@ -6362,11 +6370,7 @@ What was left behind:
       this.#reenviaveis.delete(ref)
       if (repetir.vida === this.#vida) {
         repetir.primeiraRecusa ??= agora
-        const fila = this.#porRepetir.get(repetir.channel) ?? []
-        const lugar = fila.findIndex((outra) => outra.ordem > repetir.ordem)
-        if (lugar < 0) fila.push(repetir)
-        else fila.splice(lugar, 0, repetir)
-        this.#porRepetir.set(repetir.channel, fila)
+        porNaFila(this.#porRepetir, repetir)
         this.#agendarDreno(repetir.channel)
       }
     }
@@ -6416,11 +6420,7 @@ What was left behind:
         }
         repetir.atrasada = true
         repetir.primeiraRecusa ??= Date.now()
-        const fila = this.#porRepetir.get(channel) ?? []
-        const lugar = fila.findIndex((outra) => outra.ordem > repetir.ordem)
-        if (lugar < 0) fila.push(repetir)
-        else fila.splice(lugar, 0, repetir)
-        this.#porRepetir.set(channel, fila)
+        porNaFila(this.#porRepetir, repetir)
         this.#agendarDreno(channel)
       })
   }
@@ -7665,21 +7665,7 @@ What was left behind:
       name: nome,
       ...(next.topic?.trim() ? { topic: next.topic.trim() } : {}),
       ...(mantido ? { icon: mantido } : {}),
-      ...(next.icon
-        ? {
-            icon: {
-              url: "",
-              inline: next.icon,
-              key: "",
-              nonce: "",
-              digest: "",
-              kind: "image" as const,
-              name: "icone",
-              mediaType: next.icon.slice(5, next.icon.indexOf(";")) || "image/png",
-              byteLength: next.icon.length,
-            },
-          }
-        : {}),
+      ...(next.icon ? { icon: iconAttachment(next.icon) } : {}),
       updatedAt: nextStamp(this.vault.contents.spaceMeta[channel]?.at),
     })
   }
@@ -9212,29 +9198,20 @@ What was left behind:
         t: "space.meta",
         name: meta.name,
         ...(meta.topic ? { topic: meta.topic } : {}),
-        // The icon travels `inline`, in the same form that `updateSpaceMeta`
-        // gives it and for the same reason: `url` is capped at 2048 in the schema, and
-        // a payload that doesn't validate is discarded ENTIRELY by whoever receives.
         ...(meta.icon
-          ? {
-              icon: {
-                url: "",
-                inline: meta.icon,
-                key: "",
-                nonce: "",
-                digest: "",
-                kind: "image" as const,
-                name: "icone",
-                mediaType: meta.icon.slice(5, meta.icon.indexOf(";")) || "image/png",
-                byteLength: meta.icon.length,
-              },
-            }
+          ? { icon: iconAttachment(meta.icon) }
           : iconeGuardado
             ? { icon: iconeGuardado }
             : {}),
         updatedAt: this.vault.contents.spaceMeta[channel]?.at ?? 1,
       })
     }
+  }
+
+  /** Someone came in by a link, and the cofre cannot hold this icon: who arranges the channel says the banner (1.4.21). */
+  async #tellBigIcon(channel: string): Promise<void> {
+    if (!refDoIcone(this.vault.contents.spaceMeta[channel]?.payload) || !this.mayEditChannel(channel)) return
+    if (!bannerFitsCofre(await this.#inflarParaOFio(this.vault.contents.spaceMeta[channel]!.payload))) await this.#enviarLetreiro(channel)
   }
 
   // ------------------------------------------------- resend of our own (S1)
@@ -22006,7 +21983,7 @@ What was left behind:
     for (const { channel, at, seq, por, payload, aut, ef } of this.#queued.spaceMeta) {
       // The rule for all timestamped records: the timestamp wins, and `seq`
       // breaks ties (`venceCarimbo`, in `dobras.ts`), with authority first (`replacesRecord`).
-      if (replacesRecord(contents.spaceMeta[channel], { at, seq, ef, aut }, agora)) {
+      if (replacesRecord(contents.spaceMeta[channel], { at, seq, ef, aut }, agora) || fillsBareIcon(contents.spaceMeta[channel], { at, aut, payload })) {
         contents.spaceMeta[channel] = { at, payload: structuredClone(this.#absorver(contents, payload)), ...comSeq(seq), por, ...markOf({ ef, aut }) }
       } else if (this.#iconeEmFaltaNaCopia(contents, channel, payload)) {
         /*
@@ -22269,7 +22246,8 @@ What was left behind:
   /**
    * The channel state this device holds, as signed items for the cofre: the
    * portrait's items, in the light form (a portrait by its reference, never its
-   * bytes), so each fact fits in one entry.
+   * bytes), so each fact fits in one entry. The community's icon goes with its
+   * bytes when it fits (1.4.21): who joins by a link has only the cofre to read.
    */
   async #itensParaOCofre(channel: string): Promise<ItemRelatado[]> {
     const grupo = this.#guarda.grupoDe(channel)
@@ -22278,11 +22256,14 @@ What was left behind:
     const profile = this.profile
     const perfil = profile.displayName ? (this.#payloadDoPerfil(profile, channel) as unknown as StoredPayload) : null
     const membros = [...new Set([...memberAddresses(grupo.state.ratchetTree).values()].map(String))]
+    const banner = this.vault.contents.spaceMeta[channel]
+    const inteiro = banner ? await this.#inflarParaOFio(banner.payload) : undefined
+    const spaceMeta = banner && inteiro && bannerFitsCofre(inteiro) ? { ...this.vault.contents.spaceMeta, [channel]: { ...banner, payload: inteiro } } : this.vault.contents.spaceMeta
     const retrato = montarRetrato(
       {
         canal: channel,
         eu: this.#quemRelata(),
-        conteudo: this.vault.contents,
+        conteudo: { ...this.vault.contents, spaceMeta },
         membros,
         perfilProprio: perfil,
         fundador: this.founderOf(channel) === eu,
@@ -22797,7 +22778,7 @@ What was left behind:
         if (contents.canaisArquivados) delete contents.canaisArquivados[sala]
       })
     }
-    if (!this.querSalaComum()) return
+    if (this.#exit.leftThisDevice || !this.querSalaComum()) return
     /*
       The room's owner is the first to claim it, as for the MLS room. On a
       server that ran the MLS room the claim exists already and this changes
@@ -22991,6 +22972,8 @@ What was left behind:
       enviarPayload: (canal, payload) => this.send(canal, payload),
       commitar: (canal, montar) => this.#commitar(canal, montar),
       cofre: () => this.#cofre,
+      tellBigIcon: (canal) => this.#tellBigIcon(canal),
+      seatOwnDevices: (canal) => this.#assentarAparelhosEmFalta(canal, true),
       pedirPerfisDe: (canal, contas) => this.pedirPerfisDe(canal, contas),
       cargosDe: (canal, address) => this.rolesFor(canal, address),
       nomeDoEspaco: (canal) => this.spaceMeta(canal)?.name,
@@ -23029,7 +23012,7 @@ What was left behind:
       publicarCartaoDaVoz: (...a) => this.#publicarCartaoDaVoz(...a),
       publicarCommit: (...a) => this.#publicarCommit(...a),
       publishProfile: (...a) => this.publishProfile(...a),
-      querSalaComum: (...a) => this.querSalaComum(...a),
+      querSalaComum: () => !this.#exit.leftThisDevice && this.querSalaComum(),
       recuperacoes: () => this.#recuperacoes,
       REJOIN_RETRY_CEILING_MS: () => Session.REJOIN_RETRY_CEILING_MS,
       REJOIN_RETRY_MS: () => Session.REJOIN_RETRY_MS,

@@ -104,6 +104,8 @@ export interface ActoPendente {
    * echo. That one may be on the server past `after`, and it is not another device.
    */
   over?: boolean
+  /** The same for every one it replaced, oldest first, when they were more than one (1.4.21). */
+  overs?: boolean[]
 }
 
 /**
@@ -216,10 +218,29 @@ function eActo(valor: unknown): valor is ActoPendente {
   if (typeof a !== "object" || a === null || typeof a["target"] !== "string") return false
   if (e["after"] !== undefined && typeof e["after"] !== "number") return false
   if (e["over"] !== undefined && typeof e["over"] !== "boolean") return false
+  if (e["overs"] !== undefined && !(Array.isArray(e["overs"]) && e["overs"].every((x) => typeof x === "boolean"))) return false
   if (a["t"] === "redact") return true
   if (a["t"] === "edit") return typeof a["body"] === "string" && (a["closePoll"] === undefined || a["closePoll"] === true)
   if (a["t"] === "reaction") return typeof a["emoji"] === "string" && typeof a["remove"] === "boolean"
   return false
+}
+
+/** How many replaced taps a reaction remembers. */
+const OVERS_MAX = 64
+
+/** What this device did with the same reaction before this act, oldest first. A record before 1.4.21 knows the last one only. */
+function ownOvers(entrada: ActoPendente): boolean[] {
+  return entrada.overs ?? (entrada.over === undefined ? [] : [entrada.over])
+}
+
+/** Whether what the server has, in order, can be these taps alone. A tap may be missing, or be there twice (a resend). */
+function areOurs(later: boolean[], taps: boolean[]): boolean {
+  let at = 0
+  for (const remove of later) {
+    while (at < taps.length && taps[at] !== remove) at++
+    if (at === taps.length) return false
+  }
+  return true
 }
 
 /** Whether `older`, sent after `newer` in the same channel, would undo it. See `agir`. */
@@ -422,13 +443,13 @@ export class CaixaDeSaida {
     // The acts of an earlier start count too: one still unread on the disk would go out after this one.
     await this.#lerActos().catch(() => {})
     const replaced = [...this.#actos.values()].filter((outra) => outra.channel === channel && replaces(acto, outra.acto))
-    const over = replaced.map((outra) => outra.acto).find((outro) => outro.t === "reaction")
+    const overs = replaced.flatMap((outra) => (outra.acto.t === "reaction" ? [...ownOvers(outra), outra.acto.remove] : [])).slice(-OVERS_MAX)
     const entrada: ActoPendente = {
       id: crypto.randomUUID(),
       channel,
       at: Date.now(),
       acto,
-      ...(acto.t === "reaction" ? { after: this.#lastSeqOf(channel, acto), ...(over?.t === "reaction" ? { over: over.remove } : {}) } : {}),
+      ...(acto.t === "reaction" ? { after: this.#lastSeqOf(channel, acto), ...(overs.length > 0 ? { over: overs.at(-1) as boolean } : {}), ...(overs.length > 1 ? { overs } : {}) } : {}),
     }
     // The new act is on disk before the old one leaves it: a crash between the two sends both, in order.
     await this.#porActo(entrada)
@@ -567,7 +588,11 @@ export class CaixaDeSaida {
     const { acto } = entrada
     if (acto.t === "redact" || (acto.t === "edit" && acto.closePoll)) return false
     const known = this.#ownActsOn(entrada.channel, acto)
-    if (acto.t === "reaction") return entrada.after !== undefined && known.some(({ seq, payload }) => seq > (entrada.after as number) && (payload["remove"] === true) !== entrada.over)
+    if (acto.t === "reaction") {
+      if (entrada.after === undefined) return false
+      const later = known.filter(({ seq }) => seq > (entrada.after as number)).sort((a, b) => a.seq - b.seq)
+      return !areOurs(later.map(({ payload }) => payload["remove"] === true), ownOvers(entrada))
+    }
     return known.some(
       ({ payload }) => payload["t"] === "redact" || (payload["t"] === "edit" && payload["closePoll"] !== true && Number(payload["editedAt"]) > entrada.at),
     )

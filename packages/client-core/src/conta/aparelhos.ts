@@ -106,6 +106,11 @@ export class AparelhosDaConta {
     for (const linha of linhas) this.#ultimoUsoNoServidor.set(linha.deviceKey, linha.day)
   }
 
+  /** Whether the server, on the last read, had a login of this device. */
+  usadoNoServidor(deviceKey: string): boolean {
+    return this.#ultimoUsoNoServidor.has(deviceKey)
+  }
+
   /** The names in the account state, by device key. */
   nomes(): Map<string, NomeDoAparelho> {
     return nomesDosAparelhos(this.#porta.preferencias())

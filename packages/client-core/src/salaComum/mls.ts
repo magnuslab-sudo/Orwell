@@ -65,6 +65,8 @@ export class SalaComumMls {
       chaveDoCofre: (canal) => p.cofre().chave(canal),
       escreverCofre: (canal) => p.cofre().escrever(canal),
       publicarPerfil: (canal) => p.publishProfile([canal], true, "newcomer"),
+      tellBigIcon: (canal) => p.tellBigIcon(canal),
+      seatOwnDevices: (canal) => p.seatOwnDevices(canal),
       pedirPerfis: (canal) => {
         const eu = p.identity().address
         const membros = memberAccountsDe(p.guarda().grupoDe(canal)).filter((conta) => conta !== eu)

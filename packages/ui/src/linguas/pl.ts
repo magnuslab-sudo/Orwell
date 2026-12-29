@@ -577,6 +577,7 @@ export const pl: Traducao = {
     discard: "Odrzuć",
     newMessages: "↓ Nowe wiadomości",
     loadOlder: "Wczytaj starsze",
+    loadingOlder: "Wczytywanie starszych wiadomości…",
     inicioDoAparelho: "Brak starszych wiadomości na tym urządzeniu. Wiadomości sprzed dołączenia urządzenia nie da się tu odczytać.",
     joinPending: "Wysłano prośbę. Wejdziesz, gdy osoba, która utworzyła link, będzie online.",
     joined: (name: string): string => `Dołączono do ${name}`,
@@ -2288,6 +2289,14 @@ export const pl: Traducao = {
     deleteCategory: "Usuń kategorię",
   },
 
+  roomSheet: {
+    title: "Właściwości pokoju",
+    lead: "Nazwa i kategoria zmieniają się dla wszystkich członków.",
+    save: "Zapisz",
+    saving: "Zapisywanie…",
+    saved: "Zapisano właściwości pokoju.",
+  },
+
   newRoom: {
     title: "Nowy pokój",
     lead: "Pokój w tej społeczności. Wszyscy członkowie społeczności widzą wszystkie pokoje.",
@@ -3687,7 +3696,7 @@ export const pl: Traducao = {
       name: "Nazwa bota",
       nameHint: "Najwyżej 12 znaków. Członkowie widzą ją obok wiadomości bota.",
       defaultName: { rss: "Wiadomości", github: "GitHub", uptime: "Uptime", welcome: "Powitanie" },
-      roomFor: { rss: "Pokój na wiadomości", github: "Pokój na aktualizacje", uptime: "Pokój na alerty", welcome: "Pokój na powitanie i zasady" },
+      roomFor: { rss: "Pokój na wiadomości", github: "Pokój na aktualizacje", uptime: "Pokój na alerty", welcome: "Pokój na powitanie" },
       feeds: "Źródła",
       feedUrl: (n: number): string => `Adres źródła ${n}`,
       feedInterval: (n: number): string => `Jak często czytać źródło ${n}`,
@@ -3718,6 +3727,9 @@ export const pl: Traducao = {
       welcomeTextHint: "Wpisz {member} tam, gdzie ma się pojawić oznaczenie nowego członka.",
       welcomeDefault: "Witaj, {member}!",
       rulesText: "Zasady. Zostaw puste, jeśli nie ma zasad.",
+      rulesRoom: "Pokój na zasady",
+      sameRoomAsWelcome: "Ten sam pokój co powitanie",
+      rulesRoomHint: "Gdy ktoś dołączy, bot publikuje zasady ponownie i usuwa starą kopię. Nowi członkowie nie widzą wiadomości sprzed dołączenia.",
       emoji: "Emoji akceptacji zasad",
       role: "Rola po akceptacji zasad",
       noRole: "Bez roli",

@@ -90,9 +90,14 @@ describe("the official bots, on a real server", { timeout: 240_000 }, () => {
     await ate(() => lines(ana!, channel).some((m) => m.body === `Welcome, @${bea!.address}!`), "the bot greets Bea", 30_000)
     expect(lines(ana!, channel).find((m) => m.body.startsWith("Welcome"))!.mentions).toEqual([bea!.address])
 
+    // The rules come again after her, and the old copy goes: one rules message on every device (1.4.21).
+    const current = () => lines(bea!, channel).find((m) => m.body.startsWith("Be kind.") && m.id !== rules.id)
+    await ate(() => current() !== undefined, "Bea has the rules message", 30_000)
+    const deleted = () => (ana!.vault.contents.estadoDoCanal?.[channel] ?? []).some((m) => m.sender === made.address && m.payload.t === "redact" && m.payload.target === rules.id)
+    await ate(deleted, "the old copy is deleted", 30_000)
+
     // Bea accepts the rules: the bot gives her the role, and Ana sees it.
-    await ate(() => lines(bea!, channel).some((m) => m.id === rules.id), "Bea has the rules message", 30_000)
-    await bea!.session.reactToMessage(channel, rules.id!, "✅")
+    await bea!.session.reactToMessage(channel, current()!.id!, "✅")
     await ate(() => ana!.session.rolesFor(channel, bea!.address).includes("member"), "Bea has the member role", 30_000)
 
     // A new feed item reaches the room; the old one never did.

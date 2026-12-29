@@ -1837,9 +1837,25 @@ button.tag-pill:active,
    Inline, not flex, like the mute mark: the badge lives inside the name
    (`.member-name`, the message `.author`, the person page `h1`), and the name
    can break to two lines. In `em`, to follow the name size wherever it is. */
-/* The founder's name in their lines takes the Founder role's colour (1.4.11). */
-.message header .author.com-cargo {
+/* A name in the chat takes the colour of the person's role, in every theme (1.4.21).
+   `:root[data-theme]` outweighs the theme's own rule for `.author`: Aurora's hid the colour. */
+.message header .author.com-cargo,
+:root[data-theme] .message header .author.com-cargo,
+:root[data-theme] .message .message-citacao-nome.com-cargo {
   color: var(--role-tint);
+}
+
+/* The role colours are made for dark surfaces: on the light theme, the same hue, darker. */
+:root[data-theme="claro"] .message header .author.com-cargo,
+:root[data-theme="claro"] .message .message-citacao-nome.com-cargo {
+  color: color-mix(in srgb, var(--role-tint) 45%, black);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="sistema"] .message header .author.com-cargo,
+  :root[data-theme="sistema"] .message .message-citacao-nome.com-cargo {
+    color: color-mix(in srgb, var(--role-tint) 45%, black);
+  }
 }
 
 /* The founder's crown in the member list (1.4.11): the role's colour, or the dim

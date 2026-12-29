@@ -183,7 +183,7 @@ import { useAvisoDeAmigo } from "./components/AvisosDeAmigos.js"
 import { AvisoDoEnvioDaApp } from "./components/BarraDoHistorico.js"
 import { comentariosPorAtender, engagementOf } from "./screens/social/engagement.js"
 import { ehCanalOficial, ehSalaDeAnuncios, ehSalaDeVagas, NOME_CANAL_OFICIAL } from "./lib/oficial.js"
-import { corDosPapeis, hexDaCor } from "./lib/roleColours.js"
+import { corDoNomeNoChat, corDosPapeis, hexDaCor } from "./lib/roleColours.js"
 import { rotuloDoFundador } from "./lib/fundador.js"
 import { CARGO_FUNDADOR as CARGO_FUNDADOR_UI, cargosParaMencionar, grupoDoMembro, tintaDoCargo } from "./lib/estiloDoCargo.js"
 import { reloadPage } from "./lib/reloadPage.js"
@@ -343,6 +343,7 @@ import { AcessoDaSala, ConfirmarPrivacidade, type PessoaDoAcesso } from "./scree
 import { TicketsScreen } from "./screens/tickets/TicketsScreen.js"
 import { useTickets } from "./hooks/useTickets.js"
 import { RoomProperties } from "./screens/overlays/RoomProperties.js"
+import { RoomSheet } from "./screens/overlays/RoomSheet.js"
 import { CargosEPermissoesLigado } from "./screens/overlays/CargosEPermissoesLigado.js"
 import { SeccaoMembrosLigada, SeccaoModeracaoLigada, temModeracao } from "./screens/overlays/MembrosEModeracaoLigados.js"
 import { QuemEscreve } from "./screens/overlays/QuemEscreve.js"
@@ -2040,6 +2041,8 @@ function Shell({
   const [visibilidadeDe, setVisibilidadeDe] = useState<string | null>(null)
   /** The text room whose "who writes" sheet is open (read-only rooms, 12/11/2026). Always in the open channel. */
   /** `canal`: a private room's own group (1.4.0); absent, the open channel. */
+  /** The room whose properties sheet is open (1.4.21). */
+  const [roomSheet, setRoomSheet] = useState<{ channel: string; room: string } | null>(null)
   const [quemEscreveEm, setQuemEscreveEm] = useState<{ room: string; nome: string; canal?: string } | null>(null)
   /**
    * The removal waiting for confirmation: who, and from which channel.
@@ -4000,6 +4003,14 @@ function Shell({
   const refrescarCanais = useRef<() => void>(() => {})
   /** Live messages waiting for the next batch. See `juntarLote`. */
   const porJuntar = useRef<ChatMessage[]>([])
+  /**
+   * "Load older" from the members, while it runs (1.4.21): by channel, the oldest `seq` on
+   * screen at the tap, and the older lines that came. They came in one by one above the
+   * reader; now the button is a loading animation, and they enter together at the end.
+   */
+  const heldOlder = useRef(new Map<string, { before: number; lines: ChatMessage[] }>())
+  const loadingOlderNow = useRef(new Set<string>())
+  const [loadingOlder, setLoadingOlder] = useState<ReadonlySet<string>>(() => new Set())
   /*
     The echo of our message (ordem-resposta, 20/11/2026): the line takes its server
     `seq` and its server place, in memory and in the batch still waiting. A message
@@ -4098,6 +4109,11 @@ function Shell({
         Not across tasks: a time window there changed what the screen shows right
         after a message, and twenty tests of the screen rely on that. See `juntarLote`.
       */
+      const held = heldOlder.current.get(message.channel)
+      if (held && message.seq >= 0 && message.seq < held.before) {
+        held.lines.push(message)
+        return
+      }
       porJuntar.current.push(message)
       if (!loteAgendado.current) {
         loteAgendado.current = true
@@ -5617,7 +5633,25 @@ function Shell({
         const pedir = bridge.channels.loadOlderFromMembers
         if (!pedir) return fimDoAparelho()
         carregadasAMao.current.set(channel, (carregadasAMao.current.get(channel) ?? 0) + HISTORY_PAGE)
-        const { outcome } = await pedir(channel, room)
+        let before = Number.POSITIVE_INFINITY
+        for (const line of messagesRef.current) if (line.channel === channel && line.seq >= 0 && line.seq < before) before = line.seq
+        // An empty conversation has no line to keep in place: what comes is drawn as it comes.
+        if (before !== Number.POSITIVE_INFINITY) heldOlder.current.set(channel, { before, lines: [] })
+        const { outcome } = await pedir(channel, room).finally(() => {
+          const lines = heldOlder.current.get(channel)?.lines ?? []
+          heldOlder.current.delete(channel)
+          if (lines.length === 0) return
+          const tectoDe = (which: string): number => tectoDaMemoria(carregadasAMao.current.get(which) ?? 0)
+          setPorCanal((current) =>
+            juntarLotePorCanal(current, lines, {
+              copia: juntarCopiaAoVivo,
+              lugar: lugarPorSeq,
+              acrescentar: appendBounded,
+              tectoDe,
+              plano: (lista, doLote) => juntarLote(lista, doLote, tectoDe),
+            }),
+          )
+        })
         if (outcome === "end") return fimDoAparelho()
         // The button stays: the next tap asks again.
         setOlderAvailable((current) => new Map(current).set(channel, true))
@@ -5662,6 +5696,10 @@ function Shell({
         // Pages without a line of this conversation: the next tap goes on from here.
         setOlderAvailable((current) => new Map(current).set(channel, true))
       }
+      // One at a time per channel: a second tap while it loads asks for nothing.
+      if (loadingOlderNow.current.has(channel)) return
+      loadingOlderNow.current.add(channel)
+      setLoadingOlder(new Set(loadingOlderNow.current))
       void bridge.channels
         .history(channel)
         .then((entries) => {
@@ -5688,6 +5726,10 @@ function Shell({
           })
         })
         .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+        .finally(() => {
+          loadingOlderNow.current.delete(channel)
+          setLoadingOlder(new Set(loadingOlderNow.current))
+        })
     },
     [pushToast],
   )
@@ -9362,14 +9404,28 @@ function Shell({
   )
 
   /**
-   * The founder's badge on their own lines (1.4.11): the Founder role's name and
-   * colour, as the founder set them, or the house word. Only where there is
-   * administration (`autoridade`), so never in a direct conversation.
+   * The colour of each person's name in the messages (1.4.21): the colour of the
+   * role they hold. Only where there is administration (`autoridade`), so never
+   * in a direct conversation. Each person is worked out once per change of roles,
+   * not once per line.
    */
-  const fundadorNasLinhas = useMemo(() => {
-    if (!autoridade?.fundador) return null
-    return { endereco: autoridade.fundador, ...autoridade.doFundador }
-  }, [autoridade])
+  const corDoNome = useMemo(() => {
+    if (!active || !autoridade) return undefined
+    const feitas = new Map<string, string | undefined>()
+    const cargos = {
+      fundador: autoridade.fundador,
+      corDoFundador: autoridade.doFundador.tint,
+      admins: autoridade.admins,
+      corDoAdmin: autoridade.adminCor ?? undefined,
+    }
+    return (quem: string): string | undefined => {
+      if (!feitas.has(quem)) {
+        const seus = bridge.channels.rolesFor?.(active, quem) ?? []
+        feitas.set(quem, corDoNomeNoChat(quem, cargos, corDosPapeis(papeis, seus, autoridade.estilos)))
+      }
+      return feitas.get(quem)
+    }
+  }, [active, bridge, autoridade, papeis])
 
   const roleFor = useCallback(
     (address: string): CargoDoMembro | null => {
@@ -10686,6 +10742,7 @@ function Shell({
         (bridge.channels.olderInRoom ? antigasDaSala.get(`${active}\u0000${activeRoom}`) !== true : !antigasNoAparelho.current.has(active))
       }
       inicioDoAparelho={active !== null && inicioDoAparelho.has(active)}
+      loadingOlder={active !== null && loadingOlder.has(active)}
       onLoadOlder={() =>
         active &&
         loadOlder(
@@ -10717,7 +10774,7 @@ function Shell({
       chamadaNaSalaAfk={chamadaNaSalaAfk}
       avisoAfk={avisoAfkDoPainel}
       roleFor={roleFor}
-      fundador={fundadorNasLinhas}
+      corDoNome={corDoNome}
       apelidoDe={apelidoDe}
       menuDaPessoaNaChamada={menuDaPessoaNaChamada}
       presenceFor={presenceFor}
@@ -10963,6 +11020,13 @@ function Shell({
     else setSidebarOpen((aberto) => !aberto)
   }
 
+  /*
+    The destinations with no channel column: Friends (it has its own), the
+    Marketplace (12/2026) and Explore (1.4.13), pages of their own. The column
+    has no branch for them, so it drew "Settings" with "Add friends".
+  */
+  const semBarraDeCanais = view === "pessoas" || view === "marketplace" || view === "explorar"
+
   /**
    * The call dock, in its two forms.
    *
@@ -10972,10 +11036,11 @@ function Shell({
    *
    * On a wide screen, with the sidebar in view, the dock is the call box
    * in the middle of the control panel, at the bottom of it (P1, 28 October 2026),
-   * and stays there even with the call panel on screen, just without sound. On phone, in Friends (which has no sidebar) and
-   * with "Open in a window", it is the compact bar that floats.
+   * and stays there even with the call panel on screen, just without sound. On phone, where there is no sidebar
+   * (`semBarraDeCanais`) and with "Open in a window", it is the compact bar that floats. The Marketplace and Explore
+   * were not counted, no dock was mounted there, and the call went silent (1.4.21).
    */
-  const docaLateral = ecraLargo && view !== "pessoas" && !soPalco
+  const docaLateral = ecraLargo && !semBarraDeCanais && !soPalco
   const docaFlutuante = !docaLateral && !painelDaChamadaNoEcra
   const docaDaChamada = (variante: "flutuante" | "lateral"): React.JSX.Element | null =>
     callChannel === null ? null : (
@@ -11013,13 +11078,6 @@ function Shell({
         onLeave={leaveCall}
       />
     )
-
-  /*
-    The destinations with no channel column: Friends (it has its own), the
-    Marketplace (12/2026) and Explore (1.4.13), pages of their own. The column
-    has no branch for them, so it drew "Settings" with "Add friends".
-  */
-  const semBarraDeCanais = view === "pessoas" || view === "marketplace" || view === "explorar"
 
   return (
     // Each screen's "No connection" banner reads the button and the outage time
@@ -12166,6 +12224,7 @@ function Shell({
                   },
                   accoes: {
                     abrir: () => abrirSala(roomMenu.room),
+                    propriedades: () => setRoomSheet({ channel: active, room: sala.room }),
                     renomear: () => setARenomear({ tipo: "sala", canal: active, room: sala.room, nome: sala.name }),
                     // Text rooms only, and only for whoever can change this room's overrides.
                     ...(sala.kind === "text" &&
@@ -12357,6 +12416,40 @@ function Shell({
         )}
 
         {/* Who writes in a text room (read-only rooms). See `QuemEscreve`. */}
+        {roomSheet &&
+          active === roomSheet.channel &&
+          (() => {
+            const sala = roomGroups.flatMap((grupo) => grupo.rooms).find((r) => r.room === roomSheet.room)
+            if (!sala) return null
+            const p = bridge.channels.permissoes
+            const place = { sala: sala.room }
+            // The same condition as the "Who writes" entry of the menu.
+            const setsWriters = sala.kind === "text" && (!sala.layout || sala.layout === "polls") && (p?.maySetSobreposicoes(roomSheet.channel, place) ?? false)
+            return (
+              <RoomSheet
+                name={sala.name}
+                category={sala.category ?? ""}
+                categories={roomGroups.map((grupo) => grupo.category).filter(Boolean)}
+                roles={papeis}
+                {...(p && setsWriters ? { writers: soLeituraDe(p.sobreposicoes(roomSheet.channel, place)) } : {})}
+                onCancel={() => setRoomSheet(null)}
+                onSubmit={async ({ writers, ...next }) => {
+                  // Only what changed, over the room as it is now: someone may have moved it while the sheet was open.
+                  const now = bridge.channels.rooms(roomSheet.channel).find((r) => r.room === sala.room) ?? sala
+                  await bridge.channels.setRoom(roomSheet.channel, {
+                    ...now,
+                    ...next,
+                    ...(writers && p ? { perms: comSoLeitura(p.sobreposicoes(roomSheet.channel, place), writers) } : {}),
+                  })
+                  refreshRooms()
+                  if (writers) setPapeisVersao((n) => n + 1)
+                  setRoomSheet(null)
+                  pushToast(strings.roomSheet.saved)
+                }}
+              />
+            )
+          })()}
+
         {quemEscreveEm &&
           active &&
           bridge.channels.permissoes &&

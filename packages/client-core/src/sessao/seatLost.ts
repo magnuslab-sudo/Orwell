@@ -67,6 +67,12 @@ export class SeatLost {
     this.#settled.delete(channel)
   }
 
+  /** The connection dropped: its clocks go with it, or one would speak for a request the new connection never made. */
+  dropped(): void {
+    for (const timer of this.#waiting.values()) clearTimeout(timer)
+    this.#waiting.clear()
+  }
+
   reset(): void {
     for (const timer of this.#waiting.values()) clearTimeout(timer)
     this.#waiting.clear()

@@ -175,6 +175,8 @@ export const WelcomeSettings = z.object({
   welcomeText: z.string().min(1).max(2000),
   /** Empty: no rules step, and no role. */
   rulesText: z.string().max(4000).default(""),
+  /** The room id for the rules (1.4.21). Absent: the room of the welcome. */
+  rulesRoom: z.string().min(1).max(64).optional(),
   /** The emoji a member reacts with to accept the rules. */
   acceptEmoji: z.string().min(1).max(32).default("✅"),
   /** The role id given after the member accepts the rules. */

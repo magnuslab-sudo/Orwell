@@ -279,6 +279,8 @@ export class AnfitriaoDeEmparelhamento {
       publicarManifestoCom: (deviceKey: Uint8Array) => Promise<void>
       /** Seat the new device in each channel of this account. Best-effort, never throws. */
       assentar: (deviceKey: Uint8Array) => Promise<void>
+      /** Does the server show that this device signed in to the account? Asked when the box closes before `pronto` (1.4.21). */
+      entrou?: (deviceKey: Uint8Array) => Promise<boolean>
       /**
        * The snapshot of the account state, to send to the new device after the
        * certificate (phase 5). `null`, or a hook that throws, means pair with
@@ -370,11 +372,11 @@ export class AnfitriaoDeEmparelhamento {
         return true
       }
       case "pair.closed":
-        // After the certificate is delivered, the other side closing is the normal
-        // end: the phone wrote the vault and went to connect. Before, it is a failure.
-        // While publishing, the `pronto` already came and did its thing: ignore it.
+        // The normal end is `pronto` and then the close: while publishing, ignore it.
+        // A close after the certificate with no `pronto` is not an end (R3-05): the
+        // person may have given up, or the network dropped. See `#semPronto`.
         if (this.#fase === "a-publicar") return true
-        if (this.#fase === "certificado") void this.#concluir()
+        if (this.#fase === "certificado") void this.#semPronto(frame.reason)
         else this.#terminar(`fechado:${frame.reason}`)
         return true
       default:
@@ -606,6 +608,30 @@ export class AnfitriaoDeEmparelhamento {
     // and the interface already said it is done.
     void this.ganchos.assentar(deviceKey)
   }
+
+  /**
+   * The box closed after the certificate and before `pronto` (1.4.21). It used to
+   * count as done: the account got a device that never came in, and a full
+   * account lost a good one for it. Now only the server's word that the device
+   * signed in publishes it. A `closed` is the other side giving up: one look. A
+   * drop leaves the new device free to come in, so it is looked for until the
+   * deadline of the certificate.
+   */
+  async #semPronto(razao: "closed" | "peer-left" | "expired" | "intruder"): Promise<void> {
+    if (this.#aProcurar) return
+    this.#aProcurar = true
+    while (this.#fase === "certificado" && this.#pubConvidado !== null) {
+      const entrou = (await this.ganchos.entrou?.(this.#pubConvidado).catch(() => false)) ?? false
+      if (this.#fase !== "certificado") return
+      if (entrou) return this.#concluir()
+      if (razao === "closed") return this.#terminar(`fechado:${razao}`)
+      await new Promise((resolve) => setTimeout(resolve, AnfitriaoDeEmparelhamento.PROCURAR_ENTRADA_MS))
+    }
+  }
+
+  /** How often to look for a new device whose box dropped. Static for tests. */
+  static PROCURAR_ENTRADA_MS = 10_000
+  #aProcurar = false
 
   #terminar(razao: PairFalha): void {
     if (this.#fase === "fim") return

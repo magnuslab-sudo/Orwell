@@ -94,6 +94,10 @@ export function startHost(options: HostOptions): RunningPlugin {
             await capOf(channel).turn()
             await base.assignRoles(channel, account, roles)
           },
+          deleteOwn: async (channel, id) => {
+            await capOf(channel).turn()
+            await base.deleteOwn(channel, id)
+          },
         }
         return startWelcome(context(entry), community)
       }

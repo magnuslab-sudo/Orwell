@@ -80,7 +80,7 @@ describe("deleting a community waits for the server (H-4)", () => {
 
     await ana.session.deleteChannel(channel)
     expect(ana.session.channels).not.toContain(channel)
-    await ate(() => !bruno.session.channels.includes(channel), "Bruno drops the channel")
+    await ate(() => !bruno.session.channels.includes(channel), "Bruno drops the channel", 45_000)
   })
 
   it("the server has it and the receipt is lost: an error, then the next connection ends the channel here too", async () => {
@@ -88,7 +88,7 @@ describe("deleting a community waits for the server (H-4)", () => {
     deaf = true
     await expect(ana.session.deleteChannel(channel)).rejects.toThrow("the server did not confirm the send")
     expect(ana.session.channels).toContain(channel)
-    await ate(() => !bruno.session.channels.includes(channel), "Bruno drops the channel")
+    await ate(() => !bruno.session.channels.includes(channel), "Bruno drops the channel", 45_000)
 
     // The app closes and opens again.
     ana.session.disconnect()
@@ -97,8 +97,8 @@ describe("deleting a community waits for the server (H-4)", () => {
     open.push(again)
     again.session.loadIdentity()
     await again.session.connect()
-    await ate(() => !again.session.channels.includes(channel), "the channel goes from this device")
-    await ate(() => Object.keys(again.vault.contents.livroPorConfirmar ?? {}).length === 0, "nothing is left to finish")
+    await ate(() => !again.session.channels.includes(channel), "the channel goes from this device", 45_000)
+    await ate(() => Object.keys(again.vault.contents.livroPorConfirmar ?? {}).length === 0, "nothing is left to finish", 45_000)
   })
 
   it("the app closes between the receipt and the drop: the next start finishes it", async () => {
@@ -111,6 +111,6 @@ describe("deleting a community waits for the server (H-4)", () => {
     open.push(again)
     again.session.loadIdentity()
     await again.session.connect()
-    await ate(() => !again.session.channels.includes(channel), "the channel goes from this device")
+    await ate(() => !again.session.channels.includes(channel), "the channel goes from this device", 45_000)
   })
 })

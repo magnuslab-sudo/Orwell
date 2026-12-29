@@ -1192,6 +1192,13 @@ export class Gateway {
     return false
   }
 
+  /** The devices with a connection signed in now. A client with no device chain has no known device. */
+  signedInDevices(): { address: string; deviceKey: Uint8Array }[] {
+    const devices: { address: string; deviceKey: Uint8Array }[] = []
+    for (const { address, deviceKey } of this.#connections) if (address !== null && deviceKey) devices.push({ address, deviceKey })
+    return devices
+  }
+
   #estaNumaCaixa(connection: Connection): boolean {
     for (const caixa of this.#caixas.values()) {
       if (caixa.anfitriao === connection || caixa.convidado === connection) return true
@@ -2574,6 +2581,10 @@ export class Gateway {
           })
           return
         }
+        if (this.#refoundDeadVoice(connection, frame.channel)) {
+          this.#send(connection, { t: "channel.claim.result", channel: frame.channel, owner: connection.address as string, mine: true, empty: true })
+          return
+        }
         /*
           A used channel takes no claim from anyone (1.3.38, security fix): for an
           account with no seat there the answer is read-only, what `channel.owner`
@@ -2680,7 +2691,15 @@ export class Gateway {
           return
         }
 
-        const info = this.store.takeGroupInfo(frame.channel)
+        /*
+          A voice group's card stays until its commit is accepted (hotfix of 28/12/2026).
+          Deleted at the take, a join that never sent its commit left the room with no
+          card, and with nobody inside no one could ever post another: four voice rooms
+          answered Error 401 for days. Two joins with the same card are safe: the epoch
+          takes one commit, the other is refused before its client enters, and it retries
+          with the next card. The accepted commit drops this one (`#descartarCartaoVencido`).
+        */
+        const info = daVoz ? this.store.peekGroupInfo(frame.channel) : this.store.takeGroupInfo(frame.channel)
         if (!info) {
           this.#send(connection, { t: "channel.groupinfo", channel: frame.channel })
           return
@@ -2704,7 +2723,7 @@ export class Gateway {
         */
         connection.lugaresTemporarios.set(frame.channel, Date.now() + Gateway.LUGAR_TEMPORARIO_MS)
         this.#send(connection, { t: "channel.groupinfo", channel: frame.channel, info: toBase64(info) })
-        this.#watchTakenCard(frame.channel)
+        if (!daVoz) this.#watchTakenCard(frame.channel)
         return
       }
 
@@ -5814,6 +5833,31 @@ export class Gateway {
   }
 
   readonly #cardWatches = new Set<ReturnType<typeof setTimeout>>()
+
+  /** How long a voice group must have been quiet, and its last claim old, before it can start again. */
+  static VOICE_REFOUND_AFTER_MS = 2 * 60_000
+
+  /**
+   * A voice group of the public room that nobody can enter starts again (hotfix of
+   * 28/12/2026): used, with no card, and no connection in it. Its members left, and
+   * only a member can post a card, so every join failed with Error 401 for good.
+   *
+   * Only for a voice room, and only for who may take its card. A group with someone
+   * connected in it is never touched, and the quiet time leaves room for a member whose
+   * connection dropped. Nothing said is lost: the group carried call signalling only.
+   */
+  #refoundDeadVoice(connection: Connection, channel: string): boolean {
+    const address = connection.address
+    if (!address || connection.janela !== null || !this.#ehVozPublica(channel)) return false
+    if (!(this.#salaPublica as SalaPublicaDoServidor<Connection>).podeEntrarNaVoz(address)) return false
+    if (!this.#confiavelParaCommits(connection) || this.#banidoDaSalaComum(connection, channel)) return false
+    if (this.store.channelNeverUsed(channel) || this.store.hasGroupInfo(channel)) return false
+    for (const other of this.#connections) if (other !== connection && other.address && other.channels.has(channel)) return false
+    if (!this.store.refoundQuietChannel(channel, address, Gateway.VOICE_REFOUND_AFTER_MS)) return false
+    this.store.subscribe(channel, address, connection.deviceKey)
+    Gateway.registar("enclave: a voice room with no card and nobody in it starts again")
+    return true
+  }
 
   /** Stop the watches of taken cards. The server calls it when it closes. */
   stopCardWatches(): void {

@@ -366,6 +366,41 @@ describe("history-last-100: the lines past the device come from the members", ()
     expect(screen.getByRole("button", { name: strings.chat.loadOlder })).toBeTruthy()
   })
 
+  it("while a member sends them, a loading animation shows and no line moves; then they enter together (1.4.21)", async () => {
+    historico = Array.from({ length: 10 }, (_, i) => conversa(1400 + i))
+    membrosTemMais = true
+    let acabar = (): void => {}
+    let pedidos = 0
+    doMembros = async () => {
+      pedidos += 1
+      for (let i = 0; i < 20; i++) aoVivo?.(conversa(1000 + i) as unknown as ChatMessage)
+      await new Promise<void>((r) => (acabar = r))
+      return { outcome: "loaded", lines: 20 }
+    }
+    await abrirConversa()
+    await carregarAntigas()
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100))
+    })
+    expect(screen.getByText(strings.chat.loadingOlder)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: strings.chat.loadOlder })).toBeNull()
+    expect(linhas().has("olá 1000")).toBe(false)
+    // A new message is not held: only the older ones are.
+    await act(async () => {
+      aoVivo?.(conversa(1500) as unknown as ChatMessage)
+      await new Promise((r) => setTimeout(r, 100))
+    })
+    expect(linhas().has("olá 1500")).toBe(true)
+    await act(async () => {
+      acabar()
+      await new Promise((r) => setTimeout(r, 200))
+    })
+    for (const n of [1000, 1019, 1400, 1500]) expect(linhas().has(`olá ${n}`)).toBe(true)
+    expect(screen.queryByText(strings.chat.loadingOlder)).toBeNull()
+    expect(screen.getByRole("button", { name: strings.chat.loadOlder })).toBeTruthy()
+    expect(pedidos).toBe(1)
+  })
+
   it("with no member online, the tap says so with its code", async () => {
     historico = Array.from({ length: 10 }, (_, i) => conversa(1400 + i))
     membrosTemMais = true

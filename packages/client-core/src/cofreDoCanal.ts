@@ -21,6 +21,7 @@ import {
   type Payload,
   type ServerFrame,
 } from "@enclave/protocol"
+import { iconIsBare } from "./sessao/pecasPequenas.js"
 import { competingStamp } from "./sessao/actStamps.js"
 import type { Vault } from "./vault.js"
 
@@ -102,6 +103,8 @@ interface Conhecida {
   carimbo: number
   /** Canonical digest of the item's payload and author. */
   resumo: string
+  /** A community banner whose icon has no picture: written by 1.4.20 or older. */
+  bare: boolean
   /** What the fact is about, to judge its author at write time. */
   facto: { a: string; p: Record<string, unknown> }
 }
@@ -275,7 +278,9 @@ export class CofreDoCanal {
       // Someone else's fact the cofre already has: theirs to keep current, not ours.
       // Except one whose author may not state it, over one whose author may (1.4.20): a changed app can write
       // any entry, and nobody else would put the right one back.
-      if (la && (item.a !== eu || competingStamp({ at: nossa.carimbo }, agora) <= competingStamp({ at: la.carimbo }, agora))) {
+      // The same banner, there without its picture and here with it: written over (1.4.21).
+      const fills = la?.bare === true && !nossa.bare && la.carimbo === nossa.carimbo
+      if (la && !fills && (item.a !== eu || competingStamp({ at: nossa.carimbo }, agora) <= competingStamp({ at: la.carimbo }, agora))) {
         if (this.#p.comAutoridade(canal, la.facto) || !this.#p.comAutoridade(canal, nossa.facto)) continue
       }
       const selada = selarEntrada(chave, canal, nome, item)
@@ -485,7 +490,7 @@ export class CofreDoCanal {
 function conhecidaDe(item: ItemRelatado): Conhecida {
   const p: Record<string, unknown> = {}
   for (const campo of ["t", "role", "subject", "room", "category", "ban", "mute"]) if (item.p[campo] !== undefined) p[campo] = item.p[campo]
-  return { autor: item.a, carimbo: carimboDoItem(item), resumo: resumoDoItem(item), facto: { a: item.a, p } }
+  return { autor: item.a, carimbo: carimboDoItem(item), resumo: resumoDoItem(item), bare: iconIsBare(item.p), facto: { a: item.a, p } }
 }
 
 function novaRef(): string {

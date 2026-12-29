@@ -440,6 +440,14 @@ export class Store {
     })
   }
 
+  /** Today as the last-use day of devices that are connected now. Only a row that exists: a login makes it. */
+  touchDevices(devices: readonly { address: string; deviceKey: Uint8Array }[], today = currentDay()): void {
+    const touch = this.#db.prepare("UPDATE devices SET last_seen_day = ? WHERE address = ? AND device_key = ? AND (last_seen_day IS NULL OR last_seen_day < ?)")
+    this.#transaction(() => {
+      for (const { address, deviceKey } of devices) touch.run(today, address, deviceKey, today)
+    })
+  }
+
   /**
    * The last login day of each device this account registered (D3), for
    * `manifest.result` to the account itself. Devices with no day yet are left
@@ -470,7 +478,8 @@ export class Store {
    *
    * What stays, and why: the revoked device keys, so a stolen device cannot bring the account
    * back; who first claimed a channel, while the channel has anything in it, because its other
-   * members check their founder against it; and the whole account while it is suspended.
+   * members check their founder against it; a ban from the public room, which is the room's act and
+   * not the account's; and the whole account while it is suspended.
    */
   sweepDeletedAccounts(isOnline: (address: string) => boolean = () => false, today = currentDay()): number {
     const marked = this.#db.prepare("SELECT address, at_day FROM account_deletions WHERE at_day < ?").all(today) as { address: string; at_day: number }[]
@@ -479,6 +488,9 @@ export class Store {
     const due = marked.filter((row) => row.at_day <= today - Store.DELETED_ACCOUNT_DAYS && !isOnline(row.address) && !this.estaSuspensa(row.address)).map((row) => row.address)
     for (const address of due) {
       this.#transaction(() => {
+        // The counters of the public room are by device: read before the devices go.
+        const counters = this.#db.prepare("DELETE FROM public_counters WHERE device_key = ?")
+        for (const key of this.devicesOf(address)) counters.run(toBase64(key))
         for (const table of Store.TABLES_OF_AN_ACCOUNT) this.#db.prepare(`DELETE FROM ${table} WHERE address = ?`).run(address)
         for (const table of ["cofres", "cofres_meta"]) this.#db.prepare(`DELETE FROM ${table} WHERE escopo = ?`).run(`conta:${address}`)
       })
@@ -499,6 +511,7 @@ export class Store {
     "canal_saidas",
     "device_unsubscribes",
     "account_deletions",
+    "public_members",
   ] as const
 
   /** The device keys this account registered, from oldest to newest. */
@@ -1790,6 +1803,49 @@ export class Store {
       if (!row) return undefined
       this.#db.prepare("DELETE FROM group_infos WHERE channel = ?").run(channel)
       return row.info
+    })
+  }
+
+  /** The card, left where it is. For the voice groups of the public room: see `channel.groupinfo.take`. */
+  peekGroupInfo(channel: string): Uint8Array | undefined {
+    const row = this.#db.prepare("SELECT info FROM group_infos WHERE channel = ?").get(channel) as { info: Uint8Array } | undefined
+    return row?.info
+  }
+
+  /**
+   * Forget the group of a channel, so `owner` can found it again under the same address.
+   *
+   * Refused while the last event or the last claim is newer than `quietMs`: the claim is
+   * what keeps two joins at the same moment from founding one group each. The old frames
+   * go, since they open for nobody in the new group, and the numbering goes on from where
+   * it was: a `seq` that went back would read as old to a client that already passed it.
+   */
+  refoundQuietChannel(channel: string, owner: string, quietMs: number): boolean {
+    return this.#transaction(() => {
+      const now = currentSecond()
+      const claim = this.#db.prepare("SELECT at_second FROM channel_claims WHERE channel = ?").get(channel) as { at_second: number } | undefined
+      if (claim && (now - claim.at_second) * 1000 < quietMs) return false
+      const last = this.#db.prepare("SELECT MAX(received_minute) AS minute, MAX(seq) AS seq FROM events WHERE channel = ?").get(channel) as {
+        minute: number | null
+        seq: number | null
+      }
+      if (last.minute !== null && (currentMinute() - last.minute) * 60_000 < quietMs) return false
+      this.#db
+        .prepare(
+          `INSERT INTO channel_activity (channel, seq_floor) VALUES (?, ?)
+           ON CONFLICT (channel) DO UPDATE SET seq_floor = MAX(COALESCE(seq_floor, 0), excluded.seq_floor)`,
+        )
+        .run(channel, (last.seq ?? -1) + 1)
+      for (const table of ["events", "channel_epochs", "epoch_scan", "group_infos", "subscriptions"]) {
+        this.#db.prepare(`DELETE FROM ${table} WHERE channel = ?`).run(channel)
+      }
+      this.#db
+        .prepare(
+          `INSERT INTO channel_claims (channel, owner, at_second, comunidade, antes_do_uso) VALUES (?, ?, ?, 0, 1)
+           ON CONFLICT (channel) DO UPDATE SET owner = excluded.owner, at_second = excluded.at_second`,
+        )
+        .run(channel, owner, now)
+      return true
     })
   }
 

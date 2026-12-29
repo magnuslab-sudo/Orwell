@@ -1,6 +1,6 @@
 import { toBase64 } from "@enclave/protocol"
 import { describe, expect, it, vi } from "vitest"
-import { ACTO_VALIDADE_MS, CaixaDeSaida, chaveDaCaixa, nomeDoRegistoDaCaixa, type ActoPendente, type PortaDaCaixa, type RegistosDaCaixa } from "./caixaDeSaida.js"
+import { ACTO_ESPERA, ACTO_VALIDADE_MS, CaixaDeSaida, chaveDaCaixa, nomeDoRegistoDaCaixa, type ActoPendente, type PortaDaCaixa, type RegistosDaCaixa } from "./caixaDeSaida.js"
 import { selarRegisto } from "./grupos/armazemDeGrupos.js"
 import type { VaultContents } from "./vault.js"
 
@@ -521,5 +521,41 @@ describe("CaixaDeSaida: each channel is its own queue, and an old act never undo
     // The frame may be lost with its connection: it waits again.
     box.ligacaoCaiu()
     expect(said).toEqual([1, 0, 1])
+  })
+})
+
+describe("quick taps on one reaction, over a drop (R3-04)", () => {
+  const A = "#a:s"
+  const tap = (remove: boolean) => ({ t: "reaction" as const, target: "m1", emoji: "👍", remove })
+  /** `taps` reach the server, the last one is made offline; then the server's events are known here. */
+  async function run(taps: boolean[], last: boolean, onServer: boolean[]): Promise<{ sent: boolean[]; waiting: number }> {
+    let offline = false
+    const contents = conteudo() as unknown as Record<string, unknown>
+    contents["lastSeq"] = { [A]: 20 }
+    const sent: boolean[] = []
+    const box = new CaixaDeSaida(porta(registosEmMemoria(), contents as unknown as VaultContents))
+    box.ligarActos(async (entrada) => {
+      if (offline) throw new Error([...ACTO_ESPERA][0]!)
+      sent.push((entrada.acto as { remove: boolean }).remove)
+    })
+    for (const remove of taps) await box.agir(A, tap(remove))
+    offline = true
+    await box.agir(A, tap(last))
+    contents["estadoDoCanal"] = { [A]: onServer.map((remove, i) => ({ sender: EU, at: 1, seq: 21 + i, payload: tap(remove) })) }
+    offline = false
+    await box.repetirActos()
+    return { sent, waiting: box.actosPendentes().length }
+  }
+
+  it("on, off, on: the last tap goes out, however many the server already has", async () => {
+    expect((await run([false, true], false, [false, true])).sent).toEqual([false, true, false])
+    expect((await run([false, true], false, [false])).sent).toEqual([false, true, false])
+    expect((await run([false, true, false], true, [false, true, false])).sent).toEqual([false, true, false, true])
+    // The echo of a resend: the same tap twice.
+    expect((await run([false, true], false, [false, false, true])).sent).toEqual([false, true, false])
+  })
+
+  it("one more change than our own taps is another device: the old tap does not undo it", async () => {
+    expect(await run([false], true, [false, true, false])).toEqual({ sent: [false], waiting: 0 })
   })
 })

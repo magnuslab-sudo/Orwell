@@ -116,6 +116,9 @@ describe("erasing the account from one device (M-3)", () => {
     await ana!.session.prepareAccountDeletion()
     expect(forgetting(ana!.address)).toBe(true)
     expect(ana!.session.channels).toEqual([])
+    // A late try to enter the server's own room (its retry timer) does not bring the account back in.
+    await ana!.session.ensureCommonRoom()
+    expect(ana!.session.channels).toEqual([])
     await ate(() => !bruno!.session.membersOf(channel).includes(ana!.address), "the account is out", 40_000)
   }, 60_000)
 })

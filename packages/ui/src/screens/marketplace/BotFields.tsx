@@ -252,7 +252,7 @@ export function UptimeFields({ kit, warn }: { kit: FieldKit; warn: boolean }): R
   )
 }
 
-export function WelcomeFields({ kit, roles }: { kit: FieldKit; roles: { role: string; name: string }[] }): React.JSX.Element {
+export function WelcomeFields({ kit, roles, rooms }: { kit: FieldKit; roles: { role: string; name: string }[]; rooms: { room: string; name: string }[] }): React.JSX.Element {
   const text = strings.marketplace.form
   const { form, set } = kit
   return (
@@ -280,6 +280,19 @@ export function WelcomeFields({ kit, roles }: { kit: FieldKit; roles: { role: st
       <label htmlFor={kit.id("rulesText")}>{text.rulesText}</label>
       <textarea id={kit.id("rulesText")} rows={5} maxLength={4000} value={form.rulesText} onChange={(e) => set("rulesText", e.target.value)} {...kit.invalid("rulesText")} />
       {kit.problem("rulesText")}
+      <label htmlFor={kit.id("rulesRoom")}>{text.rulesRoom}</label>
+      <select id={kit.id("rulesRoom")} value={form.rulesRoom} onChange={(e) => set("rulesRoom", e.target.value)} aria-describedby={kit.id("rulesRoom-hint")}>
+        <option value="">{text.sameRoomAsWelcome}</option>
+        {rooms.map((r) => (
+          <option key={r.room} value={r.room}>
+            {r.name}
+          </option>
+        ))}
+        {form.rulesRoom !== "" && !rooms.some((r) => r.room === form.rulesRoom) && <option value={form.rulesRoom}>{form.rulesRoom}</option>}
+      </select>
+      <p className="hint" id={kit.id("rulesRoom-hint")}>
+        {text.rulesRoomHint}
+      </p>
       <label htmlFor={kit.id("emoji")}>{text.emoji}</label>
       <input id={kit.id("emoji")} className="marketplace-emoji" value={form.acceptEmoji} maxLength={32} onChange={(e) => set("acceptEmoji", e.target.value)} {...kit.invalid("emoji")} />
       {kit.problem("emoji")}

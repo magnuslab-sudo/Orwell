@@ -259,7 +259,7 @@ export function AddBotDialog({ item, communities, save, editing, onRemove, entit
           id={fieldId("channel")}
           value={form.channel}
           disabled={editing !== undefined}
-          onChange={(e) => setForm((before) => ({ ...before, channel: e.target.value, rooms: [], role: "" }))}
+          onChange={(e) => setForm((before) => ({ ...before, channel: e.target.value, rooms: [], rulesRoom: "", role: "" }))}
           {...invalid("channel")}
         >
           {communities.map((c) => (
@@ -288,7 +288,7 @@ export function AddBotDialog({ item, communities, save, editing, onRemove, entit
         {bot === "github" && <GithubFields kit={kit} />}
         {/* Edit hides the runtime cards: the uptime warning then shows with the fields. */}
         {bot === "uptime" && <UptimeFields kit={kit} warn={editing !== undefined} />}
-        {bot === "welcome" && <WelcomeFields kit={kit} roles={community?.roles ?? []} />}
+        {bot === "welcome" && <WelcomeFields kit={kit} roles={community?.roles ?? []} rooms={community?.rooms ?? []} />}
         </section>
 
         <BotManifest manifest={item.manifest} />

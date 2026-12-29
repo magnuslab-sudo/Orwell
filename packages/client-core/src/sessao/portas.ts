@@ -151,6 +151,8 @@ export interface PortaDaSalaComumMls {
   enviarPayload: (channel: string, payload: Payload) => Promise<void>
   commitar: (channel: string, montar: (grupo: GroupSession) => Promise<{ commit: Uint8Array; session: GroupSession } | null>) => Promise<boolean>
   cofre: () => CofreDoCanal
+  tellBigIcon(canal: string): Promise<void>
+  seatOwnDevices(canal: string): Promise<void>
   pedirPerfisDe: (channel: string, contas: readonly string[]) => void
   // Explore (1.4.9): see `explore.ts`.
   cargosDe: (channel: string, address: string) => string[]

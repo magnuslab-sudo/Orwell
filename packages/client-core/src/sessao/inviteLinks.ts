@@ -60,6 +60,8 @@ import { umSoCommit } from "./pecasDosAparelhos.js"
 export const LIGACAO_VALIDADE_PADRAO_MS = 7 * 86_400_000
 /** Random wait before a refresh or a removal, so the devices that all saw the same epoch do not all send. */
 const ESPALHAR_MS = 1_500
+/** How long the arrivals by link wait for one resend of a big icon: a burst of joins costs one. */
+const BIG_ICON_MS = 3_000
 /** A join tries the card this many times, this far apart: the server allows 6 takes a minute. */
 const TOMADAS_MAX = 4
 const ESPERA_ENTRE_TOMADAS_MS = 2_000
@@ -129,6 +131,10 @@ export interface PortaDasLigacoes {
   pedirPerfis(canal: string): void
   /** Sends our profile to the channel even if it went before: someone came in by a card, with no portrait. */
   publicarPerfil(canal: string): Promise<unknown>
+  /** Says the community banner again when its icon is too big for the cofre (1.4.21). */
+  tellBigIcon(canal: string): Promise<void>
+  /** Seats the other devices of this account in a community this one just joined (1.4.21). */
+  seatOwnDevices(canal: string): Promise<void>
   receberChaveDoCofre(canal: string, chave: ChaveDoCanal): void
   /** The common room's join, after the card is in hand (`SalaComumMls`). */
   entrarComCartao(canal: string, cartao: Uint8Array, dados: (folha: Uint8Array) => Uint8Array): Promise<boolean>
@@ -154,6 +160,8 @@ export const JANELA_DE_QUEM_ENTROU_MS = 10 * 60_000
 export class InviteLinks {
   readonly #p: PortaDasLigacoes
   readonly #refrescosMarcados = new Set<string>()
+  /** Communities with a resend of the icon waiting. */
+  readonly #iconsWaiting = new Set<string>()
   /** When this device came in by a link, per community: it keeps that link's card current for a while. */
   readonly #entreiPorLigacao = new Map<string, number>()
 
@@ -476,6 +484,8 @@ export class InviteLinks {
       if (tentativa + 1 >= ENTRADAS_MAX) throw new Error("the invite link card did not open", { cause: { channel: canal } })
       await new Promise<void>((resolve) => this.#p.agendar(resolve, ESPERA_ENTRE_TOMADAS_MS))
     }
+    // The account's other devices, as after making a channel: they came only with the next pass, up to ten minutes later (1.4.21).
+    void this.#p.seatOwnDevices(canal).catch(() => {})
     // The cofre key after the join: kept with the channel, and the state read under it at once.
     if (conteudo.c) this.#p.receberChaveDoCofre(canal, conteudo.c)
     // Asked again a little later too: right after the join the members may not have our leaf yet.
@@ -548,6 +558,13 @@ export class InviteLinks {
     if (!intruso && aoVivo && entrada.address !== this.#p.identity().address) {
       this.#p.agendar(() => void this.#p.publicarPerfil(canal).catch(() => {}), Math.floor(Math.random() * ESPALHAR_MS))
     }
+    // In a catch-up too: they may have come in with nobody here to say it.
+    if (intruso || entrada.address === this.#p.identity().address || this.#iconsWaiting.has(canal)) return
+    this.#iconsWaiting.add(canal)
+    this.#p.agendar(() => {
+      this.#iconsWaiting.delete(canal)
+      void this.#p.tellBigIcon(canal).catch(() => {})
+    }, BIG_ICON_MS)
   }
 
   /** An intruder no longer in the tree is forgotten: if someone seats them properly later, they show. */

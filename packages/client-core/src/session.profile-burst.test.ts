@@ -331,6 +331,8 @@ describe("P2: a join or a reseat sends the whole profile only where this version
     }
     const version = first.profile.updatedAt
     await until(() => rooms.every((room) => vault.contents.publishedProfileAt[room] === version), "the first join publishes in every room", 120_000)
+    // The mark goes with the write before the send, and the count after it: wait for the last send too.
+    await until(() => first.profileSendStats().byReason.joined.count >= ROOMS, "the last send is counted", 10_000)
     // The first join: the whole profile once per room, which is right.
     expect(first.profileSendStats().byReason.joined.count).toBe(ROOMS)
     expect(first.profileSendStats().byReason.changed.count).toBe(0)

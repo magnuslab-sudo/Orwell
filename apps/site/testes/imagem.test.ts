@@ -38,6 +38,13 @@ describe("the images", () => {
     }
   })
 
+  it("the media engine is the one that runs with the image's own libraries, whatever kernel builds it", () => {
+    // The kernel7 build needs glibc 2.38, and the image has 2.36: on a kernel 7 host the calls did not start.
+    const script = read("patches/media-worker.mjs")
+    expect(script).toContain("-linux-${arch()}-kernel6.tgz`")
+    expect(script).not.toContain("release()")
+  })
+
   it("a media engine with another content is refused, and nothing is installed", () => {
     const patches = join(folder, "patches")
     mkdirSync(patches)

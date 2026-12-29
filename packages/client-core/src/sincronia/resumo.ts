@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
+import { iconIsBare } from "../sessao/pecasPequenas.js"
 import {
   entradasDoCanal,
   type StoredChatMessage,
@@ -585,6 +586,8 @@ export function provisionalKeys(contents: VaultContents, canal: string): string[
   de("categoria", contents.channelCategories?.[canal])
   const letreiro = contents.spaceMeta[canal]
   if (letreiro) de("letreiro", { [canal]: letreiro })
+  // Nor is a banner whose icon came without its picture (a cofre written by 1.4.20 or older): the whole copy still counts as new.
+  if (letreiro && !letreiro.prov && iconIsBare(letreiro.payload)) de("letreiro", { [canal]: { ...letreiro, prov: true } })
   return chaves
 }
 

@@ -119,10 +119,25 @@ export type Reenviavel = {
   vida: number
   /** Already refused once for a stale epoch and sent again (A-044): a second such refusal is final. */
   atrasada?: boolean
+  /**
+   * It waited when its connection dropped (1.4.21). The outbox sends its own acts on the next
+   * connection: one of those with this mark leaves the queue, or it would go out twice.
+   */
+  deAntes?: true
 } & (
   | { tipo: "payload"; payload: Payload; livro: { resolver: (enviado: Enviado) => void; rejeitar: (erro: Error) => void } | null }
   | { tipo: "welcome"; welcome: { bytes: Uint8Array; recipient: string; device?: string } }
 )
+
+/** Puts a send back in its channel's queue, in the order it was first sent. */
+export function porNaFila(filas: Map<string, Reenviavel[]>, entrada: Reenviavel): Reenviavel[] {
+  const fila = filas.get(entrada.channel) ?? []
+  const lugar = fila.findIndex((outra) => outra.ordem > entrada.ordem)
+  if (lugar < 0) fila.push(entrada)
+  else fila.splice(lugar, 0, entrada)
+  filas.set(entrada.channel, fila)
+  return fila
+}
 
 /** The turn of a send in slow mode: what tells it it went out, or that it never made it. */
 export interface VezDeEnvio {

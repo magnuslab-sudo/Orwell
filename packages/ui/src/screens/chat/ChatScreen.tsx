@@ -145,6 +145,7 @@ export function ChatScreen({
   olderOnlyFromMembers,
   inicioDoAparelho,
   onLoadOlder,
+  loadingOlder = false,
   labelFor,
   iconFor,
   oficial = false,
@@ -152,7 +153,7 @@ export function ChatScreen({
   notasDeVersao = false,
   vagas = false,
   roleFor,
-  fundador,
+  corDoNome,
   apelidoDe,
   menuDaPessoaNaChamada,
   presenceFor,
@@ -346,6 +347,8 @@ export function ChatScreen({
   /** "Load older" reached the start of what this device holds. See `Timeline`. */
   inicioDoAparelho?: boolean
   onLoadOlder: () => void
+  /** "Load older" runs for this conversation: a loading animation in the place of the button. */
+  loadingOlder?: boolean
   /** Display name for a channel: the other person for a DM, else its slug. */
   labelFor: (channel: string) => string
   /** Published icon for the channel, if any. See `space.meta`. */
@@ -377,8 +380,8 @@ export function ChatScreen({
   /** The role of each person in this channel. See `MemberPanel`. */
   /** Someone's role, color and group, all from the same place. See `MemberPanel`. */
   roleFor?: ((address: string) => CargoDoMembro | null) | undefined
-  /** The founder's badge on their lines (1.4.11). See `Timeline`. */
-  fundador?: { endereco: string; nome: string; tint?: string | undefined } | null | undefined
+  /** The colour (a hex) of a person's name, from the role they hold (1.4.21). Absent: no colour (a direct conversation). */
+  corDoNome?: ((address: string) => string | undefined) | undefined
   /** The nickname of each person in this channel (phase 3). See `MemberPanel` and `Timeline`. */
   apelidoDe?: ((address: string) => string | undefined) | undefined
   /** The context for the person menu on call cards (phase 3). See `CallPanel`. */
@@ -1513,6 +1516,7 @@ export function ChatScreen({
             olderOnlyFromMembers={olderOnlyFromMembers}
             inicioDoAparelho={inicioDoAparelho}
             onLoadOlder={onLoadOlder}
+            loadingOlder={loadingOlder}
             onOpenProfile={onOpenProfile}
             pedidoDe={pedidoDe}
             pedidoOcupado={pedidoOcupado}
@@ -1542,7 +1546,7 @@ export function ChatScreen({
             citacaoDe={citacaoDe}
             onIrParaOriginal={onIrParaOriginal}
             autoresNovos={oficial ? autoresNovos : undefined}
-            fundador={fundador}
+            corDoNome={corDoNome}
             edicao={edicao}
           />
           </div>

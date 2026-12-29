@@ -1,4 +1,4 @@
-import { CAPACIDADE_ACCOUNT_DELETE, generateIdentity, moradaDeSala, signDeviceManifest } from "@enclave/protocol"
+import { CAPACIDADE_ACCOUNT_DELETE, generateIdentity, moradaDeSala, signDeviceManifest, toBase64 } from "@enclave/protocol"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { Cliente, contasDeTeste, desligarContas, levantarServidor, type ServidorDeTeste } from "../testes/cliente-de-teste.js"
@@ -70,7 +70,14 @@ describe("a deleted account", () => {
     await client.proximoDe("account.deleting")
     client.fechar()
     expect(tablesWith(server.baseDeDados, ana.address)).toContain("device_manifests")
+    // A leave of the public room that never reached the server (R3-06).
+    const db = new DatabaseSync(server.baseDeDados)
+    const deviceKey = toBase64(ana.deviceSigningPublicKey)
+    db.prepare("INSERT OR IGNORE INTO public_members (canal, address, minuto) VALUES ('#sala:s', ?, 1)").run(ana.address)
+    db.prepare("INSERT OR REPLACE INTO public_counters (canal, device_key, ultimo) VALUES ('#sala:s', ?, 7)").run(deviceKey)
     expect(store.sweepDeletedAccounts(undefined, today + 31)).toBe(1)
+    expect(db.prepare("SELECT 1 FROM public_counters WHERE device_key = ?").all(deviceKey)).toEqual([])
+    db.close()
     expect(tablesWith(server.baseDeDados, ana.address).filter((table) => table !== "channel_claims")).toEqual([])
     expect(tablesWith(server.baseDeDados, rui.address)).toContain("accounts")
     other.fechar()
@@ -111,6 +118,25 @@ describe("a deleted account", () => {
     expect(store.isDeviceRevoked(address, "k")).toBe(true)
     db.close()
   })
+
+  it("a device that stays connected keeps its last-use day current (R3-02)", async () => {
+    server = await levantarServidor()
+    const { store, gateway } = server.enclave
+    const [ana, rui] = [generateIdentity(server.casa), generateIdentity(server.casa)]
+    const connected = await Cliente.ligarComCadeia(server.url, ana)
+    const gone = await Cliente.ligarComCadeia(server.url, rui)
+    await connected.ateAoPong()
+    await gone.ateAoPong()
+    gone.fechar()
+    await expect.poll(() => gateway.isSignedIn(rui.address)).toBe(false)
+    const db = new DatabaseSync(server.baseDeDados)
+    db.prepare("UPDATE devices SET last_seen_day = ?").run(today - 20)
+    db.close()
+    store.touchDevices(gateway.signedInDevices())
+    expect(store.lastSeenOf(ana.address).map((device) => device.day)).toEqual([Math.floor(Date.now() / 86_400_000)])
+    expect(store.lastSeenOf(rui.address).map((device) => device.day)).toEqual([today - 20])
+    connected.fechar()
+  }, 30_000)
 
   it("a client learns from hello.ok that this server does it", async () => {
     server = await levantarServidor()

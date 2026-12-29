@@ -203,6 +203,8 @@ export function itensDaSala(ctx: {
   accoes: {
     abrir: () => void
     renomear: () => void
+    /** The room's properties sheet (1.4.21): name, category, who writes. Absent: the entry does not appear. */
+    propriedades?: (() => void) | undefined
     fechar: () => void
     /**
      * Who writes in this room (read-only rooms, 12/11/2026). Absent for a voice
@@ -230,7 +232,8 @@ export function itensDaSala(ctx: {
   // arriving without a room keep being stored in it.
   if (!ctx.podeOrganizar) return itens
 
-  itens.push({ label: strings.menu.renameRoom, separatorBefore: true, onSelect: ctx.accoes.renomear })
+  if (ctx.accoes.propriedades) itens.push({ label: strings.menu.properties, separatorBefore: true, onSelect: ctx.accoes.propriedades })
+  itens.push({ label: strings.menu.renameRoom, separatorBefore: !ctx.accoes.propriedades, onSelect: ctx.accoes.renomear })
   if (ctx.mover) itens.push(ctx.mover)
   if (ctx.accoes.quemEscreve) itens.push({ label: strings.soLeitura.menu, onSelect: ctx.accoes.quemEscreve })
   if (ctx.accoes.acesso) itens.push({ label: strings.salaPrivada.acesso, onSelect: ctx.accoes.acesso })

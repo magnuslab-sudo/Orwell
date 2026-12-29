@@ -177,7 +177,7 @@ describe("the Founder role elsewhere (1.4.11)", () => {
   })
 
   const linha = (seq: number, sender: string): ChatMessage => ({ channel: "!sala:s", seq, sender, payload: { t: "message", id: `id-${seq}`, sentAt: seq * 600_000, body: `linha ${seq}` } })
-  const linhas = (fundador: React.ComponentProps<typeof Timeline>["fundador"]): HTMLElement =>
+  const linhas = (corDoNome: React.ComponentProps<typeof Timeline>["corDoNome"]): HTMLElement =>
     render(
       <Timeline
         channel="!sala:s"
@@ -188,14 +188,14 @@ describe("the Founder role elsewhere (1.4.11)", () => {
         me={null}
         nameFor={(quem) => quem}
         directory={new Map<string, Profile>()}
-        fundador={fundador}
+        corDoNome={corDoNome}
       />,
       { wrapper: ToastProvider },
     ).container
 
   it("no badge or role name next to the founder's name in messages; the name takes the role colour", () => {
-    const { nome, tint } = rotuloDoFundador({ name: "Chefe", colour: "ambar" })
-    const container = linhas({ endereco: "@ana:s", nome, tint })
+    const { tint } = rotuloDoFundador({ name: "Chefe", colour: "ambar" })
+    const container = linhas((quem) => (quem === "@ana:s" ? tint : undefined))
     expect(container.querySelector(".message-cargo, [data-cargo]")).toBeNull()
     const autores = [...container.querySelectorAll<HTMLElement>(".message header .author")]
     expect(autores).toHaveLength(2)
@@ -208,7 +208,7 @@ describe("the Founder role elsewhere (1.4.11)", () => {
   })
 
   it("with nothing set, no badge and no colour on the founder's name", () => {
-    const container = linhas({ endereco: "@ana:s", ...rotuloDoFundador(null) })
+    const container = linhas(() => rotuloDoFundador(null).tint)
     expect(container.querySelector(".message-cargo, [data-cargo]")).toBeNull()
     expect(container.querySelector(".message header")?.textContent).not.toContain(strings.roomProperties.roleFounder)
     for (const autor of container.querySelectorAll<HTMLElement>(".message header .author")) expect(autor.getAttribute("style") ?? "").not.toContain("--role-tint")

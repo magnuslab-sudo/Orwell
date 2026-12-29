@@ -154,6 +154,8 @@ describe("the tape", () => {
   it("4. a Welcome during catch-up", async () => {
     const [ana, bento] = await contas(["Ana", "Bento"])
     const c1 = await canalComTodos(servidor, ana!, [bento!])
+    // As in 1: what he says once on arrival belongs before the recorded window.
+    await ate(() => bento!.vault.contents.cofreAnunciado?.[c1] !== undefined && bento!.vault.contents.reenviadoPara?.[c1] !== undefined, "Bento has announced himself", 30_000)
     bento!.session.disconnect()
     for (let i = 0; i < 150; i++) await ana!.session.send(c1, mensagem(`c1 ${i}`))
     const c2 = await canalComTodos(servidor, ana!, [])
@@ -161,6 +163,8 @@ describe("the tape", () => {
     const { fita: f, session } = await reabrirGravando(bento!, [ana!])
     await session.connect()
     await ate(() => corpos(session, c1).includes("c1 149") && session.channels.includes(c2), "Bento caught up and seated", 120_000)
+    // The room's stored settings come last, after a request to the server.
+    await ate(() => f.eventos.some((e) => e.includes("c2 cofre-aplicado")), "the settings of c2 came", 30_000).catch(() => {})
     await conferir("04-welcome-during-catch-up", f)
   }, 240_000)
 

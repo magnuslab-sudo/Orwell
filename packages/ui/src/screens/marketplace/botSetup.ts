@@ -50,6 +50,8 @@ export interface BotForm {
   failuresBeforeDown: number
   welcomeText: string
   rulesText: string
+  /** The room of the rules. Empty: the room of the welcome. */
+  rulesRoom: string
   acceptEmoji: string
   role: string
 }
@@ -85,6 +87,7 @@ export function emptyForm(bot: OfficialBotId, channel: string, name: string, wel
     failuresBeforeDown: 3,
     welcomeText,
     rulesText: "",
+    rulesRoom: "",
     acceptEmoji: "✅",
     role: "",
   }
@@ -182,6 +185,7 @@ export function buildEntry(bot: OfficialBotId, form: BotForm, options: BuildOpti
         settings: {
           welcomeText: form.welcomeText.trim(),
           rulesText: form.rulesText.trim(),
+          ...(form.rulesRoom ? { rulesRoom: form.rulesRoom } : {}),
           acceptEmoji: form.acceptEmoji.trim(),
           ...(form.role ? { role: form.role } : {}),
         },
@@ -259,7 +263,7 @@ export function formFromEntry(entry: OfficialBotEntry): BotForm {
         failuresBeforeDown: entry.settings.checks[0]?.failuresBeforeDown ?? 3,
       }
     case "welcome":
-      return { ...base, welcomeText: entry.settings.welcomeText, rulesText: entry.settings.rulesText, acceptEmoji: entry.settings.acceptEmoji, role: entry.settings.role ?? "" }
+      return { ...base, welcomeText: entry.settings.welcomeText, rulesText: entry.settings.rulesText, rulesRoom: entry.settings.rulesRoom ?? "", acceptEmoji: entry.settings.acceptEmoji, role: entry.settings.role ?? "" }
   }
 }
 

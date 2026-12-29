@@ -24,6 +24,7 @@ afterEach(() => {
   cleanup()
   entrar = vi.fn(async () => ({ ok: true }))
   largo = false
+  explore = false
   window.matchMedia = matchMediaOriginal
 })
 
@@ -49,11 +50,25 @@ let onCallActivity: ((event: { channel: string; from: string; joined: boolean; r
 let entrar: ReturnType<typeof vi.fn> = vi.fn(async () => ({ ok: true }))
 /** The `leave` of the bridge for this run: navigating can never call it. */
 let sair: ReturnType<typeof vi.fn> = vi.fn()
+/** Whether this server has Explore. */
+let explore = false
 
 function ponte(): EnclaveBridge {
   onCallParticipants = null
   onCallActivity = null
   return {
+    ...(explore
+      ? {
+          explore: {
+            available: async () => true,
+            index: async () => ({ listings: [], rejected: 0 }),
+            join: async () => "",
+            canManage: async () => false,
+            stateOf: async () => null,
+            freeSlots: async () => 4,
+          },
+        }
+      : {}),
     vault: {
       status: async () => ({ exists: true, supportsOsProtection: true }),
       unlock: async () => ({ ok: true }),
@@ -116,7 +131,11 @@ function ponte(): EnclaveBridge {
       message: () => () => {},
       epoch: () => () => {},
       status: () => () => {},
-      connection: () => () => {},
+      connection: (listen: (payload: unknown) => void) => {
+        // Explore is asked for once online.
+        if (explore) setTimeout(() => act(() => listen({ state: "online" })), 0)
+        return () => {}
+      },
       channels: () => () => {},
       presence: () => () => {},
       typing: () => () => {},
@@ -239,6 +258,31 @@ describe("a janela da chamada na concha", () => {
     })
     expect(document.querySelector("section.call.call-sala")).toBeTruthy()
     expect(donosDoSom()).toBe(1)
+  })
+})
+
+/**
+ * The Marketplace and Explore have no channel column, and on a wide screen no dock was mounted
+ * there: nobody played the sound. Every destination of the rail has one sound owner.
+ */
+describe("the call keeps its sound in every tab", () => {
+  const TABS = ["people", "marketplace", "exploreCommunities", "social", "profile", "settings", "chat"] as const
+  it.each([
+    ["narrow", false],
+    ["wide", true],
+  ])("on a %s screen", async (_name, wide) => {
+    if (wide) ecraLargo()
+    explore = true
+    await comChamadaAberta()
+    for (const tab of TABS) {
+      const button = await screen.findByRole("button", { name: strings.rail[tab] })
+      await act(async () => {
+        button.click()
+        await new Promise((r) => setTimeout(r, 30))
+      })
+      expect(donosDoSom(), tab).toBe(1)
+    }
+    expect(sair).not.toHaveBeenCalled()
   })
 })
 

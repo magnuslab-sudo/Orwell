@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { comCabecalho, semCabecalho } from "./cabecalhoDoCofre.js"
 import { Vault, type DerivarChaveDoCofre, type VaultBackend } from "./vault.js"
 
@@ -15,6 +15,9 @@ import { Vault, type DerivarChaveDoCofre, type VaultBackend } from "./vault.js"
  * (decoded or parsed), the plaintext is decoded once and parsed once, and the
  * gate's header read builds no string of the vault at all.
  */
+
+// Each test makes a vault of a few MB: past 5 s on a machine that is also doing something else.
+vi.setConfig({ testTimeout: 60_000 })
 
 class Disk implements VaultBackend {
   bytes: Uint8Array | null = null

@@ -24,6 +24,7 @@ let enviar = vi.fn(async () => ({ ok: true }))
 let apagar = vi.fn(async () => ({ ok: true }))
 let historico: unknown[] = []
 let podeEditar = true
+let setRoom = vi.fn(async () => ({ ok: true }))
 /** The bridge's `permissoes.em` for this account: `null` is an older bridge without it. */
 let meusPoderes: string[] | null = null
 /** The bridge's vault read of reactions; `null`: an older bridge without it. */
@@ -38,6 +39,7 @@ beforeEach(() => {
   apagar = vi.fn(async () => ({ ok: true }))
   historico = []
   podeEditar = true
+  setRoom = vi.fn(async () => ({ ok: true }))
   meusPoderes = null
   arquivo = []
   moderadores = new Set()
@@ -75,6 +77,7 @@ function ponte(): EnclaveBridge {
       mayCreatePoll: () => poder.criar,
       mayModerate: (_canal: string, quem: string) => moderadores.has(quem),
       mayEdit: () => podeEditar,
+      setRoom: setRoom,
       ...(meusPoderes !== null
         ? { permissoes: { em: () => meusPoderes, todos: () => ({ powers: [] }), maySetSobreposicoes: () => false }, privadas: { nascePrivada: () => false, salas: () => [], paiDe: () => null, acesso: () => null, porActualizar: () => 0 } }
         : {}),
@@ -190,6 +193,28 @@ describe("criar sala numa categoria", () => {
       await Promise.resolve()
     })
     expect(campoDaCategoria().value).toBe("")
+  })
+
+  it("«Propriedades» no menu de uma sala muda o nome e a categoria, e guarda o resto da sala", async () => {
+    await abrirSala("conversa")
+    const row = [...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent?.includes("adega")) as HTMLElement
+    await act(async () => {
+      fireEvent.contextMenu(row.querySelector("button") ?? row, { clientX: 10, clientY: 10 })
+      await Promise.resolve()
+    })
+    await act(async () => {
+      screen.getByRole("menuitem", { name: strings.menu.properties }).click()
+      await Promise.resolve()
+    })
+    expect(campoDaCategoria().value).toBe("Cave")
+    fireEvent.change(campoDaCategoria(), { target: { value: "Cozinha" } })
+    fireEvent.change(screen.getByLabelText(strings.newRoom.nameLabel), { target: { value: "lagar velho" } })
+    await act(async () => {
+      screen.getByRole("button", { name: strings.roomSheet.save }).click()
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(setRoom).toHaveBeenCalledWith(LAGAR, { room: "adega", name: "lagar velho", category: "Cozinha", kind: "text", position: 1 })
+    expect(screen.queryByRole("dialog", { name: strings.roomSheet.title })).toBeNull()
   })
 
   it("sem poder organizar as salas, não há +", async () => {

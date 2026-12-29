@@ -10,6 +10,7 @@ function fakeCommunity(members: string[]) {
   const reactionListeners: Parameters<Community["onReaction"]>[0][] = []
   const roles = new Map<string, string[]>()
   const assigned: [string, string[]][] = []
+  const deleted: string[] = []
   const community: Community = {
     self: "bot",
     members: () => [...members],
@@ -21,16 +22,33 @@ function fakeCommunity(members: string[]) {
       roles.set(account, list)
       assigned.push([account, list])
     },
+    deleteOwn: async (_, id) => void deleted.push(id),
   }
   return {
     community,
     assigned,
+    deleted,
     roles,
     join: (account: string) => {
       members.push(account)
       memberListeners.forEach((o) => o(CHANNEL))
     },
     react: (author: string, target: string, emoji = "✅", remove = false) => reactionListeners.forEach((o) => o({ channel: CHANNEL, author, target, emoji, remove })),
+  }
+}
+
+/** A clock the test moves by hand. */
+function handClock() {
+  const timers = new Map<number, () => void>()
+  let next = 0
+  return {
+    clock: { setTimeout: (fn: () => void) => (timers.set(++next, fn), next), clearTimeout: (id: unknown) => void timers.delete(id as number) },
+    timers,
+    fire: () => {
+      const all = [...timers.values()]
+      timers.clear()
+      all.forEach((fn) => fn())
+    },
   }
 }
 
@@ -102,6 +120,69 @@ describe("the welcome and rules bot", () => {
     const same = await start({ acceptEmoji: "👍", rulesText: "Be very kind.", welcomeText: "Hello {member}" })
     expect(same.ctx.posted).toEqual([])
     await same.stop()
+  })
+
+  it("the rules go to their own room, and the welcome to its room (1.4.21)", async () => {
+    const f = fakeCommunity(["bot", "ana"])
+    const ctx = testContext({ ...ENTRY, settings: { ...ENTRY.settings, rulesRoom: "rules" } })
+    const plugin = startWelcome(ctx as never, f.community)
+    await settle()
+    f.join("eva")
+    await settle()
+    expect(ctx.posted.map((p) => [p.text.split("\n")[0], p.room])).toEqual([
+      ["Be kind.", "rules"],
+      ["Welcome, @eva!", "lobby"],
+    ])
+    await plugin.stop()
+  })
+
+  it("who joins later reads the rules: one new copy after them, and the old one is deleted (1.4.21)", async () => {
+    const f = fakeCommunity(["bot", "ana"])
+    const time = handClock()
+    const ctx = { ...testContext({ ...ENTRY, settings: { ...ENTRY.settings, rulesRoom: "rules" } }), clock: time.clock }
+    const plugin = startWelcome(ctx as never, f.community)
+    await settle()
+    const rules = () => ctx.posted.filter((p) => p.room === "rules")
+    expect(rules()).toHaveLength(1)
+    // Two people together: one post.
+    f.join("eva")
+    f.join("rui")
+    await settle()
+    expect(time.timers.size).toBe(1)
+    time.fire()
+    await settle()
+    expect(rules()).toHaveLength(2)
+    expect(f.deleted).toEqual(["id-1"])
+    // The copy they read is the one that counts.
+    f.react("eva", ctx.data["t/rules"] as string)
+    await settle()
+    // A reaction that was on its way to the copy just deleted counts too: the same rules.
+    f.react("rui", "id-1")
+    await settle()
+    expect(f.assigned).toEqual([["eva", ["member"]], ["rui", ["member"]]])
+    // Nobody new: nothing more. And a stop leaves no timer behind.
+    f.join("eva")
+    await settle()
+    expect(time.timers.size).toBe(0)
+    f.join("ivo")
+    await settle()
+    await plugin.stop()
+    expect(time.timers.size).toBe(0)
+  })
+
+  it("a rules room chosen in an edit posts the rules there and deletes the old copy (1.4.21)", async () => {
+    const f = fakeCommunity(["bot", "ana"])
+    const first = testContext(ENTRY)
+    const plugin = startWelcome(first as never, f.community)
+    await settle()
+    await plugin.stop()
+    const ctx = testContext({ ...ENTRY, settings: { ...ENTRY.settings, rulesRoom: "rules" } })
+    Object.assign(ctx.data, first.data)
+    const again = startWelcome(ctx as never, f.community)
+    await settle()
+    expect(ctx.posted.map((p) => p.room)).toEqual(["rules"])
+    expect(f.deleted).toEqual(["id-1"])
+    await again.stop()
   })
 
   it("a bot from 1.4.19, with its rules already out, does not post them again after the update (K-7)", async () => {

@@ -351,6 +351,8 @@ export async function buildServer(config: ServerConfig, opcoes: OpcoesDoServidor
 
   // Key packages nobody will use, and accounts that only a silent device keeps in a channel. Hourly.
   const deviceSweep = setInterval(() => {
+    // First: a device connected for days uses the account, and does not sign in again to say so (R3-02).
+    store.touchDevices(gateway.signedInDevices())
     store.sweepKeyPackages()
     store.settleLeavers()
     store.sweepDeletedAccounts((address) => gateway.isSignedIn(address))

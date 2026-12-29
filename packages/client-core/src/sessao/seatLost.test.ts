@@ -50,6 +50,19 @@ describe("a no-seat refusal, by cause (A-6)", () => {
     expect(did).toEqual(["ask"])
   })
 
+  it("a drop takes the clock with it: the next connection asks again and waits its own time (R3-03)", () => {
+    seat.refused(C)
+    vi.advanceTimersByTime(SeatLost.RECEIPT_MS - 100)
+    seat.dropped()
+    vi.advanceTimersByTime(200)
+    expect(did).toEqual(["ask"])
+    seat.refused(C)
+    vi.advanceTimersByTime(SeatLost.RECEIPT_MS - 100)
+    expect(did).toEqual(["ask", "ask"])
+    vi.advanceTimersByTime(200)
+    expect(did).toEqual(["ask", "ask", "tell"])
+  })
+
   it("lost, and the server does not know the seat: asked once, then told once", () => {
     for (let i = 0; i < 20; i++) seat.refused(C)
     expect(did).toEqual(["ask"])

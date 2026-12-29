@@ -919,6 +919,7 @@ export const pt = {
     discard: "Descartar",
     newMessages: "↓ Novas mensagens",
     loadOlder: "Carregar mais antigas",
+    loadingOlder: "A carregar mensagens mais antigas…",
     /** The top of a conversation when "load older" reached the start of what this device holds (17/11/2026). */
     inicioDoAparelho: "Não há mensagens mais antigas neste aparelho. As de antes de ele entrar não se lêem aqui.",
     joinPending: "Pedido enviado. Entras quando quem fez o link estiver online.",
@@ -3860,6 +3861,14 @@ export const pt = {
     deleteCategory: "Apagar categoria",
   },
 
+  roomSheet: {
+    title: "Propriedades da sala",
+    lead: "O nome e a categoria mudam para todos os membros.",
+    save: "Guardar",
+    saving: "A guardar…",
+    saved: "As propriedades da sala foram guardadas.",
+  },
+
   newRoom: {
     title: "Nova sala",
     lead: "Uma sala dentro desta comunidade. Quem cá está vê todas.",
@@ -5725,7 +5734,7 @@ export const pt = {
       name: "Nome do bot",
       nameHint: "12 caracteres ou menos. Os membros vêem-no ao lado das mensagens do bot.",
       defaultName: { rss: "Notícias", github: "GitHub", uptime: "Estado", welcome: "Boas-vindas" },
-      roomFor: { rss: "Sala das notícias", github: "Sala das novidades", uptime: "Sala dos alertas", welcome: "Sala das boas-vindas e das regras" },
+      roomFor: { rss: "Sala das notícias", github: "Sala das novidades", uptime: "Sala dos alertas", welcome: "Sala das boas-vindas" },
       feeds: "Feeds",
       feedUrl: (n: number): string => `Endereço do feed ${n}`,
       feedInterval: (n: number): string => `Com que frequência ler o feed ${n}`,
@@ -5756,6 +5765,9 @@ export const pt = {
       welcomeTextHint: "Escreve {member} onde vai a menção a quem entrou.",
       welcomeDefault: "Bem-vindo, {member}!",
       rulesText: "Regras. Deixa vazio para não ter regras.",
+      rulesRoom: "Sala das regras",
+      sameRoomAsWelcome: "A mesma sala das boas-vindas",
+      rulesRoomHint: "Quando alguém entra, o bot publica as regras outra vez e apaga a cópia antiga. Quem entra não lê as mensagens de antes de entrar.",
       emoji: "Emoji para aceitar as regras",
       role: "Cargo depois de aceitar as regras",
       noRole: "Nenhum cargo",

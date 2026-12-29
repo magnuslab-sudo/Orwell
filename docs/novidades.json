@@ -1,5 +1,64 @@
 [
   {
+    "versao": "1.4.21",
+    "nome": "Verbum",
+    "data": "2026-12-28",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Role colours always show in the chat: the name of the person who wrote takes the colour of their role, also in quoted messages and in every theme."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Room properties: right-click a room (on a phone, hold it) and choose Properties to change its name, its category and who writes in it. For people who can manage the rooms."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Welcome bot: the rules can have a room of their own. When someone joins, the bot posts the rules again and deletes the old copy, so new members can always read them. Each time, the rules room shows as unread."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Load older messages shows a loading animation, and the messages appear together when they are ready."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The icon of a community shows as soon as you join, also when you join by an invite link."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Calls: the sound no longer stops when you open the Marketplace or Explore during a call on a wide screen."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A community you join by a link or from Explore shows at once on your other devices. It could take ten minutes."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Public voice rooms: a room where somebody started to join and did not finish no longer refuses everybody after them (Error 401). The server has this since 28 December."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Pairing: a new device that gives up, or loses its connection, before it comes in no longer counts as paired. An account with four devices no longer loses one for it."
+      },
+      {
+        "tipo": "fix",
+        "texto": "An edit or a reaction held by the rate limit goes out once after a dropped connection. Quick taps on the same reaction keep the last one."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Error 350 no longer appears right after a new connection because of a wait from the old one."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Server: a device that stays connected for weeks no longer counts as absent. A deleted account also leaves the member list of the public room after 30 days."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Self-hosting: the image build on a host with Linux 7 takes a media engine that starts."
+      }
+    ]
+  },
+  {
     "versao": "1.4.20",
     "nome": "Verbum",
     "data": "2026-12-27",

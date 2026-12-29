@@ -43,6 +43,7 @@ export function communityFromSession(session: Session, self: string): Community 
       }),
     rolesOf: (channel, account) => session.rolesFor(channel, account),
     assignRoles: (channel, account, roles) => session.assignRoles(channel, account, roles),
+    deleteOwn: (channel, id) => session.deleteMessage(channel, id),
   }
 }
 

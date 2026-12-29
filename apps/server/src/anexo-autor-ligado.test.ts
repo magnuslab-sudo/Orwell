@@ -61,6 +61,23 @@ async function despejar(conta: ContaDeTeste, canal: string, id: string): Promise
   if (entrada) await conta.session.armazem.apagar(shasDoPayload(entrada.payload))
 }
 
+/**
+ * Dump until the bytes stay out. Seating a member can bring them back to those who
+ * already had the entry, a moment later on a busy machine: one dump could come too early.
+ */
+async function despejarDeVez(contas: ContaDeTeste[], canal: string, id: string): Promise<void> {
+  const inicio = Date.now()
+  let desde = Date.now()
+  while (Date.now() - desde < 1_500) {
+    if (Date.now() - inicio > 30_000) throw new Error("the bytes keep coming back")
+    for (const conta of contas) {
+      if ((await imagemNoAparelho(conta, canal, id)) !== null) desde = Date.now()
+      await despejar(conta, canal, id)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
 /** The image's bytes on this device, as the data URL the test sent. */
 async function imagemNoAparelho(conta: ContaDeTeste, canal: string, id: string): Promise<string | null> {
   const entrada = entradasDoCanal(conta.vault.contents, canal).find((e) => e.payload["id"] === id)
@@ -102,8 +119,7 @@ async function salaComAutorAlto(): Promise<{ canal: string; id: string; ze: Cont
   // A small image comes with the snapshot: Eva loses it to the dump too. Seating
   // her can bring the bytes back to whoever seated her (Ana answered in a first
   // run), so the four lose them once more.
-  await despejar(eva, canal, id)
-  for (const conta of outros) await despejar(conta, canal, id)
+  await despejarDeVez([eva, ...outros], canal, id)
   return { canal, id, ze, eva, outros }
 }
 
@@ -159,8 +175,7 @@ describe("o autor está ligado: a imagem chega", () => {
     // what is its own to whoever arrived), as in `salaComAutorAlto`. Without this
     // dump Zé's computer held them again and answered first in about 1 run of 3:
     // Eva got the image, from the device the test says no longer has it.
-    await despejar(eva, canal, id)
-    for (const conta of [ana, bruno, carlos, ze]) await despejar(conta, canal, id)
+    await despejarDeVez([eva, ana, bruno, carlos, ze], canal, id)
     const desfecho = await eva.session.pedirAnexo(canal, id, 0)
     expect(desfecho).toMatchObject({ ok: true })
     expect(telemovel.session.estatisticasDaSincronia.anexosEnviados).toBe(1)

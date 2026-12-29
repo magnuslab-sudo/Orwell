@@ -81,21 +81,40 @@ export function useSpaceMeta(
     setDoCofre((actual) => (mesmoConteudo(actual, mapa) ? actual : mapa))
   }, [chave])
 
-  useEffect(refresh, [refresh])
+  /*
+    A banner that enters or leaves the message list also reads the vault again
+    (1.4.21): the list drops what is not conversation first, and who had just
+    joined then had neither the live copy nor the vault's.
+  */
+  const banners = useMemo(
+    () =>
+      messages
+        .filter((message) => message.payload.t === "space.meta")
+        .map((message) => `${message.channel} ${message.seq} ${String((message.payload as { updatedAt?: unknown }).updatedAt)}`)
+        .join(SEPARADOR),
+    [messages],
+  )
+  useEffect(refresh, [refresh, banners])
 
   const spaceMeta = useMemo(() => {
     const mapa = new Map(doCofre)
     for (const message of messages) {
       if (message.payload.t !== "space.meta") continue
-      const bruto = message.payload as { name?: unknown; topic?: unknown; icon?: { inline?: unknown }; updatedAt?: unknown }
+      const bruto = message.payload as { name?: unknown; topic?: unknown; icon?: { inline?: unknown; ref?: unknown }; updatedAt?: unknown }
       if (typeof bruto.name !== "string") continue
       const at = typeof bruto.updatedAt === "number" ? bruto.updatedAt : 0
       const conhecido = mapa.get(message.channel)
       if (conhecido && (conhecido.updatedAt ?? 0) > at) continue
+      // The same banner the vault has, with its picture there: the vault's is complete.
+      if (conhecido?.updatedAt === at && (conhecido.icon || conhecido.iconRef)) continue
+      // The core puts the bytes in the media store and gives `{ ref }`, as the vault does (1.4.21).
+      const ref = typeof bruto.icon?.ref === "string" ? bruto.icon.ref : undefined
       mapa.set(message.channel, {
         name: bruto.name,
         ...(typeof bruto.topic === "string" ? { topic: bruto.topic } : {}),
         ...(typeof bruto.icon?.inline === "string" ? { icon: bruto.icon.inline } : {}),
+        ...(ref ? { iconRef: ref } : {}),
+        ...(ref && conhecido?.iconRef === ref && conhecido.iconMini ? { iconMini: conhecido.iconMini } : {}),
         updatedAt: at,
       })
     }

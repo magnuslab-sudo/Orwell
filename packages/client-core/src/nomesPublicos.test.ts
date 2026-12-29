@@ -26,6 +26,8 @@ import { fundirNomesLeves, newVaultContents, upsertDirectory } from "./vault.js"
  */
 
 const CASA = parseServerName("orwell.test")
+/** Taken before the fake timers: WebCrypto answers from another thread, in real time. */
+const realTimeout = globalThis.setTimeout
 const SALA = "#comum:orwell.test"
 const eu = generateIdentity(CASA)
 const ana = generateIdentity(CASA)
@@ -224,7 +226,10 @@ describe("public room names: only requested authors who are members (1.4.7, U5)"
     async function responder(n: number, lista: unknown[]): Promise<void> {
       const selado = selarNomes(fromBase64(chaves[n - 1]!), SALA, new TextEncoder().encode(JSON.stringify(lista)))
       nomes.aoFrame({ t: "pub.names", canal: SALA, pedido: `p${n}`, selado: toBase64(selado) })
-      for (let i = 0; i < 50; i++) await vi.advanceTimersByTimeAsync(1)
+      for (let i = 0; i < 50; i++) {
+        await vi.advanceTimersByTimeAsync(1)
+        await new Promise((resolve) => realTimeout(resolve, 4))
+      }
     }
     return { nomes, aplicados, responder }
   }

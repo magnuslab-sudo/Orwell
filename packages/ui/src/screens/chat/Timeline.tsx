@@ -95,6 +95,7 @@ export const MessageRow = memoComLingua(function MessageRow({
   mencaoVista = false,
   autorNovo = false,
   corDoCargoDoAutor,
+  citacaoCor,
   editor,
 }: {
   message: ChatMessage
@@ -244,11 +245,13 @@ export const MessageRow = memoComLingua(function MessageRow({
    */
   autorNovo?: boolean | undefined
   /**
-   * The Founder role's colour (a hex) on the founder's name in their lines (1.4.11).
+   * The colour (a hex) of the author's role, on their name (1.4.11 for the founder, 1.4.21 for every role).
    * No badge and no role name beside it (owner, option C): the crown is in the
    * member list, the name of the role in the profile.
    */
   corDoCargoDoAutor?: string | undefined
+  /** The same for the author of the quoted message. */
+  citacaoCor?: string | undefined
   /**
    * The edit box, when this line is being edited (26/12/2026). It takes the
    * place of the text and of the edited mark, like Discord. Only the one line
@@ -402,6 +405,7 @@ export const MessageRow = memoComLingua(function MessageRow({
             nome={citacaoNome ?? ""}
             texto={citacaoTexto ?? ""}
             perfil={citacaoPerfil}
+            cor={citacaoCor}
             mencionou={citacaoMencionou}
             onIr={onIrParaOriginal}
           />
@@ -822,6 +826,7 @@ function LinhaDeCitacao({
   nome,
   texto,
   perfil,
+  cor,
   mencionou,
   onIr,
 }: {
@@ -831,6 +836,7 @@ function LinhaDeCitacao({
   nome: string
   texto: string
   perfil: Profile | undefined
+  cor: string | undefined
   /** The reply mentioned the author of the original: "@" before the name. */
   mencionou: boolean
   onIr: ((id: string) => void) | undefined
@@ -854,7 +860,7 @@ function LinhaDeCitacao({
       <span className="message-citacao-cara" aria-hidden="true">
         <Avatar profile={perfil} fallback={autor?.[1] ?? "?"} endereco={autor} />
       </span>
-      <span className="message-citacao-nome">
+      <span className={cor ? "message-citacao-nome com-cargo" : "message-citacao-nome"} style={tintaDoPapel(cor)}>
         {/* The visible reason a reply to me is lit: it pinged me. Without the "@",
             a lit reply showed no reason at all (17/11/2026). */}
         {mencionou && <span className="message-citacao-arroba">@</span>}
@@ -960,6 +966,7 @@ function TimelineInteira({
   canLoadOlder = false,
   inicioDoAparelho = false,
   onLoadOlder,
+  loadingOlder = false,
   onOpenProfile,
   pedidoDe,
   pedidoOcupado,
@@ -986,7 +993,7 @@ function TimelineInteira({
   onIrParaOriginal,
   ocultar,
   autoresNovos,
-  fundador,
+  corDoNome,
   nomeDaLista,
   edicao,
 }: {
@@ -1105,6 +1112,8 @@ function TimelineInteira({
    */
   inicioDoAparelho?: boolean | undefined
   onLoadOlder?: () => void
+  /** "Load older" runs: the loading animation takes the place of the button. */
+  loadingOlder?: boolean
   /** Click on a mention: that person's profile, which the shell draws. */
   onOpenProfile?: ((address: string) => void) | undefined
   /**
@@ -1184,11 +1193,8 @@ function TimelineInteira({
   ocultar?: ((message: ChatMessage) => boolean) | undefined
   /** Authors in their first 24 hours, in the common room (1.3.26). See `MessageRow.autorNovo`. */
   autoresNovos?: ReadonlySet<string> | undefined
-  /**
-   * The channel's founder and the name and colour of the Founder role (1.4.11):
-   * their lines carry the badge. Absent: no badge (a direct conversation).
-   */
-  fundador?: { endereco: string; nome: string; tint?: string | undefined } | null | undefined
+  /** The colour (a hex) of a person's name, from the role they hold (1.4.21). Absent: no colour (a direct conversation). */
+  corDoNome?: ((address: string) => string | undefined) | undefined
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
 
@@ -1248,7 +1254,8 @@ function TimelineInteira({
     </div>
   )
 
-  const marcaDoLugar = lugar && aSincronizar ? (
+  // While "load older" runs, its own animation says it: the "syncing" line stays out.
+  const marcaDoLugar = lugar && aSincronizar && !loadingOlder ? (
     <div className="timeline-lugar" role="note" data-lugar={lugar.seq}>
       <span className="timeline-lugar-texto">{strings.sincronia.lugar}</span>
       <time className="timeline-lugar-data" dateTime={(dataValida(lugar.em) ? new Date(lugar.em).toISOString() : undefined)}>
@@ -1964,7 +1971,17 @@ function TimelineInteira({
           gate of the empty state, right below. A button alone at the top of a
           blank screen, with the explanation half a meter away, were two halves
           of the same sentence in different places. */}
-      {!semNada && inicio === 0 && canLoadOlder && onLoadOlder && (
+      {(semNada || inicio === 0) && loadingOlder && (
+        <p className="timeline-loading-older" role="status">
+          <span className="timeline-loading-older-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          {strings.chat.loadingOlder}
+        </p>
+      )}
+      {!semNada && inicio === 0 && !loadingOlder && canLoadOlder && onLoadOlder && (
         <button type="button" className="timeline-load-older" onClick={carregarAntigas}>
           {strings.chat.loadOlder}
         </button>
@@ -1992,7 +2009,7 @@ function TimelineInteira({
             title={strings.chat.timelineOlderTitle}
             body={strings.chat.timelineOlderBody}
             /* The gate needs something to open (1.3.25): the same rule as the button above the first line. */
-            {...(canLoadOlder && olderOnlyFromMembers !== true && onLoadOlder ? { action: { label: strings.chat.loadOlder, onClick: carregarAntigas } } : {})}
+            {...(canLoadOlder && !loadingOlder && olderOnlyFromMembers !== true && onLoadOlder ? { action: { label: strings.chat.loadOlder, onClick: carregarAntigas } } : {})}
           />
         ) : porque === "despejado" ? (
           <EmptyState title={strings.chat.timelineKeptTitle} body={strings.chat.timelineKeptBody} />
@@ -2068,8 +2085,9 @@ function TimelineInteira({
             message={message}
             grouped={grouped}
             autorNovo={autoresNovos?.has(message.sender) ?? false}
-            /* Values, not the object, for the memo: only the founder's lines carry them. */
-            corDoCargoDoAutor={fundador && message.sender === fundador.endereco ? fundador.tint : undefined}
+            /* Plain values, for the line's memo. */
+            corDoCargoDoAutor={corDoNome?.(message.sender)}
+            citacaoCor={original ? corDoNome?.(original.sender) : undefined}
             authorName={nameFor(message.sender)}
             apelido={apelidoDe?.(message.sender)}
             profile={directory.get(message.sender)}

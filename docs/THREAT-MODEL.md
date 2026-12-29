@@ -28,6 +28,12 @@ the code, mostly in Portuguese.
 - **A compromised client build.** Installers are unsigned and builds are not
   reproducible yet. The web build is as trustworthy as the server that serves
   it, on every load.
+- **An operator who ends the accounts of the server.** The server can announce a
+  cutoff date (`accountsResetAtMinute`), and each app then deletes, without asking,
+  an account older than it from the device: keys, history and all. It exists for a
+  server that starts over. An operator who abuses it reads nothing, but destroys
+  accounts and history on every device that connects. The way back is the account
+  file saved beforehand. The apps keep no copy aside.
 - **A global passive adversary.** We pad and round timestamps but send no cover
   traffic, so timing correlation can still show that two people talk.
 
@@ -80,7 +86,7 @@ adds a line here.
 | An opaque account id and its Ed25519 public key | Logins must be verified | A hash of a key, linked to no person and to nothing on other servers |
 | A key per device, its first-login minute, and so the device count (max four, `APARELHOS_POR_CONTA`) | Key packages belong to devices | From 1.4.0 also the day each device last logged in (`devices.last_seen_day`, day only), so a fifth device can replace the least recently used. Which device is online when is visible live |
 | Each account's signed device manifest | Inviters must know which devices to admit | The server cannot forge it, but can serve an old one. See "Accounts and devices" |
-| That an account was deleted, and the day (`account_deletions`, from 1.4.20) | "Delete the account" sends `account.delete`, so the server can forget the account too | 30 days later an hourly sweep removes the account's rows: key, creation minute, devices, manifest, key packages, push subscriptions, seats and its own vault. A login from any device before that cancels it. **What stays:** the keys of revoked devices, so a stolen device cannot bring the account back; who first claimed a channel, while the channel holds anything; and the whole account while it is suspended. An app older than 1.4.20 does not send this, and its account stays |
+| That an account was deleted, and the day (`account_deletions`, from 1.4.20) | "Delete the account" sends `account.delete`, so the server can forget the account too | 30 days later an hourly sweep removes the account's rows: key, creation minute, devices, manifest, key packages, push subscriptions, seats and its own vault. A login from any device before that cancels it. **What stays:** the keys of revoked devices, so a stolen device cannot bring the account back; who first claimed a channel, while the channel holds anything; a ban from the public room (the address, who banned it and when), because it is an act of the room; and the whole account while it is suspended. From 1.4.21 the sweep also removes the account from the public room's member list and its devices' message counters there. An app older than 1.4.20 does not send this, and its account stays |
 | Which device each waiting key package belongs to | Inviters ask for one per device | Inviters check bundles against the signed manifest. Leaving a device out is delay, not exclusion. From 1.4.20 a package goes within an hour of being served, and the free ones of a device go after 90 days without a login |
 | Which opaque addresses each account subscribes to, and who first claimed each (`channel_claims`) | Offline delivery needs a queue | Addresses cannot be inverted. Co-membership stays visible, and a two-subscriber channel is very likely a direct conversation |
 | Ciphertext and its size | It stores and forwards it | Every message is padded to at least 512 bytes. Short messages look alike; longer ones show their size |

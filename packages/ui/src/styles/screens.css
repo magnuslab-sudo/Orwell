@@ -2808,6 +2808,62 @@ numbers again. */
   color: var(--text);
 }
 
+/* "Load older" while it runs (1.4.21). The same height as the button, so the lines below do not move. */
+.timeline-loading-older {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  gap: var(--space-2);
+  margin: 0;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  font-size: var(--font-xs);
+  padding: var(--space-1) var(--space-4);
+}
+
+.timeline-loading-older-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.timeline-loading-older-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentcolor;
+  animation: loading-older-dot 1.1s var(--ease) infinite;
+}
+
+.timeline-loading-older-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.timeline-loading-older-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes loading-older-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: none;
+  }
+
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* Reduced motion: it still moves, slower. */
+@media (prefers-reduced-motion: reduce) {
+  .timeline-loading-older-dots i {
+    animation-duration: 2.6s;
+  }
+}
+
 /* An image whose bytes were evicted from the vault. Small and faint on
    purpose: it is an absence, not content. */
 .media-evicted {

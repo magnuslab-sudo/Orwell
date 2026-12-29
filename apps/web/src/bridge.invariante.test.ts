@@ -1,5 +1,5 @@
 import { Session, Vault, type DerivarChaveDoCofre } from "@enclave/client-core"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createBrowserBridge } from "./bridge.js"
 import { IdbFalso } from "./testes/idb-falso.js"
 import { BrowserVaultBackend } from "./vault-backend.js"
@@ -48,8 +48,11 @@ async function ponteComTrabalhoPorGravar(): Promise<{
   await ponte.vault.create(FRASE)
   await ponte.identity.create("localhost:8448")
   const viva = session as unknown as Session
-  // Generates and marks as dirty; publishing fails (no server), and they stay in the batch.
+  // Generates and marks as dirty; publishing fails (no server), and they stay in the batch. Since 1.4.21
+  // the top-up writes them first: that write is held here, as when it does not end in its time.
+  const write = vi.spyOn(viva, "flush").mockResolvedValue(undefined)
   await viva.topUpKeyPackages(2).catch(() => {})
+  write.mockRestore()
   return { ponte, session: viva }
 }
 
