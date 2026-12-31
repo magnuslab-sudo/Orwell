@@ -739,13 +739,20 @@ async function nomeNoExplorar(explorar: NonNullable<EnclaveBridge["explore"]>, c
   }
 }
 
+/** Our line with the server's `seq`, and the server's time when this device's clock was wrong. */
+const comEco = (linha: ChatMessage, eco: { seq: number; hora?: number }): ChatMessage => ({
+  ...linha,
+  seq: eco.seq,
+  ...(eco.hora !== undefined ? { payload: { ...linha.payload, sentAt: eco.hora } } : {}),
+})
+
 /**
  * The echo of our message gave it the server `seq` (`bridge.on.eco`, ordem-resposta).
  * The line takes it, and the lines of its channel after it that the server numbered
  * BEFORE it move in front of it, in their order: the vault's rule
  * (`recuarOQueVeioAntes`). Without the line in memory, the list stays as it is.
  */
-export function confirmarNaMemoria(lista: ChatMessage[], eco: { channel: string; id: string; seq: number }): ChatMessage[] {
+export function confirmarNaMemoria(lista: ChatMessage[], eco: { channel: string; id: string; seq: number; hora?: number }): ChatMessage[] {
   let indice = -1
   for (let i = lista.length - 1; i >= 0; i--) {
     const linha = lista[i] as ChatMessage
@@ -756,7 +763,7 @@ export function confirmarNaMemoria(lista: ChatMessage[], eco: { channel: string;
   }
   if (indice < 0) return lista
   const { apos: _marca, ...semMarca } = lista[indice] as ChatMessage
-  const nossa: ChatMessage = { ...semMarca, seq: eco.seq }
+  const nossa: ChatMessage = comEco(semMarca, eco)
   const antes: ChatMessage[] = []
   const depois: ChatMessage[] = []
   for (const linha of lista.slice(indice + 1)) {
@@ -4022,7 +4029,7 @@ function Shell({
       bridge.on.eco?.((eco) => {
         porJuntar.current = porJuntar.current.map((message) =>
           message.channel === eco.channel && message.seq < 0 && message.payload.t === "message" && message.payload.id === eco.id
-            ? { ...message, seq: eco.seq }
+            ? comEco(message, eco)
             : message,
         )
         setPorCanal((current) => mudarCanal(current, eco.channel, (linhas) => confirmarNaMemoria(linhas, eco)))
@@ -5828,6 +5835,21 @@ function Shell({
     is open, the sidebar still shows the community's rooms. See `ChannelRoom.privada`.
   */
   const canalDaBarra = active ? (bridge.channels.privadas?.paiDe(active) ?? active) : active
+  /*
+    The private room in front stopped being ours: deleted (1.4.22), opened to everyone, or
+    its access taken away. It left the sidebar, and its lines stayed on the screen until the
+    person went somewhere else. Only the TRANSITION counts, as for the call above: a room
+    reserved and not made yet was never in the list.
+  */
+  const conversasAntes = useRef<string[]>([])
+  useEffect(() => {
+    const antes = conversasAntes.current
+    conversasAntes.current = channels
+    if (active === null || canalDaBarra === null || canalDaBarra === active) return
+    if (antes.includes(active) && !channels.includes(active) && channels.includes(canalDaBarra)) abrirConversa(canalDaBarra)
+  }, [channels, active, canalDaBarra, abrirConversa])
+  /** The open conversation is a private room's group, not its community. */
+  const emSalaPrivada = canalDaBarra !== active
   const salasEmBruto = useRooms(bridge, canalDaBarra, messages, quemVe)
   // The same lists while nothing changed in them (1.3.15): each message rebuilt them, and the memoized sidebar rendered.
   const salasDoCanal = useMesmoValor(salasEmBruto.rooms)
@@ -6026,6 +6048,8 @@ function Shell({
        * off screen, and the buttons went with it. See `pedidoDeAmizade`.
        */
       if (message.payload.t !== "message") return false
+      // A private category has no default room to read them in: they went with their room (1.4.22).
+      if (emSalaPrivada && salasApagadas.has((message.payload as { room?: string }).room ?? "")) return false
       // A message without a room belongs to the default room, that is what all
       // messages written before rooms existed look like. A message from
       // a deleted room ends up in the same place, for the same logic. The rule
@@ -6054,7 +6078,7 @@ function Shell({
     return [...ditas].sort((a, b) => stampOf(a.payload) - stampOf(b.payload))
     // Roles change by messages (`role.assign`, `role.define`), which change
     // `messages`: that is the trigger for rereading who moderates.
-  }, [messages, linhasDoActivo, active, activeRoom, salaDeLeitura, salasApagadas, bridge])
+  }, [messages, linhasDoActivo, active, activeRoom, salaDeLeitura, salasApagadas, emSalaPrivada, bridge])
 
   /**
    * Search results, with the room translated to where the message reads.
@@ -6068,9 +6092,11 @@ function Shell({
   const procuraDaConversa = useMemo(
     () => ({
       ...procura,
-      resultados: procura.resultados.map((achado) => ({ ...achado, room: salaDeLeitura(achado.room) })),
+      resultados: procura.resultados
+        .filter((achado) => !(emSalaPrivada && salasApagadas.has(achado.room)))
+        .map((achado) => ({ ...achado, room: salaDeLeitura(achado.room) })),
     }),
-    [procura, salaDeLeitura],
+    [procura, salaDeLeitura, emSalaPrivada, salasApagadas],
   )
 
   /** The human-readable name of a room in this channel, including closed ones. */
@@ -7212,6 +7238,35 @@ function Shell({
         // The open room goes back to default, or the view stays empty.
         if (activeRooms[active] === sala.room) abrirSala("")
         pushToast(strings.rooms.removed(sala.name))
+      })
+      .catch((error: Error) => pushToast(traduzirErro(error), "error"))
+  }
+
+  /**
+   * Delete a private room (1.4.22), straight from its menu.
+   *
+   * It has no "close" before, unlike an open room: there is no other step, so the
+   * question carries the whole weight. Its messages go with it, which an open room's
+   * do not. The call and the conversation close here; everyone else's when the
+   * group goes (`channels`).
+   */
+  const eliminarSalaPrivada = (filho: string, sala: { room: string; name: string; kind: "text" | "voice" }): void => {
+    const apagar = bridge.channels.privadas?.apagarSala
+    const comunidade = canalDaBarra
+    if (!apagar || !comunidade) return
+    void confirmar({
+      titulo: strings.rooms.removeRoomTitle(sala.name),
+      corpo: sala.kind === "voice" ? `${strings.salaPrivada.eliminarTexto} ${strings.rooms.removeVoiceNote}` : strings.salaPrivada.eliminarTexto,
+      verbo: strings.rooms.removeAction,
+      destructive: true,
+    })
+      .then(async (sim) => {
+        if (!sim) return
+        await apagar(filho, sala.room)
+        if (callChannel === filho && callRoom === sala.room) leaveCall()
+        if (active === filho && activeRooms[filho] === sala.room) abrirConversa(comunidade)
+        refreshRooms()
+        pushToast(strings.salaPrivada.eliminada(sala.name))
       })
       .catch((error: Error) => pushToast(traduzirErro(error), "error"))
   }
@@ -12205,6 +12260,9 @@ function Shell({
                           ? [{ label: strings.soLeitura.menu, onSelect: () => setQuemEscreveEm({ room: sala.room, nome: sala.name, canal: filho }) }]
                           : []),
                         { label: strings.salaPrivada.abrirATodos, onSelect: () => setConfirmarPrivacidade({ tipo: "abrir", nome: sala.name, alvo: filho }) },
+                        ...(bridge.channels.privadas?.apagarSala
+                          ? [{ label: strings.rooms.removeAction, separatorBefore: true, destructive: true, onSelect: () => eliminarSalaPrivada(filho, sala) }]
+                          : []),
                       ]
                     : []),
                 ]
@@ -12524,6 +12582,7 @@ function Shell({
             mapaDeVoz={readPrefs().atalhosDeVoz}
             plataforma={plataformaDoTeclado()}
             naSecretaria={bridge.atalhosGlobais !== undefined}
+            comOverlay={bridge.overlay !== undefined}
             onFechar={() => setFolhaDeAtalhos(false)}
           />
         )}

@@ -9,8 +9,8 @@ import { ChaoDeRuido, dbDeRms, emPassos, inicioDaEscala, nivelDaVoz } from "../l
  * a grid of still faces it is not clear who is speaking, the information
  * exists (it comes in the audio), it just was not on the screen anywhere.
  *
- * The value does NOT go through React state. It is measured every frame, and
- * a `setState` 60 times a second times the number of people in the call is an
+ * The value does NOT go through React state. It is measured 30 times a second, and
+ * a `setState` at that rate times the number of people in the call is an
  * entire grid redrawing itself because of a shadow. What comes out of here is
  * a CSS property (`--voz`, from 0 to 1) written directly to the element, and
  * the drawing is done by CSS from it, React never knows this is happening.
@@ -57,6 +57,20 @@ const PASSO_DE_ESCRITA = 0.005
  */
 const SUBIDA = 0.5
 const DESCIDA = 0.08
+/** The frame those two were set for: 60 per second. */
+const QUADRO_MS = 1_000 / 60
+
+/**
+ * At most 30 measurements a second, whatever the screen (report 507, "CPU usage
+ * too high" in a call of three). It was one per frame: each write of `--voz` makes
+ * the browser work out style and paint again, and on a 120 or 144 Hz screen that
+ * was two thirds of what drawing the call cost (`scripts/measure-call-cpu.mjs`).
+ * The rise and the fall now go by the clock, so the ring moves at the same speed
+ * on every screen. A little under 1/30 s: a frame that comes a hair early counts.
+ */
+const PERIODO_MS = 1_000 / 30 - 4
+/** The share of the way left to walk that a step of `passou` ms covers. */
+const parte = (porQuadro: number, passou: number): number => 1 - (1 - porQuadro) ** (passou / QUADRO_MS)
 
 /* The shared context moved to `lib/contextoDeAudio.ts` when it gained a
    second reader: amplification above 100%, in `VideoTile`. See the import
@@ -139,10 +153,10 @@ export function useNivelDeVoz(
         for (const faixa of audio) clones.push(faixa.clone())
         const fonte = ctx.createMediaStreamSource(new MediaStream(clones))
         const analisador = ctx.createAnalyser()
-        // Small on purpose: 512 samples at 48 kHz are ~10 ms of sound, which is the
-        // reaction time we want. A larger window smooths speech until it stops being
-        // distinguishable from noise.
-        analisador.fftSize = 512
+        // 2048 samples at 48 kHz are ~43 ms of sound: all of what was said since the
+        // last measurement (33 ms), and little more. A larger window smooths speech
+        // until it stops being distinguishable from noise.
+        analisador.fftSize = 2048
         fonte.connect(analisador)
         faixas.push(...clones)
         fontes.push(fonte)
@@ -179,7 +193,13 @@ export function useNivelDeVoz(
     // increments, and only writes when it changes step.
     const reduzido = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
 
-    const medir = (): void => {
+    let ultima: number | null = null
+
+    const medir = (quando: number): void => {
+      frame = requestAnimationFrame(medir)
+      const passou = ultima === null ? QUADRO_MS : quando - ultima
+      if (ultima !== null && passou < PERIODO_MS) return
+      ultima = quando
       // The loudest of all, not the sum: two silent people do not make one
       // speaking, and three speaking at once do not blow the scale.
       let nivel = 0
@@ -206,7 +226,7 @@ export function useNivelDeVoz(
         }
       }
 
-      suavizado = nivel > suavizado ? suavizado + (nivel - suavizado) * SUBIDA : suavizado + (nivel - suavizado) * DESCIDA
+      suavizado += (nivel - suavizado) * parte(nivel > suavizado ? SUBIDA : DESCIDA, passou)
 
       const db = dbDeRms(suavizado)
       const instante = agora()
@@ -220,7 +240,6 @@ export function useNivelDeVoz(
         elemento.style.setProperty("--voz", escala.toFixed(3))
         anterior = escala
       }
-      frame = requestAnimationFrame(medir)
     }
     frame = requestAnimationFrame(medir)
 

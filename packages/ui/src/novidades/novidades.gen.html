@@ -48,21 +48,18 @@ body { margin: 0; background: var(--fundo); }
   <h1>Release notes</h1>
   <p class="subtitulo">Orwell version Verbum 1.4</p>
   <section class="versao">
-    <h2><span class="numero">1.4.21</span> <time class="data" datetime="2026-12-28">28 December 2026</time></h2>
+    <h2><span class="numero">1.4.22</span> <time class="data" datetime="2026-12-29">29 December 2026</time></h2>
     <ul>
-      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Role colours always show in the chat: the name of the person who wrote takes the colour of their role, also in quoted messages and in every theme.</span></li>
-      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Room properties: right-click a room (on a phone, hold it) and choose Properties to change its name, its category and who writes in it. For people who can manage the rooms.</span></li>
-      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Welcome bot: the rules can have a room of their own. When someone joins, the bot posts the rules again and deletes the old copy, so new members can always read them. Each time, the rules room shows as unread.</span></li>
-      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Load older messages shows a loading animation, and the messages appear together when they are ready.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The icon of a community shows as soon as you join, also when you join by an invite link.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Calls: the sound no longer stops when you open the Marketplace or Explore during a call on a wide screen.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A community you join by a link or from Explore shows at once on your other devices. It could take ten minutes.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Public voice rooms: a room where somebody started to join and did not finish no longer refuses everybody after them (Error 401). The server has this since 28 December.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Pairing: a new device that gives up, or loses its connection, before it comes in no longer counts as paired. An account with four devices no longer loses one for it.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">An edit or a reaction held by the rate limit goes out once after a dropped connection. Quick taps on the same reaction keep the last one.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Error 350 no longer appears right after a new connection because of a wait from the old one.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Server: a device that stays connected for weeks no longer counts as absent. A deleted account also leaves the member list of the public room after 30 days.</span></li>
-      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Self-hosting: the image build on a host with Linux 7 takes a media engine that starts.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Orwell for Linux, on 64-bit Intel and AMD computers: a .deb for Ubuntu, Debian and Mint, and an AppImage for other systems. This is the first version, tested on Ubuntu 24.04 and Debian 12. Tell us what does not work on yours.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Linux: the AppImage updates itself, with the same signed checks as Windows. With the .deb, the app tells you about a new version and you install it.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Linux: keys are kept in the system keyring. The app stays in the tray when the desktop has one. When there is no tray, closing the window closes the app.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Linux: the game overlay works in an X11 session, and Settings says so on Wayland. Sharing the screen does not send the sound of the computer.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Delete a private room from its own menu, with &quot;Delete room&quot;. Its messages go with it, for everybody. Before, you had to open it to everyone first.</span></li>
+      <li><span class="tipo tipo-melhoria">Improvement</span><span class="texto">Write &quot;Happy new year&quot; in a conversation, until 6 January, and see what happens. The Christmas snow is gone, also from the opening screen. &quot;Seasonal touches&quot; in Settings turns the effect off.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Voice calls use less CPU. The voice meter now runs 30 times a second instead of once per screen frame, and the pulse around people in a call is redrawn far less often.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">Message times: when a sender's clock is wrong by more than five minutes, the app now shows the time the server received the message, so times no longer jump back and forth.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">The &quot;Who sees&quot; sheet of a private room is readable again: each name is beside its checkbox, and nothing sticks out of the frames.</span></li>
+      <li><span class="tipo tipo-fix">Fix</span><span class="texto">A community you deleted or left no longer comes back to your list when a message arrives at the same moment.</span></li>
     </ul>
   </section>
   <p class="todas"><a href="https://github.com/magnuslab-sudo/Orwell/releases" target="_blank" rel="noopener noreferrer">All releases</a></p>

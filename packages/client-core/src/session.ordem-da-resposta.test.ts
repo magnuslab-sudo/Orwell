@@ -218,7 +218,8 @@ describe("a resposta rápida fica por baixo da mensagem a que responde", () => {
     await ate(() => corpos(vault).includes("pergunta"))
     const ecos: { channel: string; id: string; seq: number }[] = []
     session.on("eco", (eco) => ecos.push(eco))
-    const resposta = texto("resposta")
+    // A right clock: with `sentAt` 1 the echo would also carry the server's time (report 440).
+    const resposta = { ...texto("resposta"), sentAt: Date.now() }
     await session.send(CANAL, resposta)
     await ate(() => entradasDoCanal(vault.contents, CANAL).some((entrada) => entrada.payload.body === "resposta" && entrada.seq >= 0))
     expect(corpos(vault)).toEqual(["olá", "pergunta", "resposta"])

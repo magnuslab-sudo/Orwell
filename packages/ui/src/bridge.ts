@@ -1308,6 +1308,8 @@ export interface EnclaveBridge {
       renomearCategoria?: (channel: string, de: string, para: string) => Promise<string | null>
       /** Open a private room to everyone (D2). */
       abrir: (filho: string) => Promise<void>
+      /** Delete a private room and its messages, for everyone (1.4.22). Optional: an older host does not have it. */
+      apagarSala?: (filho: string, room: string) => Promise<void>
     }
     /**
      * Pinned messages in a room, oldest to newest.
@@ -2093,7 +2095,7 @@ export interface EnclaveBridge {
      * The echo of our message brought its server `seq` (ordem-resposta, 20/11/2026).
      * The line takes it and moves to its server place. Optional: an older host lacks it.
      */
-    eco?: (handler: (event: { channel: string; id: string; seq: number }) => void) => () => void
+    eco?: (handler: (event: { channel: string; id: string; seq: number; hora?: number }) => void) => () => void
     /**
      * Somebody joined or left a call, in any channel we belong to.
      *

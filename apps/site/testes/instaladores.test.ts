@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 // @ts-expect-error plain JavaScript script, no declarations: it is run by
 // `node scripts/publicar-instaladores.mjs` and isn't part of any build.
-import { escolherInstaladores, manifestoDeVersao, versaoDoNome } from "../../../scripts/instaladores.mjs"
+import { escolherInstaladores, foraDoRegisto, manifestoDeVersao, sistemaDoInstalador, versaoDoNome } from "../../../scripts/instaladores.mjs"
 
 /**
  * The downloads page cannot lie again.
@@ -168,5 +168,51 @@ describe("o manifesto que a aplicação instalada lê", () => {
     const manifesto = manifestoDeVersao(raiz, ficheiros) as Record<string, unknown>
     const enderecos = JSON.stringify(manifesto).match(/https?:\/\/[^"]+/g) ?? []
     expect(enderecos, `endereços dentro do manifesto:\n${enderecos.join("\n")}`).toEqual([])
+  })
+})
+
+describe("Linux, optional per version", () => {
+  const APPIMAGE = "Orwell-0.2.0-linux-x86_64.AppImage"
+  const DEB = "Orwell-0.2.0-linux-amd64.deb"
+  const de = (nome: string, modificado = 100) => ({ nome, ...sistemaDoInstalador(nome), modificado })
+  const MAC = de("Orwell-0.2.0-macos-universal.dmg")
+  const WIN = de("Orwell-0.2.0-windows-x64.exe")
+  const nomes = (r: { publicar: { nome: string }[] }): string[] => r.publicar.map((f) => f.nome)
+
+  it("knows the two files by their whole name, and nothing else that Linux builds leave", () => {
+    expect(sistemaDoInstalador(APPIMAGE)).toEqual({ sistema: "Linux", formato: "AppImage" })
+    expect(sistemaDoInstalador(DEB)).toEqual({ sistema: "Linux", formato: "deb" })
+    for (const outro of ["Orwell-0.2.0-linux-arm64.AppImage", "Orwell-0.2.0.deb", `${APPIMAGE}.blockmap`, `${DEB}.sha256`, "latest-linux.yml"]) {
+      expect(sistemaDoInstalador(outro), outro).toBeNull()
+    }
+    expect(versaoDoNome(APPIMAGE)).toBe("0.2.0")
+    expect(versaoDoNome(DEB)).toBe("0.2.0")
+  })
+
+  it("publishes both, after macOS and Windows, the AppImage first", () => {
+    const r = escolherInstaladores([de(DEB, 500), de(APPIMAGE, 400), WIN, MAC], "0.2.0")
+    expect(nomes(r).slice(2)).toEqual([APPIMAGE, DEB])
+    expect(r).toMatchObject({ deFora: [], divergentes: [], linuxEmFalta: [] })
+  })
+
+  it("a version without them publishes as before, and old Linux files are left out, said and not a stop", () => {
+    expect(escolherInstaladores([MAC, WIN], "0.2.0")).toMatchObject({ divergentes: [], linuxEmFalta: [], deFora: [] })
+    const r = escolherInstaladores([MAC, WIN, de(APPIMAGE.replace("0.2.0", "0.1.0"), 900), de(DEB.replace("0.2.0", "0.1.0"), 900)], "0.2.0")
+    expect(nomes(r)).toEqual([MAC.nome, WIN.nome])
+    expect(r).toMatchObject({ divergentes: [], linuxEmFalta: [] })
+    expect(r.deFora.map((f: { porque: string }) => f.porque)).toEqual(["não é da 0.2.0", "não é da 0.2.0"])
+  })
+
+  it("one of the two alone is said, for the caller to stop", () => {
+    expect(escolherInstaladores([MAC, WIN, de(APPIMAGE)], "0.2.0").linuxEmFalta).toEqual(["deb"])
+    expect(escolherInstaladores([MAC, de(DEB), de(APPIMAGE.replace("0.2.0", "0.1.0"))], "0.2.0").linuxEmFalta).toEqual(["AppImage"])
+  })
+
+  it("a file that the build record does not hold, or holds with another sum, is named", () => {
+    const f = { nome: DEB, soma: "a".repeat(64) }
+    expect(foraDoRegisto({ [DEB]: f.soma }, [f])).toEqual([])
+    expect(foraDoRegisto({ [DEB]: "b".repeat(64) }, [f])).toEqual([f])
+    expect(foraDoRegisto({}, [f])).toEqual([f])
+    expect(foraDoRegisto(undefined, [f])).toEqual([f])
   })
 })

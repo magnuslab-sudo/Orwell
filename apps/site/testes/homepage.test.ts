@@ -141,10 +141,21 @@ describe("o que a homepage diz", () => {
     expect(cartoes).toEqual(["1", "2", "3", "4", "5", "6"])
   })
 
-  it.each(["index.html", "pt/index.html"])("%s: o Linux aparece, desligado e sem link", (nome) => {
-    const tile = /<div class="plat plat-soon" aria-disabled="true">[\s\S]*?<\/div>/.exec(ler(nome))?.[0] ?? ""
+  it.each(["index.html", "pt/index.html"])("%s: with the Linux switch off, the tile has no link", (nome) => {
+    const html = (render({ linux: false }) as { pages: Record<string, string> }).pages[nome]!
+    const tile = /<div class="plat plat-soon" aria-disabled="true">[\s\S]*?<\/div>/.exec(html)?.[0] ?? ""
     expect(textoDe(tile)).toMatch(nome === "index.html" ? /Linux\s*Coming soon/ : /Linux\s*Em breve/)
     expect(tile).not.toMatch(/<a\b|\shref="(?!#)/)
+  })
+
+  it.each(["index.html", "pt/index.html"])("%s: with the Linux switch on, the tile links to the downloads page and the lists name Linux", (nome) => {
+    // 1.4.22 is the first version with the Linux files: the page in the tree has the switch on.
+    const html = ler(nome)
+    const href = nome === "index.html" ? "/transferencias/" : "/pt/transferencias/"
+    expect(html).not.toContain("plat-soon")
+    expect(html).toMatch(new RegExp(`<a class="plat" href="${href}"><svg[^>]*><use href="#i-linux"/></svg><b>Linux</b>`))
+    expect(textoDe(html)).toContain(nome === "index.html" ? "On the web, Windows, macOS and Linux." : "Na web, Windows, macOS e Linux.")
+    expect(textoDe(html)).toContain(nome === "index.html" ? "on macOS and on Linux" : "no macOS e no Linux")
   })
 
   it.each(["index.html", "pt/index.html"])("%s: o Explorar só torna público o cartão, e os bots não lêem mensagens", (nome) => {

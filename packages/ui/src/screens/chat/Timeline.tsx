@@ -35,8 +35,8 @@ import { mencionaMe as mencionaAConta } from "../../lib/mentions.js"
 import { marcaDeEntradaNaConversa } from "../../lib/porLerPorSala.js"
 import { lembrarEmoji, useReaccoesRapidas } from "../../lib/emojiFrequentes.js"
 import { blocosOcultos, estaRevelada, revelar } from "../../lib/bloqueados.js"
-import { useGreetingSnow } from "../../hooks/useGreetingSnow.js"
-import { ConversationSnow } from "../../components/ConversationSnow.js"
+import { useGreetingFireworks } from "../../hooks/useGreetingFireworks.js"
+import { ConversationFireworks } from "../../components/ConversationFireworks.js"
 import { AnunciosDeMensagens } from "../../components/AnunciosDeMensagens.js"
 import { memoComLingua } from "../../hooks/useLingua.js"
 
@@ -1421,9 +1421,9 @@ function TimelineInteira({
    */
   const conversaActual = conversa ?? channel
   /**
-   * A seasonal greeting just sent, just received, or first unread on screen as
-   * the conversation opens: about 3 s of snow over it (1.4.14). Decided here,
-   * on the decrypted text, and nowhere else. See `useGreetingSnow`.
+   * A new year greeting just sent, just received, or first unread on screen as
+   * the conversation opens: a few seconds of fireworks over it (1.4.22). Decided here,
+   * on the decrypted text, and nowhere else. See `useGreetingFireworks`.
    */
   const linhaEmVista = useCallback((message: ChatMessage): boolean => {
     const el = container.current
@@ -1438,7 +1438,7 @@ function TimelineInteira({
     }
     return false
   }, [])
-  const neve = useGreetingSnow({ conversa: conversaActual, messages, pending, firstUnread: porLer.primeira, hidden: ocultar, inView: linhaEmVista })
+  const fogo = useGreetingFireworks({ conversa: conversaActual, messages, pending, firstUnread: porLer.primeira, hidden: ocultar, inView: linhaEmVista })
   const positions = useRef(new Map<string, { top: number; noFundo: boolean; chave: string | null }>())
   /** Conversations whose window already reached the first line: it stays open. */
   const janelaAberta = useRef(new Set<string>())
@@ -1948,8 +1948,8 @@ function TimelineInteira({
       aria-live="off"
       aria-label={nomeDaLista === undefined ? undefined : strings.leitorDeEcra.lista(nomeDaLista)}
     >
-      {/* Seasonal snow (1.4.14): draws outside the list, fixed over it, and renders nothing here. */}
-      <ConversationSnow burst={neve} target={container} />
+      {/* New year fireworks (1.4.22): draws outside the list, fixed over it, and renders nothing here. */}
+      <ConversationFireworks burst={fogo} target={container} />
       {/*
         Jump to what is unread.
 

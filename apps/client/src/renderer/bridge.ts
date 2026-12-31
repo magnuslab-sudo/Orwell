@@ -181,6 +181,7 @@ interface CanaisDoAnfitriao {
     tornarPrivada: PrivadasDaInterface["tornarPrivada"]
     renomearCategoria?: NonNullable<PrivadasDaInterface["renomearCategoria"]>
     abrir: PrivadasDaInterface["abrir"]
+    apagarSala?: NonNullable<PrivadasDaInterface["apagarSala"]>
   }
   /** Timeouts and slow mode (1.4.11), as the web bridge's `channels.moderacao`. Reads synchronous, changes requests. */
   moderacao?: {
@@ -719,6 +720,7 @@ function ligarCanais(host: HostApi): { canais: EnclaveBridge["channels"]; esquec
             tornarPrivada: pedido("privadas.tornarPrivada", privadas.tornarPrivada),
             ...(privadas.renomearCategoria ? { renomearCategoria: pedido("privadas.renomearCategoria", privadas.renomearCategoria) } : {}),
             abrir: pedido("privadas.abrir", privadas.abrir),
+            ...(privadas.apagarSala ? { apagarSala: pedido("privadas.apagarSala", privadas.apagarSala) } : {}),
           }))(canais.privadas),
         }
       : {}),
@@ -1469,7 +1471,7 @@ export function createDesktopBridge(): EnclaveBridge {
       recuperacao: (handler) => host.on.recuperacao?.((raw) => handler(raw as { canais: string[] })) ?? (() => {}),
       surdez: (handler) => host.on.surdez?.((raw) => handler(raw as { canais: string[] })) ?? (() => {}),
       unsavedActs: (handler) => host.on.unsavedActs?.((raw) => handler(raw as { count: number })) ?? (() => {}),
-      eco: (handler) => host.on.eco?.((raw) => handler(raw as { channel: string; id: string; seq: number })) ?? (() => {}),
+      eco: (handler) => host.on.eco?.((raw) => handler(raw as { channel: string; id: string; seq: number; hora?: number })) ?? (() => {}),
       buzz: (handler) => host.on.buzz((raw) => handler(raw as { channel: string; from: string; at: number })),
       callActivity: (handler) => {
         activityHandlers.add(handler)

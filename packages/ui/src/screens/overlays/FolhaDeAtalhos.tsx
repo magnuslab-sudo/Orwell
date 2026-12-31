@@ -27,12 +27,15 @@ export function FolhaDeAtalhos({
   mapaDeVoz,
   plataforma,
   naSecretaria,
+  comOverlay = naSecretaria,
   onFechar,
 }: {
   mapaDeVoz: MapaDeAtalhos
   plataforma: "mac" | "outra"
-  /** The desktop app: the game overlay row shows. */
+  /** The desktop app: Shift+Esc reaches the page. */
   naSecretaria: boolean
+  /** The game overlay row shows. Not on Wayland, where there is no overlay. */
+  comOverlay?: boolean
   onFechar: () => void
 }): React.JSX.Element {
   const id = useId()
@@ -70,7 +73,7 @@ export function FolhaDeAtalhos({
     {
       chave: "voz",
       titulo: strings.atalhos.grupos.voz,
-      linhas: ACCOES_DE_VOZ.filter((accao) => naSecretaria || !SO_NA_SECRETARIA.includes(accao)).flatMap((accao) => {
+      linhas: ACCOES_DE_VOZ.filter((accao) => comOverlay || !SO_NA_SECRETARIA.includes(accao)).flatMap((accao) => {
         const combinacao = mapaDeVoz[accao]
         return combinacao ? [{ nome: strings.settings.atalhoAccao[accao], combinacao }] : []
       }),

@@ -67,6 +67,13 @@ export interface TextosDoAnfitriao {
     mensagem: string
     detalhe: string
   }
+  /** The window closes during a call, and this Linux desktop has no tray (`linux-tray.ts`). */
+  fecharSemBandeja: {
+    sair: string
+    ficar: string
+    mensagem: string
+    detalhe: string
+  }
   /** The reason Touch ID shows: macOS writes "Orwell is trying to <reason>". */
   touchIdReason: string
 }
@@ -94,6 +101,12 @@ const EN: TextosDoAnfitriao = {
     mensagem: "Some messages are not sent yet. Quit anyway?",
     detalhe: "Messages that wait for a connection are lost when you quit.",
   },
+  fecharSemBandeja: {
+    sair: "Quit",
+    ficar: "Stay",
+    mensagem: "Quit Orwell? You leave the call.",
+    detalhe: "This desktop has no tray icon, so Orwell cannot stay open without a window.",
+  },
   touchIdReason: "change the account password",
 }
 
@@ -120,6 +133,12 @@ const PT: TextosDoAnfitriao = {
     mensagem: "Há mensagens por enviar. Sair na mesma?",
     detalhe: "As mensagens à espera de ligação perdem-se ao sair.",
   },
+  fecharSemBandeja: {
+    sair: "Sair",
+    ficar: "Ficar",
+    mensagem: "Sair do Orwell? Sais da chamada.",
+    detalhe: "Este ambiente de trabalho não tem área de notificação. O Orwell não pode ficar aberto sem janela.",
+  },
   touchIdReason: "mudar a palavra-passe da conta",
 }
 
@@ -145,6 +164,12 @@ const PL: TextosDoAnfitriao = {
     ficar: "Zostań",
     mensagem: "Niektóre wiadomości nie zostały jeszcze wysłane. Zakończyć mimo to?",
     detalhe: "Wiadomości, które czekają na połączenie, przepadną po zamknięciu aplikacji.",
+  },
+  fecharSemBandeja: {
+    sair: "Zakończ",
+    ficar: "Zostań",
+    mensagem: "Zakończyć Orwell? Opuścisz rozmowę.",
+    detalhe: "Ten pulpit nie ma zasobnika systemowego, więc Orwell nie może działać bez okna.",
   },
   touchIdReason: "zmienić hasło konta",
 }

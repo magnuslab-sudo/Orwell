@@ -337,7 +337,8 @@ export type SessionEvents = {
    * For `t: "message"` entries with an `id`, and since 1.4.17 for a person's
    * edit and delete too: the outbox drops its record by this id.
    */
-  eco: { channel: string; id: string; seq: number }
+  /** `hora`: the server's time, when this device's clock was wrong (`horaDoServidor`). */
+  eco: { channel: string; id: string; seq: number; hora?: number }
   /** The server's echo of our reaction, which has no id (1.4.17). The outbox drops its record. */
   ecoDaReaccao: { channel: string; target: string; emoji: string; remove: boolean; seq: number }
   /**

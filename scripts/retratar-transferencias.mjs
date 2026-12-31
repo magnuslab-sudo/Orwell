@@ -10,7 +10,7 @@
  * `transferencias/` and `pt/transferencias/`, serves them with `vite preview` and
  * deletes them after. Writes `capturas/transferencias-<en|pt>-<largura>.png`, or
  * `capturas/<prefixo>-<en|pt>-transferencias-<largura>.png` with a prefix
- * (and `-1440-windows.png`, posing as Windows, with the Windows button first) and
+ * (and `-1440-windows.png` and `-1440-linux.png`, posing as that system, with its button first) and
  * measures the same as `retratar-site-linguas.mjs`: nothing exceeds width, console
  * clean, `lang` correct, selector visible in footer and absent from top.
  */
@@ -34,8 +34,10 @@ if (!existsSync(join(DIST, "pt/index.html"))) {
 
 const raiz = JSON.parse(readFileSync(join(RAIZ, "package.json"), "utf8"))
 const assets = readdirSync(join(DIST, "assets"))
-const folha = assets.find((nome) => nome.endsWith(".css"))
-const guiao = assets.find((nome) => /^sistema-[\w-]+\.js$/.test(nome))
+// The same three files `publicar-instaladores.mjs` picks.
+const folha = assets.find((nome) => /^estilo-[\w-]+\.css$/.test(nome))
+const guiao = assets.find((nome) => /^telefone-[\w-]+\.js$/.test(nome))
+const folhaDoTelefone = assets.find((nome) => /^telefone-[\w-]+\.css$/.test(nome))
 const fonteHtml = readFileSync(join(SITE, "index.html"), "utf8")
 const simbolo = (id) => {
   const abre = fonteHtml.indexOf(`<symbol id="${id}"`)
@@ -47,10 +49,13 @@ const dados = {
   nomeDaVersao: raiz.nomeDaVersao,
   folha,
   guiao,
+  folhaDoTelefone,
   simbolos: ["i-marca", "i-secretaria", "i-browser", "i-escudo"].map(simbolo).join("\n        "),
   ficheiros: [
     { nome: `Orwell-${raiz.version}-macos-universal.dmg`, sistema: "macOS", bytes: 231 * 1024 * 1024, soma: "3f".repeat(32) },
     { nome: `Orwell-${raiz.version}-windows-x64.exe`, sistema: "Windows", bytes: 118 * 1024 * 1024, soma: "a7".repeat(32) },
+    { nome: `Orwell-${raiz.version}-linux-x86_64.AppImage`, sistema: "Linux", formato: "AppImage", bytes: 130 * 1024 * 1024, soma: "5c".repeat(32) },
+    { nome: `Orwell-${raiz.version}-linux-amd64.deb`, sistema: "Linux", formato: "deb", bytes: 95 * 1024 * 1024, soma: "e1".repeat(32) },
   ],
 }
 
@@ -72,6 +77,9 @@ const preview = spawn("npx", ["vite", "preview", "--port", String(PORTA), "--str
 })
 const endereco = `http://127.0.0.1:${PORTA}`
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36"
+const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36"
+/** The poses at 1440 px: the user agent, `navigator.platform` and what the script must write. */
+const POSES = { windows: [WINDOWS, "Win32"], linux: [LINUX, "Linux x86_64"] }
 const IPHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -87,22 +95,23 @@ try {
   }
   browser = await chromium.launch()
   for (const lingua of ["en", "pt"]) {
-    // The third run poses as Windows: the Windows button must come first (on Mac and
-    // mobile it already is in the markup).
-    for (const [largura, windows] of [
-      [1440, false],
-      [390, false],
-      [1440, true],
-    ]) {
+    // The last two runs pose as Windows and as Linux: that button must come first (on Mac and
+    // mobile the order is the one of the markup).
+    for (const [largura, pose] of [[1440], [390], [1440, "windows"], [1440, "linux"]]) {
       const movel = largura === 390
       const contexto = await browser.newContext({
         viewport: { width: largura, height: 900 },
         deviceScaleFactor: 1,
         locale: lingua === "en" ? "en-GB" : "pt-PT",
         ...(movel ? { userAgent: IPHONE, isMobile: true, hasTouch: true } : {}),
-        ...(windows ? { userAgent: WINDOWS } : {}),
+        ...(pose ? { userAgent: POSES[pose][0] } : {}),
       })
-      if (windows) await contexto.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }))
+      if (pose) {
+        await contexto.addInitScript((plataforma) => {
+          Object.defineProperty(navigator, "platform", { get: () => plataforma })
+          Object.defineProperty(navigator, "userAgentData", { get: () => undefined })
+        }, POSES[pose][1])
+      }
       const pagina = await contexto.newPage()
       const erros = []
       pagina.on("console", (m) => {
@@ -127,14 +136,14 @@ try {
         }
       })
       const langCerta = lingua === "en" ? medido.lang === "en" : medido.lang === "pt-PT"
-      const ordemCerta = !["windows", "macos"].includes(medido.sistema) || medido.primeiro === `instalador-${medido.sistema}`
-      if (windows && medido.sistema !== "windows") falhas++
+      const ordemCerta = !["windows", "macos", "linux"].includes(medido.sistema) || medido.primeiro === `instalador-${medido.sistema}`
+      if (pose && medido.sistema !== pose) falhas++
       const ok = medido.largo <= largura && erros.length === 0 && langCerta && medido.selectorVisivel && !medido.noTopo && ordemCerta
       if (!ok) falhas++
       console.log(
         `${ok ? "  ok  " : " FALHA"} ${CAMINHOS[lingua]} ${largura} px: scrollWidth ${medido.largo}, lang ${medido.lang}, selector no rodapé ${medido.selectorVisivel ? "à vista" : "ESCONDIDO"}${medido.noTopo ? ", E NO TOPO" : ""}, sistema "${medido.sistema}", primeiro ${medido.primeiro}${erros.length ? `, erros: ${erros.join(" | ")}` : ""}`,
       )
-      const fim = `${largura}${windows ? "-windows" : ""}.png`
+      const fim = `${largura}${pose ? `-${pose}` : ""}.png`
       const ficheiro = join(RAIZ, PREFIXO ? `capturas/${PREFIXO}-${lingua}-transferencias-${fim}` : `capturas/transferencias-${lingua}-${fim}`)
       await pagina.screenshot({ path: ficheiro, fullPage: true })
       console.log(`       ${ficheiro}`)

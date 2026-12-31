@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { en, pt } from "./texts.mjs";
+import { LINUX_PUBLISHED, en, pt } from "./texts.mjs";
 
 const here = new URL(".", import.meta.url);
 // The logo symbol is written by `marca/gerar-marca.py` into the site pages; every page must carry
@@ -123,7 +123,7 @@ function mini(t, server) {
 // ---------------------------------------------------------------- page
 // `up` is the path from the written page back to `apps/site/`: "" for index.html, "../" for pt/index.html.
 // Vite resolves every `src`/`href` below from the page and gives the built file a content hash.
-function page(t, up) {
+function page(t, up, linux) {
   // The words main.js needs, read from `<body data-texts>` (no inline script under the policy).
   const T = { heart: t.heart, mute: t.mute, unmute: t.unmute, running: t.running, off: t.off, typing: t.typing, cropOn: t.cropOn, cropOff: t.cropOff, inviteCaptionIdle: t.inviteCaptionIdle, inviteCaptionDone: t.inviteCaptionDone, seamValue: t.seamValue };
   const isEn = t.home === "/";
@@ -225,7 +225,7 @@ ${sprite}
     </div>
     <p class="see"><a class="btn btn-t" href="#how">${esc(t.seeHow)}</a></p>
     <p class="pq">${ic("lock")}<span data-dx="intro" data-dx-delay="1500">${esc(t.pqLine).replace("E2E", `<abbr title="${esc(t.e2eTitle)}">E2E</abbr>`)}</span></p>
-    <p class="small">${esc(t.platforms)}</p>
+    <p class="small">${esc(linux ? t.platformsLinux : t.platforms)}</p>
     <figure class="stage-fig">
       <div class="stage-labels" aria-hidden="true"><span class="tag">${ic("user")}${esc(t.seeMembers)}</span><span class="tag r">${esc(t.seeServer)}${ic("eye")}</span></div>
       <div class="stage">
@@ -497,7 +497,7 @@ ${sprite}
         <div class="pq-ctl no-js-hide" style="display:flex"><button class="toggle" id="pqplay" type="button">${ic("flip")}${esc(t.pqPlay)}</button></div>
       </figure>
     </div>
-      </div></details>` : `<details class="qa"><summary><span>${esc(q)}</span><i aria-hidden="true"></i></summary><div class="ans"><p>${esc(a)}</p>${q === t.faqAppsQ ? `<p><a href="${t.downloadHref}#phone">${esc(t.faqPhoneLink)}</a></p>` : ""}</div></details>`).join("")}
+      </div></details>` : `<details class="qa"><summary><span>${esc(q)}</span><i aria-hidden="true"></i></summary><div class="ans"><p>${esc(linux && q === t.faqAppsQ ? t.faqAppsLinux : a)}</p>${q === t.faqAppsQ ? `<p><a href="${t.downloadHref}#phone">${esc(t.faqPhoneLink)}</a></p>` : ""}</div></details>`).join("")}
     </div>
   </div>
 </section>
@@ -509,7 +509,7 @@ ${sprite}
       <a class="plat" href="/app/">${ic("globe")}<b>${esc(t.getWeb)}</b><span>${esc(t.getWebNote)}</span></a>
       <a class="plat" href="${t.downloadHref}">${ic("win")}<b>${esc(t.getWin)}</b><span>${esc(t.getAppNote)}</span></a>
       <a class="plat" href="${t.downloadHref}">${ic("mac")}<b>${esc(t.getMac)}</b><span>${esc(t.getAppNote)}</span></a>
-      <div class="plat plat-soon" aria-disabled="true">${ic("linux")}<b>${esc(t.getLinux)}</b><span>${esc(t.getSoon)}</span></div>
+      ${linux ? `<a class="plat" href="${t.downloadHref}">${ic("linux")}<b>${esc(t.getLinux)}</b><span>${esc(t.getAppNote)}</span></a>` : `<div class="plat plat-soon" aria-disabled="true">${ic("linux")}<b>${esc(t.getLinux)}</b><span>${esc(t.getSoon)}</span></div>`}
       <a class="plat" href="${t.downloadHref}#phone">${ic("phone")}<b>${esc(t.getPhone)}</b><span>${esc(t.getPhoneNote)}</span></a>
     </div>
     <div class="duo">
@@ -601,9 +601,9 @@ function hoist(html) {
 }
 
 /** The two pages and the generated stylesheet, as strings, for this script and for the test. */
-export function render() {
+export function render({ linux = LINUX_PUBLISHED } = {}) {
   hoisted.clear();
-  const pages = [["index.html", page(en, "")], ["pt/index.html", page(pt, "../")]].map(([f, html]) => [f, hoist(html)]);
+  const pages = [["index.html", page(en, "", linux)], ["pt/index.html", page(pt, "../", linux)]].map(([f, html]) => [f, hoist(html)]);
   for (const [f, html] of pages) {
     if (/\sstyle="/.test(html)) throw new Error(`${f}: an inline style survived`);
     if (/<script(?![^>]*\ssrc=)[^>]*>/.test(html)) throw new Error(`${f}: an inline script`);

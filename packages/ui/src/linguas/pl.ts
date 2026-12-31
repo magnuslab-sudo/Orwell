@@ -129,7 +129,7 @@ export const pl: Traducao = {
       `Masz zainstalowaną wersję ${instalada}. Dostępna jest wersja ${disponivel}.`,
     versoesComNome: (instalada: string, disponivel: string, nome: string): string =>
       `Masz zainstalowaną wersję ${instalada}. Dostępna jest wersja ${disponivel} "${nome}".`,
-    nota: "Zainstalowana aplikacja nie aktualizuje się sama. Pobierz nowy instalator. Zainstaluj go na obecnej wersji.",
+    nota: "Pobierz nową wersję. Zainstaluj ją na obecnej.",
     descarregar: "Przejdź do strony pobierania",
     dispensar: "Odrzuć",
     dispensarTitulo: (versao: string): string => `Nie pokazuj mi informacji o ${versao}`,
@@ -1936,6 +1936,8 @@ export const pl: Traducao = {
     atalhosNota: "Działają tylko wtedy, gdy aplikacja jest na pierwszym planie. Działa każdy klawisz oraz przyciski myszy 4 i 5.",
     atalhosNotaSecretaria:
       "Podczas rozmowy skróty mikrofonu i dźwięku działają także wtedy, gdy aplikacja jest zminimalizowana lub zasłonięta inną aplikacją. Pozostałe skróty i przyciski myszy działają tylko wtedy, gdy aplikacja jest na pierwszym planie.",
+    /** After `atalhosNotaSecretaria`, on Linux only. */
+    atalhosNotaLinux: "Na Linuxie środowisko pulpitu może poprosić o zgodę na te skróty. Bez zgody działają tylko wtedy, gdy aplikacja jest na pierwszym planie.",
     atalhoAccao: {
       microfone: "Wycisz lub włącz mikrofon",
       som: "Wyłącz lub włącz dźwięk",
@@ -1997,7 +1999,7 @@ export const pl: Traducao = {
     textSizeSample: "Tak wygląda wiadomość.",
     zoomHint: (mod: string) => "W aplikacji na komputer " + mod + " i + lub - zmieniają powiększenie. " + mod + " i 0 przywraca je.",
     seasonalTouches: "Akcenty sezonowe",
-    seasonalTouchesNote: "Śnieg podczas uruchamiania Orwella i gdy ktoś składa życzenia świąteczne. Do 6 stycznia.",
+    seasonalTouchesNote: "Fajerwerki, gdy ktoś życzy szczęśliwego Nowego Roku. Do 6 stycznia.",
     instalarActualizacoes: "Zainstaluj aktualizacje",
     modosDeActualizacao: { perguntar: "Najpierw pytaj", automaticamente: "Automatycznie" },
     actualizacoesNota:
@@ -2081,6 +2083,9 @@ export const pl: Traducao = {
     lockNote: "Zamyka sejf i zapomina sesję na tym urządzeniu. Konto zostaje i wraca po wpisaniu hasła.",
     memorizarSessao: "Nie wylogowuj mnie na tym urządzeniu",
     memorizarSessaoNota: "Gdy ta opcja jest włączona, Orwell otwiera się bez pytania o hasło. Aby znów pytał o hasło, wyłącz ją lub wyloguj się.",
+    /** The desktop app on Linux, with no keyring. See `safeStorageProtege` in the main process. */
+    memorizarSessaoSemPortaChaves:
+      "To urządzenie nie ma otwartej bazy kluczy, więc Orwell nie zapisuje sesji. Nadal możesz zalogować się hasłem. Aby nie wylogowywać się, zainstaluj lub odblokuj GNOME Keyring albo KWallet i otwórz aplikację ponownie.",
     memorizarSessaoIndisponivel: "To urządzenie nie ma bezpiecznego miejsca, aby zapisać sesję.",
     sessaoNaoExpira: 'Gdy ta opcja jest włączona, sesja nie wygasa. Aby wygasła, wyłącz opcję "Nie wylogowuj mnie".',
     semPalavraPasse: "To konto nie ma hasła na tym urządzeniu. Aby móc się wylogować, ustaw hasło.",
@@ -2347,6 +2352,8 @@ export const pl: Traducao = {
       `${n} ${plural(n, "osoba musi", "osoby muszą", "osób musi")} zaktualizować Orwella, aby widzieć ten pokój.`,
     tornarPrivada: "Ustaw jako prywatną",
     abrirATodos: "Otwórz dla wszystkich",
+    eliminarTexto: "Pokój i jego wiadomości znikną u wszystkich. Tej operacji nie można cofnąć.",
+    eliminada: (sala: string): string => `Usunięto "${sala}" wraz z wiadomościami.`,
     confirmarPrivadaTitulo: (categoria: string): string => `Ustaw kategorię ${categoria} jako prywatną`,
     confirmarPrivadaTexto:
       "Pokoje tej kategorii zobaczą tylko założyciel, administratorzy i role tej kategorii. Stare wiadomości przechodzą razem z pokojami. Członkowie, którzy mogli je wcześniej czytać, zachowują kopie na swoich urządzeniach.",
@@ -3137,6 +3144,8 @@ export const pl: Traducao = {
           return "Tylko w aplikacji desktopowej, na Windowsie lub macOS 14.2 lub nowszym."
         case "sistema-sem-browser":
           return "Ta przeglądarka nie udostępnia dźwięku systemu."
+        case "separador-linux":
+          return "Na Linuxie aplikacja nie ma dostępu do dźwięku karty."
         case "sistema-linux":
           return "Na Linuxie aplikacja nie ma dostępu do dźwięku systemu."
         case "janela-sem-browser":
@@ -3240,6 +3249,10 @@ export const pl: Traducao = {
     titulo: "Nakładka gry",
     ligar: "Pokazuj nakładkę gry",
     nota: "Podczas rozmowy nakładka wyświetla pokój głosowy oraz to, kto mówi, na wierzchu gry. Pokazuje się tylko wtedy, gdy okno Orwella nie jest na pierwszym planie. Przeciągnij ją w inne miejsce. Kliknij dwukrotnie, aby przywrócić ją na środek.",
+    /** On Linux the pill takes no mouse (Electron does not forward it): no drag. */
+    notaLinux: "Podczas rozmowy nakładka wyświetla pokój głosowy oraz to, kto mówi, na wierzchu gry. Pokazuje się tylko wtedy, gdy okno Orwella nie jest na pierwszym planie. Na Linuxie pozostaje na środku u góry.",
+    /** Linux on Wayland: a window cannot be placed or kept on top there. */
+    semWayland: "W tej sesji Wayland Orwell nie może wyświetlić nakładki. Działa w sesji X11.",
     ecraInteiro:
       'Wyświetla się na wierzchu gier w oknie oraz na pełnym ekranie. Niektóre stare gry w trybie wyłącznego pełnego ekranu jej nie pokazują: dla nich wybierz "okno bez ramek".',
     opacidade: "Krycie tła",

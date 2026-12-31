@@ -209,12 +209,18 @@ export function semMarcaDoFio<P extends object>(payload: P): P {
   return copia
 }
 
+/** The payload with this `sentAt`; the SAME object without a time to put. */
+export function comHora<P extends object>(payload: P, hora: number | undefined): P {
+  return hora === undefined ? payload : { ...payload, sentAt: hora }
+}
+
 /**
  * An entry's payload as the screen and the vote folds read it: without the poll, and
- * marked, when `semVotacao`; never with a marker that came on the wire.
+ * marked, when `semVotacao`; never with a marker that came on the wire; with the
+ * server's time when the author's clock was wrong (`horaDoServidor`).
  */
-export function comoNoEcra<P extends object>(entrada: { payload: P; semVotacao?: true | undefined }): P {
-  const limpo = semMarcaDoFio(entrada.payload)
+export function comoNoEcra<P extends object>(entrada: { payload: P; semVotacao?: true | undefined; horaDoServidor?: number | undefined }): P {
+  const limpo = comHora(semMarcaDoFio(entrada.payload), entrada.horaDoServidor)
   return entrada.semVotacao ? semPollNoEcra(limpo) : limpo
 }
 

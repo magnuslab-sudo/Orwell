@@ -75,7 +75,7 @@ describe("anéis de presença — as regras que estas contas supõem", () => {
     const fotogramas = /@keyframes anel-pulsa\s*\{([\s\S]*?)\n\}/.exec(componentes)?.[1] ?? ""
     expect(fotogramas).toMatch(/transform/)
     expect(fotogramas.replace(/transform|opacity|scale|[\d.%{}():;\s]/g, "")).toBe("")
-    expect(componentes).toMatch(/animation:\s*anel-pulsa 1\.6s ease-in-out infinite/)
+    expect(componentes).toMatch(/animation:\s*anel-pulsa 1\.6s steps\(24\) infinite/)
     expect(componentes).toMatch(
       /prefers-reduced-motion: reduce\)\s*\{\s*\[data-anel\]\[data-em-chamada\]\s*\{\s*box-shadow:\s*0 0 0 3px/,
     )

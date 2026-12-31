@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 // @ts-expect-error plain JavaScript script, no declarations: it is run by
 // `node scripts/publicar-instaladores.mjs` and isn't part of any build.
 import { CAMINHOS, FICHEIROS, paginaDeTransferencias } from "../../../scripts/pagina-de-transferencias.mjs"
+import { sistemaDe } from "../src/telefone.js"
 
 /**
  * The downloads page in both languages.
@@ -141,7 +142,7 @@ describe.each(VERSOES)("a página de transferências ($lingua)", (versao) => {
     const semSelector = html.replace(/<nav class="linguas"[\s\S]*?<\/nav>/g, "").replace(/<!--[\s\S]*?-->/g, "")
     const links = [...semSelector.matchAll(/<a\b[^>]*\bhref="(\/[^"]*)"/g)]
       .map((m) => m[1] as string)
-      .filter((href) => !href.startsWith("/app/") && !/^\/transferencias\/[^/]+\.(dmg|exe)$/.test(href))
+      .filter((href) => !href.startsWith("/app/") && !/^\/transferencias\/[^/]+\.(dmg|exe|AppImage|deb)$/.test(href))
       // Third-party notices are one file, in both languages (1.2.1).
       .filter((href) => href !== "/terceiros.txt")
     expect(links.length).toBeGreaterThan(0)
@@ -201,8 +202,8 @@ describe.each(VERSOES)("a página de transferências ($lingua)", (versao) => {
   })
 
   it("um sistema sem botão faz falhar a página, em vez de a escrever sem rótulo", () => {
-    const ficheiros = [{ nome: "Orwell.AppImage", sistema: "Linux", bytes: 1, soma: "c".repeat(64) }]
-    expect(() => paginaDeTransferencias(versao.lingua, { ...DADOS, ficheiros })).toThrow(/Linux/)
+    const ficheiros = [{ nome: "Orwell.pkg", sistema: "Haiku", bytes: 1, soma: "c".repeat(64) }]
+    expect(() => paginaDeTransferencias(versao.lingua, { ...DADOS, ficheiros })).toThrow(/Haiku/)
     expect(() => paginaDeTransferencias(versao.lingua, { ...DADOS, guiao: "" })).toThrow(/guião/)
   })
 
@@ -390,3 +391,100 @@ describe("the phone section's script and stylesheet", () => {
   })
 })
 
+
+/*
+  Linux on the downloads page: optional per version. With its two files the page has one button
+  (the .deb), the AppImage below it, how to open each, and the sums. Without them, "Coming soon"
+  (tested above), and with one alone the page is not written.
+*/
+const LINUX = [
+  { nome: "Orwell-1.0.8-linux-x86_64.AppImage", sistema: "Linux", formato: "AppImage", bytes: 130 * 1024 * 1024, soma: "c".repeat(64) },
+  { nome: "Orwell-1.0.8-linux-amd64.deb", sistema: "Linux", formato: "deb", bytes: 90 * 1024 * 1024, soma: "d".repeat(64) },
+]
+const COM_LINUX = { ...DADOS, ficheiros: [...DADOS.ficheiros, ...LINUX] }
+const FRASES = {
+  en: { botao: "Download for Linux", outro: "Download the AppImage file", som: "On Linux, when you share your screen, the others do not hear the sound of your computer." },
+  pt: { botao: "Descarregar para Linux", outro: "Descarregar o ficheiro AppImage", som: "No Linux, quando partilhas o ecrã, os outros não ouvem o som do teu computador." },
+} as const
+
+describe.each(VERSOES)("Linux on the downloads page ($lingua)", ({ lingua, emBreve }) => {
+  const html: string = paginaDeTransferencias(lingua, COM_LINUX)
+  const [appImage, deb] = LINUX as [(typeof LINUX)[0], (typeof LINUX)[0]]
+  const itens = [...(/<ul class="instaladores">([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "").matchAll(/<li class="instalador instalador-(\w+)">([\s\S]*?)<\/li>/g)]
+  const item = itens.find((m) => m[1] === "linux")?.[2] ?? ""
+  const seccao = /<section\b[^>]*\sid="linux"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ""
+
+  it("comes after macOS and Windows, with one button, the .deb, and the AppImage as a link", () => {
+    expect(itens.map((m) => m[1])).toEqual(["macos", "windows", "linux"])
+    expect(html).not.toContain(emBreve)
+    expect(item.match(/class="botao /g)).toHaveLength(1)
+    expect(item).toContain(`href="/transferencias/${deb.nome}">${FRASES[lingua].botao} <span`)
+    expect(item).toContain(`<a href="/transferencias/${appImage.nome}">${FRASES[lingua].outro}</a>`)
+    expect(item).toMatch(/Ubuntu, Debian (and|e) Mint/)
+  })
+
+  it("gives the sum of each file under its own name", () => {
+    const ordem = [deb.nome + "</span>", deb.soma, appImage.nome + "</span>", appImage.soma].map((x) => item.indexOf(x))
+    expect(ordem.every((i) => i > 0)).toBe(true)
+    expect([...ordem].sort((a, b) => a - b)).toEqual(ordem)
+    expect(html).toContain("sha256sum ")
+  })
+
+  it("says how to open each, with the real file names, and that screen sharing has no computer sound", () => {
+    expect(item).toContain('href="#linux"')
+    expect(seccao.match(/<ol\b/g)).toHaveLength(2)
+    for (const comando of [`chmod +x ${appImage.nome}`, `./${appImage.nome}`, `sudo apt install ./${deb.nome}`]) {
+      expect(seccao).toContain(`<code class="descarga-soma">${comando}</code>`)
+    }
+    expect(seccao).toContain("x86-64")
+    // An AppImage does not open on Ubuntu 24.04 as it comes: those systems are sent to the .deb.
+    expect(seccao).toMatch(/On Ubuntu, Debian and Mint, take the \.deb file|No Ubuntu, no Debian e no Mint, usa o ficheiro \.deb/)
+    expect(seccao).toContain(FRASES[lingua].som)
+    // The .deb has no update of its own: the page says it before the person chooses.
+    expect(seccao).toMatch(/The AppImage updates itself\. With the \.deb file, Orwell tells you|O AppImage actualiza-se sozinho\. Com o ficheiro \.deb, o Orwell avisa/)
+  })
+
+  it("keeps the page's rules: no dash, no text of the other language, no inline style", () => {
+    const texto = textoVisivel(html, lingua)
+    expect(texto).not.toMatch(/[—–]/)
+    if (lingua === "en") expect(texto).not.toMatch(/[ãõçáàâéêíóôú]/i)
+    else expect(texto).not.toMatch(/\b(the|and|you|your|with|this|that|is|are|of|we|our|for)\b/i)
+    expect(html).not.toMatch(/\sstyle="|<style\b/i)
+  })
+
+  it("is not written with one of the two files: a dead link or half a choice", () => {
+    for (const so of LINUX) expect(() => paginaDeTransferencias(lingua, { ...DADOS, ficheiros: [...DADOS.ficheiros, so] })).toThrow(/AppImage e do \.deb/)
+  })
+
+  it("without the files, nothing on the page is about opening them", () => {
+    const sem: string = paginaDeTransferencias(lingua, DADOS)
+    expect(sem).not.toMatch(/id="linux"|#linux|AppImage|\.deb|sha256sum/)
+  })
+})
+
+describe("the visitor's system on the downloads page (telefone.ts)", () => {
+  const LINUX_X64 = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+  const CROS = "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+  it.each([
+    ["Linux, Firefox", { agente: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0", plataforma: "Linux x86_64", toques: 0 }, "linux"],
+    ["Linux, Chrome", { agente: LINUX_X64, plataforma: "Linux", maquina: "Linux x86_64", movel: false, toques: 0 }, "linux"],
+    ["Linux with a touch screen", { agente: LINUX_X64, plataforma: "Linux", maquina: "Linux x86_64", movel: false, toques: 10 }, "linux"],
+    ["ChromeOS, by the user agent", { agente: CROS, plataforma: "Linux x86_64", toques: 0 }, undefined],
+    ["ChromeOS, by userAgentData", { agente: "", plataforma: "Chrome OS", maquina: "Linux x86_64", movel: false, toques: 0 }, undefined],
+    ["Android phone", { agente: "Mozilla/5.0 (Linux; Android 15; Pixel 7) Mobile", plataforma: "Linux armv8l", toques: 5 }, "telemovel"],
+    ["Android tablet", { agente: "Mozilla/5.0 (Linux; Android 15; SM-X910)", plataforma: "Android", maquina: "Linux armv8l", movel: false, toques: 5 }, "telemovel"],
+    ["Android asked for the desktop site", { agente: LINUX_X64, plataforma: "Linux", maquina: "Linux armv81", movel: false, toques: 5 }, undefined],
+    ["Linux on ARM, no file for it", { agente: "Mozilla/5.0 (X11; Linux aarch64; rv:145.0) Gecko/20100101 Firefox/145.0", plataforma: "Linux aarch64", toques: 0 }, undefined],
+    ["a television", { agente: "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36", plataforma: "Linux", toques: 0 }, undefined],
+    ["Windows", { agente: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", plataforma: "Win32", toques: 0 }, "windows"],
+    ["Mac", { agente: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", plataforma: "MacIntel", toques: 0 }, "macos"],
+    ["iPad in desktop mode", { agente: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", plataforma: "MacIntel", toques: 5 }, "telemovel"],
+  ] as const)("%s", (_caso, pistas, esperado) => {
+    expect(sistemaDe(pistas)).toBe(esperado)
+  })
+
+  it("the Linux files come first for Linux, never the switched-off item", () => {
+    const folha = readFileSync(fileURLToPath(new URL("../src/telefone.css", import.meta.url)), "utf8")
+    expect(folha).toMatch(/:root\[data-sistema="linux"\] \.instalador-linux:not\(\.instalador-em-breve\) \{\s*order: -1;/)
+  })
+})

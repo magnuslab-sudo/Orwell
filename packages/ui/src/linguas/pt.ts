@@ -211,7 +211,7 @@ export const pt = {
       `Tens a ${instalada} instalada. A ${disponivel} já está publicada.`,
     versoesComNome: (instalada: string, disponivel: string, nome: string): string =>
       `Tens a ${instalada} instalada. A ${disponivel} "${nome}" já está publicada.`,
-    nota: "A app instalada não se actualiza sozinha. Descarrega o instalador novo. Instala-o por cima desta versão.",
+    nota: "Descarrega a versão nova. Instala-a por cima desta.",
     descarregar: "Ir à página de descargas",
     dispensar: "Dispensar",
     dispensarTitulo: (versao: string): string => `Não voltar a avisar sobre a ${versao}`,
@@ -3303,6 +3303,8 @@ export const pt = {
     atalhosNota: "Funcionam só com a página à frente. Serve qualquer tecla, ou os botões 4 e 5 do rato.",
     atalhosNotaSecretaria:
       "Durante uma chamada, os atalhos do microfone e do som funcionam também com a app minimizada ou atrás de outra app. Os outros atalhos e os botões do rato funcionam só com a app à frente.",
+    /** After `atalhosNotaSecretaria`, on Linux only. */
+    atalhosNotaLinux: "Em Linux, o ambiente de trabalho pode pedir-te autorização para estes atalhos. Sem autorização, funcionam só com a app à frente.",
     atalhoAccao: {
       microfone: "Silenciar ou ligar o microfone",
       som: "Desligar ou ligar o som",
@@ -3422,7 +3424,7 @@ export const pt = {
     /** Desktop app only. `mod` is "Ctrl", or "⌘" on a Mac. */
     zoomHint: (mod: string) => "Na app de computador, " + mod + " e + ou - mudam o zoom. " + mod + " e 0 repõe.",
     seasonalTouches: "Toques da época",
-    seasonalTouchesNote: "Neve enquanto o Orwell abre e quando alguém deseja boas festas. Até 6 de Janeiro.",
+    seasonalTouchesNote: "Fogo de artifício quando alguém deseja feliz ano novo. Até 6 de Janeiro.",
     /* Windows only: how a new version installs (`InstalarActualizacoes.tsx`). */
     instalarActualizacoes: "Instalar actualizações",
     modosDeActualizacao: { perguntar: "Perguntar antes", automaticamente: "Automaticamente" },
@@ -3544,6 +3546,9 @@ export const pt = {
     lockNote: "Fecha o cofre e esquece a sessão neste aparelho. A conta fica, e volta com a palavra-passe.",
     memorizarSessao: "Manter sessão iniciada neste aparelho",
     memorizarSessaoNota: "Com isto ligado, o Orwell abre sem pedir a palavra-passe. Para voltar a pedir, desliga ou termina a sessão.",
+    /** The desktop app on Linux, with no keyring. See `safeStorageProtege` in the main process. */
+    memorizarSessaoSemPortaChaves:
+      "Este aparelho não tem um porta-chaves aberto. Por isso, o Orwell não guarda a sessão. Podes entrar na mesma com a tua palavra-passe. Para manteres a sessão iniciada, instala ou desbloqueia o GNOME Keyring ou o KWallet e abre a app de novo.",
     memorizarSessaoIndisponivel: "Este aparelho não tem onde guardar a sessão com segurança.",
     sessaoNaoExpira: 'Com a sessão iniciada mantida, a sessão não expira. Para expirar, desliga "Manter sessão iniciada".',
     semPalavraPasse: "Esta conta não tem palavra-passe neste aparelho. Para poderes terminar a sessão, define uma.",
@@ -3922,6 +3927,8 @@ export const pt = {
       n === 1 ? "1 pessoa tem de actualizar o Orwell para ver esta sala." : `${n} pessoas têm de actualizar o Orwell para ver esta sala.`,
     tornarPrivada: "Tornar privada",
     abrirATodos: "Abrir a todos",
+    eliminarTexto: "A sala e as mensagens dela desaparecem para todos. Não podes desfazer isto.",
+    eliminada: (sala: string): string => `"${sala}" eliminada, com as mensagens dela.`,
     confirmarPrivadaTitulo: (categoria: string): string => `Tornar ${categoria} privada`,
     confirmarPrivadaTexto:
       "Só o fundador, os administradores e os cargos desta categoria vão ver as salas dela. As mensagens antigas vão com as salas. Quem já as podia ler fica com as cópias nos seus aparelhos.",
@@ -5054,6 +5061,8 @@ export const pt = {
           return "Só na app de secretária, em Windows e macOS 14.2 ou mais."
         case "sistema-sem-browser":
           return "Este browser não dá o som do sistema."
+        case "separador-linux":
+          return "Em Linux, a app não recebe o áudio de um separador."
         case "sistema-linux":
           return "Em Linux, a app não recebe o som do sistema."
         case "janela-sem-browser":
@@ -5199,6 +5208,10 @@ export const pt = {
     titulo: "Overlay de jogo",
     ligar: "Mostrar a overlay de jogo",
     nota: "Durante uma chamada, a overlay mostra a sala de voz e quem fala, por cima do jogo. Aparece só quando a janela do Orwell não está à frente. Arrasta-a para outro sítio. Faz duplo clique nela para a pôr de novo ao centro.",
+    /** On Linux the pill takes no mouse (Electron does not forward it): no drag. */
+    notaLinux: "Durante uma chamada, a overlay mostra a sala de voz e quem fala, por cima do jogo. Aparece só quando a janela do Orwell não está à frente. Em Linux, fica sempre ao centro, em cima.",
+    /** Linux on Wayland: a window cannot be placed or kept on top there. */
+    semWayland: "Nesta sessão Wayland, o Orwell não consegue mostrar a overlay de jogo. Funciona numa sessão X11.",
     ecraInteiro:
       'Aparece por cima dos jogos em janela e em ecrã inteiro. Alguns jogos antigos em ecrã inteiro exclusivo não a mostram: nesses, escolhe "janela sem bordas".',
     opacidade: "Opacidade do fundo",

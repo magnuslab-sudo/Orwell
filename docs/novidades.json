@@ -1,5 +1,52 @@
 [
   {
+    "versao": "1.4.22",
+    "nome": "Verbum",
+    "data": "2026-12-29",
+    "itens": [
+      {
+        "tipo": "melhoria",
+        "texto": "Orwell for Linux, on 64-bit Intel and AMD computers: a .deb for Ubuntu, Debian and Mint, and an AppImage for other systems. This is the first version, tested on Ubuntu 24.04 and Debian 12. Tell us what does not work on yours."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Linux: the AppImage updates itself, with the same signed checks as Windows. With the .deb, the app tells you about a new version and you install it."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Linux: keys are kept in the system keyring. The app stays in the tray when the desktop has one. When there is no tray, closing the window closes the app."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Linux: the game overlay works in an X11 session, and Settings says so on Wayland. Sharing the screen does not send the sound of the computer."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Delete a private room from its own menu, with \"Delete room\". Its messages go with it, for everybody. Before, you had to open it to everyone first."
+      },
+      {
+        "tipo": "melhoria",
+        "texto": "Write \"Happy new year\" in a conversation, until 6 January, and see what happens. The Christmas snow is gone, also from the opening screen. \"Seasonal touches\" in Settings turns the effect off."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Voice calls use less CPU. The voice meter now runs 30 times a second instead of once per screen frame, and the pulse around people in a call is redrawn far less often."
+      },
+      {
+        "tipo": "fix",
+        "texto": "Message times: when a sender's clock is wrong by more than five minutes, the app now shows the time the server received the message, so times no longer jump back and forth."
+      },
+      {
+        "tipo": "fix",
+        "texto": "The \"Who sees\" sheet of a private room is readable again: each name is beside its checkbox, and nothing sticks out of the frames."
+      },
+      {
+        "tipo": "fix",
+        "texto": "A community you deleted or left no longer comes back to your list when a message arrives at the same moment."
+      }
+    ]
+  },
+  {
     "versao": "1.4.21",
     "nome": "Verbum",
     "data": "2026-12-28",

@@ -82,20 +82,20 @@ export function AcessoDaSala({
       </header>
       <p className="sheet-lead">{strings.salaPrivada.acessoLead}</p>
       <div className="sheet-body">
-        <fieldset className="acesso-sempre">
+        <fieldset className="role-group acesso-sempre">
           <legend>{strings.salaPrivada.sempre}</legend>
           <ul>
             <li>{strings.salaPrivada.fundador}</li>
             <li>{strings.salaPrivada.admins}</li>
           </ul>
         </fieldset>
-        <fieldset>
+        <fieldset className="role-group">
           <legend>{strings.salaPrivada.cargos}</legend>
           {cargos.length === 0 ? (
             <p className="hint">{strings.salaPrivada.semCargos}</p>
           ) : (
             cargos.map((cargo) => (
-              <label key={cargo.role} className="checkbox-row">
+              <label key={cargo.role} className="checkbox">
                 <input type="checkbox" checked={roles.has(cargo.role)} onChange={() => trocar(roles, cargo.role, setRoles)} />
                 <span>{cargo.name}</span>
               </label>
@@ -103,10 +103,10 @@ export function AcessoDaSala({
           )}
         </fieldset>
         {pessoas.length > 0 && (
-          <fieldset>
+          <fieldset className="role-group">
             <legend>{strings.salaPrivada.pessoas}</legend>
             {pessoas.map((pessoa) => (
-              <label key={pessoa.address} className="checkbox-row">
+              <label key={pessoa.address} className="checkbox">
                 <input type="checkbox" checked={members.has(pessoa.address)} onChange={() => trocar(members, pessoa.address, setMembers)} />
                 <span>{pessoa.name}</span>
               </label>

@@ -6,7 +6,7 @@
  * | Source | Web | Desktop app |
  * |---|---|---|
  * | Files or list | yes | yes |
- * | Browser tab | Chromium only | yes |
+ * | Browser tab | Chromium only | Windows and macOS ≥ 14.2 |
  * | System audio | Windows in Chromium only | Windows and macOS ≥ 14.2 |
  * | Window or app | never | Windows and macOS, with native capture |
  *
@@ -86,7 +86,7 @@ function porqueAPlataformaNaoDa(fonte: FonteDeAudio, anfitriao: Anfitriao): stri
     case "ficheiros":
       return null
     case "separador":
-      if (secretaria) return null
+      if (secretaria) return sistema === "linux" ? "separador-linux" : null
       return motor === "chromium" ? null : "separador-sem-browser"
     case "sistema":
       if (secretaria) return sistema === "linux" ? "sistema-linux" : sistema === "outro" ? "sistema-so-na-app" : null

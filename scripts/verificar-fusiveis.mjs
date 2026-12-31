@@ -2,7 +2,7 @@
 /**
  * Read the Electron fuses of a packaged Orwell and fail on a wrong value (R1-30, 1.4.17).
  *
- *   node scripts/verificar-fusiveis.mjs <Orwell.app | Orwell.exe | the binary>
+ *   node scripts/verificar-fusiveis.mjs <Orwell.app | Orwell.exe | linux-unpacked/orwell | the binary>
  *
  * The fuses are bits in the Electron binary, set when the app is packaged
  * (`electronFuses` in `apps/client/electron-builder.yml`). They cannot be read
@@ -57,7 +57,7 @@ export async function fusiveisErrados(caminho) {
 if (import.meta.url === new URL(process.argv[1] ?? "", "file:").href) {
   const caminho = process.argv[2]
   if (!caminho || !existsSync(caminho)) {
-    console.error("usage: node scripts/verificar-fusiveis.mjs <Orwell.app | Orwell.exe | the binary>")
+    console.error("usage: node scripts/verificar-fusiveis.mjs <Orwell.app | Orwell.exe | linux-unpacked/orwell | the binary>")
     process.exit(2)
   }
   const errados = await fusiveisErrados(caminho)

@@ -45,6 +45,24 @@ describe("a mesma mensagem duas vezes ao vivo: o relato e depois o servidor", ()
     expect(depois![0]!.seq).toBe(50)
   })
 
+  it("the live server copy brings the server's time, and a report after it does not take it away", () => {
+    const comHora = (m: ChatMessage, sentAt: number): ChatMessage => ({ ...m, payload: { ...m.payload, sentAt } })
+    const doServidor = { ...comHora(comVideo(50, true), 9_000), aoVivo: true }
+    const depois = juntarCopiaAoVivo([comVideo(50, true)], doServidor)!
+    expect(depois.map((m) => m.payload.sentAt)).toEqual([9_000])
+    expect(juntarCopiaAoVivo(depois, comVideo(50, true))).toBe(depois)
+  })
+
+  it("the same id again with another time and another text never changes the text on screen", () => {
+    // `comVideo(50, false)` has fewer media bytes: more bytes do not let another text in either.
+    for (const guardada of [comVideo(50, true), comVideo(50, false)]) {
+      const outra = { ...comVideo(51, true), aoVivo: true }
+      outra.payload = { ...outra.payload, sentAt: 9_000, body: "another text" }
+      const lista = [guardada]
+      expect(juntarCopiaAoVivo(lista, outra)).toBe(lista)
+    }
+  })
+
   it("o mesmo id dito por outra pessoa é outra mensagem", () => {
     expect(juntarCopiaAoVivo([comVideo(50, false)], comVideo(52, true, ANA))).toBeNull()
   })

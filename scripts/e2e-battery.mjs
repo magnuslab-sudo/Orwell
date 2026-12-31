@@ -62,7 +62,7 @@ export const BATTERY = [
   { name: "capturar-sala-de-voz", rest: true, ...out("sala-de-voz") },
   { name: "e2e-delete-posts-mixed-versions", rest: true, env: { E2E_VERSOES: "1.4.13,1.4.14,1.4.15" }, needs: "E2E_CORE_1413" },
   { name: "delete-posts-browser-proof", rest: true, path: "docs/plans/2026-12-14-delete-posts/browser-proof.mjs", ...out("apagar") },
-  { name: "capture-seasonal-snow", rest: true, ...out("neve") },
+  { name: "capture-new-year", rest: true, ...out("ano-novo") },
   { name: "e2e-invite-link-open" },
   { name: "e2e-propriedades-abas" },
   { name: "capture-invites-tab", rest: true, path: join("docs", "planos", "1.4.15-convites", "capture-invites-tab.mjs"), args: ["after"] },

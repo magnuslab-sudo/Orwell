@@ -207,3 +207,54 @@ describe("o registo dos globais", () => {
     expect(accionados).toEqual(["microfone"])
   })
 })
+
+describe("Wayland: the desktop portal takes the shortcuts", () => {
+  /** The portal as Electron 43 shows it: `register` says yes at once, and `unregister` does nothing. */
+  function portal(existe = true) {
+    const teclas = new Map<string, () => void>()
+    const accionados: string[] = []
+    const atalhos = criarAtalhosGlobais({
+      porta: {
+        register: (acelerador, aoCarregar) => {
+          if (existe) teclas.set(acelerador, aoCarregar)
+          return existe
+        },
+        unregister: () => {},
+        setSuspended: () => {},
+      },
+      plataforma: "linux",
+      temAcessibilidade: () => true,
+      peloPortal: true,
+      aoAccionar: (accao) => accionados.push(accao),
+    })
+    return { teclas, accionados, atalhos }
+  }
+
+  it("promises nothing: the window handles the keys too, because a refusal is silent", () => {
+    const { atalhos, teclas, accionados } = portal()
+    const estado = atalhos.definir({ microfone: "Mod+Shift+M", som: null })
+    expect(estado).toMatchObject({ globais: [], soComAJanela: ["microfone"], ocupados: [] })
+    teclas.get("CommandOrControl+Shift+M")?.()
+    expect(accionados).toEqual(["microfone"])
+  })
+
+  it("a key the portal kept after the call, or after a change, does nothing", () => {
+    const { atalhos, teclas, accionados } = portal()
+    atalhos.definir({ microfone: "Mod+Shift+M", som: null })
+    atalhos.definir({ microfone: "F13", som: null })
+    teclas.get("CommandOrControl+Shift+M")?.()
+    expect(accionados).toEqual([])
+    atalhos.definir(null)
+    teclas.get("F13")?.()
+    expect(accionados).toEqual([])
+  })
+
+  it("a desktop with no portal: only with the window, and never 'another app has the key'", () => {
+    const { atalhos } = portal(false)
+    expect(atalhos.definir({ microfone: "Mod+Shift+M", som: "Mod+Shift+D" })).toMatchObject({
+      globais: [],
+      soComAJanela: ["microfone", "som"],
+      ocupados: [],
+    })
+  })
+})

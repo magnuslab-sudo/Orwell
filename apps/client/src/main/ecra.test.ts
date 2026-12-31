@@ -5,6 +5,7 @@ import {
   permissaoDeEcra,
   reduzirFontes,
   escolhaDoEcra,
+  escolherPeloPortal,
   LOOPBACK_SEM_A_APP,
   somDoSistema,
   temPortaoDeEcra,
@@ -254,5 +255,30 @@ describe("a escolha do som do sistema", () => {
   it("uma interface antiga que mande som: false não cala o som", () => {
     const antiga: EscolhaDeEcra = { id: "screen:0:0", nome: "Ecrã 1", som: false }
     expect(escolhaDoEcra(antiga, "loopback")).toHaveProperty("audio", "loopbackWithoutChrome")
+  })
+})
+
+describe("the system picker on Wayland", () => {
+  it("one question for screens and windows, no thumbnails, and the answer is the source", async () => {
+    const pedidos: unknown[] = []
+    const fonte = await escolherPeloPortal({
+      getSources: async (opcoes) => {
+        pedidos.push(opcoes)
+        return [{ id: "window:1:0", name: "Firefox" }]
+      },
+    })
+    expect(fonte).toEqual({ id: "window:1:0", nome: "Firefox" })
+    expect(pedidos).toEqual([{ types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 } }])
+  })
+
+  it("dismissed, or with nothing chosen, it declines", async () => {
+    // Electron rejects with a string, not an Error.
+    expect(await escolherPeloPortal({ getSources: () => Promise.reject("Failed to get sources.") })).toBeNull()
+    expect(await escolherPeloPortal({ getSources: async () => [] })).toBeNull()
+  })
+
+  it("Linux promises no system audio", () => {
+    expect(somDoSistema("linux", "6.11.0")).toBeNull()
+    expect(escolhaDoEcra({ id: "window:1:0", nome: "x" }, null)).toEqual({ video: { id: "window:1:0", name: "x" } })
   })
 })

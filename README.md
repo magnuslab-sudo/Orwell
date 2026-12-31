@@ -1,4 +1,4 @@
-# Orwell 1.4.21 "Verbum"
+# Orwell 1.4.22 "Verbum"
 
 Orwell gives your group a place of its own. Rally your gaming crew for a raid, or organise with your neighbours to deliver a petition to the town hall. Small teams, open-source projects, friends and clubs can use the same rooms, calls and tools.
 
@@ -49,7 +49,7 @@ RSS, GitHub and Uptime post updates and read nothing in your community. Welcome 
 - **Windows and macOS.** Get the installers and their SHA-256 checksums from [orwell.pt/transferencias](https://orwell.pt/transferencias/).
 - **iPhone.** Open orwell.pt/app in Safari, tap Share, then Add to Home Screen. Notifications need the Home Screen app and iOS 16.4 or later.
 - **Android.** Open orwell.pt/app in Chrome, open the menu, then tap Install app.
-- **Linux.** A desktop app is coming soon. Use the web app in the meantime.
+- **Linux.** On Ubuntu, Debian and Mint, the `.deb`. On other systems, the AppImage. Both are for 64-bit Intel and AMD.
 
 ## Run it yourself
 

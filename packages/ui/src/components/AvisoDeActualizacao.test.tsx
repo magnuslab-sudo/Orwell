@@ -29,14 +29,14 @@ describe("o aviso de versão nova", () => {
     expect(screen.getByRole("status").textContent).toContain("Tens a 0.1.0 instalada. A 0.2.0 já está publicada.")
   })
 
-  it("admite que não se actualiza sozinha", () => {
+  it("says what to do: download and install over this one", () => {
     /*
       The most important message on the card. Without it, someone hitting "Go to downloads"
       expects a progress bar and gets a browser, and next time they see this warning
       they think the app is broken.
     */
     render(<AvisoDeActualizacao aviso={AVISO} onDescarregar={() => {}} onDispensar={() => {}} />)
-    expect(screen.getByRole("status").textContent).toContain("não se actualiza sozinha")
+    expect(screen.getByRole("status").textContent).toContain("Descarrega a versão nova. Instala-a por cima desta.")
   })
 
   it("mostra a soma, que é a única defesa que há sem assinatura", () => {

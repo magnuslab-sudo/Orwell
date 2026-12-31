@@ -1509,6 +1509,8 @@ describe("quem responde a um pedido de lugar (revisão da 1.3.25)", () => {
     await bruno.session.createSpaceChannel(CANAL)
     await settle(20)
     await bruno.session.seat(CANAL, ana.address)
+    // Both devices: it is the computer that seats Carlos below.
+    await ate(() => ana.session.channels.includes(CANAL), "o computador da Ana na adega", 30_000)
     await ate(() => telemovel.session.channels.includes(CANAL), "o telemóvel na adega", 30_000)
     await ate(async () => (await folhasDe(bruno, CANAL, ana.address)).length === 2, "as duas folhas da Ana vistas do Bruno", 30_000)
     // Bruno stops at this epoch: his group is saved, the channel moves on without him.

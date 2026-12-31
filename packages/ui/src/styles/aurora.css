@@ -393,10 +393,27 @@
   filter: drop-shadow(0 0 2px color-mix(in srgb, var(--voz-rec) 55%, transparent));
 }
 :root[data-theme="aurora"] .room-glyph.room-live.room-voz-rec svg {
-  animation: rec 2.4s ease-in-out infinite;
+  animation: rec 2.4s steps(12) infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="aurora"] .room-glyph.room-live.room-voz-rec svg {
-    animation: rec-calmo 4.8s ease-in-out infinite !important;
+    animation: rec-calmo 4.8s steps(12) infinite !important;
+  }
+}
+
+/* The voice call draws less often here too (report 507): the presence ring pulses in
+   steps, and the card's frame follows the voice without a transition. The reasons are
+   in `components.css` and `screens.css`. */
+:root[data-theme="aurora"] [data-anel][data-em-chamada]::after {
+  animation-timing-function: steps(24);
+}
+
+:root[data-theme="aurora"] .call-chip {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="aurora"] [data-anel][data-em-chamada]::after {
+    animation-timing-function: steps(32) !important;
   }
 }

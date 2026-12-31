@@ -133,7 +133,7 @@ export const en: Traducao = {
       `You have ${instalada} installed. Version ${disponivel} is out.`,
     versoesComNome: (instalada: string, disponivel: string, nome: string): string =>
       `You have ${instalada} installed. Version ${disponivel} "${nome}" is out.`,
-    nota: "The installed app does not update itself. Download the new installer. Install it over this version.",
+    nota: "Download the new version. Install it over this one.",
     descarregar: "Go to the downloads page",
     dispensar: "Dismiss",
     dispensarTitulo: (versao: string): string => `Stop telling me about ${versao}`,
@@ -1959,6 +1959,8 @@ export const en: Traducao = {
     atalhosNota: "They work only when the page is in front. Any key works, or mouse buttons 4 and 5.",
     atalhosNotaSecretaria:
       "During a call, the microphone and sound shortcuts also work when the app is minimised or behind another app. The other shortcuts and the mouse buttons work only when the app is in front.",
+    /** After `atalhosNotaSecretaria`, on Linux only. */
+    atalhosNotaLinux: "On Linux, the desktop can ask you to allow these shortcuts. If it does not allow them, they work only when the app is in front.",
     atalhoAccao: {
       microfone: "Mute or unmute the microphone",
       som: "Turn the sound off or on",
@@ -2020,7 +2022,7 @@ export const en: Traducao = {
     textSizeSample: "This is how a message looks.",
     zoomHint: (mod: string) => "In the desktop app, " + mod + " and + or - change the zoom. " + mod + " and 0 puts it back.",
     seasonalTouches: "Seasonal touches",
-    seasonalTouchesNote: "Snow while Orwell starts and when someone wishes happy holidays. Until 6 January.",
+    seasonalTouchesNote: "Fireworks when someone wishes a happy new year. Until 6 January.",
     instalarActualizacoes: "Install updates",
     modosDeActualizacao: { perguntar: "Ask first", automaticamente: "Automatically" },
     actualizacoesNota:
@@ -2104,6 +2106,9 @@ export const en: Traducao = {
     lockNote: "Closes the vault and forgets the session on this device. The account stays, and comes back with the password.",
     memorizarSessao: "Keep me signed in on this device",
     memorizarSessaoNota: "With this on, Orwell opens without asking for the password. To be asked again, turn it off or sign out.",
+    /** The desktop app on Linux, with no keyring. See `safeStorageProtege` in the main process. */
+    memorizarSessaoSemPortaChaves:
+      "This device has no open keyring, so Orwell does not keep the session. You can still sign in with your password. To stay signed in, install or unlock GNOME Keyring or KWallet and open the app again.",
     memorizarSessaoIndisponivel: "This device has nowhere safe to keep the session.",
     sessaoNaoExpira: "While you are kept signed in, the session does not expire. To expire it, turn off \"Keep me signed in\".",
     semPalavraPasse: "This account has no password on this device. To be able to sign out, set one.",
@@ -2374,6 +2379,8 @@ export const en: Traducao = {
       n === 1 ? "1 person must update Orwell to see this room." : `${n} people must update Orwell to see this room.`,
     tornarPrivada: "Make private",
     abrirATodos: "Open to everyone",
+    eliminarTexto: "The room and its messages disappear for everybody. You cannot undo this.",
+    eliminada: (sala: string): string => `"${sala}" deleted, with its messages.`,
     confirmarPrivadaTitulo: (categoria: string): string => `Make ${categoria} private`,
     confirmarPrivadaTexto:
       "Only the founder, the admins and the roles of this category will see its rooms. The old messages move with the rooms. Members who could read them before keep the copies on their devices.",
@@ -3172,6 +3179,8 @@ export const en: Traducao = {
           return "Only in the desktop app, on Windows and macOS 14.2 or later."
         case "sistema-sem-browser":
           return "This browser does not give the system sound."
+        case "separador-linux":
+          return "On Linux, the app does not get the audio of a tab."
         case "sistema-linux":
           return "On Linux, the app does not get the system sound."
         case "janela-sem-browser":
@@ -3275,6 +3284,10 @@ export const en: Traducao = {
     titulo: "Game overlay",
     ligar: "Show the game overlay",
     nota: "During a call, the overlay shows the voice room and who talks, on top of the game. It shows only when the Orwell window is not in front. Drag it to another place. Double-click it to put it back in the centre.",
+    /** On Linux the pill takes no mouse (Electron does not forward it): no drag. */
+    notaLinux: "During a call, the overlay shows the voice room and who talks, on top of the game. It shows only when the Orwell window is not in front. On Linux it stays at the top centre.",
+    /** Linux on Wayland: a window cannot be placed or kept on top there. */
+    semWayland: "In this Wayland session, Orwell cannot show the game overlay. It works in an X11 session.",
     ecraInteiro:
       "It shows on top of games in a window and in full screen. Some old games in exclusive full screen do not show it: for those, choose \"borderless window\".",
     opacidade: "Background opacity",

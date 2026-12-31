@@ -107,6 +107,10 @@ export interface AnfitriaoDasSalas {
   criarSalaNoPai(pai: string, sala: SalaDoFilho): Promise<void>
   /** The child's rooms, as its own records say. */
   salasDoFilho(filho: string): SalaDoFilho[]
+  /** The ids of the child's closed rooms: they are in no list, and their messages are still there. Absent: none. */
+  salasFechadasDoFilho?(filho: string): string[]
+  /** Delete one room of a child that holds others (a room tombstone inside the child). */
+  apagarSalaDoFilho?(filho: string, room: string): Promise<void>
   /** The child's history as items to copy (messages, edits, deletions, reactions), oldest first. */
   historiaDoFilho(filho: string): ItemRelatado[] | Promise<ItemRelatado[]>
   /** Send opened-room items into the parent, in frames (`typing` with `relatos` and `abertura`). */
@@ -465,6 +469,57 @@ export class SalasPrivadas {
     await this.#h.enviar(filho, meta)
     await this.#h.retirar(filho)
     return itens.length
+  }
+
+  /**
+   * Delete a private room, with what was said in it (1.4.22). Until now the only way was to
+   * open it to everyone, close it and delete it there: its messages went public first.
+   *
+   * The only room of its group: the group is retired by the same `filho.meta` tombstone an
+   * opening ends with, and nothing is copied to the community. Every client since 1.4.0
+   * leaves the group and forgets its history when it reads it. The rule is `podeDefinirAcesso`,
+   * the one the receivers apply to that tombstone.
+   *
+   * One room of a private category: a room tombstone inside the group, which stays for the
+   * other rooms, closed ones included.
+   *
+   * The send comes first and waits for the server: a deletion that did not leave this device
+   * must not look done here while the others still have the room.
+   */
+  async apagarSala(filho: string, room: string): Promise<void> {
+    const eu = this.#h.eu()
+    const pendente = this.#porNascer(filho)
+    if (pendente) {
+      if (!podeDefinirAcesso(this.#h.estadoProprio(pendente.pai), eu, pendente.acesso, pendente.acesso)) {
+        throw new Error("you may not manage this private room", { cause: { channel: filho } })
+      }
+      pendente.salas = pendente.salas.filter((sala) => sala.room !== room)
+      if (pendente.salas.length === 0) {
+        const conteudo = this.#h.conteudo()
+        const { [filho]: _apagada, ...resto } = conteudo.filhosPorNascer ?? {}
+        conteudo.filhosPorNascer = resto
+      }
+      this.#h.gravarEmBreve()
+      return
+    }
+    const g = this.#guardado(filho)
+    const salas = this.#h.salasDoFilho(filho).map((sala) => sala.room)
+    if (!g || g.meta.removed || !salas.includes(room)) throw new Error("not a private room", { cause: { channel: filho } })
+    const pai = g.meta.parent
+    const membro = this.#h.membrosDe(pai).includes(eu)
+    if (!this.#h.tenhoGrupo(pai) || !membro || !podeDefinirAcesso(this.#h.estadoProprio(pai), eu, g.meta.access, g.meta.access, membro)) {
+      throw new Error("you may not manage this private room", { cause: { channel: filho } })
+    }
+    const outras = [...salas, ...(this.#h.salasFechadasDoFilho?.(filho) ?? [])].filter((outra) => outra !== room)
+    if (outras.length > 0 && this.#h.apagarSalaDoFilho) {
+      await this.#h.apagarSalaDoFilho(filho, room)
+      return
+    }
+    const meta: FilhoMeta = { ...g.meta, removed: true, updatedAt: nextStamp(g.meta.updatedAt) }
+    delete (meta as { autoria?: unknown }).autoria
+    await (this.#h.sendConfirmed ?? this.#h.enviar)(filho, meta)
+    this.#guardar(filho, { meta, autor: eu, seq: -1 })
+    await this.#h.retirar(filho)
   }
 
   /**

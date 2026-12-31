@@ -249,6 +249,8 @@ describe("Explore on the server", { timeout: 120_000 }, () => {
     expect((await pedir(carla!.session.identity, ROTAS_DO_EXPLORAR.contestar, { canal, contestacao: velha })).json).toEqual({ ok: true })
     expect(servidor.enclave.store.explorar.anuncioDe(canal)!.estado).toBe("visivel")
 
+    // Carla has the promotion first: "she does not see him as admin" is also true before it arrives.
+    await ate(() => (carla!.vault.contents.channelMemberRoles[canal]?.[bruno!.address] ?? []).includes("admin"), "Carla sees the promotion", 30_000)
     // The founder removes the role; Carla's app sends the newer signed role.assign.
     await ana!.session.assignRoles(canal, bruno!.address, [])
     await ate(() => !(carla!.vault.contents.channelMemberRoles[canal]?.[bruno!.address] ?? []).includes("admin"), "Carla sees the demotion", 30_000)

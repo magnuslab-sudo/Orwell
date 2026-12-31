@@ -20,6 +20,10 @@ import type { ChatMessage } from "../types.js"
  * again once its author's roles arrived (`#rejulgarVotacoes`, polls-somem). The poll
  * copy takes the line, whatever its bytes. Never the other way: only the session
  * writes that marker (a wire copy is stripped of it), and it never turns a poll into text.
+ *
+ * And one more: the live server copy with another time (report 440), because the author's
+ * clock was wrong. Only the TIME is taken: an altered app can send the same `id` again with
+ * another `sentAt` and another text, and the text on screen must not change without an edit.
  */
 export function juntarCopiaAoVivo(current: ChatMessage[], message: ChatMessage): ChatMessage[] | null {
   const id = message.payload.id
@@ -33,12 +37,20 @@ export function juntarCopiaAoVivo(current: ChatMessage[], message: ChatMessage):
   )
   if (indice < 0) return null
   const guardada = current[indice]!
+  // The same message always says the same: another text under the same `id` is an altered app, never an edit.
+  if (message.payload.body !== guardada.payload.body || message.payload.replyTo !== guardada.payload.replyTo) return current
   const rejulgada = semPoder(guardada) && !semPoder(message)
   // Same list: React does not redraw anything.
-  if (!rejulgada && bytesDeMedia(message) <= bytesDeMedia(guardada)) return current
+  const outraHora = message.aoVivo === true && message.payload.sentAt !== guardada.payload.sentAt
+  const inteira = rejulgada || bytesDeMedia(message) > bytesDeMedia(guardada)
+  if (!inteira && !outraHora) return current
   const proxima = [...current]
-  proxima[indice] = { ...guardada, seq: message.seq >= 0 ? message.seq : guardada.seq, payload: message.payload }
+  proxima[indice] = { ...guardada, seq: message.seq >= 0 ? message.seq : guardada.seq, payload: inteira ? message.payload : comHora(guardada.payload, message.payload.sentAt) }
   return proxima
+}
+
+function comHora(payload: ChatMessage["payload"], sentAt: number | undefined): ChatMessage["payload"] {
+  return sentAt === undefined ? payload : { ...payload, sentAt }
 }
 
 function semPoder(message: ChatMessage): boolean {

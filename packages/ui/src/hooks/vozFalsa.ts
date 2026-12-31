@@ -235,12 +235,14 @@ export function montarWebAudioFalso(): Reposicao {
   contextos.abertos = 0
   contextos.fechados = 0
 
-  const pendentes = new Map<number, () => void>()
+  const pendentes = new Map<number, (quando: number) => void>()
+  // The time given to each frame. 34 ms apart: every frame is one measurement of the meter (30 per second).
+  let quando = 0
   let proximaMarca = 0
   const global = globalThis as unknown as Record<string, unknown>
   global.AudioContext = ContextoFalso
   global.MediaStream = StreamFalso
-  global.requestAnimationFrame = (cb: () => void): number => {
+  global.requestAnimationFrame = (cb: (quando: number) => void): number => {
     proximaMarca += 1
     pendentes.set(proximaMarca, cb)
     return proximaMarca
@@ -255,7 +257,8 @@ export function montarWebAudioFalso(): Reposicao {
       // run the next frame inside this one, forever.
       const agora = [...pendentes]
       pendentes.clear()
-      for (const [, callback] of agora) callback()
+      quando += 34
+      for (const [, callback] of agora) callback(quando)
     },
     pendente: () => pendentes.size > 0,
     desmontar(): void {

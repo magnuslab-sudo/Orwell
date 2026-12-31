@@ -1600,6 +1600,11 @@ button.tag-pill:active,
   `opacity` in the frames, no `var()` inside, so Chromium passes them to the
   compositor (same rule as `vozes.css`). Color comes from the shadow, which
   does not animate. 1.6 s is the calm rhythm of breathing, not an alarm.
+
+  In 24 steps, not one per frame (report 507): a step is a fifth of a pixel and
+  4% of opacity, so the eye reads the same pulse, and the screen is composed 15
+  times a second and not 60 to 144. Rings and the REC dot were half of what a
+  silent call cost to draw.
 */
 [data-anel][data-em-chamada]::after {
   content: "";
@@ -1608,7 +1613,7 @@ button.tag-pill:active,
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--anel-cor);
   pointer-events: none;
-  animation: anel-pulsa 1.6s ease-in-out infinite;
+  animation: anel-pulsa 1.6s steps(24) infinite;
 }
 
 @keyframes anel-pulsa {
@@ -1633,7 +1638,7 @@ button.tag-pill:active,
   }
 
   [data-anel][data-em-chamada]::after {
-    animation: anel-pulsa-calmo 3.2s ease-in-out infinite !important;
+    animation: anel-pulsa-calmo 3.2s steps(32) infinite !important;
   }
 }
 

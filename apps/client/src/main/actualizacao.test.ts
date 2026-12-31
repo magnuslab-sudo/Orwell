@@ -91,6 +91,25 @@ describe("verificar", () => {
     expect(aviso?.soma).toBe("b".repeat(64))
   })
 
+  it("Linux: each installation gets the sum of its own file, and no sum when it is not known", async () => {
+    const ficheiros = [
+      { sistema: "Windows", nome: "Orwell-0.2.0-windows-x64.exe", soma: "b".repeat(64) },
+      { sistema: "Linux", formato: "AppImage", nome: "Orwell-0.2.0-linux-x86_64.AppImage", soma: "c".repeat(64) },
+      { sistema: "Linux", formato: "deb", nome: "Orwell-0.2.0-linux-amd64.deb", soma: "d".repeat(64) },
+    ]
+    const aviso = (sobre: Partial<PortasDaActualizacao>) =>
+      verificarActualizacao(portas(manifesto("0.2.0", { ficheiros }), { sistema: "linux", ...sobre }))
+    expect((await aviso({ formato: "AppImage" }))?.soma).toBe("c".repeat(64))
+    expect((await aviso({ formato: "deb" }))?.soma).toBe("d".repeat(64))
+    const semFormato = await aviso({})
+    expect(semFormato?.disponivel).toBe("0.2.0")
+    expect(semFormato?.soma).toBeUndefined()
+  })
+
+  it("Linux: a version with no Linux file says nothing", async () => {
+    expect(await verificarActualizacao(portas(manifesto("0.2.0"), { sistema: "linux", formato: "deb" }))).toBeNull()
+  })
+
   it("vai ao endereço escrito no código, e a mais nenhum", async () => {
     /*
       The entire anchor of this thing. The response can change a number and a checksum

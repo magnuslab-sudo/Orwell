@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { ehPwaDoIos } from "./plataforma.js"
+import { ehAppNoLinux, ehPwaDoIos } from "./plataforma.js"
 
 /**
  * The installed web app on iPhone and iPad. iOS turns off its microphone when
@@ -29,5 +29,14 @@ describe("a app instalada no iPhone", () => {
 
   it("sem navigator não é nada", () => {
     expect(ehPwaDoIos(undefined, true)).toBe(false)
+  })
+})
+
+describe("ehAppNoLinux", () => {
+  it("only the desktop app, only on Linux", () => {
+    expect(ehAppNoLinux("Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0 Electron/43.10.1")).toBe(true)
+    expect(ehAppNoLinux("Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0")).toBe(false)
+    expect(ehAppNoLinux("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Electron/43.10.1")).toBe(false)
+    expect(ehAppNoLinux("")).toBe(false)
   })
 })

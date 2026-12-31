@@ -113,3 +113,24 @@
   font-size: 15px;
   overflow-wrap: anywhere;
 }
+
+/*
+  Linux on the downloads page: one button and, below its checksum, the second file and the way to
+  the steps. The Linux files first for a Linux visitor, and never while the item says "Coming soon".
+*/
+:root[data-sistema="linux"] .instalador-linux:not(.instalador-em-breve) {
+  order: -1;
+}
+
+.instalador-outro,
+.instalador-ajuda {
+  margin: 10px 0 0;
+  color: var(--secundario);
+  font-size: 16px;
+}
+
+.telefone-passos .descarga-soma {
+  margin: 6px 0 0;
+  color: var(--texto, inherit);
+  font-size: 14px;
+}

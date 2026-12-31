@@ -280,6 +280,15 @@ describe("a ficha já vale quando o canal aparece", () => {
       45_000,
     )
     const dm = await ana!.session.openDirect(bruno!.address)
+    // `session.channels` changes when the group settles; the `channels` event comes after the save.
+    // Wait for the event of each address, and only then compare the type it had.
+    await ate(
+      () =>
+        [dm, muralDaAna, muralDoBruno].every((canal) => primeiraVez["ana"]![canal] !== undefined) &&
+        [dm, muralDaAna].every((canal) => primeiraVez["bruno"]![canal] !== undefined),
+      "o evento de cada morada chega",
+      45_000,
+    )
     expect(primeiraVez["ana"]![dm]).toBe("directa")
     expect(primeiraVez["bruno"]![dm]).toBe("directa")
     expect(primeiraVez["ana"]![muralDaAna]).toBe("mural")

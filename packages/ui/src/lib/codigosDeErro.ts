@@ -26,6 +26,7 @@
  *   8xx  updates of the desktop app (1.3.20)
  *   900  any error not in this table
  *   901+ the interface itself (1.3.27): the screen stopped
+ *   950  the Linux AppImage: the system blocks the sandbox (recursos/linux/AppRun)
  *
  * A code is never reused. When an error ships, the number is free and stays
  * free forever: an old report with "Error 104" must still mean the same thing.

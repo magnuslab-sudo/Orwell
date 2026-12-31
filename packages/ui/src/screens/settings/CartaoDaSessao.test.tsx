@@ -142,3 +142,16 @@ describe("Conta › Sessão, com a memória da sessão", () => {
     expect(screen.queryByText(strings.settings.memorizarSessaoIndisponivel)).toBeNull()
   })
 })
+
+describe("The desktop app on Linux, with no keyring", () => {
+  it("says why the session is not kept, and how to have a keyring; elsewhere the phrase stays", async () => {
+    montar({ ...BASE, memoriaDisponivel: false })
+    await waitFor(() => expect(screen.getByText(strings.settings.memorizarSessaoIndisponivel)).toBeTruthy())
+    cleanup()
+    const agente = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0 Electron/43.10.1")
+    montar({ ...BASE, memoriaDisponivel: false })
+    await waitFor(() => expect(screen.getByText(strings.settings.memorizarSessaoSemPortaChaves)).toBeTruthy())
+    expect(screen.queryByRole("switch", { name: strings.settings.memorizarSessao })).toBeNull()
+    agente.mockRestore()
+  })
+})

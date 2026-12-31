@@ -69,9 +69,10 @@ function comSom(): { stream: MediaStream; clones: { parada: boolean }[] } {
  * `medir()` reschedules itself at the end, so running one frame consumes the
  * pending one and leaves the next one scheduled.
  */
-function relogioDeFrames(): { correrUm: () => void; pendente: () => boolean } {
-  let proximo: (() => void) | null = null
-  vi.stubGlobal("requestAnimationFrame", (cb: () => void) => {
+function relogioDeFrames(entre = 34): { correrUm: () => void; pendente: () => boolean } {
+  let proximo: ((quando: number) => void) | null = null
+  let quando = 0
+  vi.stubGlobal("requestAnimationFrame", (cb: (quando: number) => void) => {
     proximo = cb
     return 1
   })
@@ -82,7 +83,8 @@ function relogioDeFrames(): { correrUm: () => void; pendente: () => boolean } {
     correrUm: () => {
       const agora = proximo
       proximo = null
-      act(() => agora?.())
+      quando += entre
+      act(() => agora?.(quando))
     },
     pendente: () => proximo !== null,
   }
@@ -207,6 +209,25 @@ describe("useNivelDeVoz — o nível que sai", () => {
     // And it actually does descend, otherwise what was measured was a stuck value.
     for (let i = 0; i < 200; i++) frames.correrUm()
     expect(cartao.style.getPropertyValue("--voz")).toBe("0.000")
+  })
+
+  /* Report 507: one write per frame was most of what drawing a call cost. */
+  it.each([60, 120, 144, 240])("on a %i Hz screen it writes at most 30 times a second, and falls at the same speed", async (hz) => {
+    const audio = webAudioFalso(64)
+    const frames = relogioDeFrames(1_000 / hz)
+    const cartao = await montarCartao(comSom().stream)
+    for (let i = 0; i < hz; i++) frames.correrUm()
+
+    const escrever = vi.spyOn(cartao.style, "setProperty")
+    audio.onda(0)
+    // Half a second of silence.
+    for (let i = 0; i < hz / 2; i++) frames.correrUm()
+    // Half a second is 15 measurements. The first 3 or 4 write nothing: from −6 to −12 dBFS the level stays at its maximum.
+    expect(escrever.mock.calls.length).toBeLessThanOrEqual(16)
+    expect(escrever.mock.calls.length).toBeGreaterThanOrEqual(10)
+    // 0.92 per 1/60 s for 0.5 s: −6 dBFS falls 21.7 dB, to 0.58 of the scale. Up to a frame of error.
+    expect(Number(cartao.style.getPropertyValue("--voz"))).toBeGreaterThan(0.5)
+    expect(Number(cartao.style.getPropertyValue("--voz"))).toBeLessThan(0.68)
   })
 
   it("ao sair, o cartão fica sem a propriedade — e não com o último valor colado", async () => {

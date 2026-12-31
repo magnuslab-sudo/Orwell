@@ -13,6 +13,9 @@
  *  4. Room menu, "Abrir a todos": the confirmation says the history becomes visible to
  *     everyone; Ana confirms. Bruno still reads the line, and the room is no longer
  *     marked private.
+ *  7. Room menu, "Eliminar sala" (1.4.22): a private room with Bruno inside, and one of two
+ *     rooms of a private category. It goes from both sidebars, its lines are in no other
+ *     room, and the other room of the category stays.
  *  5. The Access sheet in three themes (dark, light, aurora), at 1280 and 390 px, with
  *     reduced motion: screenshots and no horizontal scroll.
  *
@@ -69,6 +72,21 @@ async function ler(page, frase, ms = 60_000) {
   return false
 }
 
+/** The Access sheet as a person sees it (1.4.22): it was in place, and nobody could read it. */
+function folhaArrumada(folha) {
+  return folha.evaluate((el) => {
+    const dentro = (r, f) => r.left >= f.left - 0.5 && r.right <= f.right + 0.5 && r.top >= f.top - 0.5 && r.bottom <= f.bottom + 0.5
+    const caixas = [...el.querySelectorAll("fieldset label")].every((label) => {
+      const caixa = label.querySelector("input").getBoundingClientRect()
+      const nome = label.querySelector("span").getBoundingClientRect()
+      const quadro = label.closest("fieldset").getBoundingClientRect()
+      return nome.left >= caixa.right && nome.top < caixa.bottom && nome.bottom > caixa.top && dentro(caixa, quadro) && dentro(nome, quadro) && getComputedStyle(label).textTransform === "none"
+    })
+    const linhas = [...el.querySelectorAll("fieldset li")]
+    return caixas && linhas.length > 0 && linhas.every((li) => getComputedStyle(li).listStyleType === "none" && dentro(li.getBoundingClientRect(), li.closest("fieldset").getBoundingClientRect()))
+  })
+}
+
 async function menuDaSala(page, nome) {
   await linhaDa(page, nome).click({ button: "right" })
   const menu = page.locator(".context-menu").first()
@@ -117,11 +135,11 @@ try {
   await menu.getByRole("menuitem", { name: "Acesso" }).click()
   const folha = ana.page.getByRole("dialog").first()
   await folha.waitFor({ timeout: 10_000 })
-  check("a folha de acesso mostra fundador e administradores como acesso fixo", (await folha.innerText()).includes("Tem sempre acesso"))
-  await folha.locator("label.checkbox-row").filter({ hasText: "Bruno" }).locator("input").check()
+  check("a folha de acesso mostra fundador e administradores como acesso fixo", (await folha.innerText()).toLowerCase().includes("tem sempre acesso"))
+  await folha.locator("label.checkbox").filter({ hasText: "Bruno" }).locator("input").check()
 
   // 5 (while the sheet is open). Three themes, two widths, reduced motion.
-  for (const tema of ["dark", "light", "aurora"]) {
+  for (const tema of ["escuro", "claro", "aurora"]) {
     await ana.page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), tema)
     await ana.page.waitForTimeout(200)
     await ana.page.screenshot({ path: join(CAPTURAS, `3-acesso-${tema}-1280.png`) })
@@ -129,6 +147,7 @@ try {
     await ana.page.waitForTimeout(300)
     await ana.page.screenshot({ path: join(CAPTURAS, `3-acesso-${tema}-390.png`) })
     await semRolagem(ana.page, `a folha de acesso, tema ${tema}, a 390 px`)
+    check(`the Access sheet, ${tema}, 390 px: each name beside its box, no bullets, all inside the frames`, await folhaArrumada(folha))
     await ana.page.setViewportSize({ width: 1280, height: 860 })
   }
   await ana.page.evaluate(() => document.documentElement.removeAttribute("data-theme"))
@@ -213,6 +232,66 @@ try {
       return false
     })(),
   )
+
+  // 7. Delete a private room from its menu (1.4.22). "Cofre" is alone in its group, with Bruno reading it.
+  const some = async (page, nome, ms = 30_000) => linhaDa(page, nome).waitFor({ state: "detached", timeout: ms }).then(() => true, () => false)
+  /** How many times a message the script wrote is on the screen. */
+  const lines = (page, text) => page.getByText(text, { exact: true }).count()
+  const criarPrivada = async (nome, categoria) => {
+    await abrirCanal(ana.page, CANAL)
+    await ana.page.locator(".room-row button.room-new").first().click()
+    const privada = ana.page.getByRole("switch", { name: "Sala privada" })
+    await privada.waitFor({ timeout: 10_000 })
+    if ((await privada.getAttribute("aria-checked")) !== "true") await privada.click()
+    await ana.page.getByPlaceholder("Anúncios").fill(nome)
+    if (categoria) await ana.page.getByPlaceholder("Deixa vazio para não agrupar").fill(categoria)
+    await ana.page.getByRole("button", { name: "Criar", exact: true }).click()
+    await linhaDa(ana.page, nome).waitFor({ timeout: 30_000 })
+    await linhaDa(ana.page, nome).locator("button.room").first().click()
+  }
+  const eliminar = async (nome) => {
+    const menuDela = await menuDaSala(ana.page, nome)
+    await menuDela.getByRole("menuitem", { name: "Eliminar sala" }).click()
+    const pergunta = ana.page.getByRole("alertdialog").first()
+    await pergunta.waitFor({ timeout: 10_000 })
+    check(`${nome}: the question says the messages go too`, (await pergunta.innerText()).includes("A sala e as mensagens dela desaparecem para todos"))
+    await ana.page.screenshot({ path: join(CAPTURAS, `7-eliminar-${nome}.png`) })
+    await pergunta.getByRole("button", { name: "Eliminar sala" }).click()
+  }
+  await criarPrivada("cofre")
+  await dizer(ana.page, "linha de cofre")
+  await ouviu(ana.page, "linha de cofre", 30_000)
+  await (await menuDaSala(ana.page, "cofre")).getByRole("menuitem", { name: "Acesso" }).click()
+  const acesso = ana.page.getByRole("dialog").first()
+  await acesso.locator("label.checkbox").filter({ hasText: "Bruno" }).locator("input").check()
+  await acesso.getByRole("button", { name: "Guardar" }).click()
+  await acesso.waitFor({ state: "detached", timeout: 30_000 })
+  await linhaDa(bruno.page, "cofre").waitFor({ timeout: 60_000 })
+  await linhaDa(bruno.page, "cofre").locator("button.room").first().click()
+  check("Bruno reads the private room", await ler(bruno.page, "linha de cofre"))
+  await eliminar("cofre")
+  check("the room leaves Ana's sidebar", await some(ana.page, "cofre"))
+  check("the room leaves Bruno's sidebar while he reads it", await some(bruno.page, "cofre", 60_000))
+  await bruno.page.waitForTimeout(1_000)
+  await ana.page.screenshot({ path: join(CAPTURAS, "7-ana-depois.png") })
+  // Before anyone moves: the conversation in front closes with its room.
+  for (const quem of [ana, bruno]) check(`${quem.nome}: the open conversation closed with the room`, (await lines(quem.page, "linha de cofre")) === 0)
+  await bruno.page.screenshot({ path: join(CAPTURAS, "7-bruno-depois.png") })
+  for (const quem of [ana, bruno]) {
+    await abrirCanal(quem.page, CANAL)
+    check(`${quem.nome}: its line is not in the community`, (await lines(quem.page, "linha de cofre")) === 0)
+  }
+
+  // One of two rooms of a private category: the other stays, with its lines.
+  await criarPrivada("staff-dois", "Staff")
+  await dizer(ana.page, "linha de staff-dois")
+  await ouviu(ana.page, "linha de staff-dois", 30_000)
+  await eliminar("staff-dois")
+  check("one room of the private category goes", await some(ana.page, "staff-dois"))
+  check("the other room of the category stays, with its lock", await linhaDa(ana.page, "staff-geral").getByRole("img", { name: "Sala privada" }).isVisible())
+  await linhaDa(ana.page, "staff-geral").locator("button.room").first().click()
+  check("and it keeps its lines", await ler(ana.page, "linha antiga do staff"))
+  check("the deleted room's line is not in it", (await lines(ana.page, "linha de staff-dois")) === 0)
 } catch (erro) {
   check("o guião chegou ao fim", false, String(erro?.message ?? erro).split("\n").slice(0, 3).join(" | "))
   for (const pagina of browser?.contexts().flatMap((c) => c.pages()) ?? []) {

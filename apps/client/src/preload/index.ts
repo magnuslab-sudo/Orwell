@@ -3,6 +3,7 @@ import { CANAIS_DE_ACTUALIZACAO } from "../main/actualizacao.js"
 import { CANAIS_DE_ATALHOS } from "../main/atalhos.js"
 import { CANAIS_DE_CANAL, LEITURAS_DE_CANAL } from "../main/canais.js"
 import { CANAIS_DA_MINIATURA } from "../main/miniaturas-pela-janela.js"
+import { NO_OVERLAY_ARGUMENT } from "../main/linux-session.js"
 import { CANAIS_DA_OVERLAY } from "../main/overlay.js"
 import { CANAIS_DA_PERMISSAO_DE_MEDIA } from "../main/permissao-de-media.js"
 import { CANAIS_SFU } from "../main/sfu.js"
@@ -258,13 +259,18 @@ contextBridge.exposeInMainWorld("enclaveHost", {
   /**
    * The game overlay. See `overlay-janela.ts` in the main process. Send-only: the room summary (names, who's speaking, who's muted), small avatars, preferences, and the shortcut. The main process sanitizes everything, nothing comes back.
    */
-  overlay: {
-    estado: (resumo: unknown) => ipcRenderer.send(CANAIS_DA_OVERLAY.estado, resumo),
-    caras: (caras: unknown) => ipcRenderer.send(CANAIS_DA_OVERLAY.caras, caras),
-    preferencias: (preferencias: unknown) => ipcRenderer.send(CANAIS_DA_OVERLAY.preferencias, preferencias),
-    alternar: () => ipcRenderer.send(CANAIS_DA_OVERLAY.alternar),
-    repor: () => ipcRenderer.send(CANAIS_DA_OVERLAY.repor),
-  },
+  // Not offered in a Wayland session (`usesWaylandWindows`): absent, the interface does not show it.
+  ...(process.argv.includes(NO_OVERLAY_ARGUMENT)
+    ? {}
+    : {
+        overlay: {
+          estado: (resumo: unknown) => ipcRenderer.send(CANAIS_DA_OVERLAY.estado, resumo),
+          caras: (caras: unknown) => ipcRenderer.send(CANAIS_DA_OVERLAY.caras, caras),
+          preferencias: (preferencias: unknown) => ipcRenderer.send(CANAIS_DA_OVERLAY.preferencias, preferencias),
+          alternar: () => ipcRenderer.send(CANAIS_DA_OVERLAY.alternar),
+          repor: () => ipcRenderer.send(CANAIS_DA_OVERLAY.repor),
+        },
+      }),
   actualizacao: {
     verificar: () => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.verificar),
     dispensar: (versao: string) => ipcRenderer.invoke(CANAIS_DE_ACTUALIZACAO.dispensar, versao),
@@ -438,6 +444,7 @@ this channel.
       tornarPrivada: (channel: string, categoria: string) => ipcRenderer.invoke("channel:private:make-private", channel, categoria),
       renomearCategoria: (channel: string, de: string, para: string) => ipcRenderer.invoke("channel:private:rename-category", channel, de, para),
       abrir: (filho: string) => ipcRenderer.invoke("channel:private:open", filho),
+      apagarSala: (filho: string, room: string) => ipcRenderer.invoke("channel:private:delete-room", filho, room),
     },
     ban: (channel: string, address: string, banned: boolean) => ipcRenderer.invoke("channel:ban", channel, address, banned),
     // Timeouts and slow mode (1.4.11): reads synchronous, changes requests. See `channel:moderation:*` in main.

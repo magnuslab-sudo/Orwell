@@ -162,6 +162,12 @@ export interface StoredChatMessage {
    * (`#rejulgarVotacoes` in the session). Absent in an entry judged by 1.3.23.
    */
   semVotacaoAte?: number
+  /**
+   * In a message whose author's clock did not match the server's: the server's time
+   * (ms), which is the one shown (`horaDoServidor` in `serverTime.ts`). Absent when
+   * the two match, and in a message that came without a server minute.
+   */
+  horaDoServidor?: number
 }
 
 /** The freshest profile payload a peer published, kept so names survive reload. */
@@ -2347,6 +2353,7 @@ function confirmarRelato(guardada: StoredChatMessage, chega: StoredChatMessage, 
   else delete guardada.semVotacao
   if (chega.semVotacaoAte !== undefined) guardada.semVotacaoAte = chega.semVotacaoAte
   else delete guardada.semVotacaoAte
+  if (chega.horaDoServidor !== undefined) guardada.horaDoServidor = chega.horaDoServidor
   if (entryMediaBytes(chega, peso.presente, peso.media) <= entryMediaBytes(guardada, peso.presente, peso.media)) return "confirmou"
   // A new copy and not the same one changed: whoever read the old payload may be holding it.
   guardada.payload = structuredClone(chega.payload)

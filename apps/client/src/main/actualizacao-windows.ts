@@ -123,8 +123,8 @@ export const PREFIXO_DA_ASSINATURA = "orwell-actualizacao-windows-v1"
 export const REPOSITORIO_PUBLICO = "magnuslab-sudo/Orwell"
 /** The manifest as published in that release. Built here, from the version only. */
 export const NOME_DO_MANIFESTO_NA_RELEASE = "actualizacao-windows.json"
-export const enderecoDoManifestoNaRelease = (versao: string): string =>
-  `https://github.com/${REPOSITORIO_PUBLICO}/releases/download/v${versao}/${NOME_DO_MANIFESTO_NA_RELEASE}`
+export const enderecoDoManifestoNaRelease = (versao: string, nome: string = NOME_DO_MANIFESTO_NA_RELEASE): string =>
+  `https://github.com/${REPOSITORIO_PUBLICO}/releases/download/v${versao}/${nome}`
 /** How long this device must have seen the manifest public before it installs, in hours. */
 export const ESPERA_HORAS = 72
 /** The floor for a signed `urgente` manifest. Never less. */
@@ -175,6 +175,31 @@ const NOME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.exe$/
 /** 64 bytes of Ed25519 in base64 are 88 characters. */
 const ASSINATURA = /^[A-Za-z0-9+/]{86}==$/
 
+/**
+ * What differs between the systems that update themselves with this code.
+ * Everything else (the key, the order of the checks, the wait) is the same.
+ */
+export interface AlvoDaActualizacao {
+  /** Where the manifest is read from. A constant of each system, never a value from outside. */
+  endereco: string
+  /** The name of the same manifest in the GitHub release. */
+  nomeNaRelease: string
+  /** The first line of the signed message: a manifest of one system never passes for another's. */
+  prefixo: string
+  /** The only shape of file name this system takes. */
+  nome: RegExp
+  /** See `FOLGA_DE_DISCO`. */
+  folgaDeDisco: number
+}
+
+export const ALVO_WINDOWS: AlvoDaActualizacao = {
+  endereco: ENDERECO_DA_ACTUALIZACAO_WINDOWS,
+  nomeNaRelease: NOME_DO_MANIFESTO_NA_RELEASE,
+  prefixo: PREFIXO_DA_ASSINATURA,
+  nome: NOME,
+  folgaDeDisco: FOLGA_DE_DISCO,
+}
+
 /** What the manifest says after validation. */
 export interface ManifestoWindows {
   versao: string
@@ -210,6 +235,8 @@ export type CodigoDaActualizacao =
   | "arranque-falhou"
   /** Not enough free disk for the installer and what it unpacks: nothing was downloaded (D-3). */
   | "sem-espaco"
+  /** Linux: this person may not change the AppImage, or its folder: nothing was looked for. */
+  | "sem-permissao"
   | "a-instalar"
   /** "Ask first", and the person said "Later": nothing was downloaded. */
   | "adiada"
@@ -223,8 +250,11 @@ export type CodigoDaActualizacao =
   | "em-espera"
 
 /** The message being signed. See `mensagemDaActualizacaoWindows` in the script. */
-export function mensagemDaActualizacao(m: Pick<ManifestoWindows, "versao" | "ficheiro" | "bytes" | "sha512" | "urgente">): string {
-  const linhas = [PREFIXO_DA_ASSINATURA, `versao=${m.versao}`, `ficheiro=${m.ficheiro}`, `bytes=${m.bytes}`, `sha512=${m.sha512}`]
+export function mensagemDaActualizacao(
+  m: Pick<ManifestoWindows, "versao" | "ficheiro" | "bytes" | "sha512" | "urgente">,
+  prefixo: string = PREFIXO_DA_ASSINATURA,
+): string {
+  const linhas = [prefixo, `versao=${m.versao}`, `ficheiro=${m.ficheiro}`, `bytes=${m.bytes}`, `sha512=${m.sha512}`]
   // Only when set, so every manifest signed before 1.3.20 keeps its message.
   if (m.urgente) linhas.push("urgente=1")
   return linhas.join("\n")
@@ -232,11 +262,11 @@ export function mensagemDaActualizacao(m: Pick<ManifestoWindows, "versao" | "fic
 
 /** The manifest, validated field by field, or `null`. Nothing passes here without the
  *  right shape: it comes from a server that could be compromised. */
-export function lerManifestoWindows(cru: unknown): ManifestoWindows | null {
+export function lerManifestoWindows(cru: unknown, nome: RegExp = NOME): ManifestoWindows | null {
   if (!cru || typeof cru !== "object") return null
   const d = cru as Record<string, unknown>
   if (typeof d.versao !== "string" || !VERSAO.test(d.versao)) return null
-  if (typeof d.ficheiro !== "string" || !NOME.test(d.ficheiro)) return null
+  if (typeof d.ficheiro !== "string" || !nome.test(d.ficheiro)) return null
   if (typeof d.bytes !== "number" || !Number.isSafeInteger(d.bytes) || d.bytes <= 0 || d.bytes > INSTALADOR_MAX_BYTES)
     return null
   if (typeof d.sha512 !== "string" || !SHA512.test(d.sha512)) return null
@@ -263,11 +293,11 @@ export function chavePublicaDe(x: string): KeyObject {
  * **Never throws.** A corrupted key or a nonsensical signature is the same
  * as a wrong signature: we don't install.
  */
-export function assinaturaValida(manifesto: ManifestoWindows, chave: KeyObject): boolean {
+export function assinaturaValida(manifesto: ManifestoWindows, chave: KeyObject, prefixo: string = PREFIXO_DA_ASSINATURA): boolean {
   try {
     return verify(
       null,
-      Buffer.from(mensagemDaActualizacao(manifesto), "utf8"),
+      Buffer.from(mensagemDaActualizacao(manifesto, prefixo), "utf8"),
       chave,
       Buffer.from(manifesto.assinatura, "base64"),
     )
@@ -309,8 +339,9 @@ export interface PortasDoArranque {
    */
   semAdministrador: () => boolean | Promise<boolean>
   /** Runs the verified installer. Resolves when it starts; throws if it fails.
-   *  The app exits after (via `index.ts`). */
-  instalar: (caminho: string) => Promise<void>
+   *  The app exits after (via `index.ts`). Linux also gets the signed manifest,
+   *  to check the file again where it is used. */
+  instalar: (caminho: string, manifesto: ManifestoWindows) => Promise<void>
   /**
    * Runs the verified installer as admin (via UAC dialog). Resolves
    * to `aceite` when it starts elevated, to `recusado` when the user says "No",
@@ -349,6 +380,13 @@ export interface PortasDoArranque {
    * this record is refused. Missing, nothing is recorded and nothing is refused.
    */
   maisAlta?: { ler: () => Promise<string | null>; gravar: (versao: string) => Promise<void> }
+  /** The system this runs on. Missing is Windows. */
+  alvo?: AlvoDaActualizacao
+  /**
+   * Did this version already fail to open on this device? Then it is not
+   * installed again. Linux only (`actualizacao-linux.ts`); missing, never.
+   */
+  jaFalhou?: (versao: string) => Promise<boolean>
   /** Free bytes where the installer downloads and unpacks. Missing, or if it throws, the check is skipped. */
   espacoLivre?: () => Promise<number>
   /** Opens the file the download is written to. Only tests pass one: a disk that fails on demand. */
@@ -544,8 +582,9 @@ async function lerComTecto(resposta: Response, max: number): Promise<Uint8Array 
 async function procurar(portas: PortasDoArranque, buscar: typeof fetch, prazoMs: number): Promise<Procura> {
   const controlo = new AbortController()
   const prazo = setTimeout(() => controlo.abort(), prazoMs)
+  const alvo = portas.alvo ?? ALVO_WINDOWS
   try {
-    const resposta = await buscar(ENDERECO_DA_ACTUALIZACAO_WINDOWS, { ...PEDIDO_ANONIMO, signal: controlo.signal })
+    const resposta = await buscar(alvo.endereco, { ...PEDIDO_ANONIMO, signal: controlo.signal })
     // 404 is normal before the first signed release; we mention it
     // separately so it doesn't look like a failure in the log.
     if (resposta.status === 404) return { codigo: "sem-manifesto" }
@@ -561,11 +600,11 @@ async function procurar(portas: PortasDoArranque, buscar: typeof fetch, prazoMs:
     } catch {
       return { codigo: "manifesto-recusado" }
     }
-    const manifesto = lerManifestoWindows(cru)
+    const manifesto = lerManifestoWindows(cru, alvo.nome)
     if (!manifesto) return { codigo: "manifesto-recusado" }
     // Check the signature before the version: a fake manifest with an old
     // version is also fake, and the log should say so.
-    if (!assinaturaValida(manifesto, portas.chave)) return { codigo: "assinatura-errada", versao: manifesto.versao }
+    if (!assinaturaValida(manifesto, portas.chave, alvo.prefixo)) return { codigo: "assinatura-errada", versao: manifesto.versao }
     if (!maisRecente(manifesto.versao, portas.instalada)) return { codigo: "em-dia", versao: manifesto.versao }
     return { codigo: "ha", manifesto, bytes }
   } catch {
@@ -590,11 +629,17 @@ const sha256 = (dados: Uint8Array): string => createHash("sha256").update(dados)
  * capped before it is read, and compared as raw bytes with what orwell.pt
  * served.
  */
-async function noGithub(manifesto: ManifestoWindows, servido: Uint8Array, buscar: typeof fetch, prazoMs: number): Promise<NoGithub> {
+async function noGithub(
+  manifesto: ManifestoWindows,
+  servido: Uint8Array,
+  buscar: typeof fetch,
+  prazoMs: number,
+  nomeNaRelease: string,
+): Promise<NoGithub> {
   const controlo = new AbortController()
   const prazo = setTimeout(() => controlo.abort(), prazoMs)
   try {
-    const resposta = await buscar(enderecoDoManifestoNaRelease(manifesto.versao), { ...PEDIDO_ANONIMO, signal: controlo.signal })
+    const resposta = await buscar(enderecoDoManifestoNaRelease(manifesto.versao, nomeNaRelease), { ...PEDIDO_ANONIMO, signal: controlo.signal })
     if (resposta.status === 404) return { ok: false, codigo: "transparencia-em-falta" }
     if (!resposta.ok) return { ok: false, codigo: "transparencia-inacessivel" }
     const publicado = await lerComTecto(resposta, MANIFESTO_MAX_BYTES)
@@ -633,7 +678,8 @@ async function descarregar(
   // Deleted and recreated: a leftover from a previous download is never
   // confused with this one, and the disk doesn't accumulate installers.
   await rm(portas.pasta, { recursive: true, force: true })
-  await mkdir(portas.pasta, { recursive: true })
+  // Only this user enters it (Windows ignores the mode, and its folder is already the user's own).
+  await mkdir(portas.pasta, { recursive: true, mode: 0o700 })
 
   const controlo = new AbortController()
   const inicio = agora()
@@ -737,6 +783,7 @@ async function sha512DoFicheiro(caminho: string): Promise<string> {
 export async function arranqueComActualizacao(portas: PortasDoArranque): Promise<ResultadoDoArranque> {
   const buscar = portas.buscar ?? fetch
   const prazos = { ...PRAZOS, ...portas.prazos }
+  const alvo = portas.alvo ?? ALVO_WINDOWS
 
   try {
     portas.mostrar({ fase: "a-procurar" })
@@ -750,7 +797,7 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
 
     // Public, and seen long enough by this device: before any question or
     // download, in both modes.
-    const publico = await noGithub(manifesto, procura.bytes, buscar, prazos.transparenciaMs)
+    const publico = await noGithub(manifesto, procura.bytes, buscar, prazos.transparenciaMs, alvo.nomeNaRelease)
     if (!publico.ok) {
       // Gone or different: whatever was seen no longer counts. Unreachable: keep it.
       if (publico.codigo !== "transparencia-inacessivel") await portas.vista?.gravar(null)
@@ -776,15 +823,17 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
     if (t - vista.vistoEm < espera) return { accao: "entrar", codigo: "em-espera", versao, instalaEm: vista.vistoEm + espera }
 
     // The wait is over: still there, still the same, right before going on.
-    const aindaPublico = await noGithub(manifesto, procura.bytes, buscar, prazos.transparenciaMs)
+    const aindaPublico = await noGithub(manifesto, procura.bytes, buscar, prazos.transparenciaMs, alvo.nomeNaRelease)
     if (!aindaPublico.ok) {
       if (aindaPublico.codigo !== "transparencia-inacessivel") await portas.vista?.gravar(null)
       return { accao: "entrar", codigo: aindaPublico.codigo, versao }
     }
 
+    if (await portas.jaFalhou?.(versao)) return { accao: "entrar", codigo: "instalador-falhou", versao }
+
     // Room for the download and for the installer's own work, before any question (D-3). The next start looks again.
     const livre = await portas.espacoLivre?.().catch(() => undefined)
-    if (livre !== undefined && livre < manifesto.bytes * FOLGA_DE_DISCO) return { accao: "entrar", codigo: "sem-espaco", versao }
+    if (livre !== undefined && livre < manifesto.bytes * alvo.folgaDeDisco) return { accao: "entrar", codigo: "sem-espaco", versao }
 
     // Ask first (the default): only now, after the manifest, the signature and
     // the version have passed. "Later" downloads nothing.
@@ -818,7 +867,7 @@ export async function arranqueComActualizacao(portas: PortasDoArranque): Promise
       if (semAdministrador) {
         portas.mostrar({ fase: "a-instalar", versao: manifesto.versao })
         if (!(await aindaOMesmo())) return { accao: "entrar", codigo: "soma-errada", versao: manifesto.versao }
-        await portas.instalar(descarga.caminho)
+        await portas.instalar(descarga.caminho, manifesto)
       } else {
         // The message before the UAC window: whoever sees it knows where it comes from.
         portas.mostrar({ fase: "a-pedir-autorizacao", versao: manifesto.versao })
@@ -880,6 +929,7 @@ const CODIGOS: ReadonlySet<string> = new Set<CodigoDaActualizacao>([
   "instalador-falhou",
   "arranque-falhou",
   "sem-espaco",
+  "sem-permissao",
   "a-instalar",
   "adiada",
   "transparencia-inacessivel",

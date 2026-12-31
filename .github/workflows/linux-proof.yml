@@ -1,0 +1,74 @@
+# The files on a real x86-64 Ubuntu 24.04, as a person uses them: accounts,
+# messages, a call, links, keyring, updates (scripts/e2e-linux-app.mjs).
+#
+# "Linux packages" proves that the files build, install and start. This proves
+# the rest. Nothing is published and no real key is here.
+name: Linux proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - linux-desktop
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the packages and the app
+        run: |
+          node patches/verificar.mjs
+          npx tsc -b
+          npm run build -w @enclave/web
+          npm run build -w @enclave/client
+
+      - name: Build the AppImage and the .deb
+        working-directory: apps/client
+        run: npx electron-builder --config electron-builder.yml --linux --publish never
+
+      - name: The test desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get purge -y libfuse2 libfuse2t64 || true
+          sudo apt-get install -y --no-install-recommends $(node scripts/e2e-linux-app.mjs --packages --distro ubuntu)
+          POINT=24.04.5
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/desktop.manifest" https://releases.ubuntu.com/noble/ubuntu-${POINT}.1-desktop-amd64.manifest
+
+      - name: Test copies, N and N+1
+        run: |
+          sudo "$(command -v node)" scripts/e2e-linux-kit.mjs --out "$RUNNER_TEMP/kit" \
+            --deb .verify-data/instaladores/*-linux-amd64.deb --appimage .verify-data/instaladores/*-linux-x86_64.AppImage
+
+      - name: The proof
+        # Not the group `deps`: this runner has many packages already. "Linux packages" proves it on bare images.
+        run: |
+          sudo "$(command -v node)" scripts/e2e-linux-app.mjs --disposable-machine --out "$RUNNER_TEMP/proof" --slow 2 \
+            --deb .verify-data/instaladores/*-linux-amd64.deb --appimage .verify-data/instaladores/*-linux-x86_64.AppImage \
+            --kit "$RUNNER_TEMP/kit" --desktop-packages "$RUNNER_TEMP/desktop.manifest" \
+            --groups appimage,update-appimage,install,deb,account,message,call,link,keyring,tray,wayland,update-deb,remove
+
+      - name: Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-proof
+          path: ${{ runner.temp }}/proof/
+          if-no-files-found: warn

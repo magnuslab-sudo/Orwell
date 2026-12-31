@@ -1,7 +1,9 @@
 import { app, Menu, nativeImage, Notification, Tray, type BrowserWindow } from "electron"
-import { ICONE_CLARO_16, ICONE_CLARO_32, ICONE_ESCURO_16, ICONE_ESCURO_32 } from "./icone.js"
+import { ICONE_CLARO_16, ICONE_CLARO_32, ICONE_ESCURO_16, ICONE_ESCURO_32, ICONE_LINUX_32 } from "./icone.js"
 import { AvisosAbertos, entregaDoAviso, type Aviso, type Recusa } from "./aviso.js"
 import { type LinguaDoAnfitriao, textosDoAnfitriao } from "./lingua-do-anfitriao.js"
+import { type LinuxPlaces, setStartsWithTheSystem, startsWithTheSystem } from "./linux-integration.js"
+import { ensureTrayIcon, readTrayState, systemRunner } from "./linux-tray.js"
 
 export { sanearAviso, type Aviso, type Recusa } from "./aviso.js"
 
@@ -36,6 +38,8 @@ export interface Bandeja {
   aoTrancar: () => void
   /** The app's language changed: the menu and the tooltip follow it. */
   redesenhar: () => void
+  /** Can the person see the icon? Always yes outside Linux. See `linux-tray.ts`. */
+  visivel: () => Promise<boolean>
   destruir: () => void
 }
 
@@ -50,6 +54,7 @@ const rasto = (linha: string): void => {
 }
 
 function imagemDoIcone(): Electron.NativeImage {
+  if (process.platform === "linux") return nativeImage.createFromDataURL(`data:image/png;base64,${ICONE_LINUX_32}`)
   // Outside macOS there is no template image, and the tray is usually dark.
   const molde = process.platform === "darwin"
   const imagem = nativeImage.createFromDataURL(`data:image/png;base64,${molde ? ICONE_ESCURO_16 : ICONE_CLARO_16}`)
@@ -61,11 +66,19 @@ function imagemDoIcone(): Electron.NativeImage {
   return imagem
 }
 
-/** Autostart is only controllable where Electron knows how to control it. */
-const ARRANQUE_GOVERNAVEL = process.platform === "darwin" || process.platform === "win32"
+/**
+ * Autostart: Electron controls it on macOS and Windows. On Linux it is a file
+ * of ours (`linux-integration.ts`), and only for the packaged app: a
+ * development run has no program to start at login.
+ */
+const ARRANQUE_GOVERNAVEL = process.platform === "darwin" || process.platform === "win32" || (process.platform === "linux" && app.isPackaged)
+
+/** Where this app and this person live, for the files on Linux. */
+export const lugaresNoLinux = (): LinuxPlaces => ({ env: process.env, home: app.getPath("home"), execPath: process.execPath })
 
 function arrancaComOSistema(): boolean {
   if (!ARRANQUE_GOVERNAVEL) return false
+  if (process.platform === "linux") return startsWithTheSystem(lugaresNoLinux())
   return app.getLoginItemSettings().openAtLogin
 }
 
@@ -87,7 +100,7 @@ export interface OpcoesDaBandeja {
 }
 
 export function montarBandeja({ janela, cofreAberto, sair, lingua }: OpcoesDaBandeja): Bandeja {
-  const tray = new Tray(imagemDoIcone())
+  let tray = new Tray(imagemDoIcone())
   let porLer = 0
 
   const revelar = (): void => {
@@ -120,7 +133,8 @@ export function montarBandeja({ janela, cofreAberto, sair, lingua }: OpcoesDaBan
                   // is what makes the whole promise, start with the system and stay in the
                   // tray, not open a window on top of what someone was doing when they turned
                   // on the computer.
-                  app.setLoginItemSettings({ openAtLogin: item.checked, openAsHidden: true })
+                  if (process.platform === "linux") setStartsWithTheSystem(lugaresNoLinux(), item.checked)
+                  else app.setLoginItemSettings({ openAtLogin: item.checked, openAsHidden: true })
                   desenhar()
                 },
               },
@@ -245,6 +259,19 @@ export function montarBandeja({ janela, cofreAberto, sair, lingua }: OpcoesDaBan
     revelar,
     aoTrancar: limparContagem,
     redesenhar: desenhar,
+    visivel: async () => {
+      if (process.platform !== "linux") return true
+      return ensureTrayIcon({
+        read: () => readTrayState(process.pid, systemRunner(process.env)),
+        recreate: () => {
+          rasto("the tray came after the app: new icon")
+          tray.destroy()
+          tray = new Tray(imagemDoIcone())
+          tray.on("click", revelar)
+          desenhar()
+        },
+      })
+    },
     destruir: () => {
       tray.destroy()
     },

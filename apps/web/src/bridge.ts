@@ -1290,6 +1290,7 @@ export function createBrowserBridge(opcoes: OpcoesDaPonte = {}): PonteDoBrowser 
         abrir: async (filho) => {
           await session.salasPrivadas.abrirSala(filho)
         },
+        apagarSala: (filho, room) => session.salasPrivadas.apagarSala(filho, room),
       },
       tickets: (channel, room) => session.ticketsOf(channel, room),
       ticketThread: (channel, room, ticket) => session.ticketThreadOf(channel, room, ticket),

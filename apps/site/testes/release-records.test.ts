@@ -83,6 +83,16 @@ describe("build-record", () => {
     expect(whyStale(repo, { installers: true })).toMatch(/not the ones that were built/)
   })
 
+  it("the record covers the Linux installers, and not the working files next to them", () => {
+    put(".verify-data/instaladores/Orwell-1.4.20-linux-x86_64.AppImage", "appimage")
+    put(".verify-data/instaladores/Orwell-1.4.20-linux-amd64.deb", "deb")
+    put(".verify-data/instaladores/builder-debug.yml", "x")
+    const record = writeRecord(repo, { installers: true }) as { files: Record<string, string> }
+    expect(Object.keys(record.files)).toEqual(["Orwell-1.4.20-linux-amd64.deb", "Orwell-1.4.20-linux-x86_64.AppImage"])
+    put(".verify-data/instaladores/Orwell-1.4.20-linux-amd64.deb", "another")
+    expect(whyStale(repo, { installers: true })).toMatch(/not the ones that were built.*amd64\.deb/)
+  })
+
   it("the publishing script asks for that record before it signs or sends anything", () => {
     const script = readFileSync(join(REPO, "scripts/publicar-instaladores.mjs"), "utf8")
     const asks = script.indexOf("whyStale(RAIZ, { installers: true })")

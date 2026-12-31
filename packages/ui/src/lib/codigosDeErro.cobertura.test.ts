@@ -56,6 +56,7 @@ function foraDoProduto(caminho: string): boolean {
  * No line number on purpose: the file changes, the reason does not.
  */
 const TOLERADAS: Readonly<Record<string, string>> = {
+  "apps/client/src/main/actualizacao-linux.ts::appimage not replaced": "caught at startup, becomes a diagnostic",
   // The send module's constant (moved from session.ts in 1.3.42, E5a): a literal there, with code 396.
   "packages/client-core/src/session.ts::ERRO_ORDEM_DE_VOZ_SEM_LUGAR": "constant from `sessao/tiposDoEnvio.ts`, with code 396",
   // The Founder role (1.4.11): a constant from `sessao/cargoDoFundador.ts`, with code 855.

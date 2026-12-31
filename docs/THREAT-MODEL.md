@@ -1575,6 +1575,15 @@ lines too: a founder or admin device that sees the new account sends them again,
 and the newcomer checks them the same way. This tells the community, again, the
 opened room's address, which every member already received with the lines.
 
+**Deleting a private room (1.4.22).** Whoever may manage the room's access may
+delete it. When it is the only room of its group, the group is retired with the
+same tombstone as above and nothing is copied to the community: every device
+since 1.4.0 leaves the group and forgets its history when it reads it. One room
+of a private category goes with a room tombstone inside the group, which stays
+for the other rooms; its lines stay in the members' vaults and the app does not
+show them. This is a rule of the apps: a device that is offline keeps the room
+until it connects, and an altered app, or a copy someone made, keeps what it had.
+
 **Phones keep closed rooms sealed.** On a phone (iPhone, iPad, Android) the
 group of a private room stays as stored bytes in the group store until the
 device needs it: a message arrives, the room is caught up, or something is

@@ -527,6 +527,74 @@ describe("D2: abrir uma sala privada", () => {
   })
 })
 
+describe("deleting a private room (1.4.22)", () => {
+  const VALE = { acesso: { roles: ["equipa"], members: [] }, salas: [{ room: "r1", name: "Segredos" }] }
+
+  it("the only room of the group: a tombstone in the group, then this device leaves; nothing goes to the community", async () => {
+    const { m, salas } = mundo()
+    const filho = await salas.criar(PAI, VALE)
+    await salas.apagarSala(filho, "r1")
+    expect(m.enviados.at(-1)).toMatchObject({ canal: filho, payload: { t: "filho.meta", removed: true } })
+    expect(m.retirados).toEqual([filho])
+    expect(salas.filhosDe(PAI)).toEqual([])
+    expect(m.noPai).toEqual([])
+    expect(m.aberturas).toEqual([])
+  })
+
+  it("a send that fails deletes nothing, and the room can be deleted again", async () => {
+    const { m, h, salas } = mundo()
+    const filho = await salas.criar(PAI, VALE)
+    const enviar = h.enviar
+    h.enviar = async () => {
+      throw new Error("no connection to the server")
+    }
+    await expect(salas.apagarSala(filho, "r1")).rejects.toThrow(/no connection/)
+    expect(m.retirados).toEqual([])
+    expect(salas.filhosDe(PAI)).toEqual([filho])
+    h.enviar = enviar
+    await salas.apagarSala(filho, "r1")
+    expect(m.retirados).toEqual([filho])
+  })
+
+  it("one room of a private category, open or closed ones left: only that room goes, the group stays", async () => {
+    const { m, h, salas } = mundo()
+    const filho = await salas.criar(PAI, { ...VALE, category: "Direcção" })
+    const apagadas: string[] = []
+    h.apagarSalaDoFilho = async (_f, room) => void apagadas.push(room)
+    h.salasFechadasDoFilho = () => ["antiga"]
+    await salas.apagarSala(filho, "r1")
+    expect(apagadas).toEqual(["r1"])
+    expect(m.retirados).toEqual([])
+    expect(salas.filhosDe(PAI)).toEqual([filho])
+  })
+
+  it("a room this group does not have deletes nothing", async () => {
+    const { m, salas } = mundo()
+    const filho = await salas.criar(PAI, VALE)
+    await expect(salas.apagarSala(filho, "outra")).rejects.toThrow(/not a private room/)
+    expect(m.retirados).toEqual([])
+  })
+
+  it("whoever may not manage it does not delete it", async () => {
+    const { m, salas } = mundo(BRUNO)
+    m.grupos.add("f:t")
+    m.conteudo.filhos = { "f:t": { meta: { t: "filho.meta", parent: PAI, access: { roles: ["equipa"], members: [] }, removed: false, updatedAt: 1 }, autor: ANA, seq: 1 } }
+    await expect(salas.apagarSala("f:t", "r1")).rejects.toThrow(/may not manage this private room/)
+    expect(m.enviados).toEqual([])
+    expect(m.retirados).toEqual([])
+  })
+
+  it("a room reserved and not made yet leaves this device, and sends nothing", async () => {
+    const { m, salas } = mundo()
+    const filho = salas.criarPreguicoso(PAI, { acesso: { roles: [], members: [] }, salas: [{ room: "a", name: "A" }, { room: "b", name: "B" }] })
+    await salas.apagarSala(filho, "a")
+    expect(salas.adiadosDe(PAI).flatMap((x) => x.salas.map((s) => s.room))).toEqual(["b"])
+    await salas.apagarSala(filho, "b")
+    expect(salas.adiadosDe(PAI)).toEqual([])
+    expect(m.enviados).toEqual([])
+  })
+})
+
 describe("D2: quem entra depois de uma sala aberta", () => {
   it("um aparelho de quem manda reenvia as linhas abertas quando entra alguém; os outros não; sem entradas, nada", async () => {
     const { m, h, salas } = mundo()

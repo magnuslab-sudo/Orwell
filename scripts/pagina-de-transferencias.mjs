@@ -50,6 +50,36 @@ const TEXTOS = {
           conversations.`,
     instalar: { macOS: "Download for macOS", Windows: "Download for Windows" },
     emBreve: "Coming soon",
+    /* Only on a page that has the Linux files. Ubuntu 24.04 blocks the sandbox of an AppImage
+       (`apps/client/recursos/linux/AppRun`), so the text sends Ubuntu, Debian and Mint to the .deb. */
+    linux: {
+      descricao: "Download Orwell for macOS, Windows or Linux, and check each file with its SHA-256 checksum.",
+      lead: `On macOS and Windows, the desktop app does everything the browser version does, and two more things. It
+          tells you about new messages when the window is closed. And it keeps your keys outside the page that shows
+          the conversations.`,
+      botao: "Download for Linux",
+      paraQuem: "For Ubuntu, Debian and Mint (.deb)",
+      outro: "Another system?",
+      outroLigacao: "Download the AppImage file",
+      abrir: "How to open the file",
+      titulo: "Open Orwell on Linux",
+      texto: "Both files are for 64-bit Intel and AMD computers (x86-64). On Ubuntu, Debian and Mint, take the .deb file. On other systems, take the AppImage.",
+      appimage: ["AppImage", "recommended on other systems"],
+      deb: [".deb", "for Ubuntu, Debian and Mint"],
+      passosAppImage: [
+        ["Download the AppImage file."],
+        ["Open the terminal in the folder where the file is. Make the file executable:", (f) => `chmod +x ${f}`],
+        ["Open Orwell:", (f) => `./${f}`],
+      ],
+      passosDeb: [
+        ["Download the .deb file."],
+        ["Open the terminal in the folder where the file is. Install Orwell:", (f) => `sudo apt install ./${f}`],
+        ["Open Orwell from the applications menu."],
+      ],
+      nota: "The AppImage updates itself. With the .deb file, Orwell tells you when there is a new version, and you download and install it. On Linux, when you share your screen, the others do not hear the sound of your computer.",
+      somaMac: "macOS",
+      soma: ["Linux", "In the terminal, in the folder where the file is:", "sha256sum FILE-NAME"],
+    },
     movel: {
       sistema: "Android and iOS",
       meta: `In the phone browser, added to the Home screen. There is no app in the
@@ -147,6 +177,34 @@ const TEXTOS = {
           mensagens novas com a janela fechada. E guarda as tuas chaves fora da página que mostra as conversas.`,
     instalar: { macOS: "Descarregar para macOS", Windows: "Descarregar para Windows" },
     emBreve: "Em breve",
+    linux: {
+      descricao: "Descarrega o Orwell para macOS, Windows ou Linux, e confirma cada ficheiro com a sua soma SHA-256.",
+      lead: `No macOS e no Windows, a aplicação para computador faz tudo o que a versão do browser faz, e mais duas
+          coisas. Avisa-te de mensagens novas com a janela fechada. E guarda as tuas chaves fora da página que mostra
+          as conversas.`,
+      botao: "Descarregar para Linux",
+      paraQuem: "Para Ubuntu, Debian e Mint (.deb)",
+      outro: "Outro sistema?",
+      outroLigacao: "Descarregar o ficheiro AppImage",
+      abrir: "Como abrir o ficheiro",
+      titulo: "Abre o Orwell no Linux",
+      texto: "Os dois ficheiros são para computadores Intel e AMD de 64 bits (x86-64). No Ubuntu, no Debian e no Mint, usa o ficheiro .deb. Nos outros sistemas, usa o AppImage.",
+      appimage: ["AppImage", "recomendado nos outros sistemas"],
+      deb: [".deb", "para Ubuntu, Debian e Mint"],
+      passosAppImage: [
+        ["Descarrega o ficheiro AppImage."],
+        ["Abre o terminal na pasta onde o ficheiro está. Torna o ficheiro executável:", (f) => `chmod +x ${f}`],
+        ["Abre o Orwell:", (f) => `./${f}`],
+      ],
+      passosDeb: [
+        ["Descarrega o ficheiro .deb."],
+        ["Abre o terminal na pasta onde o ficheiro está. Instala o Orwell:", (f) => `sudo apt install ./${f}`],
+        ["Abre o Orwell a partir do menu das aplicações."],
+      ],
+      nota: "O AppImage actualiza-se sozinho. Com o ficheiro .deb, o Orwell avisa quando há uma versão nova, e tu descarregas e instalas. No Linux, quando partilhas o ecrã, os outros não ouvem o som do teu computador.",
+      somaMac: "macOS",
+      soma: ["Linux", "No terminal, na pasta onde o ficheiro está:", "sha256sum NOME-DO-FICHEIRO"],
+    },
     movel: {
       sistema: "Android e iOS",
       meta: `Pelo browser do telemóvel, posta no ecrã principal. Não há aplicação nas
@@ -267,7 +325,7 @@ export const somasNoGitHub = (versao) => `https://github.com/magnuslab-sudo/orwe
  *   guiao: string,
  *   folhaDoTelefone?: string,
  *   simbolos: string,
- *   ficheiros: { nome: string, sistema: string, bytes: number, soma: string }[],
+ *   ficheiros: { nome: string, sistema: string, formato?: string, bytes: number, soma: string }[],
  * }} dados
  */
 export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVersao, folha, guiao, folhaDoTelefone, simbolos, ficheiros }) {
@@ -285,28 +343,70 @@ export function paginaDeTransferencias(lingua, { versao, versaoCurta, nomeDaVers
     to put first the one for the visitor's OS (`:root[data-sistema]`, written by
     `src/sistema.ts`). Without the script it stays in the order of `ficheiros`.
     */
+  const meta = (f) => `            <p class="instalador-meta">${t.selo} ${versao} · ${tamanhoHumano(f.bytes)} · <span class="mono">${f.nome}</span></p>
+            <code class="descarga-soma">
+              <span class="descarga-rotulo">SHA-256</span>${f.soma}</code>`
   const linhas = ficheiros
+    .filter((f) => f.sistema !== "Linux")
     .map((f) => {
       const rotulo = t.instalar[f.sistema]
       if (!rotulo) throw new Error(`Sistema sem botão: ${f.sistema}`)
       return `          <li class="instalador instalador-${f.sistema.toLowerCase()}">
             <a class="botao botao-forte botao-instalador" href="${CAMINHOS.en}${f.nome}">${rotulo} <span aria-hidden="true">→</span></a>
-            <p class="instalador-meta">${t.selo} ${versao} · ${tamanhoHumano(f.bytes)} · <span class="mono">${f.nome}</span></p>
-            <code class="descarga-soma">
-              <span class="descarga-rotulo">SHA-256</span>${f.soma}</code>
+${meta(f)}
           </li>`
     })
     .join("\n")
 
   /*
-    Linux, last and switched off, as on the front page (12/2026): no file, no link, no checksum.
-    Existing classes only, so the site's stylesheet keeps its name (the pages already served
-    load it by name).
+    Linux, last. A version without Linux files says "Coming soon": no file, no link, no checksum,
+    as on the front page (12/2026). A version with them has one button, the .deb, and below
+    it the AppImage for the other systems (founder, 29/12/2026: Ubuntu 24.04 blocks an AppImage). Both files or none: a link to a file that is not
+    there is worse than no link.
+    Existing classes, and the two new ones in `telefone.css`, so `estilo-<hash>.css` keeps its
+    name (the pages already served load it by name).
     */
-  const linux = `          <li class="instalador instalador-linux instalador-em-breve" aria-disabled="true">
+  const doLinux = ficheiros.filter((f) => f.sistema === "Linux")
+  const appImage = doLinux.find((f) => f.formato === "AppImage")
+  const deb = doLinux.find((f) => f.formato === "deb")
+  if (doLinux.length > 0 && (doLinux.length !== 2 || !appImage || !deb)) {
+    throw new Error("Linux: a página precisa do AppImage e do .deb, os dois, ou de nenhum.")
+  }
+  const temLinux = doLinux.length > 0
+  const linux = temLinux
+    ? `          <li class="instalador instalador-linux">
+            <a class="botao botao-forte botao-instalador" href="${CAMINHOS.en}${deb.nome}">${t.linux.botao} <span aria-hidden="true">→</span></a>
+            <p class="instalador-ajuda">${t.linux.paraQuem}</p>
+${meta(deb)}
+            <p class="instalador-outro">${t.linux.outro} <a href="${CAMINHOS.en}${appImage.nome}">${t.linux.outroLigacao}</a></p>
+${meta(appImage)}
+            <p class="instalador-ajuda"><a href="#linux">${t.linux.abrir} <span aria-hidden="true">→</span></a></p>
+          </li>`
+    : `          <li class="instalador instalador-linux instalador-em-breve" aria-disabled="true">
             <span class="botao-instalador" aria-disabled="true">Linux</span>
             <p class="instalador-meta">${t.emBreve}</p>
           </li>`
+
+  /* How to open each Linux file, with the lines of the phone steps (`src/telefone.css`). */
+  const passosLinux = (id, [nome, onde], lista, f) => `          <article class="telefone-sistema" aria-labelledby="linux-${id}-h">
+            <h3 id="linux-${id}-h">${nome} <span class="caminho-meta">${onde}</span></h3>
+            <ol class="telefone-passos">
+${lista.map(([texto, comando]) => `              <li>${texto}${comando ? ` <code class="descarga-soma">${comando(f.nome)}</code>` : ""}</li>`).join("\n")}
+            </ol>
+          </article>`
+  const seccaoLinux = temLinux
+    ? `      <section class="seccao telefone" id="linux" aria-labelledby="linux-h">
+        <h2 id="linux-h">${t.linux.titulo}</h2>
+        <p class="seccao-texto">${t.linux.texto}</p>
+        <div class="telefone-sistemas">
+${passosLinux("deb", t.linux.deb, t.linux.passosDeb, deb)}
+${passosLinux("appimage", t.linux.appimage, t.linux.passosAppImage, appImage)}
+        </div>
+        <p class="telefone-nota">${t.linux.nota}</p>
+      </section>
+
+`
+    : ""
 
   /*
     Two file-less paths: mobile and browser. Android and iOS labeled as they are,
@@ -355,7 +455,9 @@ ${lista("android", t.telefone.android, t.telefone.passosAndroid)}
 
   /* The steps of the sum, in lines without numbers: the system on the left,
      the command on the right. */
-  const passos = t.confirmar.passos
+  const [passoMac, ...outrosPassos] = t.confirmar.passos
+  const passosDaSoma = temLinux ? [[t.linux.somaMac, ...passoMac.slice(1)], ...outrosPassos, t.linux.soma] : t.confirmar.passos
+  const passos = passosDaSoma
     .map(
       ([titulo, texto, comando]) => `          <li>
             <h3>${titulo}</h3>
@@ -379,7 +481,7 @@ ${lista("android", t.telefone.android, t.telefone.passosAndroid)}
       content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     />
     <title>${t.titulo}</title>
-    <meta name="description" content="${t.descricao}" />
+    <meta name="description" content="${temLinux ? t.linux.descricao : t.descricao}" />
     <link rel="icon" href="/marca.04656517.svg" type="image/svg+xml" />
     <link rel="canonical" href="https://orwell.pt${CAMINHOS[lingua]}" />
     <link rel="alternate" hreflang="en" href="https://orwell.pt${CAMINHOS.en}" />
@@ -413,7 +515,7 @@ ${lista("android", t.telefone.android, t.telefone.passosAndroid)}
         <p class="etiqueta">${t.selo} ${versao}</p>
         <h1>${t.h1}</h1>
         <p class="cabeca-lead">
-          ${t.lead}
+          ${temLinux ? t.linux.lead : t.lead}
         </p>
       </section>
 
@@ -431,7 +533,7 @@ ${t.aviso.paragrafos.map((p) => `          <p>\n            ${p}\n          </p>
         </div>
       </section>
 
-${telefone}
+${seccaoLinux}${telefone}
 
       <section class="seccao confirmar">
         <h2>${t.confirmar.titulo}</h2>

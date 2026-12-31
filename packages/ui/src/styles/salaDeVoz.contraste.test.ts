@@ -98,7 +98,7 @@ describe("the voice room dot's colours (1.4.14)", () => {
     const folha = ler("./aurora.css")
     expect(folha).toMatch(/\.room-glyph\.room-live\.room-voz-rec\s*\{[^}]*color:\s*var\(--voz-rec\)/)
     expect(folha).toMatch(/\.room-glyph\.room-live\.room-voz-rec svg\s*\{[^}]*animation:\s*rec 2\.4s/)
-    expect(folha).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*:root\[data-theme="aurora"\] \.room-glyph\.room-live\.room-voz-rec svg\s*\{\s*animation:\s*rec-calmo 4\.8s ease-in-out infinite !important/)
+    expect(folha).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*:root\[data-theme="aurora"\] \.room-glyph\.room-live\.room-voz-rec svg\s*\{\s*animation:\s*rec-calmo 4\.8s steps\(12\) infinite !important/)
     expect(folha).toMatch(/\.room-glyph\.room-voz-livre\s*\{[^}]*color:\s*var\(--voz-livre\)/)
   })
 })

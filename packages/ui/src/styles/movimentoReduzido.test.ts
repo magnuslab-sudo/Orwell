@@ -55,9 +55,9 @@ describe("movimento reduzido: nada pára, anda mais devagar", () => {
 
   it("a sala de voz em uso (o REC, 1.4.14) pulsa devagar, ao dobro do tempo com menos movimento, e a opacidade desce menos", () => {
     const normal = regraEm(ecras, ".room-glyph.room-voz-rec svg")
-    expect(normal).toMatch(/animation:\s*rec 2\.4s ease-in-out infinite/)
+    expect(normal).toMatch(/animation:\s*rec 2\.4s steps\(12\) infinite/)
     const reduzida = blocosReduzidos(ecras).map((b) => regraEm(b, ".room-glyph.room-voz-rec svg")).find(Boolean) ?? ""
-    expect(reduzida).toMatch(/animation:\s*rec-calmo [\d.]+s ease-in-out infinite !important/)
+    expect(reduzida).toMatch(/animation:\s*rec-calmo [\d.]+s steps\(12\) infinite !important/)
     expect(reduzida).not.toMatch(/animation:\s*none/)
     expect(segundos(reduzida)).toBe(segundos(normal) * 2)
     const minimoNormal = Number(/opacity:\s*([\d.]+)/.exec(fotogramas(ecras, "rec"))?.[1])
@@ -69,7 +69,7 @@ describe("movimento reduzido: nada pára, anda mais devagar", () => {
   it("o anel de quem está em chamada pulsa ao dobro do tempo, mais ténue e a crescer menos, nas caras e nos cartões", () => {
     const blocos = blocosReduzidos(componentes)
     const caras = blocos.map((b) => regraEm(b, "[data-anel][data-em-chamada]::after")).find(Boolean) ?? ""
-    expect(caras).toMatch(/animation:\s*anel-pulsa-calmo 3\.2s ease-in-out infinite !important/)
+    expect(caras).toMatch(/animation:\s*anel-pulsa-calmo 3\.2s steps\(32\) infinite !important/)
     expect(segundos(caras)).toBe(segundos(regraEm(componentes, "[data-anel][data-em-chamada]::after")) * 2)
     const cartao = blocos.map((b) => regraEm(b, ".call-chip [data-anel][data-em-chamada]::after")).find(Boolean) ?? ""
     expect(cartao).toMatch(/animation-name:\s*anel-pulsa-calmo-no-cartao !important/)

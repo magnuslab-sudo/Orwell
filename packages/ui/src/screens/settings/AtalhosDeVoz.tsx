@@ -18,6 +18,7 @@ import {
   type MapaDeAtalhos,
 } from "../../lib/atalhosDeVoz.js"
 import { combinacaoReservada } from "../../lib/atalhosFixos.js"
+import { ehAppNoLinux } from "../../lib/plataforma.js"
 import { strings } from "../../strings.js"
 
 /**
@@ -38,10 +39,13 @@ export function AtalhosDeVoz({
   mapa,
   onMudar,
   atalhosGlobais,
+  comOverlay = atalhosGlobais !== undefined,
 }: {
   mapa: MapaDeAtalhos
   onMudar: (mapa: MapaDeAtalhos) => void
   atalhosGlobais?: EnclaveBridge["atalhosGlobais"]
+  /** This session can show the game overlay. Not on Wayland: its shortcut would do nothing. */
+  comOverlay?: boolean
 }): ReactElement {
   const [aGravar, setAGravar] = useState<AccaoDeVoz | null>(null)
   const toast = useToast()
@@ -137,6 +141,7 @@ export function AtalhosDeVoz({
     <section className="card settings-card" aria-label={strings.settings.atalhos}>
       <h2>{strings.settings.atalhos}</h2>
       <p className="settings-note">{naSecretaria ? strings.settings.atalhosNotaSecretaria : strings.settings.atalhosNota}</p>
+      {naSecretaria && ehAppNoLinux() && <p className="settings-note">{strings.settings.atalhosNotaLinux}</p>}
       {pedeAcessibilidade && (
         <p className="settings-note" data-aviso="acessibilidade">
           {strings.settings.atalhoSemAcessibilidade}{" "}
@@ -146,7 +151,7 @@ export function AtalhosDeVoz({
         </p>
       )}
       <ul className="atalhos">
-        {ACCOES_DE_VOZ.filter((accao) => naSecretaria || !SO_NA_SECRETARIA.includes(accao)).map((accao) => {
+        {ACCOES_DE_VOZ.filter((accao) => comOverlay || !SO_NA_SECRETARIA.includes(accao)).map((accao) => {
           const combinacao = mapa[accao]
           const emCaptura = aGravar === accao
           return (

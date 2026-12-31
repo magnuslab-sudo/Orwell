@@ -84,7 +84,7 @@ function buildSums(root) {
 function installerSums(root, folder) {
   const out = {}
   for (const name of existsSync(join(root, folder)) ? readdirSync(join(root, folder)).sort() : []) {
-    if (/\.(dmg|exe)$/.test(name)) out[name] = sha256(join(root, folder, name))
+    if (/\.(dmg|exe|AppImage|deb)$/.test(name)) out[name] = sha256(join(root, folder, name))
   }
   return out
 }

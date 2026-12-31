@@ -233,6 +233,18 @@ describe("the version the site announces is public on GitHub too (N-3)", () => {
     expect((await conferir({ ...TUDO, [`${SITE}/actualizacao-windows.json`]: manifesto("1.4.16") })).porque).toMatch(/1\.4\.16/)
     expect((await conferir({})).ok).toBe(false)
   })
+
+  it("checks the two Linux manifests when versao.json lists Linux, and only then", async () => {
+    const lista = '{"versao":"1.4.17","ficheiros":[{"sistema":"Windows"},{"sistema":"Linux","formato":"AppImage"},{"sistema":"Linux","formato":"deb"}]}'
+    const nomes = ["actualizacao-linux-appimage.json", "actualizacao-linux-deb.json"]
+    const pasta = PUBLICO.slice(0, PUBLICO.lastIndexOf("/"))
+    const completo = { ...TUDO, [`${SITE}/versao.json`]: lista, ...Object.fromEntries(nomes.flatMap((n) => [[`${SITE}/${n}`, manifesto("1.4.17")], [`${pasta}/${n}`, manifesto("1.4.17")]])) }
+    expect(await conferir(completo)).toEqual({ ok: true, versao: "1.4.17", linux: true })
+    expect((await conferir({ ...completo, [`${pasta}/${nomes[1]}`]: undefined as unknown as string })).porque).toMatch(/actualizacao-linux-deb\.json.*404/)
+    expect((await conferir({ ...completo, [`${pasta}/${nomes[0]}`]: `${manifesto("1.4.17")}\n` })).porque).toMatch(/nenhum Linux \(AppImage\) a instala sozinho/)
+    expect((await conferir({ ...completo, [`${SITE}/${nomes[0]}`]: manifesto("1.4.16") })).porque).toMatch(/Linux \(AppImage\)/)
+    expect((await conferir({ ...completo, [`${SITE}/versao.json`]: lista.replace("deb", "rpm") })).porque).toMatch(/rpm/)
+  })
 })
 
 describe("a cadência do Windows: 72 h entre versões (revisão N3)", () => {

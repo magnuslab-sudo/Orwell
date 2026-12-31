@@ -1,0 +1,15 @@
+Orwell
+Source: https://orwell.pt
+
+Copyright © 2026 Duarte Bivar and contributors
+
+Orwell is free software. You can redistribute it and modify it under the terms
+of the GNU Affero General Public License, version 3 only (AGPL-3.0-only).
+
+The full text and the notices are installed with the app:
+
+  /opt/Orwell/resources/LICENSE.txt               the licence of Orwell
+  /opt/Orwell/resources/NOTICE.txt                the copyright notice
+  /opt/Orwell/resources/THIRD-PARTY-NOTICES.txt   the licences of its components
+  /opt/Orwell/LICENSE.electron.txt                the licence of Electron
+  /opt/Orwell/LICENSES.chromium.html              the licences of Chromium

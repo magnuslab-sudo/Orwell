@@ -5,6 +5,7 @@ import { Field } from "../../components/Field.js"
 import { Interruptor } from "../../components/Interruptor.js"
 import { useToast } from "../../components/Toast.js"
 import { TEMPOS_DE_BLOQUEIO, type BloqueioAutomatico } from "../../hooks/usePrefs.js"
+import { ehAppNoLinux } from "../../lib/plataforma.js"
 import { strings, traduzirErro } from "../../strings.js"
 import { CampoDeIdentidade } from "../gate/CampoDeIdentidade.js"
 import { fraseDoCampo } from "../gate/fraseDoCampo.js"
@@ -180,7 +181,9 @@ export function CartaoDaSessao({
                 {memorizada && <p className="field-note">{strings.settings.memorizarSessaoNota}</p>}
               </>
             ) : (
-              <p className="field-note">{strings.settings.memorizarSessaoIndisponivel}</p>
+              <p className="field-note">
+                {ehAppNoLinux() ? strings.settings.memorizarSessaoSemPortaChaves : strings.settings.memorizarSessaoIndisponivel}
+              </p>
             ))}
           {memorizada ? (
             <p className="field-note">{strings.settings.sessaoNaoExpira}</p>

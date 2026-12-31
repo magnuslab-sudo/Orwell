@@ -4,7 +4,8 @@
  * **Note from November 2, 2026:** On Windows the app started auto-updating on
  * startup with an Ed25519 key of ours instead of `electron-updater`. The design
  * and reasoning are in `actualizacao-windows.ts`. This file remains the login warning:
- * the macOS path, and Windows plan B when auto-update couldn't run. Everything said
+ * the macOS path, the path of the Linux `.deb`, and plan B when auto-update couldn't
+ * run (Windows, and the Linux AppImage in `actualizacao-linux.ts`). Everything said
  * below about `electron-updater` remains entirely true.
  *
  * The distinction is the whole point of this file, and it's not laziness: it's what
@@ -170,17 +171,22 @@ export interface AvisoDeActualizacao {
    *
    * Shows on screen because it's the only defense that exists unsigned, and because
    * anyone who sees it before downloading can verify it later. Absent when the manifest
-   * doesn't include a file for this system, which is the case for Linux, not a target
-   * today.
+   * doesn't include a file for this system, and on Linux when we do not know which of
+   * the two files this installation came from.
    */
   soma?: string
 }
+
+/** The two Linux files, as the manifest names them (`FORMATOS_LINUX` in `scripts/instaladores.mjs`). */
+export type FormatoLinux = "AppImage" | "deb"
 
 export interface PortasDaActualizacao {
   /** The version of this application. Comes from `package.json` via `app.getVersion()`. */
   instalada: string
   /** `process.platform`. Decides which checksums from the manifest matter. */
   sistema: string
+  /** Linux only: the file this installation came from, when it is known. */
+  formato?: FormatoLinux
   /** The version the user has dismissed, or `null`. See `dispensar`. */
   dispensada: string | null
   buscar?: typeof fetch
@@ -197,6 +203,7 @@ export interface PortasDaActualizacao {
 const SISTEMA_NO_MANIFESTO: Record<string, string> = {
   darwin: "macOS",
   win32: "Windows",
+  linux: "Linux",
 }
 
 /**
@@ -234,8 +241,12 @@ const SOMA = /^[0-9a-f]{64}$/
  *
  * Silent on purpose: a corrupted manifest isn't an error to show anyone. It's
  * indistinguishable from no update available, and that's how it reads.
+ *
+ * Linux is not in every version. A manifest without a Linux file is a version
+ * that does not exist for this person, and it says nothing: the notice would
+ * send them to a page with nothing to download.
  */
-function lerManifesto(cru: unknown, sistema: string): { versao: string; nome?: string; soma?: string } | null {
+function lerManifesto(cru: unknown, sistema: string, formato?: FormatoLinux): { versao: string; nome?: string; soma?: string } | null {
   if (!cru || typeof cru !== "object") return null
   const dados = cru as { versao?: unknown; nome?: unknown; ficheiros?: unknown }
 
@@ -244,16 +255,24 @@ function lerManifesto(cru: unknown, sistema: string): { versao: string; nome?: s
   const nome = typeof dados.nome === "string" && dados.nome.length <= 40 ? dados.nome : undefined
 
   let soma: string | undefined
+  let haParaOLinux = false
   const procurado = SISTEMA_NO_MANIFESTO[sistema]
   if (procurado && Array.isArray(dados.ficheiros)) {
     for (const entrada of dados.ficheiros) {
       if (!entrada || typeof entrada !== "object") continue
-      const ficheiro = entrada as { sistema?: unknown; soma?: unknown }
+      const ficheiro = entrada as { sistema?: unknown; formato?: unknown; soma?: unknown }
       if (ficheiro.sistema !== procurado) continue
+      if (sistema === "linux") {
+        haParaOLinux = true
+        // Two files, two sums: only the one of this installation goes on the screen.
+        if (!formato || ficheiro.formato !== formato) continue
+      }
       if (typeof ficheiro.soma === "string" && SOMA.test(ficheiro.soma)) soma = ficheiro.soma
       break
     }
   }
+
+  if (sistema === "linux" && !haParaOLinux) return null
 
   return { versao: dados.versao, ...(nome ? { nome } : {}), ...(soma ? { soma } : {}) }
 }
@@ -298,7 +317,7 @@ export async function verificarActualizacao(portas: PortasDaActualizacao): Promi
     const texto = await resposta.text()
     if (texto.length > MANIFESTO_MAX_BYTES) return null
 
-    const manifesto = lerManifesto(JSON.parse(texto), portas.sistema)
+    const manifesto = lerManifesto(JSON.parse(texto), portas.sistema, portas.formato)
     if (!manifesto) return null
 
     if (!maisRecente(manifesto.versao, portas.instalada)) return null

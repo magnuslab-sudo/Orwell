@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react"
-import { greetingSnowGate, hasSeasonalGreeting, seasonalSnowAllowed } from "../lib/seasonal.js"
+import { greetingGate, hasSeasonalGreeting, seasonalTouchesAllowed } from "../lib/seasonal.js"
 import type { ChatMessage } from "../types.js"
 import type { OutboxEntry } from "./useOutbox.js"
 import { chaveDe } from "./usePorLer.js"
 
 /**
- * When a conversation shows a seasonal greeting, its viewer gets about 3 s of
- * snow (1.4.14, item C). This hook decides when; `ConversationSnow` draws it.
+ * When a conversation shows a new year greeting, its viewer gets a few seconds
+ * of fireworks (1.4.22). This hook decides when; `ConversationFireworks` draws it.
  *
  * It counts three moments, and only these:
  *
@@ -18,7 +18,7 @@ import { chaveDe } from "./usePorLer.js"
  * Never history: what was there when the conversation opened, what the vault
  * or a recovery brings after it opened, and older lines paged in while
  * scrolling all lack `aoVivo` and are not the first unread, so they never
- * snow. `greetingSnowGate` adds the rest: once per message, ever, and once
+ * play. `greetingGate` adds the rest: once per message, ever, and once
  * every 30 s per room.
  *
  * Outside the window, or with "Seasonal touches" off, nothing is looked at.
@@ -34,7 +34,7 @@ export interface GreetingBurst {
   conversa: string
 }
 
-export interface GreetingSnowInput {
+export interface GreetingInput {
   /** The conversation key (channel and room), like `Timeline`'s `conversa`. */
   conversa: string
   messages: readonly ChatMessage[]
@@ -61,7 +61,7 @@ function pendingKey(entry: OutboxEntry): string {
   return `${entry.channel}:${entry.id}`
 }
 
-export function useGreetingSnow({ conversa, messages, pending, firstUnread, hidden, inView }: GreetingSnowInput): GreetingBurst | null {
+export function useGreetingFireworks({ conversa, messages, pending, firstUnread, hidden, inView }: GreetingInput): GreetingBurst | null {
   const [burst, setBurst] = useState<GreetingBurst | null>(null)
   const visit = useRef<Visit | null>(null)
   // Read at the moment of deciding, not tracked: a new function each render must not re-run the effect.
@@ -71,7 +71,7 @@ export function useGreetingSnow({ conversa, messages, pending, firstUnread, hidd
   inViewRef.current = inView
 
   useEffect(() => {
-    if (!seasonalSnowAllowed()) {
+    if (!seasonalTouchesAllowed()) {
       visit.current = null
       return
     }
@@ -108,7 +108,7 @@ export function useGreetingSnow({ conversa, messages, pending, firstUnread, hidd
     }
     const now = Date.now()
     for (const key of candidates) {
-      if (!greetingSnowGate.claim(conversa, key, now)) continue
+      if (!greetingGate.claim(conversa, key, now)) continue
       setBurst((previous) => ({ id: (previous?.id ?? 0) + 1, conversa }))
       break
     }

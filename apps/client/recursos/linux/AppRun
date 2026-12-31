@@ -1,0 +1,62 @@
+#!/bin/sh
+# Starts Orwell from its AppImage.
+#
+# electron-builder writes its own AppRun, and that one adds the switch that turns
+# the Chromium sandbox off, without a word, when it thinks the system has no user
+# namespaces. That is the default state of Ubuntu 24.04. Orwell shows what other
+# people wrote, so it never does that: this file replaces it (`extraFiles` in
+# electron-builder.yml puts it in the app folder, which is copied over the
+# generated files).
+#
+# When the system blocks the sandbox, Chromium refuses to start. A person who
+# double-clicked would see nothing, so this says why and what to do. Arguments
+# go through as they came.
+
+HERE=$(dirname "$(readlink -f "$0")")
+BIN="$HERE/orwell"
+
+# The few old libraries electron-builder puts in the AppImage. No empty entry: it would mean the current folder.
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+value_of() { cat "/proc/sys/$1" 2>/dev/null; }
+
+# Ubuntu 23.10+ (AppArmor), Debian and hardened kernels, and a limit of zero.
+# A hint only: a profile of the person's own can allow Orwell, so the app always gets to try.
+may_be_blocked() {
+  [ "$(value_of kernel/apparmor_restrict_unprivileged_userns)" = 1 ] ||
+    [ "$(value_of kernel/unprivileged_userns_clone)" = 0 ] ||
+    [ "$(value_of user/max_user_namespaces)" = 0 ]
+}
+
+may_be_blocked || exec "$BIN" "$@"
+
+started=$(date +%s)
+"$BIN" "$@"
+status=$?
+
+# "No usable sandbox" ends the process with a trap, at once (SIGILL, SIGTRAP or SIGABRT).
+case $status in
+  132 | 133 | 134) [ $(($(date +%s) - started)) -lt 30 ] || exit $status ;;
+  *) exit $status ;;
+esac
+
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+  pt*) text="Erro 950
+O Orwell não abriu. Este sistema não deixa uma AppImage usar a sandbox que te protege.
+No Ubuntu e no Debian, instala o pacote .deb: https://orwell.pt/transferencias/" ;;
+  *) text="Error 950
+Orwell did not start. This system does not let an AppImage use the sandbox that protects you.
+On Ubuntu and Debian, install the .deb package: https://orwell.pt/transferencias/" ;;
+esac
+printf '%s\n' "$text" >&2
+
+# The system's own programs, with the system's own libraries.
+unset LD_LIBRARY_PATH
+if command -v zenity >/dev/null 2>&1; then
+  zenity --error --no-markup --title=Orwell --text="$text" >/dev/null 2>&1
+elif command -v kdialog >/dev/null 2>&1; then
+  kdialog --title Orwell --error "$text" >/dev/null 2>&1
+elif command -v notify-send >/dev/null 2>&1; then
+  notify-send Orwell "$text" >/dev/null 2>&1
+fi
+exit $status

@@ -145,4 +145,58 @@ describe("abrir uma sala privada (D2)", () => {
     },
     120_000,
   )
+
+  it(
+    "deleted (1.4.22): the group goes from every device, and nothing of it reaches the community",
+    async () => {
+      const [ana, bruno, carla] = await contasDeTeste(servidor, ["Ana", "Bruno", "Carla"])
+      abertas.push(ana!, bruno!, carla!)
+      const pai = await canalComTodos(servidor, ana!, [bruno!, carla!])
+      const filho = await ana!.session.criarSalaPrivada(pai, {
+        acesso: { roles: [], members: [bruno!.address] },
+        salas: [{ room: "cofre", name: "cofre", kind: "text", position: 100 }],
+      })
+      await ate(() => bruno!.session.channels.includes(filho), "o Bruno está na sala", 30_000)
+      await dizer(bruno!, filho, "bruno-cofre-0001", "so-para-nos", "cofre")
+      await ate(() => linha(ana!, filho, "so-para-nos") !== undefined, "a Ana tem a linha", 30_000)
+
+      await expect(carla!.session.salasPrivadas.apagarSala(filho, "cofre")).rejects.toThrow(/not a private room/)
+      await ana!.session.salasPrivadas.apagarSala(filho, "cofre")
+      expect(ana!.session.channels).not.toContain(filho)
+      expect(ana!.session.history(filho)).toEqual([])
+      await ate(() => !bruno!.session.channels.includes(filho), "o Bruno deixa o grupo", 30_000)
+      await ate(() => bruno!.session.history(filho).length === 0, "o Bruno fica sem as linhas", 30_000)
+      for (const conta of [ana!, bruno!, carla!]) {
+        expect(linha(conta, pai, "so-para-nos")).toBeUndefined()
+        expect(conta.session.roomsOf(pai).some((sala) => sala.room === "cofre")).toBe(false)
+        expect(conta.session.salasPrivadas.filhosDe(pai)).toEqual([])
+      }
+    },
+    120_000,
+  )
+
+  it(
+    "deleted: one room of a private category goes, the other keeps its group and its lines",
+    async () => {
+      const [ana, bruno] = await contasDeTeste(servidor, ["Ana", "Bruno"])
+      abertas.push(ana!, bruno!)
+      const pai = await canalComTodos(servidor, ana!, [bruno!])
+      const filho = await ana!.session.criarSalaPrivada(pai, {
+        category: "Staff",
+        acesso: { roles: [], members: [bruno!.address] },
+        salas: [
+          { room: "um", name: "um", kind: "text", position: 1, category: "Staff" },
+          { room: "dois", name: "dois", kind: "text", position: 2, category: "Staff" },
+        ],
+      })
+      await ate(() => bruno!.session.roomsOf(filho).length === 2, "o Bruno vê as duas salas", 30_000)
+      await dizer(ana!, filho, "ana-staff-00001", "fica", "um")
+      await ana!.session.salasPrivadas.apagarSala(filho, "dois")
+      await ate(() => bruno!.session.roomsOf(filho).map((sala) => sala.room).join() === "um", "o Bruno fica só com a outra", 30_000)
+      await ate(() => linha(bruno!, filho, "fica") !== undefined, "o Bruno mantém as linhas", 30_000)
+      expect(ana!.session.channels).toContain(filho)
+      expect(ana!.session.closedRoomsOf(filho)).toEqual([])
+    },
+    120_000,
+  )
 })

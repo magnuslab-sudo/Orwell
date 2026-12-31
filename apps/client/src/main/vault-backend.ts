@@ -126,7 +126,7 @@ export class DesktopVaultBackend implements VaultBackend {
   }
 
   get supportsOsProtection(): boolean {
-    return safeStorage.isEncryptionAvailable()
+    return safeStorageProtege()
   }
 
   /**

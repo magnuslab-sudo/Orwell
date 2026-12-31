@@ -217,9 +217,10 @@ describe("a sessão e o armazém de media", () => {
     }) as { avatar: unknown }
     const esperado = resumoDoAnexo(avatarOriginal.avatar)
     for (const canal of [um, dois]) {
-      await ate(() => bruno!.vault.contents.autoriasDosPerfis?.[canal]?.[ana!.address] !== undefined, "a autoria do perfil chega")
-      const autoria = bruno!.vault.contents.autoriasDosPerfis![canal]![ana!.address]!.autoria as { m?: string[] }
-      expect(autoria.m?.[0]).toBe(esperado)
+      // The profile from before the portrait can arrive first, and its authorship has no `m`.
+      const autoria = () => bruno!.vault.contents.autoriasDosPerfis?.[canal]?.[ana!.address]?.autoria as { m?: string[] } | undefined
+      await ate(() => autoria()?.m?.[0] !== undefined, "a autoria do perfil com retrato chega")
+      expect(autoria()!.m![0]).toBe(esperado)
     }
   }, 60_000)
 

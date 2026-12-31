@@ -4,6 +4,14 @@
 // Tone: human and warm first, technical depth further down.
 // Names in mockups are fictional first names, not real people or testimonials.
 
+/**
+ * Does the published version have Linux files? The downloads page knows by itself (it is written
+ * from the files); this page is not, so this is a switch. Off: "Coming soon", and Linux is not in
+ * the list of systems. Turn it on in the release that has the two Linux files, never before, and
+ * run the command above. `scripts/publicar-instaladores.mjs` says when the two disagree.
+ */
+export const LINUX_PUBLISHED = true;
+
 export const en = {
   lang: "en-GB",
   title: "Orwell: chat, voice and video for groups, end-to-end encrypted",
@@ -33,6 +41,7 @@ export const en = {
   botsMoreText: "Find more bots, themes and emojis in the Marketplace, inside the app.",
   botsMoreCta: "Open the Marketplace",
   platforms: "Free. On the web, Windows and macOS. On your phone, use the web app.",
+  platformsLinux: "Free. On the web, Windows, macOS and Linux. On your phone, use the web app.",
   seeMembers: "What your crew sees",
   seeServer: "What our server sees",
   seamLabel: "Divider between what your friends see and what our server sees",
@@ -208,6 +217,7 @@ export const en = {
   getPhone: "Phones", getPhoneNote: "Use the web app. See how to install it.",
   // The FAQ "Which apps are there?" links to the phone install steps on the downloads page (09/12/2026).
   faqAppsQ: "Which apps are there?",
+  faqAppsLinux: "Orwell runs on the web, on Windows, on macOS and on Linux, so it can stay open next to your game. On your phone, use the web app in your browser.",
   faqPhoneLink: "How to put Orwell on your phone",
   srcTitle: "Read the code.",
   srcText: "Orwell is open source. The code is public on GitHub.",
@@ -268,6 +278,7 @@ export const pt = {
   botsMoreText: "Encontra mais bots, temas e emojis no Marketplace, dentro da app.",
   botsMoreCta: "Abrir o Marketplace",
   platforms: "Grátis. Na web, Windows e macOS. No telemóvel, usa a app web.",
+  platformsLinux: "Grátis. Na web, Windows, macOS e Linux. No telemóvel, usa a app web.",
   seeMembers: "O que a tua equipa vê",
   seeServer: "O que o nosso servidor vê",
   seamLabel: "Divisória entre o que os teus amigos vêem e o que o nosso servidor vê",
@@ -438,6 +449,7 @@ export const pt = {
   clubRooms: ["treinos", "direcção"], clubCall: "Depois do treino",
   getPhone: "Telemóvel", getPhoneNote: "Usa a app web. Vê como a instalar.",
   faqAppsQ: "Que apps existem?",
+  faqAppsLinux: "O Orwell funciona na web, no Windows, no macOS e no Linux, e pode ficar aberto ao lado do jogo. No telemóvel, usa a app web no browser.",
   faqPhoneLink: "Como pôr o Orwell no telemóvel",
   srcTitle: "Lê o código.",
   srcText: "O Orwell é de código aberto. O código é público no GitHub.",

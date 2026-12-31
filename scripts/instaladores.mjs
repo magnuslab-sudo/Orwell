@@ -34,6 +34,24 @@ export function versaoDoNome(nome) {
 }
 
 /**
+ * Which system a file in the installers folder is for, or `null` when it is not one to publish.
+ *
+ * macOS and Windows go by extension, as always. The two Linux files go by their whole name
+ * (x86-64 only): electron-builder leaves other things next to them, and an arm64 build is not
+ * one this page describes. `formato` tells the two apart; only Linux has more than one file.
+ */
+export function sistemaDoInstalador(nome) {
+  if (nome.endsWith(".dmg")) return { sistema: "macOS" }
+  if (nome.endsWith(".exe")) return { sistema: "Windows" }
+  if (/-\d+\.\d+\.\d+-linux-x86_64\.AppImage$/.test(nome)) return { sistema: "Linux", formato: "AppImage" }
+  if (/-\d+\.\d+\.\d+-linux-amd64\.deb$/.test(nome)) return { sistema: "Linux", formato: "deb" }
+  return null
+}
+
+/** The Linux files, in the order they are offered: the AppImage is the recommended one. */
+export const FORMATOS_LINUX = ["AppImage", "deb"]
+
+/**
  * What publishes, what stays out, and what stops everything.
  *
  * Three answers not one, because these are three different things:
@@ -44,22 +62,36 @@ export function versaoDoNome(nome) {
  *
  * The newest is picked by modification date not by name: the names changed once already, and what you want to publish is always the build just finished. The version check is on the name, because the name goes on the page and on the URL people copy.
  *
- * @param {{nome: string, sistema: string, modificado: number}[]} encontrados
+ * Linux is optional per version: a file of another version is left out and said, and the page
+ * keeps "Coming soon". But it is both files or none (`linuxEmFalta` says the missing one, and the
+ * caller stops): one alone is a half publication.
+ *
+ * @param {{nome: string, sistema: string, formato?: string, modificado: number}[]} encontrados
  * @param {string} versaoEsperada the root's, the one the page announces
  */
 export function escolherInstaladores(encontrados, versaoEsperada) {
+  const linuxDeOutraVersao = (f) => f.sistema === "Linux" && versaoDoNome(f.nome) !== versaoEsperada
   const porSistema = new Map()
   for (const ficheiro of encontrados) {
-    const anterior = porSistema.get(ficheiro.sistema)
-    if (!anterior || ficheiro.modificado > anterior.modificado) porSistema.set(ficheiro.sistema, ficheiro)
+    if (linuxDeOutraVersao(ficheiro)) continue
+    const chave = `${ficheiro.sistema} ${ficheiro.formato ?? ""}`
+    const anterior = porSistema.get(chave)
+    if (!anterior || ficheiro.modificado > anterior.modificado) porSistema.set(chave, ficheiro)
   }
 
-  const escolhidos = [...porSistema.values()]
+  // Linux last, the recommended file first: the order of the page and of `versao.json`.
+  const lugar = (f) => (f.sistema === "Linux" ? 1 + FORMATOS_LINUX.indexOf(f.formato) : 0)
+  const escolhidos = [...porSistema.values()].sort((a, b) => lugar(a) - lugar(b))
   const nomesEscolhidos = new Set(escolhidos.map((f) => f.nome))
+  const formatos = escolhidos.filter((f) => f.sistema === "Linux").map((f) => f.formato)
+  const linuxEmFalta = formatos.length === 0 ? [] : FORMATOS_LINUX.filter((formato) => !formatos.includes(formato))
 
   const deFora = encontrados
     .filter((f) => !nomesEscolhidos.has(f.nome))
-    .map((f) => ({ nome: f.nome, porque: `há um ${f.sistema} mais recente` }))
+    .map((f) => ({
+      nome: f.nome,
+      porque: linuxDeOutraVersao(f) ? `não é da ${versaoEsperada}` : `há um ${f.sistema} mais recente`,
+    }))
 
   /*
     Only the CHOSEN are measured against the version.
@@ -70,7 +102,7 @@ export function escolherInstaladores(encontrados, versaoEsperada) {
     .map((f) => ({ nome: f.nome, versao: versaoDoNome(f.nome) }))
     .filter(({ versao }) => versao !== versaoEsperada)
 
-  return { publicar: escolhidos, deFora, divergentes }
+  return { publicar: escolhidos, deFora, divergentes, linuxEmFalta }
 }
 
 /**
@@ -85,8 +117,13 @@ export function escolherInstaladores(encontrados, versaoEsperada) {
  *
  * **The checksums go here for the same reason they go on the page**: they are the only defense this product has against a tampered file, because installers are not signed. See the header of `electron-builder.yml`.
  *
+ * The two Linux entries share `sistema: "Linux"` and carry `formato` ("AppImage" or "deb"). The
+ * apps from 1.4.5 to 1.4.20 look for their own `sistema` and skip the rest
+ * (`apps/site/testes/manifesto-antigo.test.ts` runs their reader on it). The macOS and Windows
+ * entries are what they were.
+ *
  * @param {{version: string, nomeDaVersao: string}} raiz
- * @param {{nome: string, sistema: string, bytes: number, soma: string}[]} ficheiros
+ * @param {{nome: string, sistema: string, formato?: string, bytes: number, soma: string}[]} ficheiros
  */
 export function manifestoDeVersao(raiz, ficheiros) {
   return {
@@ -94,6 +131,7 @@ export function manifestoDeVersao(raiz, ficheiros) {
     nome: raiz.nomeDaVersao,
     ficheiros: ficheiros.map((f) => ({
       sistema: f.sistema,
+      ...(f.formato ? { formato: f.formato } : {}),
       nome: f.nome,
       bytes: f.bytes,
       soma: f.soma,
@@ -109,6 +147,22 @@ export function manifestoDeVersao(raiz, ficheiros) {
 export const PREFIXO_DA_ASSINATURA_WINDOWS = "orwell-actualizacao-windows-v1"
 
 /**
+ * The same, for Linux. A prefix of its own: a manifest signed for one system is never a valid
+ * one for the other, even with its fields copied.
+ */
+export const PREFIXO_DA_ASSINATURA_LINUX = "orwell-actualizacao-linux-v1"
+
+/**
+ * One signed manifest per file, each with the format of the Windows one. The AppImage updates
+ * itself from the first (`apps/client/src/main/actualizacao-linux.ts`). The `.deb` belongs to
+ * root and no app reads its manifest: it is there so that its signature can be checked.
+ */
+export const MANIFESTOS_LINUX = {
+  AppImage: "actualizacao-linux-appimage.json",
+  deb: "actualizacao-linux-deb.json",
+}
+
+/**
  * The message that the private key signs: the version, the name, the size, and the SHA-512 of the installer, one per line.
  *
  * The four fields not just the checksum, because each closes a door:
@@ -122,8 +176,11 @@ export const PREFIXO_DA_ASSINATURA_WINDOWS = "orwell-actualizacao-windows-v1"
  *
  * @param {{versao: string, ficheiro: string, bytes: number, sha512: string, urgente?: boolean}} campos
  */
-export function mensagemDaActualizacaoWindows({ versao, ficheiro, bytes, sha512, urgente }) {
-  const linhas = [PREFIXO_DA_ASSINATURA_WINDOWS, `versao=${versao}`, `ficheiro=${ficheiro}`, `bytes=${bytes}`, `sha512=${sha512}`]
+export const mensagemDaActualizacaoWindows = (campos) => mensagemAssinada(PREFIXO_DA_ASSINATURA_WINDOWS, campos)
+export const mensagemDaActualizacaoLinux = (campos) => mensagemAssinada(PREFIXO_DA_ASSINATURA_LINUX, campos)
+
+function mensagemAssinada(prefixo, { versao, ficheiro, bytes, sha512, urgente }) {
+  const linhas = [prefixo, `versao=${versao}`, `ficheiro=${ficheiro}`, `bytes=${bytes}`, `sha512=${sha512}`]
   if (urgente) linhas.push("urgente=1")
   return linhas.join("\n")
 }
@@ -138,9 +195,16 @@ export function mensagemDaActualizacaoWindows({ versao, ficheiro, bytes, sha512,
  * @param {(mensagem: Buffer) => Buffer} assinar who has the private key; taken as a parameter so this stays without disk or keys inside
  * @param {{urgente?: boolean}} [opcoes] `urgente`: the 24-hour wait instead of 72 (see the app)
  */
-export function manifestoDeActualizacaoWindows(versao, ficheiro, assinar, opcoes = {}) {
+export const manifestoDeActualizacaoWindows = (versao, ficheiro, assinar, opcoes = {}) =>
+  manifestoAssinado(mensagemDaActualizacaoWindows, versao, ficheiro, assinar, opcoes)
+
+/** The same manifest for one Linux file. Written to `MANIFESTOS_LINUX[formato]`. */
+export const manifestoDeActualizacaoLinux = (versao, ficheiro, assinar, opcoes = {}) =>
+  manifestoAssinado(mensagemDaActualizacaoLinux, versao, ficheiro, assinar, opcoes)
+
+function manifestoAssinado(mensagem, versao, ficheiro, assinar, opcoes) {
   const campos = { versao, ficheiro: ficheiro.nome, bytes: ficheiro.bytes, sha512: ficheiro.sha512, ...(opcoes.urgente ? { urgente: true } : {}) }
-  const assinatura = assinar(Buffer.from(mensagemDaActualizacaoWindows(campos), "utf8")).toString("base64")
+  const assinatura = assinar(Buffer.from(mensagem(campos), "utf8")).toString("base64")
   return { ...campos, assinatura }
 }
 
@@ -260,8 +324,11 @@ export async function publicarManifestoNaRelease({ tag, repositorio, alvo, fiche
  * release was still a draft: the site offered it, no Windows installed it, and
  * nothing said so. This reads what the apps read.
  *
+ * When `versao.json` lists Linux files, their signed manifests get the same check. When it does
+ * not, nothing is asked about Linux.
+ *
  * @param {{transferencias: string, repositorio: string, buscar: typeof fetch}} p
- * @returns {Promise<{ok: true, versao: string} | {ok: false, porque: string}>}
+ * @returns {Promise<{ok: true, versao: string, linux?: true} | {ok: false, porque: string}>}
  */
 export async function conferirVersaoAnunciada({ transferencias, repositorio, buscar }) {
   const ler = async (url) => {
@@ -270,15 +337,25 @@ export async function conferirVersaoAnunciada({ transferencias, repositorio, bus
     return resposta.text()
   }
   try {
-    const versao = JSON.parse(await ler(`${transferencias}/versao.json`)).versao
+    const anunciada = JSON.parse(await ler(`${transferencias}/versao.json`))
+    const versao = anunciada.versao
     if (!/^\d+\.\d+\.\d+$/.test(versao)) throw new Error(`O versao.json não diz uma versão: ${versao}`)
-    const servido = await ler(`${transferencias}/actualizacao-windows.json`)
-    const assinada = JSON.parse(servido).versao
-    if (assinada !== versao) throw new Error(`O site anuncia a ${versao}, mas o manifesto assinado do Windows é o da ${assinada}.`)
-    const publico = await ler(`https://github.com/${repositorio}/releases/download/v${versao}/actualizacao-windows.json`).catch((erro) => {
-      throw new Error(`O manifesto da v${versao} não se lê no GitHub (${erro.message}) Se a release ainda é um rascunho, nenhum Windows a instala sozinho: publica-a.`)
-    })
-    if (publico !== servido) throw new Error(`O manifesto da v${versao} no GitHub não é o mesmo que o do site: nenhum Windows a instala sozinho.`)
+    const conferir = async (nome, sistema, actualizaSozinho = true) => {
+      const servido = await ler(`${transferencias}/${nome}`)
+      const assinada = JSON.parse(servido).versao
+      if (assinada !== versao) throw new Error(`O site anuncia a ${versao}, mas o manifesto assinado do ${sistema} é o da ${assinada}.`)
+      const publico = await ler(`https://github.com/${repositorio}/releases/download/v${versao}/${nome}`).catch((erro) => {
+        throw new Error(`O manifesto da v${versao} não se lê no GitHub (${erro.message}) Se a release ainda é um rascunho${actualizaSozinho ? `, nenhum ${sistema} a instala sozinho` : ""}: publica-a.`)
+      })
+      if (publico !== servido) throw new Error(`O manifesto da v${versao} no GitHub não é o mesmo que o do site${actualizaSozinho ? `: nenhum ${sistema} a instala sozinho` : ` (${sistema})`}.`)
+    }
+    await conferir("actualizacao-windows.json", "Windows")
+    const linux = (anunciada.ficheiros ?? []).filter((f) => f.sistema === "Linux")
+    for (const { formato } of linux) {
+      if (!Object.hasOwn(MANIFESTOS_LINUX, formato)) throw new Error(`O versao.json lista um Linux de formato desconhecido: ${formato}`)
+      await conferir(MANIFESTOS_LINUX[formato], `Linux (${formato})`, formato === "AppImage")
+    }
+    if (linux.length > 0) return { ok: true, versao, linux: true }
     return { ok: true, versao }
   } catch (erro) {
     return { ok: false, porque: erro.message }
@@ -288,6 +365,17 @@ export async function conferirVersaoAnunciada({ transferencias, repositorio, bus
 /** The installers' SHA-256 sums, one line each, as `sha256sum` writes them. */
 export function textoDasSomas(ficheiros) {
   return ficheiros.map((f) => `${f.soma}  ${f.nome}\n`).join("")
+}
+
+/**
+ * The installers that the build record (`build-record.mjs write --installers`) does not hold, or
+ * holds with another sum. A file nobody recorded has no proven origin and is not signed.
+ *
+ * @param {Record<string, string> | undefined} registo name -> SHA-256
+ * @param {{nome: string, soma: string}[]} ficheiros
+ */
+export function foraDoRegisto(registo, ficheiros) {
+  return ficheiros.filter((f) => registo?.[f.nome] !== f.soma)
 }
 
 /**

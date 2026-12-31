@@ -29,3 +29,24 @@ export function lugarLimitado(lugar: unknown, agora: number = Date.now()): { seq
   if (typeof seq !== "number" || !Number.isSafeInteger(seq)) return null
   return { seq, em: tempoLimitado(em, agora) }
 }
+
+/** How far the author's clock may be from the server minute before the server's time is shown. */
+export const FOLGA_DO_RELOGIO_MS = 5 * 60_000
+/** A server minute before this is not a clock: 1/1/2026, before the first server went up. */
+const PRIMEIRO_MINUTO_REAL = Date.UTC(2026, 0, 1) / 60_000
+
+/**
+ * The time to show on a message whose author's clock does not match the server's
+ * (report 440, 23/12/2026); `undefined` when the two match, or without a minute.
+ *
+ * Messages stand in server order, and the time shown was the author's own clock:
+ * with one computer half an hour ahead, the times on screen went back and forth.
+ * A message that waited offline gets the time it reached the server, which is
+ * where it stands in the conversation. The signed payload never changes.
+ */
+export function horaDoServidor(sentAt: unknown, minuto: number | undefined, agora: number = Date.now()): number | undefined {
+  if (typeof sentAt !== "number" || minuto === undefined || !(minuto >= PRIMEIRO_MINUTO_REAL)) return undefined
+  const inicio = tempoLimitado(minuto * 60_000, agora)
+  const certa = sentAt >= inicio - FOLGA_DO_RELOGIO_MS && sentAt < inicio + 60_000 + FOLGA_DO_RELOGIO_MS
+  return certa ? undefined : inicio
+}

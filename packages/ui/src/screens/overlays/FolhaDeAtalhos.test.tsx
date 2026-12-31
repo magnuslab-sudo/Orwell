@@ -51,6 +51,15 @@ describe("FolhaDeAtalhos", () => {
     expect(screen.getByText(strings.atalhos.marcarComunidade)).toBeTruthy()
   })
 
+  it("the desktop app with no game overlay (Linux on Wayland) does not list its key", () => {
+    const { unmount } = render(<FolhaDeAtalhos mapaDeVoz={ATALHOS_POR_OMISSAO} plataforma="outra" naSecretaria={true} onFechar={() => {}} />)
+    expect(screen.getByText(strings.settings.atalhoAccao.overlay)).toBeTruthy()
+    unmount()
+    render(<FolhaDeAtalhos mapaDeVoz={ATALHOS_POR_OMISSAO} plataforma="outra" naSecretaria={true} comOverlay={false} onFechar={() => {}} />)
+    expect(screen.queryByText(strings.settings.atalhoAccao.overlay)).toBeNull()
+    expect(screen.getByText(strings.atalhos.marcarComunidade)).toBeTruthy()
+  })
+
   it("every fixed row names the key the table holds", () => {
     // The desktop app on Windows: every row shows.
     render(<FolhaDeAtalhos mapaDeVoz={ATALHOS_POR_OMISSAO} plataforma="outra" naSecretaria={true} onFechar={() => {}} />)

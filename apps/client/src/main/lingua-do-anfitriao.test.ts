@@ -43,6 +43,9 @@ describe("a língua do processo principal", () => {
     expect(textosDoAnfitriao("pt").bandeja.abrir).toBe("Abrir o Orwell")
     expect(textosDoAnfitriao("pl").bandeja.abrir).toBe("Otwórz Orwell")
     expect(textosDoAnfitriao("pl").bandeja.sair).toBe("Zakończ")
+    expect(textosDoAnfitriao("en").fecharSemBandeja.mensagem).toBe("Quit Orwell? You leave the call.")
+    expect(textosDoAnfitriao("pt").fecharSemBandeja.ficar).toBe("Ficar")
+    expect(textosDoAnfitriao("pl").fecharSemBandeja.sair).toBe("Zakończ")
   })
 })
 

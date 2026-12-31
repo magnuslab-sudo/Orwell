@@ -43,6 +43,7 @@ import { InstalarActualizacoes } from "./InstalarActualizacoes.js"
 import { AvisosComAppFechada } from "./AvisosComAppFechada.js"
 import { AtalhosDeVoz } from "./AtalhosDeVoz.js"
 import { fraseDoCampo } from "../gate/fraseDoCampo.js"
+import { ehAppNoLinux } from "../../lib/plataforma.js"
 import { linguasDoSistema, pickerLanguages, strings, traduzirErro } from "../../strings.js"
 import { ConfiguracoesDeVoz } from "./ConfiguracoesDeVoz.js"
 import { CrashSignalSetting } from "./CrashSignalSetting.js"
@@ -557,10 +558,10 @@ export function SettingsScreen({
             <TamanhoDoTextoNasDefinicoes
               valor={prefs.tamanhoDoTexto}
               onMudar={(tamanhoDoTexto) => setPreferencia({ tamanhoDoTexto })}
-              noComputador={bridge.overlay !== undefined}
+              noComputador={bridge.overlay !== undefined || ehAppNoLinux()}
             />
 
-            {/* The seasonal touches (1.4.14): snow at start-up and after a greeting. Only in the window. */}
+            {/* The seasonal touches (1.4.14): fireworks after a new year greeting. Only in the window. */}
             {epocaDeInverno(new Date()) && <ToquesDaEpoca />}
 
             {/* The three quick reactions of the hover bar and the long press. */}
@@ -845,6 +846,12 @@ export function SettingsScreen({
               (`apps/client/src/main/overlay-controlador.ts`); we only store
               the choice here, which `App.tsx` passes to us.
             */}
+            {!bridge.overlay && ehAppNoLinux() && (
+              <section className="card settings-card" aria-label={strings.overlayDeJogo.titulo}>
+                <h2>{strings.overlayDeJogo.titulo}</h2>
+                <p className="field-note">{strings.overlayDeJogo.semWayland}</p>
+              </section>
+            )}
             {bridge.overlay && (
               <section className="card settings-card" aria-label={strings.overlayDeJogo.titulo}>
                 <h2>{strings.overlayDeJogo.titulo}</h2>
@@ -853,7 +860,7 @@ export function SettingsScreen({
                   rotulo={strings.overlayDeJogo.ligar}
                   onMudar={(overlayDeJogoLigada) => setPreferencia({ overlayDeJogoLigada })}
                 />
-                <p className="field-note">{strings.overlayDeJogo.nota}</p>
+                <p className="field-note">{ehAppNoLinux() ? strings.overlayDeJogo.notaLinux : strings.overlayDeJogo.nota}</p>
                 <p className="field-note">{strings.overlayDeJogo.ecraInteiro}</p>
                 <div className="choice">
                   <p className="field-label">{strings.overlayDeJogo.opacidade}</p>
@@ -897,7 +904,7 @@ export function SettingsScreen({
               <p className="field-note">{strings.settings.previsaoDeVideoNota}</p>
             </section>
 
-            <AtalhosDeVoz mapa={prefs.atalhosDeVoz} onMudar={setAtalhosDeVoz} atalhosGlobais={bridge.atalhosGlobais} />
+            <AtalhosDeVoz mapa={prefs.atalhosDeVoz} onMudar={setAtalhosDeVoz} atalhosGlobais={bridge.atalhosGlobais} comOverlay={bridge.overlay !== undefined} />
           </>
         )}
 
@@ -1149,6 +1156,7 @@ export function SettingsScreen({
           mapaDeVoz={readPrefs().atalhosDeVoz}
           plataforma={plataformaDoTeclado()}
           naSecretaria={bridge.atalhosGlobais !== undefined}
+          comOverlay={bridge.overlay !== undefined}
           onFechar={() => setFolhaDeAtalhos(false)}
         />
       )}
@@ -1231,8 +1239,8 @@ function DestroyModal({
 }
 
 /**
- * "Seasonal touches" (1.4.14): one switch for the snow while Orwell starts and
- * after a seasonal greeting. On by default, this device only (`lib/seasonal.ts`),
+ * "Seasonal touches" (1.4.14): one switch for the fireworks
+ * after a new year greeting. On by default, this device only (`lib/seasonal.ts`),
  * and shown only inside the season window, when there is something to turn off.
  */
 function ToquesDaEpoca(): React.JSX.Element {

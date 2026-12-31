@@ -4,7 +4,7 @@
  * Everything here is decided on the device. The greeting is matched on the
  * text this device already decrypted to show; nothing is sent, stored or
  * reported, and the server never learns that a message was a greeting or that
- * snow fell. One switch turns it all off ("Seasonal touches", Settings, next to
+ * anything played. One switch turns it all off ("Seasonal touches", Settings, next to
  * the theme), on by default and kept on this device only. Outside the window
  * nothing shows at all, the switch included.
  */
@@ -60,23 +60,26 @@ export function setSeasonalTouches(on: boolean, storage: Pick<Storage, "setItem"
   if (typeof window !== "undefined") window.dispatchEvent(new Event(SEASONAL_TOUCHES_EVENT))
 }
 
-/** Snow may fall now: in the window, and with the switch on. */
-export function seasonalSnowAllowed(date: Date = new Date(), storage: Pick<Storage, "getItem"> | null = localStore()): boolean {
+/** The fireworks may play now: in the window, and with the switch on. */
+export function seasonalTouchesAllowed(date: Date = new Date(), storage: Pick<Storage, "getItem"> | null = localStore()): boolean {
   return epocaDeInverno(date) && seasonalTouchesOn(storage)
 }
 
 /**
  * The greetings, as `normalizeGreetingText` leaves them: lower case, no
- * accents, no apostrophes. "season's greetings" is written "seasons greetings"
- * for that reason, and "wesołych świąt" as "wesolych swiat".
+ * accents, no apostrophes. "New Year's" is written "new years" for that
+ * reason, and "Szczęśliwego Nowego Roku" as "szczesliwego nowego roku".
+ *
+ * Only the new year since 1.4.22: the Christmas greetings, and the snow they
+ * brought here and to the opening screen, left with Christmas.
  */
 export const SEASONAL_GREETINGS: readonly string[] = [
-  "merry christmas",
-  "happy holidays",
-  "seasons greetings",
-  "feliz natal",
-  "boas festas",
-  "wesolych swiat",
+  "happy new year",
+  "happy new years",
+  "feliz ano novo",
+  "bom ano novo",
+  "prospero ano novo",
+  "szczesliwego nowego roku",
 ]
 
 /** Only the start of a long message is read: a greeting is not hidden at the end of an essay, and this keeps the cost flat. */
@@ -106,29 +109,29 @@ export function normalizeGreetingText(text: string): string {
  */
 const GREETING = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${SEASONAL_GREETINGS.join("|")})(?![\\p{L}\\p{N}])`, "u")
 
-/** The text holds one of the seasonal greetings, as a whole phrase. */
+/** The text holds one of the new year greetings, as a whole phrase. */
 export function hasSeasonalGreeting(text: string | undefined | null): boolean {
   if (typeof text !== "string" || text.length === 0) return false
   return GREETING.test(normalizeGreetingText(text))
 }
 
-/** One snowfall per room at most this often. */
-export const SNOW_ROOM_COOLDOWN_MS = 30_000
+/** One show per room at most this often. */
+export const GREETING_ROOM_COOLDOWN_MS = 30_000
 
 /** How many played messages the gate remembers. Old ones fall off first. */
 const MAX_REMEMBERED = 500
 
 /**
- * Who may snow now: at most once per message, and at most once every 30 s per
+ * Which greeting may play now: at most once per message, and at most once every 30 s per
  * room. A message held back by the cooldown is spent all the same: it never
- * snows later, when the moment has passed.
+ * plays later, when the moment has passed.
  */
-export class SnowGate {
+export class GreetingGate {
   readonly #seen = new Set<string>()
   readonly #lastByRoom = new Map<string, number>()
 
   constructor(
-    readonly cooldownMs: number = SNOW_ROOM_COOLDOWN_MS,
+    readonly cooldownMs: number = GREETING_ROOM_COOLDOWN_MS,
     readonly maxRemembered: number = MAX_REMEMBERED,
   ) {}
 
@@ -136,7 +139,7 @@ export class SnowGate {
     return this.#seen.size
   }
 
-  /** True when this greeting may snow now; the message is spent either way. */
+  /** True when this greeting may play now; the message is spent either way. */
   claim(room: string, messageKey: string, now: number): boolean {
     if (this.#seen.has(messageKey)) return false
     this.#seen.add(messageKey)
@@ -159,4 +162,4 @@ export class SnowGate {
 }
 
 /** The one gate of this page: rooms remount, the gate stays. */
-export const greetingSnowGate = new SnowGate()
+export const greetingGate = new GreetingGate()

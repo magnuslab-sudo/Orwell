@@ -16,6 +16,11 @@
  * with the update private key. Without it, it refuses to publish. See
  * `apps/client/src/main/actualizacao-windows.ts`.
  *
+ * Linux is optional per version: with its two files in the folder (the AppImage and the .deb,
+ * x86-64) they are listed, summed and signed too, one signed manifest each
+ * (`MANIFESTOS_LINUX` in `scripts/instaladores.mjs`). Without them everything is as before, and
+ * the page says "Coming soon".
+ *
  * And (1.3.20) puts that same signed manifest, byte for byte, as an asset of the
  * GitHub release of the version, prepared as a DRAFT, then publishes the
  * release (releases are immutable once published), before the VPS gets it: the
@@ -37,12 +42,17 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { alvoSshOuSai } from "./alvo-ssh.mjs"
-import { whyStale } from "./build-record.mjs"
+import { INSTALLERS, RECORD_NAME, whyStale } from "./build-record.mjs"
 import {
+  MANIFESTOS_LINUX,
   escolherInstaladores,
+  foraDoRegisto,
+  manifestoDeActualizacaoLinux,
   manifestoDeActualizacaoWindows,
   manifestoDeVersao,
+  mensagemDaActualizacaoLinux,
   mensagemDaActualizacaoWindows,
+  sistemaDoInstalador,
   instaladoresMudados,
   cadenciaDoWindows,
   publicarManifestoNaRelease,
@@ -122,9 +132,6 @@ if (!folha || !guiao || !folhaDoTelefone) {
   process.exit(2)
 }
 
-/** The two that matter. A `.blockmap` is not for anyone to download. */
-const QUE_INTERESSAM = /\.(dmg|exe)$/
-
 /** The name must match `ENDERECO_DA_VERSAO` in `apps/client/src/main/actualizacao.ts`,
  *  which is who fetches it. */
 const NOME_DO_MANIFESTO = "versao.json"
@@ -141,7 +148,12 @@ const CHAVE_DE_ACTUALIZACOES =
 
 const encontrados = []
 for (const nome of await readdir(ORIGEM)) {
-  if (!QUE_INTERESSAM.test(nome)) continue
+  // A `.blockmap` is not for anyone to download, and neither is what this does not know.
+  const sistema = sistemaDoInstalador(nome)
+  if (!sistema) {
+    if (/\.(AppImage|deb)$/.test(nome)) console.log(`  de fora  ${nome} (não é um dos dois ficheiros Linux que se publicam)`)
+    continue
+  }
   const caminho = join(ORIGEM, nome)
   const info = await stat(caminho)
   const bytes = await readFile(caminho)
@@ -154,11 +166,11 @@ for (const nome of await readdir(ORIGEM)) {
     soma: createHash("sha256").update(bytes).digest("hex"),
     // SHA-512 for auto-update: this is what the signature covers.
     sha512: createHash("sha512").update(bytes).digest("hex"),
-    sistema: nome.endsWith(".dmg") ? "macOS" : "Windows",
+    ...sistema,
   })
 }
 
-const { publicar: ficheiros, deFora, divergentes } = escolherInstaladores(encontrados, versao)
+const { publicar: ficheiros, deFora, divergentes, linuxEmFalta } = escolherInstaladores(encontrados, versao)
 for (const { nome, porque } of deFora) console.log(`  de fora  ${nome} (${porque})`)
 
 if (ficheiros.length === 0) {
@@ -187,6 +199,13 @@ if (divergentes.length > 0) {
   console.error("\nNada foi publicado. Constrói de novo, e com a versão de agora:")
   console.error("  npm run build -w @enclave/client")
   console.error("  cd apps/client && npx electron-builder --config electron-builder.yml --mac --win")
+  process.exit(2)
+}
+
+// Both Linux files or none: one alone is half a publication (see `escolherInstaladores`).
+if (linuxEmFalta.length > 0) {
+  console.error(`Falta o ficheiro Linux ${linuxEmFalta.join(", ")} da ${versao}: publicam-se os dois, ou nenhum.`)
+  console.error("Nada foi publicado. Constrói o que falta, ou tira o outro da pasta.")
   process.exit(2)
 }
 
@@ -224,48 +243,63 @@ const marcaDePublicada = join(ORIGEM, `publicada-${versao}.json`)
     console.error("Constrói de novo e regista: node scripts/build-record.mjs write --installers. Nada foi publicado.")
     process.exit(9)
   }
+  // And each file about to be signed is in that record, by name and by sum.
+  const registo = JSON.parse(await readFile(join(RAIZ, INSTALLERS, RECORD_NAME), "utf8"))
+  const semProva = foraDoRegisto(registo.files, ficheiros)
+  if (semProva.length > 0) {
+    console.error(`O registo da construção não tem ${semProva.map((f) => f.nome).join(", ")}. Nada foi publicado.`)
+    process.exit(9)
+  }
 }
 
 /*
-  The Windows signature, before writing anything at all.
+  The Windows signature (and the two of Linux, when it ships), before writing anything at all.
 
   Without the private key nothing is published: a new version without
-  `actualizacao-windows.json` left whoever has the app installed seeing the old
-  one forever, in silence. Refusing here is cheap; finding out later is not.
-  
-  And the signature is checked with the PUBLIC key embedded in the app, read from
-  the file that goes inside it. A swapped private key signs manifests that no
-  installed app accepts, and this catches it before upload.
-  */
-const windows = ficheiros.find((f) => f.sistema === "Windows")
-let manifestoWindows = null
-if (windows) {
+  `actualizacao-windows.json` would leave whoever has the app installed seeing
+  the previous one forever, and silently. Refusing here is cheap; finding out
+  later is not.
+
+  And the signature is checked against the PUBLIC key embedded in the app,
+  read from the very file that goes inside it. A swapped private key would sign
+  manifests that no installed app accepts, and this catches it before upload.
+*/
+const paraAssinar = ficheiros.flatMap((f) => {
+  if (f.sistema === "Windows") {
+    return [{ f, nome: NOME_DO_MANIFESTO_WINDOWS, fazer: manifestoDeActualizacaoWindows, mensagem: mensagemDaActualizacaoWindows }]
+  }
+  if (f.sistema === "Linux") {
+    return [{ f, nome: MANIFESTOS_LINUX[f.formato], fazer: manifestoDeActualizacaoLinux, mensagem: mensagemDaActualizacaoLinux }]
+  }
+  return []
+})
+/** The signed manifests of this publication: `{ nome, manifesto }`. */
+const assinados = []
+if (paraAssinar.length > 0) {
   let privada
   try {
     privada = createPrivateKey(await readFile(CHAVE_DE_ACTUALIZACOES, "utf8"))
   } catch {
     console.error(`Não encontrei a chave das actualizações em ${CHAVE_DE_ACTUALIZACOES}.`)
-    console.error("Sem ela não se assina o instalador do Windows, e nada foi publicado.")
+    console.error("Sem ela não se assinam os instaladores do Windows e do Linux, e nada foi publicado.")
     console.error("Se a chave se perdeu, lê scripts/gerar-chave-de-actualizacoes.mjs antes de gerar outra.")
     process.exit(4)
   }
-  manifestoWindows = manifestoDeActualizacaoWindows(versao, windows, (mensagem) => sign(null, mensagem, privada), { urgente: URGENTE })
 
   const fonteDaPublica = await readFile(join(RAIZ, "apps/client/src/main/chave-de-actualizacoes.ts"), "utf8")
   const x = /CHAVE_PUBLICA_DE_ACTUALIZACOES = "([A-Za-z0-9_-]{43})"/.exec(fonteDaPublica)?.[1]
   const publica = x ? createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" }) : null
-  const confere =
-    publica !== null &&
-    verify(
-      null,
-      Buffer.from(mensagemDaActualizacaoWindows(manifestoWindows), "utf8"),
-      publica,
-      Buffer.from(manifestoWindows.assinatura, "base64"),
-    )
-  if (!confere) {
-    console.error("A chave privada não faz par com a pública embutida na aplicação.")
-    console.error("As aplicações instaladas recusavam esta actualização. Nada foi publicado.")
-    process.exit(4)
+  for (const { f, nome, fazer, mensagem } of paraAssinar) {
+    const manifesto = fazer(versao, f, (bytes) => sign(null, bytes, privada), { urgente: URGENTE })
+    const confere =
+      publica !== null &&
+      verify(null, Buffer.from(mensagem(manifesto), "utf8"), publica, Buffer.from(manifesto.assinatura, "base64"))
+    if (!confere) {
+      console.error("A chave privada não faz par com a pública embutida na aplicação.")
+      console.error("As aplicações instaladas recusavam esta actualização. Nada foi publicado.")
+      process.exit(4)
+    }
+    assinados.push({ nome, manifesto })
   }
 }
 
@@ -326,8 +360,8 @@ for (const f of ficheiros) {
  * files that generate the page generate this number.
  */
 await writeFile(join(SAIDA, NOME_DO_MANIFESTO), `${JSON.stringify(manifestoDeVersao(raiz, ficheiros), null, 2)}\n`, "utf8")
-if (manifestoWindows) {
-  await writeFile(join(SAIDA, NOME_DO_MANIFESTO_WINDOWS), `${JSON.stringify(manifestoWindows, null, 2)}\n`, "utf8")
+for (const { nome, manifesto } of assinados) {
+  await writeFile(join(SAIDA, nome), `${JSON.stringify(manifesto, null, 2)}\n`, "utf8")
 }
 
 console.log(`versão ${versao}`)
@@ -336,7 +370,15 @@ for (const f of ficheiros) {
   console.log(`           ${f.soma}`)
 }
 console.log(`\npáginas (inglês e português), somas e ${NOME_DO_MANIFESTO} em ${SAIDA}`)
-if (manifestoWindows) console.log(`${NOME_DO_MANIFESTO_WINDOWS} assinado (versão ${manifestoWindows.versao})`)
+for (const { nome, manifesto } of assinados) console.log(`${nome} assinado (versão ${manifesto.versao})`)
+
+// The homepage has a switch of its own for Linux (`apps/site/homepage/texts.mjs`): say when the two disagree.
+const linuxAqui = ficheiros.some((f) => f.sistema === "Linux")
+if (linuxAqui === fonteHtml.includes('class="plat plat-soon"')) {
+  console.log(
+    `\nATENÇÃO: esta publicação ${linuxAqui ? "tem" : "não tem"} Linux, e a página inicial diz o contrário. Muda LINUX_PUBLISHED em apps/site/homepage/texts.mjs e corre: npm run homepage -w @enclave/site`,
+  )
+}
 
 if (!ENVIAR) {
   console.log("\nNada foi enviado. Repete com --enviar para copiar para o VPS.")
@@ -373,7 +415,7 @@ try {
   back from the public address and compares. See `publicarManifestoNaRelease`
   in `scripts/instaladores.mjs`, where this is tested.
 */
-if (manifestoWindows) {
+if (assinados.length > 0) {
   if (!ALVO || !/^[0-9a-f]{40}$/.test(ALVO)) {
     console.error("Falta --alvo <sha>: o commit da cópia pública desta versão, para onde aponta o rascunho da release.")
     console.error("Nada foi enviado.")
@@ -401,7 +443,6 @@ if (manifestoWindows) {
       process.exit(7)
     }
   }
-  const caminhoDoManifesto = join(SAIDA, NOME_DO_MANIFESTO_WINDOWS)
   const caminhoDasSomas = join(SAIDA, NOME_DAS_SOMAS)
   await writeFile(caminhoDasSomas, textoDasSomas(ficheiros), "utf8")
   const resultado = await publicarManifestoNaRelease({
@@ -409,7 +450,9 @@ if (manifestoWindows) {
     repositorio: REPOSITORIO_PUBLICO,
     alvo: ALVO,
     ficheiros: [
-      { nome: NOME_DO_MANIFESTO_WINDOWS, caminho: caminhoDoManifesto, bytes: await readFile(caminhoDoManifesto) },
+      ...(await Promise.all(
+        assinados.map(async ({ nome }) => ({ nome, caminho: join(SAIDA, nome), bytes: await readFile(join(SAIDA, nome)) })),
+      )),
       { nome: NOME_DAS_SOMAS, caminho: caminhoDasSomas, bytes: await readFile(caminhoDasSomas) },
     ],
     gh: async (argumentos) => (await correr("gh", argumentos)).stdout,
@@ -424,7 +467,7 @@ if (manifestoWindows) {
   await writeFile(marcaDePublicada, `${JSON.stringify(Object.fromEntries(ficheiros.map((f) => [f.nome, f.soma])), null, 2)}\n`, "utf8")
   const horas = URGENTE ? 24 : 72
   console.log(`\nrelease ${tag}: ${resultado.publicouAgora ? "publicada agora" : "já estava publicada"}, imutável, manifesto e somas conferidos.`)
-  console.log(`cada app do Windows instala-a ${horas} h depois de a ver no GitHub${URGENTE ? " (urgente)" : ""}.`)
+  console.log(`cada app do Windows${ficheiros.some((f) => f.sistema === "Linux") ? " e cada AppImage" : ""} instala-a ${horas} h depois de a ver no GitHub${URGENTE ? " (urgente)" : ""}.`)
 }
 
 console.log("\na enviar para o VPS...")
@@ -482,7 +525,7 @@ await correr("scp", [...CHAVE, join(SAIDA, NOME_DO_MANIFESTO), `${VPS}:${DESTINO
   file that is not there yet (download fails, they stay on their version, try
   again at next startup; not serious, but unnecessary).
 */
-if (manifestoWindows) {
-  await correr("scp", [...CHAVE, join(SAIDA, NOME_DO_MANIFESTO_WINDOWS), `${VPS}:${DESTINO}/`])
+for (const { nome } of assinados) {
+  await correr("scp", [...CHAVE, join(SAIDA, nome), `${VPS}:${DESTINO}/`])
 }
 console.log("\nfeito. https://orwell.pt/transferencias/ e https://orwell.pt/pt/transferencias/")

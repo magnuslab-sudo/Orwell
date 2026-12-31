@@ -144,6 +144,23 @@ export function somDoSistema(
   return maior === 23 && (menor ?? 0) >= 2 ? "loopback" : null
 }
 
+/**
+ * The source from the system picker, on Wayland (`capturesThroughPortal` in
+ * `linux-session.ts`). `getSources` with both types opens ONE picker and
+ * returns what the person chose there; a dismissed picker rejects. No
+ * thumbnail: nothing draws it. Never rejects: `null` declines the request.
+ */
+export async function escolherPeloPortal(capturador: {
+  getSources: (opcoes: { types: ("screen" | "window")[]; thumbnailSize: { width: number; height: number } }) => Promise<{ id: string; name: string }[]>
+}): Promise<EscolhaDeEcra | null> {
+  try {
+    const [fonte] = await capturador.getSources({ types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 } })
+    return fonte ? { id: fonte.id, nome: fonte.name } : null
+  } catch {
+    return null
+  }
+}
+
 /** What the interface chose: the source. Audio is not a choice. */
 export interface EscolhaDeEcra {
   id: string

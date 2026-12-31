@@ -414,6 +414,8 @@ describe("public room: a newcomer loads older lines (1.4.7, U2)", () => {
       botao.click()
       await new Promise((r) => setTimeout(r, 100))
     })
+    // The button is hidden while the page loads: the next tap waits for it, however long it takes.
+    await waitFor(() => expect(document.querySelector(".timeline-loading-older")).toBeNull(), { timeout: 5_000 })
   }
 
   /** The "linha N" lines the room draws (the first line of a run also carries the name and the time). */
@@ -427,7 +429,8 @@ describe("public room: a newcomer loads older lines (1.4.7, U2)", () => {
         pedidos.push(1)
         // The core pages back on the room's log: the 60 oldest lines arrive as messages.
         for (let seq = 1; seq <= 60; seq++) aoVivo(linha(seq) as unknown as ChatMessage)
-        await new Promise((r) => setTimeout(r, 50))
+        // Longer than the fixed wait of `carregarAntigas`: a busy machine does the same.
+        await new Promise((r) => setTimeout(r, 250))
         return { outcome: "loaded", lines: 60 }
       }),
     )

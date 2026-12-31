@@ -1315,7 +1315,8 @@
 }
 
 .room-glyph.room-voz-rec svg {
-  animation: rec 2.4s ease-in-out infinite;
+  /* 12 steps each way, not one per frame: see the presence ring in `components.css`. */
+  animation: rec 2.4s steps(12) infinite;
 }
 
 /* With less motion the REC keeps pulsing, at twice the duration and lighter:
@@ -1323,7 +1324,7 @@
    slower. The `!important` is against the universal rule in `base.css`. */
 @media (prefers-reduced-motion: reduce) {
   .room-glyph.room-voz-rec svg {
-    animation: rec-calmo 4.8s ease-in-out infinite !important;
+    animation: rec-calmo 4.8s steps(12) infinite !important;
   }
 }
 
@@ -2204,6 +2205,23 @@ html[data-texto="3"] .member-janela > li.member-tres-linhas {
    read there. */
 .role-group.final {
   border-color: var(--warning);
+}
+
+/* Who always sees a private room: names, not choices. In line with the boxes below, no bullets. */
+.acesso-sempre ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-sm);
+}
+
+/* A long name wraps inside its frame, and never squeezes the box beside it. */
+.role-group label.checkbox > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .role-group legend {
@@ -3881,7 +3899,8 @@ and 623 tall, and would hit the people panel. Same card, at preview scale. */
   /* Flat, like every card of the skin: the glass bevel (inner light and
      shade, a 40 px drop) read as a grey smudge on the light theme. */
   box-shadow: var(--sombra-1);
-  transition: border-color var(--dur-fast) var(--ease);
+  /* No transition on the frame: its colour follows `--voz`, and a transition
+     restarted by each new value repainted the whole card on every frame (report 507). */
 }
 
 /*

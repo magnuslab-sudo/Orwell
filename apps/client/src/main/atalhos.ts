@@ -11,6 +11,12 @@
  *  - Never global, by choice: a common key (letter, digit, space, arrows) without Ctrl/Cmd or Alt. A global shortcut steals the key from the entire system; an "M" that stops typing in email during a call is worse than a shortcut that only works with the app in focus.
  *  - Never global, by Electron's limit: "speak while holding down" and mouse buttons. `globalShortcut` only signals when the key goes DOWN (no signal on release), and it doesn't know about the mouse. For both you'd need a native keyboard and mouse hook (for example `uiohook-napi`), which is a new native dependency, compiled per platform, and on macOS it asks for Accessibility permission for everything. It is a product decision, not a technical default.
  *
+ * **On Wayland the system owns the keys** (`peloPortal`). Electron asks the desktop portal, and three things change (Electron 43, `electron_api_global_shortcut.cc`):
+ *
+ *  - `register` returns `true` before anyone answered, and nobody tells the app about a refusal. So the answer to the UI is `soComAJanela`: the window also handles the key when it is in front. If the desktop took the key, it does not reach the window, and nothing fires twice.
+ *  - `unregister` does nothing there: the key keeps coming after the call, or after the person chose another one. The callback therefore checks that it is still the current request. `unregisterAll` must never be called: it forgets the callbacks, and the next key press ends the process (`NOTREACHED`).
+ *  - `register` returns `false` when the desktop has no such portal (Sway). No other app has the key, so it is not `ocupados`.
+ *
  * **When they're registered: only during a call.** It's the rule of least surprise. Outside a call the two commands do nothing (see `alternarMicrofone` in the UI), and a global shortcut that does nothing just steals the key from other apps. Someone who chooses `` ` `` para silenciar não quer
  * perder o `` ` `` in the code editor all day, only while speaking. The UI calls `definir` when entering the call and `definir(null)` when leaving; `index.ts` frees everything too if the renderer crashes or reloads, and on exit.
  */
@@ -157,6 +163,8 @@ export function criarAtalhosGlobais(opcoes: {
   plataforma: string
   /** `systemPreferences.isTrustedAccessibilityClient(false)`, lido no momento. */
   temAcessibilidade: () => boolean
+  /** A Wayland session: the desktop portal takes the shortcuts. See the header. */
+  peloPortal?: boolean
   aoAccionar: (accao: AccaoGlobal) => void
 }): {
   definir: (pedido: unknown) => EstadoDosAtalhosGlobais
@@ -202,17 +210,19 @@ export function criarAtalhosGlobais(opcoes: {
       }
       let feito = false
       try {
-        feito = opcoes.porta.register(acelerador, () => opcoes.aoAccionar(accao))
+        feito = opcoes.porta.register(acelerador, () => {
+          if (registados.get(acelerador) === accao) opcoes.aoAccionar(accao)
+        })
       } catch {
         // An accelerator that Electron doesn't recognize throws instead of returning
         // `false`. For users it's the same: only works with the window in front.
         estado.soComAJanela.push(accao)
         continue
       }
-      if (feito) {
-        registados.set(acelerador, accao)
-        estado.globais.push(accao)
-      } else {
+      if (feito) registados.set(acelerador, accao)
+      if (opcoes.peloPortal) estado.soComAJanela.push(accao)
+      else if (feito) estado.globais.push(accao)
+      else {
         // The system silently refuses when another app already has the key.
         estado.ocupados.push(accao)
       }

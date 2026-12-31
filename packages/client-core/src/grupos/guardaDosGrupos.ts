@@ -38,6 +38,16 @@ export class GuardaDosGrupos {
   grupoDe(canal: string): GroupSession | undefined {
     return this.#groups.get(canal) ?? this.#acordar(canal)
   }
+  /**
+   * Is the group of this channel still here?
+   *
+   * Asked before writing what came out of a wait (`Session.#persistAdvance`, 1.4.22).
+   * Opening a frame, sealing one and waiting for a commit's verdict all take time, and
+   * the channel can be forgotten meanwhile: deleted, left, or closed by its tombstone.
+   * Writing the result then put the group back, with no history and no mark left to
+   * finish the job: a deleted community came back to the list of whoever deleted it
+   * when the server had one more event after the tombstone.
+   */
   temGrupo(canal: string): boolean {
     return this.#groups.has(canal) || this.#selados.has(canal)
   }

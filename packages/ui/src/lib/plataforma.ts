@@ -29,3 +29,12 @@ export function ehPwaDoIos(
   if (!nav || !ehIos(nav)) return false
   return nav.standalone === true || standalone
 }
+
+/**
+ * The desktop app on Linux. For phrases only: there, the keyring can be absent,
+ * the desktop can refuse the shortcuts, and the game overlay does not move.
+ * Electron says its name in the user agent.
+ */
+export function ehAppNoLinux(agente: string = globalThis.navigator?.userAgent ?? ""): boolean {
+  return /Electron\//.test(agente) && /Linux/.test(agente)
+}

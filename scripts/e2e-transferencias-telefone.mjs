@@ -1,7 +1,9 @@
 /**
  * The phone install steps on the downloads page (`#phone`, 09/12/2026, moved from the homepage),
  * at 390 px on WebKit (iPhone 13) and Chromium (Pixel 7), dark and light, English and Portuguese;
- * and on a 1280 px computer, with and without JavaScript.
+ * and on a 1280 px computer, with and without JavaScript. The page has the Linux files, and a
+ * second one does not: Linux first for a Linux computer, never for ChromeOS, Android or a page
+ * where Linux is "Coming soon".
  *
  * The page is written by `scripts/pagina-de-transferencias.mjs` against the real site build
  * (`apps/site/dist/assets`: the stylesheets and the one script it asks for) and served with the
@@ -49,9 +51,14 @@ const dados = {
   ficheiros: [
     { nome: "Orwell-1.4.11-macos-universal.dmg", sistema: "macOS", bytes: 230 * 1024 * 1024, soma: "a".repeat(64) },
     { nome: "Orwell-1.4.11-windows-x64.exe", sistema: "Windows", bytes: 114 * 1024 * 1024, soma: "b".repeat(64) },
+    { nome: "Orwell-1.4.11-linux-x86_64.AppImage", sistema: "Linux", formato: "AppImage", bytes: 130 * 1024 * 1024, soma: "c".repeat(64) },
+    { nome: "Orwell-1.4.11-linux-amd64.deb", sistema: "Linux", formato: "deb", bytes: 95 * 1024 * 1024, soma: "d".repeat(64) },
   ],
 }
 const PAGINAS = { [CAMINHOS.en]: paginaDeTransferencias("en", dados), [CAMINHOS.pt]: paginaDeTransferencias("pt", dados) }
+/** The same page of a version without Linux files. */
+const SEM_LINUX = "/sem-linux/"
+PAGINAS[SEM_LINUX] = paginaDeTransferencias("en", { ...dados, ficheiros: dados.ficheiros.filter((f) => f.sistema !== "Linux") })
 const TIPOS = { ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2" }
 
 const servidor = createServer(async (pedido, resposta) => {
@@ -166,6 +173,48 @@ for (const caso of CASOS) {
       check(`${rotulo}: iPhone primeiro, sem "o teu telemóvel"`, m.iosY <= m.androidY && !m.teuIos && !m.teuAndroid, `${m.iosY} ${m.androidY}`)
       check(`${rotulo}: duas listas e o botão`, m.listas === 2 && m.botao >= 44)
       await ctx.close()
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+// Linux first for a Linux computer, and only for one, on a page that has the files.
+{
+  const X11 = (que) => `Mozilla/5.0 (X11; ${que}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36`
+  const POSES = [
+    ["Linux", X11("Linux x86_64"), "Linux", "Linux x86_64", CAMINHOS.en, "linux", "instalador-linux"],
+    ["Linux, page without the files", X11("Linux x86_64"), "Linux", "Linux x86_64", SEM_LINUX, "linux", "instalador-macos"],
+    ["ChromeOS", X11("CrOS x86_64 14541.0.0"), "Chrome OS", "Linux x86_64", CAMINHOS.en, null, "instalador-macos"],
+    ["Android, desktop site", X11("Linux x86_64"), "Linux", "Linux armv81", CAMINHOS.en, null, "instalador-macos"],
+  ]
+  const browser = await chromium.launch()
+  try {
+    for (const largura of [1280, 390]) {
+      for (const [nome, userAgent, plataforma, maquina, caminho, sistema, primeiro] of POSES) {
+        const rotulo = `${nome} ${largura}`
+        console.log(`\n=== ${rotulo} ===`)
+        const ctx = await browser.newContext({ viewport: { width: largura, height: 900 }, userAgent })
+        await ctx.addInitScript(
+          ([p, m]) => {
+            Object.defineProperty(navigator, "userAgentData", { get: () => ({ platform: p, mobile: false }) })
+            Object.defineProperty(navigator, "platform", { get: () => m })
+          },
+          [plataforma, maquina],
+        )
+        const page = await ctx.newPage()
+        await page.goto(`${BASE}${caminho}`, { waitUntil: "load" })
+        const m = await medir(page)
+        const visto = await page.evaluate(() => {
+          const itens = [...document.querySelectorAll(".instalador")].map((el) => ({ classe: el.classList[1], r: el.getBoundingClientRect() }))
+          itens.sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left)
+          return { sistema: document.documentElement.dataset.sistema ?? null, primeiro: itens[0]?.classe }
+        })
+        check(`${rotulo}: o sistema e o primeiro da lista`, visto.sistema === sistema && visto.primeiro === primeiro, `${visto.sistema} ${visto.primeiro}`)
+        check(`${rotulo}: sem rolagem para o lado e nada mais largo do que o ecrã`, m.rolagem <= 0 && m.largos.length === 0, m.largos.join(", "))
+        await page.screenshot({ path: join(RAIZ, "capturas", `transferencias-${nome.replace(/\W+/g, "-").toLowerCase()}-${largura}.png`), fullPage: true }).catch(() => {})
+        await ctx.close()
+      }
     }
   } finally {
     await browser.close()

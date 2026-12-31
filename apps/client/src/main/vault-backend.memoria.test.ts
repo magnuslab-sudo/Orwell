@@ -72,6 +72,15 @@ describe("a sessão memorizada na secretária (sessao.enc)", () => {
     expect(safeStorageProtege({ isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret" }, "linux")).toBe(true)
   })
 
+  it("the vault does not promise the system protection with the `basic_text` of Linux", () => {
+    const backend = new DesktopVaultBackend(pasta())
+    expect(backend.supportsOsProtection).toBe(true)
+    porta.backend = "basic_text"
+    expect(backend.supportsOsProtection).toBe(process.platform !== "linux")
+    porta.disponivel = false
+    expect(backend.supportsOsProtection).toBe(false)
+  })
+
   it("com o núcleo: memorizar, fechar a app, abrir sem frase; apagar a conta apaga a memória", async () => {
     const dir = pasta()
     const vault = new Vault(new DesktopVaultBackend(dir))

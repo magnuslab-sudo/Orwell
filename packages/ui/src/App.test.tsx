@@ -1442,6 +1442,100 @@ describe("Shell — renomear uma categoria não lhe perde a restrição", () => 
     await waitFor(() => expect(renomearCategoria).toHaveBeenCalledWith(CANAL, "Antiga", "Nova"))
   })
 
+  /** A private room in the sidebar, its menu open, and a host that can delete it (1.4.22). */
+  async function menuDaSalaPrivada(apagarSala?: (filho: string, room: string) => Promise<void>) {
+    const user = userEvent.setup()
+    const { canais, setRoom } = montarComCategorias(
+      [],
+      [{ room: "cofre", name: "cofre", category: "", kind: "text", position: 1, privada: "!filho:casa.pt" }],
+      undefined,
+      (bridge) => {
+        bridge.channels.privadas = {
+          nascePrivada: () => false,
+          salas: () => [],
+          paiDe: () => null,
+          acesso: () => null,
+          porActualizar: () => 0,
+          criarSala: vi.fn(),
+          definirAcesso: vi.fn(),
+          tornarPrivada: vi.fn(),
+          abrir: vi.fn(),
+          ...(apagarSala ? { apagarSala } : {}),
+        }
+      },
+    )
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await act(async () => {
+      canais({ channels: [FEED, CANAL] })
+    })
+    await user.click(screen.getByRole("button", { name: strings.rail.chat }))
+    await user.click(await screen.findByRole("button", { name: "convivio" }))
+    await user.pointer({ keys: "[MouseRight]", target: await screen.findByText("cofre") })
+    await screen.findByRole("menuitem", { name: strings.salaPrivada.acesso })
+    return { user, setRoom }
+  }
+
+  it("a private room is deleted from its own menu, after one question that says its messages go too (1.4.22)", async () => {
+    const apagarSala = vi.fn().mockResolvedValue(undefined)
+    const { user, setRoom } = await menuDaSalaPrivada(apagarSala)
+    await user.click(screen.getByRole("menuitem", { name: strings.rooms.removeAction }))
+    expect(await screen.findByText(strings.salaPrivada.eliminarTexto)).toBeTruthy()
+    expect(apagarSala).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: strings.rooms.removeAction }))
+    await waitFor(() => expect(apagarSala).toHaveBeenCalledWith("!filho:casa.pt", "cofre"))
+    expect(await screen.findByText(strings.salaPrivada.eliminada("cofre"))).toBeTruthy()
+    // Never through the community: nothing of it is published there.
+    expect(setRoom).not.toHaveBeenCalled()
+  })
+
+  it("cancelling keeps the private room", async () => {
+    const apagarSala = vi.fn().mockResolvedValue(undefined)
+    const { user } = await menuDaSalaPrivada(apagarSala)
+    await user.click(screen.getByRole("menuitem", { name: strings.rooms.removeAction }))
+    await user.click(await screen.findByRole("button", { name: strings.prompts.cancel }))
+    expect(apagarSala).not.toHaveBeenCalled()
+  })
+
+  it("someone else deletes the private room I am reading: its conversation closes, and the community opens (1.4.22)", async () => {
+    const user = userEvent.setup()
+    const FILHO = "!filho:casa.pt"
+    let salas = [{ room: "cofre", name: "cofre", category: "", kind: "text" as const, position: 1, privada: FILHO }]
+    const { canais } = montarComCategorias([], [], undefined, (bridge) => {
+      bridge.channels.rooms = (canal: string) => (canal === CANAL ? salas : [])
+      bridge.channels.privadas = {
+        nascePrivada: () => false,
+        salas: () => [],
+        paiDe: (canal) => (canal === FILHO ? CANAL : null),
+        acesso: () => null,
+        porActualizar: () => 0,
+        criarSala: vi.fn(),
+        definirAcesso: vi.fn(),
+        tornarPrivada: vi.fn(),
+        abrir: vi.fn(),
+      }
+    })
+    await screen.findByRole("button", { name: strings.rail.chat })
+    await act(async () => {
+      canais({ channels: [FEED, CANAL, FILHO] })
+    })
+    await user.click(screen.getByRole("button", { name: strings.rail.chat }))
+    await user.click(await screen.findByRole("button", { name: "convivio" }))
+    await user.click(await screen.findByText("cofre"))
+    const aberta = (): string | null => document.querySelector(".topbar")?.textContent ?? null
+    await waitFor(() => expect(aberta()).toContain("cofre"))
+    salas = []
+    await act(async () => {
+      canais({ channels: [FEED, CANAL] })
+    })
+    await waitFor(() => expect(aberta()).toContain("convivio"))
+    expect(aberta()).not.toContain("cofre")
+  })
+
+  it("a host that cannot delete a private room does not offer it", async () => {
+    await menuDaSalaPrivada()
+    expect(screen.queryByRole("menuitem", { name: strings.rooms.removeAction })).toBeNull()
+  })
+
   it("a renamed category keeps its overrides (1.4.8): the new declaration carries the old perms", async () => {
     const perms = [{ role: "@todos", allow: [], deny: ["escrever"] }, { role: "mod", allow: ["escrever"], deny: [] }]
     const { setCategory, canais } = montarComCategorias([{ category: "Antiga", position: 7, roles: ["mod"] }], undefined, (lugar) =>

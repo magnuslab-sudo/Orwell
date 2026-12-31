@@ -100,6 +100,7 @@ describe("o que o anfitrião sabe dar", () => {
       janela: null,
     })
     expect(porque({ secretaria: true, sistema: "linux", motor: "chromium" })).toMatchObject({
+      separador: "separador-linux",
       sistema: "sistema-linux",
       janela: "janela-linux",
     })

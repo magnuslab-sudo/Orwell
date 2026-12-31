@@ -505,6 +505,39 @@ describe("Configurações: atalhos de teclado da voz", () => {
   })
 })
 
+describe("SettingsScreen, the desktop app on Linux", () => {
+  const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) orwell/1.4.20 Chrome/150.0.0.0 Electron/43.10.1 Safari/537.36"
+  const atalhosGlobais = { definir: vi.fn(), suspender: vi.fn(async () => ({ ok: true })), abrirAcessibilidade: vi.fn(), aoAccionar: vi.fn(() => () => {}) }
+  const overlay = { estado: vi.fn(), caras: vi.fn(), preferencias: vi.fn(), alternar: vi.fn(), repor: vi.fn() }
+  const linhaDaOverlay = (): Element | null => document.querySelector('[data-accao="overlay"]')
+  afterEach(() => vi.restoreAllMocks())
+
+  it("says that the desktop can refuse the shortcuts; Windows and macOS do not", () => {
+    renderSettings({ seccao: "media", bridge: { atalhosGlobais, overlay } as unknown as EnclaveBridge })
+    expect(screen.queryByText(strings.settings.atalhosNotaLinux)).toBeNull()
+    cleanup()
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX)
+    renderSettings({ seccao: "media", bridge: { atalhosGlobais, overlay } as unknown as EnclaveBridge })
+    expect(screen.getByText(strings.settings.atalhosNotaLinux)).toBeTruthy()
+    expect(linhaDaOverlay()).toBeTruthy()
+    expect(screen.getByText(strings.overlayDeJogo.notaLinux)).toBeTruthy()
+    expect(screen.queryByText(strings.overlayDeJogo.nota)).toBeNull()
+  })
+
+  it("Wayland, with no overlay: the card says why, with no switch, and there is no shortcut for it", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX)
+    renderSettings({ seccao: "media", bridge: { atalhosGlobais } as unknown as EnclaveBridge })
+    expect(screen.getByText(strings.overlayDeJogo.semWayland)).toBeTruthy()
+    expect(screen.queryByRole("switch", { name: strings.overlayDeJogo.ligar })).toBeNull()
+    expect(screen.queryByText(strings.overlayDeJogo.ligar)).toBeNull()
+    expect(linhaDaOverlay()).toBeNull()
+    cleanup()
+    vi.restoreAllMocks()
+    renderSettings({ seccao: "media" })
+    expect(screen.queryByText(strings.overlayDeJogo.semWayland)).toBeNull()
+  })
+})
+
 describe("SettingsScreen — Bloqueados", () => {
   function montarBloqueados(lista: { address: string; at: number }[], onDesbloquear = vi.fn()): ReturnType<typeof vi.fn> {
     render(

@@ -273,7 +273,7 @@ for (const [largura, altura] of [
             anel.estado === m.esperado && anel.sombra === `${CORES[m.esperado]} 0px 0px 0px ${larguraDoAnel}`,
             anel.sombra,
           )
-          const pulsoEsperado = m.emChamada && movimento === "normal" ? "anel-pulsa 1.6s ease-in-out" : null
+          const pulsoEsperado = m.emChamada && movimento === "normal" ? "anel-pulsa 1.6s steps(24)" : null
           check(`${id}: ${m.nome} ${pulsoEsperado ? "pulsa" : "está parado"}`, anel.animacao === pulsoEsperado, String(anel.animacao))
           check(`${id}: ${m.nome}: o ponto sai da vista e guarda o nome`, !anel.pontoVisivel && anel.pontoTemNome === true)
           check(`${id}: ${m.nome}: o anel é redondo e do tamanho da cara (32 px)`, anel.redondo && anel.largura === 32 && anel.altura === 32, `${anel.largura}×${anel.altura}`)

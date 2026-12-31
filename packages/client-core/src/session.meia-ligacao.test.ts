@@ -492,6 +492,8 @@ describe("liveness with a large reply in transit (A-064)", () => {
   it("a socket that stays silent past the longer deadline is still dropped", async () => {
     Session.PRAZO_COM_PAGINA_EM_CURSO_MS = 900
     const { session, socket } = await ligadaComPaginaEmCurso()
+    // The last frame and the question in the same millisecond read as an answer: ask later than that.
+    await new Promise((resolve) => setTimeout(resolve, 20))
     const partiu = Date.now()
     expect(await session.verificarLigacao({ silencioMinimoMs: 0, prazoMs: 300 })).toBe(false)
     expect(Date.now() - partiu).toBeGreaterThanOrEqual(850)

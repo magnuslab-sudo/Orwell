@@ -300,7 +300,7 @@ import { APELIDO_MAX, apelidoDaMensagem, apelidosDoCanal, esquecerApelidos, regi
 import { contarGrafemas, NOME_MAX } from "./nomeDeApresentacao.js"
 import { cortarBio } from "./biografia.js"
 import { chaveDoEvento, porOrdemDoServidor, venceCarimbo } from "./dobras.js"
-import { comoNoEcra, lerVoto, semMarcaDoFio, semPollNoEcra, votacaoGuardada } from "./votos.js"
+import { comHora, comoNoEcra, lerVoto, semMarcaDoFio, semPollNoEcra, votacaoGuardada } from "./votos.js"
 import {
   anexosParaFixar,
   apagadasDe,
@@ -424,7 +424,7 @@ import {
   shaDoVideoDoAnexo,
   tipoDoVideo,
 } from "./videos.js"
-import { lugarLimitado, tempoDoMinuto, tempoLimitado } from "./serverTime.js"
+import { horaDoServidor, lugarLimitado, tempoDoMinuto, tempoLimitado } from "./serverTime.js"
 import { RoomKindRule } from "./roomKindRule.js"
 import { ROOM_KINDS_SPLIT_SINCE_MINUTE } from "@enclave/protocol"
 import type { RichDoc, RoomKind } from "@enclave/protocol"
@@ -4145,7 +4145,7 @@ What was left behind:
               // the Welcome is fixed by the normal path (re-entry, resync).
             }
           }
-          await this.#persistGroup(channel, nosso.session)
+          if (!(await this.#persistAdvance(channel, nosso.session))) return true
           this.#largarPorConfirmar(channel, nosso)
           await this.flush()
           return true
@@ -5765,7 +5765,7 @@ What was left behind:
        * re-decrypt. Sending is the asymmetric case, so it pays for a synchronous
        * write.
        */
-      await this.#persistGroup(channel, result.session)
+      if (!(await this.#persistAdvance(channel, result.session))) throw new Error("not a member of this channel", { cause: { channel } })
       // The state we publish (profile, roles, rooms, publications) is saved as
       // always before it goes out. Only the CONVERSATION MESSAGE waits for the
       // send: see the end of this section. The ledger is saved with the echo.
@@ -6455,7 +6455,7 @@ What was left behind:
    * server's `seq` (`confirmarSeq`). Already in memory, to disk with the next
    * save (scheduled right away).
    */
-  #confirmarEco(channel: string, chave: string, seq: number, marca: string): void {
+  #confirmarEco(channel: string, chave: string, seq: number, marca: string, minuto?: number): void {
     if (!this.vault.unlocked) return
     this.#largarEnvioPorConfirmar(marca)
     // Our friend send that gains a `seq` can move place in the fold.
@@ -6465,7 +6465,11 @@ What was left behind:
       // The conversation, or the channel's kept state: an edit and a delete live there, and the outbox waits for them too (1.4.17).
       const nossa = entradasDoCanal(this.vault.contents, channel).find((entrada) => entrada.seq === seq && chaveDoEvento(entrada) === chave)
       const id = nossa?.payload["id"]
-      if (["message", "edit", "redact"].includes(nossa?.payload.t ?? "") && typeof id === "string") this.emit("eco", { channel, id, seq })
+      if (["message", "edit", "redact"].includes(nossa?.payload.t ?? "") && typeof id === "string") {
+        const hora = nossa?.payload.t === "message" ? horaDoServidor(nossa.payload["sentAt"], minuto) : undefined
+        if (nossa && hora !== undefined) nossa.horaDoServidor = hora
+        this.emit("eco", { channel, id, seq, ...(hora !== undefined ? { hora } : {}) })
+      }
     }
     this.#memoriaPorGravar = true
     this.#gravador.gravarJa()
@@ -6490,7 +6494,7 @@ What was left behind:
    *
    * @returns whether it was one of ours.
    */
-  #reconhecerLivroNosso(channel: string, seq: number, bytes: Uint8Array): boolean {
+  #reconhecerLivroNosso(channel: string, seq: number, bytes: Uint8Array, minuto?: number): boolean {
     if (!this.vault.unlocked || seq < 0) return false
     // Our send outside the ledger, with the entry already stored with -1: gains the
     // `seq` (S1). Nothing new saves, just the number gets fixed.
@@ -6499,7 +6503,7 @@ What was left behind:
       const marcaDoEnvio = resumoDoLivro(bytes)
       const envio = envios[marcaDoEnvio]
       if (envio && envio.channel === channel) {
-        this.#confirmarEco(channel, envio.chave, seq, marcaDoEnvio)
+        this.#confirmarEco(channel, envio.chave, seq, marcaDoEnvio, minuto)
         return true
       }
     }
@@ -14538,6 +14542,11 @@ What was left behind:
       criarSalaNoPai: (pai, sala) => this.upsertRoom(pai, sala),
       salasDoFilho: (filho) =>
         this.roomsOf(filho).map((sala) => ({ room: sala.room, name: sala.name, kind: sala.kind, category: sala.category, position: sala.position })),
+      salasFechadasDoFilho: (filho) => this.closedRoomsOf(filho).map((sala) => sala.room),
+      apagarSalaDoFilho: async (filho, room) => {
+        const sala = this.roomsOf(filho).find((candidata) => candidata.room === room)
+        if (sala) await this.upsertRoom(filho, { room, name: sala.name, category: sala.category, kind: sala.kind, position: sala.position, closed: true, removed: true })
+      },
       historiaDoFilho: async (filho) =>
         (await wholeHistory(this.#copies.source, filho))
           // Lines copied in from the community on conversion (D6) are the community's already.
@@ -21470,7 +21479,9 @@ What was left behind:
       // A poll its author may not create keeps the verdict on the entry. See `#votacaoSemPoder`.
       const marcaDaVotacao = semVotacao ? { semVotacao: true as const, semVotacaoAte: limiteDaVotacao(minuto) } : {}
       if (semVotacao) this.#autoresSemVotacao.get(this.vault.contents)?.get(channel)?.add(sender)
-      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, ...marcaDaVotacao, at: payload.sentAt, payload } })
+      const hora = horaDoServidor(payload.sentAt, minuto)
+      const marcaDaHora = hora !== undefined ? { horaDoServidor: hora } : {}
+      this.#queued.history.push({ channel, entry: { seq, sender, ...marcaDeOrdem, ...marcaDaVotacao, ...marcaDaHora, at: payload.sentAt, payload } })
       const apelido = this.#apelidoAceite(channel, sender, seq, payload, chegada)
       if (apelido) this.#queued.nicknames.push({ channel, ...apelido })
       const sucessao = this.#sucessaoRecebida(channel, sender, seq, payload)
@@ -21709,8 +21720,9 @@ What was left behind:
     },
   })
 
-  /** The community name for the interface, with the stamp that counts: the interface folds it by `updatedAt` too (P-3). */
+  /** For the interface: the community name with the stamp that counts (folded by `updatedAt` too, P-3), a message with the time to show. */
   #withCountedStamp(payload: Payload, minute?: number): Payload {
+    if (payload.t === "message") return comHora(payload, horaDoServidor(payload.sentAt, minute))
     if (payload.t !== "space.meta") return payload
     const { ef } = this.#authority.stamp(payload.updatedAt, minute)
     return ef === undefined ? payload : { ...payload, updatedAt: ef }
@@ -22367,7 +22379,7 @@ What was left behind:
       if (event.seq >= bound) continue
       // An action of ours from the log without receipt (I3): written by the same path as
       // the others, with the `seq` from this page.
-      if (event.kind === "application" && this.#reconhecerLivroNosso(channel, event.seq, fromBase64(event.ciphertext))) continue
+      if (event.kind === "application" && this.#reconhecerLivroNosso(channel, event.seq, fromBase64(event.ciphertext), event.receivedAtMinute)) continue
       /*
         One event at a time, PER CHANNEL. See `#umDeCadaVezNoGrupo`.
         
@@ -22406,7 +22418,7 @@ What was left behind:
           const live = this.#guarda.grupoDe(channel)
           if (!live) return null
           const aberto = await receive(live, fromBase64(event.ciphertext))
-          await this.#persistGroup(channel, aberto.session)
+          if (!(await this.#persistAdvance(channel, aberto.session))) return null
           return comMarcador(aberto)
         })
         // The channel ceased to exist mid-page, dropped, deleted. There is
@@ -23094,7 +23106,7 @@ What was left behind:
     }
     // An act of ours from the ledger that left no receipt, coming back through recovery (I3).
     // It does not decrypt from this side, and it is not deafness: record it and done.
-    if (kind === "application" && this.#reconhecerLivroNosso(channel, seq, ciphertext)) return
+    if (kind === "application" && this.#reconhecerLivroNosso(channel, seq, ciphertext, minuto)) return
 
     /*
       One event at a time, PER CHANNEL. See `#umDeCadaVezNoGrupo`.
@@ -23142,7 +23154,7 @@ What was left behind:
       const decifrarDesde = aoVivo ? 0 : costNow()
       const aberto = await receive(group, ciphertext)
       if (!aoVivo) addCatchUpCost(kind === "handshake" ? "mls.receive.commit" : "mls.receive", costNow() - decifrarDesde)
-      await this.#persistGroup(channel, aberto.session)
+      if (!(await this.#persistAdvance(channel, aberto.session))) return null
       return comMarcador(aberto) // what a person said in an unknown type becomes a marker line (1.4.17)
     })
     if (!result) return
@@ -24435,7 +24447,7 @@ None of this touches the deafness counter: whoever reads it is the next
       const eco = this.#ecos.get(frame.ref)
       if (eco) {
         this.#ecos.delete(frame.ref)
-        this.#confirmarEco(eco.channel, eco.chave, frame.seq, eco.marca)
+        this.#confirmarEco(eco.channel, eco.chave, frame.seq, eco.marca, frame.receivedAtMinute)
       }
       for (const reaccao of tirarEcoDaReaccao(this, frame.ref)) this.emit("ecoDaReaccao", { ...reaccao, seq: frame.seq })
       const marcaDoLivro = this.#marcasDoLivroPorRef.get(frame.ref)
@@ -24445,7 +24457,7 @@ None of this touches the deafness counter: whoever reads it is the next
       // A slim echo (A-101) has no bytes: the act is found by the mark kept for its `ref`.
       else if (frame.kind === "application" && frame.ciphertext === "") {
         if (marcaDoLivro !== undefined) this.#reconhecerLivroPorMarca(frame.channel, frame.seq, marcaDoLivro)
-      } else if (frame.kind === "application") this.#reconhecerLivroNosso(frame.channel, frame.seq, fromBase64(frame.ciphertext))
+      } else if (frame.kind === "application") this.#reconhecerLivroNosso(frame.channel, frame.seq, fromBase64(frame.ciphertext), frame.receivedAtMinute)
       return
     }
     // A slim echo of a send this session no longer knows: nothing to open (A-101).
@@ -25424,6 +25436,11 @@ None of this touches the deafness counter: whoever reads it is the next
     this.#guarda.assentarGrupo(channel, session)
     this.#dirty.add(channel)
     this.#gravador.agendarGravacao()
+  }
+
+  /** `#persistGroup` for work on a group this device had. `false`: forgotten meanwhile, and nothing is written. See `GuardaDosGrupos.temGrupo`. */
+  async #persistAdvance(channel: string, session: GroupSession): Promise<boolean> {
+    return this.#guarda.temGrupo(channel) && (await this.#persistGroup(channel, session), true)
   }
 
   /**

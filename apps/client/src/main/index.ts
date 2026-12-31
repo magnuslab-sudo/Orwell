@@ -91,6 +91,19 @@ import {
   type ModoDeActualizacao,
   type ResultadoDoArranque,
 } from "./actualizacao-windows.js"
+import {
+  ALVO_LINUX,
+  confirmarArranque,
+  FICHEIRO_DA_TENTATIVA,
+  imagemPropria,
+  instaladaPorDeb,
+  jaFalhou,
+  pastaDaImagem,
+  podeTrocar,
+  trocarEAbrir,
+  type ImagemPropria,
+  type MemoriaDaTentativa,
+} from "./actualizacao-linux.js"
 import { CHAVE_PUBLICA_DE_ACTUALIZACOES } from "./chave-de-actualizacoes.js"
 import { confirmWithSystem } from "./system-auth.js"
 import { codigoDoEstado, CORES_DO_ARRANQUE, htmlDoArranque } from "./ecra-de-arranque.js"
@@ -98,7 +111,7 @@ import { type LinguaDoAnfitriao, linguaDoAnfitriao, linguasDoSistemaElectron, te
 import { escreverTema, FICHEIRO_DO_TEMA, FUNDO_DA_JANELA, lerTemaGuardado, temaValido, temaVisto, type TemaEscolhido } from "./tema-da-janela.js"
 import { escreverZoom, FICHEIRO_DO_ZOOM, lerZoomGuardado, proximoNivel } from "./zoom.js"
 import { CANAIS_DE_ATALHOS, DEFINICOES_DE_ACESSIBILIDADE, criarAtalhosGlobais } from "./atalhos.js"
-import { montarBandeja, sanearAviso, type Bandeja } from "./bandeja.js"
+import { lugaresNoLinux, montarBandeja, sanearAviso, type Bandeja } from "./bandeja.js"
 import { sanearIdsDosAvisos } from "./aviso.js"
 import { ligarCanais, PEDIDO_MAL_FORMADO, provarQueAtravessa, type RegistarLeitura, type Resposta } from "./canais.js"
 import { onlyFromWindow } from "./ipc-sender.js"
@@ -106,6 +119,7 @@ import { embrulharErros } from "./envelope.js"
 import {
   DEFINICOES_DE_GRAVACAO_DE_ECRA,
   escolhaDoEcra,
+  escolherPeloPortal,
   PedidosDeEcra,
   permissaoDeEcra,
   reduzirFontes,
@@ -119,6 +133,18 @@ import { CANAIS_DA_PERMISSAO_DE_MEDIA, criarPermissaoDeMedia } from "./permissao
 import { preVisualizarLink } from "./link-preview.js"
 import { correioDeOrwell, enderecoParaAbrirFora } from "./links-externos.js"
 import { ligarOverlayDeJogo } from "./overlay-janela.js"
+import { refreshLinuxEntries } from "./linux-integration.js"
+import {
+  capturesThroughPortal,
+  linuxAppId,
+  onceShowable,
+  NO_OVERLAY_ARGUMENT,
+  passwordStoreFor,
+  reloadsAfterCrash,
+  START_HIDDEN_ARGUMENT,
+  usesWaylandWindows,
+} from "./linux-session.js"
+import { hideAtLogin, linuxCloseButton } from "./linux-tray.js"
 import { ligarSfu, type RegistarPedido } from "./sfu.js"
 import { DesktopVaultBackend, escreverInteiro } from "./vault-backend.js"
 import { abrirFonteDoFicheiro, accountFileDialogOptions, formaDoFicheiroNoDisco, gravarPorPartes, umaParte } from "./ficheiro-de-conta.js"
@@ -301,8 +327,12 @@ let modoDeActualizacao: ModoDeActualizacao = (() => {
     return lerModoGuardado(null)
   }
 })()
-/** Only the packaged Windows app updates itself; elsewhere the choice is not offered. */
-const actualizaSozinha = (): boolean => app.isPackaged && process.platform === "win32"
+/** The AppImage this app runs from, on Linux: written once, at the start (`start`). `null` for the `.deb` and everywhere else. */
+let imagemDoLinux: ImagemPropria | null = null
+/** And whether this person may change it. */
+let imagemTrocavel = false
+/** Only the packaged Windows app and a Linux AppImage update themselves; elsewhere the choice is not offered. */
+const actualizaSozinha = (): boolean => app.isPackaged && (process.platform === "win32" || imagemTrocavel)
 
 /**
  * The Vite dev server of `electron-vite dev`, and nothing in the published app
@@ -483,6 +513,13 @@ async function versaoDispensada(): Promise<string | null> {
  */
 const FICHEIRO_DO_ARRANQUE = join(app.getPath("userData"), "actualizacao-windows.json")
 
+/** The last AppImage put in place: see `actualizacao-linux.ts`. */
+const CAMINHO_DA_TENTATIVA = join(app.getPath("userData"), FICHEIRO_DA_TENTATIVA)
+const memoriaDaTentativa: MemoriaDaTentativa = {
+  ler: () => readFile(CAMINHO_DA_TENTATIVA, "utf8").catch(() => null),
+  gravar: (texto) => (texto === null ? rm(CAMINHO_DA_TENTATIVA, { force: true }) : writeFile(CAMINHO_DA_TENTATIVA, texto, "utf8")),
+}
+
 /** The folder where the installer downloads. In the user's temp folder, not in
  *  `userData`: on Windows that's the roaming profile, and 100 MB there would
  *  follow the person to every domain machine. */
@@ -509,7 +546,7 @@ async function instaladaPorUtilizador(): Promise<boolean> {
 }
 
 /**
- * The startup screen and auto update. Windows only, packaged only.
+ * The startup screen and auto update. Windows and the Linux AppImage, packaged only.
  *
  * Returns `sair: true` when the verified installer has launched: the caller
  * closes the app, and the installer opens the new version (`--force-run`).
@@ -520,6 +557,9 @@ async function instaladaPorUtilizador(): Promise<boolean> {
 async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWindow | null }> {
   // Outside `correr`, for whoever calls destroy when the main window appears, and also if something throws after it opens.
   let ecra: BrowserWindow | null = null
+  const imagem = imagemDoLinux
+  // Beside the AppImage, in its file system: only there is the swap whole (`actualizacao-linux.ts`).
+  const pasta = imagem ? pastaDaImagem(imagem) : PASTA_DA_ACTUALIZACAO
 
   // Everything that can throw stays inside `correr`: an exception becomes `arranque-falhou`, and the outcome is saved anyway.
   const resultado: ResultadoDoArranque = await arranqueComDiagnostico(
@@ -531,11 +571,12 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
       const resultadoDoArranque = await arranqueComActualizacao({
         instalada: app.getVersion(),
         chave,
-        pasta: PASTA_DA_ACTUALIZACAO,
+        pasta,
         mostrar,
-        semAdministrador: instaladaPorUtilizador,
+        semAdministrador: imagem ? () => true : instaladaPorUtilizador,
+        ...(imagem ? { alvo: ALVO_LINUX, jaFalhou: (versao: string) => jaFalhou(versao, memoriaDaTentativa) } : {}),
         espacoLivre: async () => {
-          const disco = await statfs(app.getPath("temp"))
+          const disco = await statfs(imagem ? dirname(imagem.caminho) : app.getPath("temp"))
           return disco.bavail * disco.bsize
         },
         modo: modoDeActualizacao,
@@ -584,7 +625,18 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
           return response === 0 ? "instalar" : "mais-tarde"
         },
         // Downloaded by Node, not the browser, the file doesn't carry the "from Internet" mark, so SmartScreen doesn't block it. The defense is the Ed25519 signature, which has already passed by now.
-        instalar: (caminho) => lancarInstalador(caminho, ARGUMENTOS_DO_INSTALADOR, spawn),
+        // On Linux there is no installer: the verified file takes the place of the AppImage.
+        instalar: (caminho, manifesto) =>
+          imagem
+            ? trocarEAbrir(caminho, manifesto, {
+                imagem,
+                pasta,
+                memoria: memoriaDaTentativa,
+                ambiente: process.env,
+                argumentos: process.argv.slice(1),
+                pid: process.pid,
+              })
+            : lancarInstalador(caminho, ARGUMENTOS_DO_INSTALADOR, spawn),
         // Program Files: the same installer with `/allusers`, through UAC. The PowerShell is the system one, by full path.
         instalarComAdministrador: (caminho, sha512) =>
           lancarComAdministrador(
@@ -610,10 +662,10 @@ async function actualizarNoArranque(): Promise<{ sair: boolean; ecra: BrowserWin
     (registo) => writeFile(FICHEIRO_DO_ARRANQUE, `${JSON.stringify(registo)}\n`, "utf8"),
   )
 
-  process.stderr.write(`[actualizacao-windows] ${resultado.codigo}${resultado.versao ? ` ${resultado.versao}` : ""}\n`)
+  process.stderr.write(`[actualizacao-${imagem ? "linux" : "windows"}] ${resultado.codigo}${resultado.versao ? ` ${resultado.versao}` : ""}\n`)
   if (resultado.accao === "sair") return { sair: true, ecra }
   // The installer from a previous update, already run. Not needed. One that waits for the person's "Yes" stays (D-8).
-  if (!descargaFica(resultado.codigo)) await rm(PASTA_DA_ACTUALIZACAO, { recursive: true, force: true }).catch(() => {})
+  if (!descargaFica(resultado.codigo)) await rm(pasta, { recursive: true, force: true }).catch(() => {})
   return { sair: false, ecra }
 }
 
@@ -644,7 +696,7 @@ function abrirEcraDeArranque(): { janela: BrowserWindow; mostrar: (estado: Estad
   })
   ecra.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   ecra.webContents.on("will-navigate", (event) => event.preventDefault())
-  ecra.once("ready-to-show", () => ecra.show())
+  onceShowable(process.platform, ecra, () => ecra.show())
   const carregado = ecra.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlDoArranque(temaNoEcra(), linguaAgora()))}`).catch(() => {})
 
   // The bar updates at most ten times a second: a 100 MB download is thousands of chunks, and one `executeJavaScript` per chunk just burned CPU.
@@ -674,6 +726,20 @@ app.commandLine.appendSwitch("disable-background-networking")
 app.commandLine.appendSwitch("no-pings")
 app.commandLine.appendSwitch("disable-breakpad")
 
+/*
+  Linux: who this app is for the desktop, and where the keyring is. Both must be
+  said before `ready`. See `linux-session.ts`.
+*/
+if (process.platform === "linux") {
+  app.setDesktopName(`${linuxAppId(process.env, process.execPath)}.desktop`)
+  const chaveiro = passwordStoreFor(process.platform, process.env, app.commandLine.hasSwitch("password-store"))
+  if (chaveiro) app.commandLine.appendSwitch("password-store", chaveiro)
+}
+/** Do our windows speak Wayland? Read when needed: Electron writes the switch before `ready`. */
+const janelasEmWayland = (): boolean => usesWaylandWindows(process.platform, process.env, app.commandLine.getSwitchValue("ozone-platform"))
+/** Started by the login of the person, to stay in the tray. */
+const arrancaEscondida = process.platform === "linux" && process.argv.includes(START_HIDDEN_ARGUMENT)
+
 function createWindow(): BrowserWindow {
   // The default menu carries a devtools entry and navigation commands the app
   // has no use for. Removing it also removes the accelerators.
@@ -689,6 +755,8 @@ function createWindow(): BrowserWindow {
     show: false,
     webPreferences: {
       preload: asset("preload", "index.cjs"),
+      // A Wayland window cannot be placed or kept on top: the interface does not offer the game overlay there.
+      ...(janelasEmWayland() ? { additionalArguments: [NO_OVERLAY_ARGUMENT] } : {}),
       // The renderer displays content other people wrote. It gets no Node, no module access, and a full OS sandbox.
       contextIsolation: true,
       nodeIntegration: false,
@@ -733,7 +801,30 @@ function createWindow(): BrowserWindow {
   window.on("close", (event) => {
     if (aSair) return
     event.preventDefault()
-    window.hide()
+    if (process.platform === "linux") void fecharNoLinux()
+    else window.hide()
+  })
+  // Linux: without a tray icon the window would be lost, so closing it quits. See `linux-tray.ts`.
+  const fecharNoLinux = linuxCloseButton({
+    trayVisible: async () => (await bandeja?.visivel()) ?? false,
+    inCall: () => callInProgress,
+    confirmQuit: async () => {
+      const texto = textosDoAnfitriao(linguaAgora()).fecharSemBandeja
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        buttons: [texto.sair, texto.ficar],
+        defaultId: 1,
+        cancelId: 1,
+        message: texto.mensagem,
+        detail: texto.detalhe,
+      })
+      return response === 0
+    },
+    hide: () => window.hide(),
+    quit: () => {
+      aSair = true
+      app.quit()
+    },
   })
 
   /*
@@ -753,8 +844,9 @@ function createWindow(): BrowserWindow {
   })
   window.webContents.on("did-finish-load", () => window.webContents.setZoomLevel(nivelDoZoom))
 
-  window.once("ready-to-show", () => {
-    window.show()
+  onceShowable(process.platform, window, () => {
+    // A start at login waits for the tray instead: see `hideAtLogin` in `start`.
+    if (!arrancaEscondida) window.show()
     // Devtools only under an explicit opt-in, and never from a menu entry: a
     // shipped app should not offer a keystroke to a console that can read the
     // decrypted timeline.
@@ -767,6 +859,19 @@ function createWindow(): BrowserWindow {
   window.webContents.on("did-fail-load", (_event, code, description, url) => {
     process.stderr.write(`renderer failed to load: ${code} ${description} (${url})\n`)
     window.show()
+  })
+  // Linux: a page that ended comes back by itself. No menu and no key reloads it. See `reloadsAfterCrash`.
+  let ultimaRecarga: number | null = null
+  window.webContents.on("render-process-gone", (_event, detalhes) => {
+    if (process.platform !== "linux" || !reloadsAfterCrash(detalhes.reason, Date.now(), ultimaRecarga)) return
+    ultimaRecarga = Date.now()
+    // The call died with the page: the microphone gate closes with it.
+    callInProgress = false
+    pedidosDeEcra.fecharTodos()
+    // In a new task: the event comes from the page that is still going down.
+    setImmediate(() => {
+      if (!window.isDestroyed()) window.webContents.reload()
+    })
   })
   window.webContents.on("preload-error", (_event, path, error) => {
     process.stderr.write(`preload failed at ${path}: ${error.message}\n`)
@@ -912,6 +1017,16 @@ function hardenSession(): void {
      * UI in a state only a restart fixes.
      */
     const prazo = setTimeout(() => pedidosDeEcra.responder(id, null), PRAZO_DA_ESCOLHA_MS)
+
+    /*
+      Wayland: the picker is the system's (the desktop portal), and `getSources`
+      is what opens it. It answers with the one source the person chose. Our own
+      picker does not open: it would be a second question after the first.
+    */
+    if (capturesThroughPortal(process.platform, process.env)) {
+      void escolherPeloPortal(desktopCapturer).then((fonte) => pedidosDeEcra.responder(id, fonte))
+      return
+    }
 
     janelaPrincipal.webContents.send("event:ecra-pedido", { id })
   },
@@ -1096,13 +1211,19 @@ function registerIpc(window: BrowserWindow): void {
     it's not logged here.
     */
   tratar(CANAIS_DE_ACTUALIZACAO.verificar, async () => {
+    const formato = imagemDoLinux
+      ? "AppImage"
+      : process.platform === "linux" && (await instaladaPorDeb(process.execPath))
+        ? "deb"
+        : undefined
     const aviso = await verificarActualizacao({
       instalada: app.getVersion(),
       sistema: process.platform,
+      ...(formato ? { formato } : {}),
       dispensada: await versaoDispensada(),
     })
     /*
-      Windows, while this device waits before installing this version by
+      Windows and the AppImage, while this device waits before installing this version by
       itself (review I1): the notice says "in verification, from <date>", and
       no longer sends anyone to the site, whose installer skips every check.
     */
@@ -1249,6 +1370,7 @@ function registerIpc(window: BrowserWindow): void {
     // `false`: ask without opening the system dialog. The dialog opens only
     // when the user clicks the button (`atalhos:abrir-acessibilidade`).
     temAcessibilidade: () => process.platform !== "darwin" || systemPreferences.isTrustedAccessibilityClient(false),
+    peloPortal: janelasEmWayland(),
     aoAccionar: (accao) => {
       if (!window.isDestroyed()) window.webContents.send(CANAIS_DE_ATALHOS.accionado, accao)
     },
@@ -2453,6 +2575,9 @@ function registerIpc(window: BrowserWindow): void {
   tratar("channel:private:open", async (_event, filho: string) => {
     await session.salasPrivadas.abrirSala(filho)
   })
+  tratar("channel:private:delete-room", async (_event, filho: string, room: string) => {
+    await session.salasPrivadas.apagarSala(filho, room)
+  })
 
   /*
     Timeouts and slow mode (1.4.11): the same calls the web bridge makes
@@ -2499,6 +2624,8 @@ function registerIpc(window: BrowserWindow): void {
    */
   tratar("ecra:fontes", async (_event, semNome: string) => {
     if (!mediaOpen()) return []
+    // On Wayland each call of `getSources` opens the system picker: only the handler does it.
+    if (capturesThroughPortal(process.platform, process.env)) return []
     const cruas = await desktopCapturer.getSources({
       types: ["screen", "window"],
       // Small thumbnails on purpose: they're to recognize the window, and a grid of
@@ -2647,11 +2774,24 @@ async function start(): Promise<void> {
   /*
     Automatic update before the main window exists. This is what guarantees it
     never updates in the middle of a call: here there's no session, no open
-    vault, no call. Only on Windows and only in the packaged app (in
-    development there's no installer to return to). macOS is for later.
+    vault, no call. Only on Windows and from a Linux AppImage, and only in the
+    packaged app (in development there's no installer to return to). macOS is
+    for later, and a `.deb` gets the notice.
   */
+  if (app.isPackaged && process.platform === "linux") {
+    imagemDoLinux = await imagemPropria(process.env, process.execPath)
+    if (imagemDoLinux) {
+      // Before anything else can fail: this version opened, and the way back to the old one goes.
+      await confirmarArranque(app.getVersion(), pastaDaImagem(imagemDoLinux), memoriaDaTentativa)
+      imagemTrocavel = await podeTrocar(imagemDoLinux)
+      if (!imagemTrocavel) {
+        // A folder this person cannot write, or somebody else's file: the notice, and a line for "Send report".
+        await writeFile(FICHEIRO_DO_ARRANQUE, `${JSON.stringify({ quando: Date.now(), codigo: "sem-permissao" })}\n`, "utf8").catch(() => {})
+      }
+    }
+  }
   let ecraDeArranque: BrowserWindow | null = null
-  if (app.isPackaged && process.platform === "win32") {
+  if (actualizaSozinha()) {
     try {
       const { sair, ecra } = await actualizarNoArranque()
       if (sair) {
@@ -2676,6 +2816,8 @@ async function start(): Promise<void> {
 
   // Only the packaged app takes `orwell://` from the system: a development run or a
   // test script must never take it from the installed Orwell.
+  // On Linux it names a `.desktop` file, which the AppImage writes here first.
+  if (app.isPackaged && process.platform === "linux") refreshLinuxEntries(lugaresNoLinux(), app.getPath("userData"))
   if (app.isPackaged) app.setAsDefaultProtocolClient(ESQUEMA_DA_APP)
 
   const window = createWindow()
@@ -2704,6 +2846,15 @@ async function start(): Promise<void> {
       app.quit()
     },
   })
+  if (arrancaEscondida) {
+    // The splash would wait for a window that does not come.
+    if (ecraDeArranque && !ecraDeArranque.isDestroyed()) ecraDeArranque.destroy()
+    void hideAtLogin({
+      trayVisible: async () => (await bandeja?.visivel()) ?? false,
+      shown: () => window.isDestroyed() || window.isVisible(),
+      show: () => window.show(),
+    })
+  }
   registerIpc(window)
   // The game overlay: the rules are in `overlay-controlador.ts`.
   const overlay = ligarOverlayDeJogo({
